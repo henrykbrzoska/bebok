@@ -2,16 +2,18 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json;
 use tokio::sync::mpsc;
 
-use crate::plugin::{BebokPlugin, Hook, HookResult, PluginHost};
+use crate::code_index::{CodeIndexManager, IndexSettings};
+use crate::plugin::{BebokPlugin, Hook, HookResult};
 
-/// Plugin that debounces file-write events and requests a rebuild of the
-/// search index for the affected project directory.
+/// In-process plugin that debounces file-write events and nudges the
+/// built-in code index ([`CodeIndexManager::notify`]) for the affected
+/// project directory.
 ///
 /// Multiple writes within a short window are coalesced into a single
-/// rebuild request per directory (3-second debounce from the first event).
+/// notification per directory (3-second debounce from the first event);
+/// the index adds its own 1.5 s debounce before the incremental rescan.
 pub struct IndexRescanPlugin {
     tx: tokio::sync::mpsc::UnboundedSender<String>,
 }
@@ -58,70 +60,13 @@ impl IndexRescanPlugin {
             }
 
             for dir in pending.drain() {
-                let dir = dir.clone();
-                tokio::spawn(async move {
-                    ensure_index_plugin_registered(&dir).await;
-                    let result = PluginHost::global()
-                        .invoke(
-                            "bebok-index",
-                            "rebuild",
-                            &serde_json::json!({ "directory": dir }),
-                        )
-                        .await;
-                    if result.is_none() {
-                        tracing::warn!(
-                            "index-rescan: bebok-index plugin or action missing for directory {dir:?}"
-                        );
-                    }
+                // The config read hits the DB: keep it off the async loop.
+                tokio::task::spawn_blocking(move || {
+                    let root = Path::new(&dir);
+                    let settings = IndexSettings::for_root(root);
+                    CodeIndexManager::global().notify(root, settings, None);
                 });
             }
-        }
-    }
-}
-
-/// Lazily register the `bebok-index` plugin on the global host from its
-/// on-disk declaration + slot dir, mirroring the server's
-/// `ensure_plugin_registered` (routes/plugins.rs) and the agent tools'
-/// `ensure_index_plugin` (agent/code_index_tools.rs).
-///
-/// The auto-rescan path (`after.file_write` hook → debounce → `invoke`)
-/// never passes through an HTTP route, so without this the `invoke` call
-/// below silently returns `None` after every engine restart until the user
-/// happens to open `GET /plugins/{name}/status` for the project — the
-/// reindex "never fires despite the plugin being enabled".
-async fn ensure_index_plugin_registered(dir: &str) {
-    const NAME: &str = "bebok-index";
-    let root = Path::new(dir);
-    // Fail closed like the rest of the stack: a broken declaration counts
-    // as disabled.
-    if crate::plugin_decl::is_disabled(root, NAME) {
-        return;
-    }
-    // No declaration at all → nothing to register from.
-    if !crate::plugin_decl::decl_path(root, NAME).is_file() {
-        return;
-    }
-    let host = PluginHost::global();
-    if host.names().await.iter().any(|n| n == NAME) {
-        return;
-    }
-    let slot_dir = crate::plugin_decl::install_dir(root, NAME);
-    if !slot_dir.is_dir() {
-        return;
-    }
-    match crate::plugin_process::load_dynamic_plugin(&slot_dir) {
-        Ok(dyn_plugin) => {
-            tracing::info!(
-                "index-rescan: lazy-registering plugin '{NAME}' from {}",
-                slot_dir.display()
-            );
-            host.register(std::sync::Arc::new(dyn_plugin)).await;
-        }
-        Err(e) => {
-            tracing::warn!(
-                "index-rescan: cannot load plugin '{NAME}' from {}: {e}",
-                slot_dir.display()
-            );
         }
     }
 }
@@ -160,28 +105,5 @@ mod tests {
         let mut payload = serde_json::json!({ "directory": "/some/project" });
         let result = plugin.on_hook(Hook::TURN_END, &mut payload).await;
         assert!(matches!(result, HookResult::Continue));
-    }
-
-    /// Regression: the auto-rescan path must lazily register `bebok-index`
-    /// from disk (declaration + slot dir) instead of silently skipping the
-    /// rebuild when the host has no such plugin yet (e.g. right after an
-    /// engine restart, before any `GET /plugins/{name}/status` call).
-    /// A missing declaration must stay a no-op (nothing to register from).
-    #[tokio::test]
-    async fn ensure_registers_nothing_without_declaration() {
-        let dir =
-            std::env::temp_dir().join(format!("bebok-index-rescan-noreg-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        PluginHost::global().unregister("bebok-index").await;
-        ensure_index_plugin_registered(&dir.to_string_lossy()).await;
-        assert!(
-            !PluginHost::global()
-                .names()
-                .await
-                .iter()
-                .any(|n| n == "bebok-index"),
-            "no declaration on disk → must not register anything"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

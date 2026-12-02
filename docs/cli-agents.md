@@ -46,7 +46,7 @@ Status as of the CLI-parity work (`docs/plans/cli-parity/`):
 |---|---|
 | Bebok's permission engine covers CLI tools only through the managed profile's hooks. In `extra.profile: "user"` no Bebok hooks are written, so only the CLI's own flags (`--permission-mode`, `--disallowedTools`, `--allowedTools`) apply. | Still true for `user` mode. Solved for `bebok` and `isolated` (see [Permission hooks](#permission-hooks)). |
 | Files a CLI shell command writes are not tracked. `Edit`, `Write`, `MultiEdit` and `NotebookEdit` are snapshotted before they run, but `Bash` is not, and nothing is snapshotted after the turn. Such files do not show in the Changes panel. | Still true. |
-| A CLI cannot call Bebok's own tools (`code_index_*`, `code_ast`, `browser_*`, `ssh`, Bebok's `fetch`). | Still true. The MCP bridge that would expose them is planned (phase 04), not implemented. |
+| A CLI cannot call Bebok's own tools (`code_index_*`, `code_ast`, `browser_*`, `ssh`, Bebok's `fetch`). | Solved for Claude in `bebok` and `isolated` mode: `extra.bebok_tools` (default on) mounts them as the `bebok` MCP server (see [MCP bridge](#mcp-bridge)). Still true for `user` mode and Grok. |
 | CLI cost is what the CLI reports (`total_cost_usd`). Bebok does not price CLI turns. | By design. The context window is resolved from `model_catalog.rs` through the CLI's `system/init` model id. |
 | The hook answer and the CLI flags are only as stable as the installed Claude Code. Shapes marked `[verify]` in the code were checked against one CLI version. | Ongoing risk. Flags are gated by a `--help` probe. |
 | The `post` hook publishes a `tool.external` SSE event, but nothing in the client consumes it, and it is not a transcript part. The transcript's native rows come only from the CLI's JSONL stream. | Open. |
@@ -84,6 +84,7 @@ writers had to change.
 | `args` | `[]` | Extra flags appended verbatim, last (so they can override defaults). `bypassPermissions` and `--dangerously-skip-permissions` are refused with a config error. |
 | `mode` | `agent` | `agent` or `text`. |
 | `allow_write` | **`false`** | Whether the CLI may modify files. |
+| `bebok_tools` | **`true`** | Mount Bebok's own tools in the CLI as the `bebok` MCP server (Claude, managed profiles only). |
 | `timeout_secs` | `900` | Per-turn hard timeout, clamped to 30–7200. |
 | `max_turns` | — | Forwarded as `--max-turns`. |
 | `profile` | `bebok` | `bebok`, `user` or `isolated`. See [Managed profile](#managed-profile). |
@@ -117,7 +118,7 @@ turn token travels through the environment only.
 | File | Written when |
 |---|---|
 | `settings.json` | Always in managed modes; in `user` mode only when overrides exist. |
-| `mcp.json` | Managed modes, when the binary has `--mcp-config`. Currently `{"mcpServers": {}}`: no MCP servers are bridged from Bebok. |
+| `mcp.json` | Managed modes, when the binary has `--mcp-config`. Holds only the `bebok` server (Bebok's own tools, see [MCP bridge](#mcp-bridge)), or `{"mcpServers": {}}` with `extra.bebok_tools: false`. |
 | `system.md` | When there is system-prompt text and the binary can take it from a file. |
 | `profile.lock.json` | With every write: schema, generator, `contentHash`, CLI version, the flags used, and the file names. |
 
@@ -250,7 +251,7 @@ Differences:
 | Read-only | `plan` + `--disallowedTools` | `plan` + `--disallowed-tools run_terminal_command,search_replace,write` |
 | `allow_write` | `acceptEdits` + tool list | `acceptEdits` + `--allow Bash/Edit/Write` |
 | Managed profile, permission hooks | yes | **no** (Grok uses its own `.grok/config.toml`) |
-| Images, MCP bridge | images yes | no |
+| Images, MCP bridge | yes | no |
 
 `--always-approve` / `bypassPermissions` is never emitted. In a headless run Grok cannot ask,
 so a shell command with a file redirect (`echo x > f`) is cancelled even with `allow_write`;
@@ -277,13 +278,30 @@ Claude Code.
   `input`, `response`, `changed` and `source: "cli-hook"`. It is not a transcript
   part, and no client consumes it yet.
 
-## MCP bridge (planned)
+## MCP bridge
 
-Phase 04 would expose Bebok's own tools to the CLI over MCP, using a per-turn
-token on `POST /mcp/session/{id}`. That route, and any `mcp__bebok__*` tool, does
-not exist yet. The prompt helper `tool_ref` already has the branch for it, but
-`CliProvider::transport()` always reports `bebok_tools: false`. Until phase 04
-lands, the CLI works with its own tools only.
+With `extra.bebok_tools` (default `true`) and a managed profile (`bebok` or
+`isolated`), the Claude backend mounts Bebok's own tools in the CLI. The
+profile's `mcp.json` holds a single stdio server, `bebok`: the engine binary
+itself in `mcp` mode (`bebok-server mcp --project <root>`, plus `--read-only`
+when `allow_write` is off, so the mutating tools are not even listed).
+`--strict-mcp-config` still keeps the user's own MCP servers out.
+
+- **Grant.** Under `-p` an MCP tool missing from `--allowedTools` is denied
+  outright, so `mcp__bebok` (every tool of that server) is added to it in both
+  permission postures.
+- **Gate.** The MCP server runs calls without asking, so Bebok's `PreToolUse`
+  hook is the gate. `cli-hook` strips `mcp__bebok__` and evaluates the call
+  under the tool's *native* name with its real arguments (`bash(git *)`,
+  `edit_file(src/**)`), so the ordinary permission rules, the build & test
+  policy and change tracking (`write_file`, `edit_file`, `append_file`, `sed`)
+  apply as they do for the in-process agent. The `cli:` rules do not.
+- **Prompt.** `CliProvider::transport()` reports `bebok_tools: true`, so
+  `tool_ref` names the tools `mcp__bebok__<tool>` in the system prompt.
+
+The bridge is off in `user` mode (no hooks would gate it) and for Grok, which
+cannot mount an MCP server headlessly. Set `extra.bebok_tools: false` to give
+the CLI its own tools only.
 
 ## Security
 

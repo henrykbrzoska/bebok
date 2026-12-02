@@ -3,7 +3,7 @@
 //! When the permission gate says "Ask", the gate calls
 //! [`query_jev_plugin`] before showing the user popup. This lazily
 //! registers the `bebok-jev` dynamic plugin from its on-disk declaration +
-//! slot dir (mirrors `ensure_index_plugin` in `code_index_tools.rs`) and
+//! slot dir and
 //! invokes its `decide` action with the [`PermissionAskHook`] JSON.
 //!
 //! Contract: the plugin answers `{"decision": "allow"|"deny"}` when

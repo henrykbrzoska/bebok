@@ -65,6 +65,11 @@ pub struct CliSpec {
     pub profile_overrides: Option<Value>,
     /// `extra.system_prompt_mode`.
     pub system_prompt_mode: SystemPromptMode,
+    /// `extra.bebok_tools` (default **true**): mount Bebok's own tools in the
+    /// CLI as the `bebok` MCP server (`bebok-server mcp`). Only takes effect
+    /// in a managed profile (`bebok` / `isolated`), where Bebok's `PreToolUse`
+    /// hook gates every call; see [`CliSpec::bebok_mcp_active`].
+    pub bebok_tools: bool,
 }
 
 impl CliSpec {
@@ -189,7 +194,20 @@ impl CliSpec {
             profile,
             profile_overrides,
             system_prompt_mode,
+            bebok_tools: extra
+                .get("bebok_tools")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
         })
+    }
+
+    /// Whether Bebok's tools are mounted as the CLI's `bebok` MCP server.
+    ///
+    /// SECURITY: the MCP server runs every call without asking (the client is
+    /// the gatekeeper), so the bridge exists only where Bebok's own hook gates
+    /// the CLI's tool calls: the managed profiles. `user` mode has no hooks.
+    pub fn bebok_mcp_active(&self) -> bool {
+        self.bebok_tools && self.profile != ProfileMode::User
     }
 
     /// The turn timeout.
@@ -219,6 +237,19 @@ mod tests {
         assert_eq!(spec.timeout_secs, DEFAULT_TIMEOUT_SECS);
         assert_eq!(spec.max_turns, None);
         assert!(spec.args.is_empty());
+        assert!(spec.bebok_tools, "Bebok's tools are mounted by default");
+        assert!(spec.bebok_mcp_active());
+    }
+
+    #[test]
+    fn bebok_tools_can_be_disabled_and_never_bridge_in_user_mode() {
+        let off = CliSpec::from_extra(&extra(json!({ "backend": "claude", "bebok_tools": false })))
+            .unwrap();
+        assert!(!off.bebok_mcp_active());
+        let user = CliSpec::from_extra(&extra(json!({ "backend": "claude", "profile": "user" })))
+            .unwrap();
+        assert!(user.bebok_tools);
+        assert!(!user.bebok_mcp_active(), "user mode has no hook to gate MCP calls");
     }
 
     #[test]

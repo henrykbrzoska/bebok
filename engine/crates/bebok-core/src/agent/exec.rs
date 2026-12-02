@@ -188,7 +188,7 @@ pub async fn exec_gated_call(
     let output = tool.execute(tool_ctx, input.clone()).await;
 
     // A successful file mutation is observed by plugins through the
-    // `AFTER_FILE_WRITE` hook below (the index plugin rescan lives there).
+    // `AFTER_FILE_WRITE` hook below (the code-index rescan lives there).
 
     // Token-saving pipeline: compress first (strip ANSI, collapse whitespace),
     // scrub secrets (api keys must never reach the transcript or the model),
@@ -237,7 +237,7 @@ pub async fn exec_gated_call(
     }
 
     // Emit `after.file_write` after a successful file mutation so
-    // observer plugins (e.g. the index plugin) can invalidate/rescan.
+    // observer plugins (e.g. `index-rescan`, which nudges the code index) react.
     // The hook itself never fails the turn (logged and skipped on error).
     if ok && ok_tool_mutation(tool_name, &text) && hooks.has_plugins().await {
         let mut payload = FileWriteHook {

@@ -6,6 +6,7 @@ pub mod batch;
 pub mod change_tracking;
 pub mod cli_turn_token;
 pub mod code_graph;
+pub mod code_index;
 pub mod config;
 pub mod context;
 pub mod db;
@@ -57,7 +58,7 @@ pub use plugin::{
 
 /// On-disk plugin declaration contract (`<project>/.bebok/plugins/*.json`).
 pub use plugin_decl::{
-    DeclaredPlugin, KNOWN_PLUGIN_NAME, KNOWN_PLUGIN_REPO, KNOWN_PLUGIN_URL, PluginDecl,
+    BUILTIN_PLUGINS, DeclaredPlugin, PluginDecl, is_builtin as is_builtin_plugin,
 };
 
 /// Subprocess-based dynamic plugin driver (JSON-lines over stdio).
@@ -66,8 +67,7 @@ pub use plugin_process::{DynamicPlugin, PluginProcess, load_dynamic_plugin};
 /// Central plugin registry (remote catalogue + manifest validation).
 pub use plugin_registry::{
     PLUGIN_MANIFEST_FILE, PluginManifest, PluginRegistryFile, REGISTRY_REPO, REGISTRY_TTL,
-    REGISTRY_URL, RegistryPlugin, fallback_registry, latest_tag, load_registry_or_fallback,
-    read_manifest,
+    REGISTRY_URL, RegistryPlugin, latest_tag, load_registry_or_fallback, read_manifest,
 };
 
 /// Re-exported for the server layer (skills discovery + prompt assembly).

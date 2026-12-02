@@ -1,94 +1,67 @@
-//! "Code navigation" system-prompt section.
+//! "Agent index" system-prompt section.
 //!
-//! When the `bebok-index` plugin is available (slot directory exists or
-//! declaration `enabled != false`), every assembled prompt gets a section
+//! When the built-in code index is enabled (`code_index.enabled`, default
+//! on, and no `BEBOK_NO_INDEX=1`), every assembled prompt gets a section
 //! telling the model to query the local code index before falling back to
 //! `grep` / `glob`. This is the single enforcement point — user sessions
 //! and every delegated sub-agent (task / fleet) flow through
-//! [`super::request::apply_request_hook`] which calls [`index_section`].
-//!
-//! The section text can be customised per-project by placing an
-//! `AGENT_INDEX.md` file (or the file named in `bebok-plugin.json`'s
-//! `prompt_file` field) inside the plugin slot directory. When the file
-//! is absent or unreadable, a built-in fallback with identical semantics
-//! is injected.
+//! [`super::request::RequestBuilder::apply_request_hook`], which calls
+//! [`index_section_for_transport`].
 
 use std::path::Path;
 
-use crate::plugin_decl;
-
-/// Built-in section text used when the plugin slot exists but no readable
-/// `AGENT_INDEX.md` (or custom `prompt_file`) is found.
-pub const FALLBACK_SECTION: &str = "\
-Code navigation — use the cheapest orienting tool first, then go deeper: \
-1) `Project code map` section in this prompt (what is where — orient yourself without any tool call); \
-2) `code_graph_depends` / `code_graph_dependents` / `code_graph_impact` for module dependencies and blast-radius analysis; \
-3) `code_ast` for structural queries BEFORE `grep` — it parses ASTs instead of regex matching ('where is X defined', \
-'who implements trait Y', 'functions returning T'), e.g. \
-{'kind':'fn','name_regex':'^handle_'} or {'kind':'impl','filters':{'trait':'Display'}}; \
-`grep` is only for free-text matches (string literals, comments, logs). \
-4) `code_index_search` (args: `query` and optional `limit`) for full-text search — check readiness with \
-`code_index_status` first (no args needed — uses the session root). \
-Only when the native tools are unavailable or the status reports not ready, \
-fall back to `fetch`: GET /plugins/bebok-index/status?directory=<project-root> \
-and POST /plugins/bebok-index/search?directory=<project-root> with JSON body \
-{\"query\": \"...\", \"limit\": 5} and header Content-Type: application/json. \
-If the fetch fallback replies {\"ok\": false, \"error\": \"query is required and must not be empty\"} \
-(the client dropped the JSON body), retry once with the same query as a raw JSON \
-string in the `body` parameter with header Content-Type: application/json, \
-e.g. body='{\"query\": \"...\", \"limit\": 5}', and reach for \
-`read_file` / `grep` / `glob` only when that retry also returns ok:false. \
-If the index is available but returns no results for a well-formed query, \
-fall back to `read_file` / `grep` / `glob`. \
-Never start with grep/glob when the index is available.";
+use crate::code_index::IndexSettings;
+use crate::config::ResolvedConfig;
 
 /// Heading grep-able in tests and other modules.
-pub const SECTION_HEADING: &str = "Code navigation";
+pub const SECTION_HEADING: &str = "Agent index";
 
-/// Return the code-index prompt section, or `None` when the plugin is not
-/// available.
-///
-/// Availability is determined by (in order):
-/// 1. The slot directory `<root>/.bebok/plugins/bebok-index/` exists on disk.
-/// 2. A declaration file `<root>/.bebok/plugins/bebok-index.json` exists and
-///    has `"enabled": true` (an explicit declaration wins over the slot:
-///    `enabled: false` means off even when the slot directory exists).
-///
-/// When available, the function tries to read the prompt file named in the
-/// slot manifest's `prompt_file` field (`<slot>/bebok-plugin.json`,
-/// falling back to `AGENT_INDEX.md`). If the file is absent or unreadable,
-/// the built-in [`FALLBACK_SECTION`] is returned.
+/// Built-in section text; `<project-root>` is substituted per project.
+pub const SECTION_TEMPLATE: &str = "\
+# Agent index — read this before searching the codebase
+
+Code index first — MANDATORY: whenever you need to find code (where is X
+defined, who calls Y, which files match Z), FIRST query the local code
+index instead of reaching for `grep` / `glob`:
+
+- `code_index_status` — is the index for `<project-root>` ready? If it
+  reports `indexing`, wait a moment and ask again; if `disabled`, fall
+  back to `grep` / `glob`.
+- `code_index_search` — full-text search over `<project-root>`. Prefer
+  1–3 distinctive words (`query`) over long phrases; a file-name fragment
+  also works. Keep `limit` small (default 5).
+
+Only when the index is disabled or returns nothing useful, fall back to
+`grep` / `glob` / `read_file` directly.";
+
+/// Section for `root` (config read from the DB), HTTP transport.
 pub fn index_section(root: &Path) -> Option<String> {
     index_section_for_transport(root, bebok_llm::Transport::Http)
 }
 
+/// Section for `root` and `transport`, config read from the DB.
 pub fn index_section_for_transport(root: &Path, transport: bebok_llm::Transport) -> Option<String> {
-    let name = plugin_decl::KNOWN_PLUGIN_NAME;
-    let slot = plugin_decl::install_dir(root, name);
-    let decl_path = plugin_decl::decl_path(root, name);
+    section_with(root, IndexSettings::for_root(root), transport)
+}
 
-    let available = if decl_path.is_file() {
-        // An explicit declaration wins over the slot. Fail closed on an
-        // unreadable/invalid declaration (mirrors `is_disabled`): a corrupt
-        // file hides the index instead of silently re-enabling it.
-        match plugin_decl::read_decl(&decl_path) {
-            Ok(d) if d.enabled => true,
-            Ok(_) => return None,
-            Err(e) => {
-                tracing::warn!(
-                    "hiding code index: unreadable declaration {}: {e}",
-                    decl_path.display()
-                );
-                return None;
-            }
-        }
-    } else {
-        slot.is_dir()
-    };
+/// Section for `root` under an already-resolved config.
+pub fn index_section_with_config(
+    root: &Path,
+    cfg: &ResolvedConfig,
+    transport: bebok_llm::Transport,
+) -> Option<String> {
+    section_with(root, IndexSettings::from_config(cfg), transport)
+}
 
-    if !available {
+fn section_with(
+    root: &Path,
+    settings: IndexSettings,
+    transport: bebok_llm::Transport,
+) -> Option<String> {
+    if !settings.enabled {
         return None;
     }
+    // A CLI agent without Bebok's tools cannot call `code_index_*`.
     if matches!(
         transport,
         bebok_llm::Transport::AgenticCli {
@@ -98,338 +71,51 @@ pub fn index_section_for_transport(root: &Path, transport: bebok_llm::Transport)
     ) {
         return None;
     }
-
-    // Resolve prompt file name from the slot manifest (fall back to AGENT_INDEX.md).
-    // The manifest's `prompt_file` is sanitized (plain file name, no
-    // traversal): anything suspicious falls back to the default.
-    let prompt_name = read_prompt_file_name(&slot.join("bebok-plugin.json"))
-        .unwrap_or_else(|| "AGENT_INDEX.md".to_string());
-
-    let prompt_path = slot.join(&prompt_name);
-    let text = std::fs::read_to_string(&prompt_path)
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| FALLBACK_SECTION.to_string());
-
-    let root_display = root.to_string_lossy();
-    let text = text.replace("<project-root>", &root_display);
-
-    Some(text)
-}
-
-/// Read the `prompt_file` field from the slot's `bebok-plugin.json` (if present),
-/// sanitized via [`sanitize_prompt_file`]. Anything unreadable, missing or
-/// suspicious returns `None` (the caller falls back to `AGENT_INDEX.md`).
-fn read_prompt_file_name(manifest_path: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(manifest_path).ok()?;
-    // The manifest is JSON; try to parse the extra field from the raw value.
-    // (The typed `PluginManifest` also carries `prompt_file`, but the raw
-    // read keeps working with hand-written manifests that fail validation.)
-    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
-    let raw = value.get("prompt_file")?.as_str()?;
-    sanitize_prompt_file(raw)
-}
-
-/// Accept only a plain file name for the plugin's prompt file: reject empty
-/// strings, absolute paths, `..` segments and any path separator (both `/`
-/// and `\`, so Windows-style traversal fails everywhere). Returns the file
-/// name on success, `None` when the value must not be trusted.
-pub fn sanitize_prompt_file(raw: &str) -> Option<String> {
-    let name = raw.trim();
-    if name.is_empty() {
-        return None;
-    }
-    let path = std::path::Path::new(name);
-    if path.is_absolute()
-        || name.contains("..")
-        || name.contains('/')
-        || name.contains('\\')
-        || path.file_name().is_none_or(|f| f.to_string_lossy() != name)
-    {
-        tracing::warn!("rejecting suspicious plugin prompt_file '{raw}'");
-        return None;
-    }
-    Some(name.to_string())
+    Some(SECTION_TEMPLATE.replace("<project-root>", &root.to_string_lossy()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
-    fn temp_root(tag: &str) -> std::path::PathBuf {
-        let base =
-            std::env::temp_dir().join(format!("bebok-index-prompt-{tag}-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(&base).unwrap();
-        base
-    }
-
-    fn plugins_dir(root: &Path) -> std::path::PathBuf {
-        root.join(".bebok").join("plugins")
-    }
-
-    fn slot_dir(root: &Path) -> std::path::PathBuf {
-        plugin_decl::install_dir(root, plugin_decl::KNOWN_PLUGIN_NAME)
-    }
-
-    fn decl_path(root: &Path) -> std::path::PathBuf {
-        plugin_decl::decl_path(root, plugin_decl::KNOWN_PLUGIN_NAME)
-    }
-
-    fn write_decl(root: &Path, content: &str) {
-        let dir = plugins_dir(root);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(decl_path(root), content).unwrap();
-    }
-
-    fn write_slot_file(root: &Path, name: &str, content: &str) {
-        let dir = slot_dir(root);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(name), content).unwrap();
-    }
-
-    // --- Tests ---
-
-    #[test]
-    fn no_plugin_returns_none() {
-        let root = temp_root("no-plugin");
-        assert!(index_section(&root).is_none());
-        let _ = fs::remove_dir_all(&root);
+    fn cfg(enabled: bool) -> ResolvedConfig {
+        let mut cfg = ResolvedConfig::default();
+        cfg.code_index.enabled = enabled;
+        cfg
     }
 
     #[test]
-    fn slot_dir_without_prompt_file_returns_fallback() {
-        let root = temp_root("slot-no-md");
-        // Create slot dir (empty) + a declaration with enabled=true.
-        write_decl(
-            &root,
-            r#"{"name":"bebok-index","repo":"a/b","enabled":true}"#,
-        );
-        // Create slot dir explicitly (even though write_decl didn't).
-        fs::create_dir_all(slot_dir(&root)).unwrap();
-
-        let section = index_section(&root).unwrap();
-        // The returned section has <project-root> replaced with the actual root path.
-        let expected = FALLBACK_SECTION.replace("<project-root>", &root.to_string_lossy());
-        assert_eq!(section, expected);
-        assert!(
-            !section.contains("<project-root>"),
-            "output must not contain unresolved <project-root>"
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn slot_dir_with_custom_prompt_file() {
-        let root = temp_root("custom-prompt");
-        write_decl(
-            &root,
-            r#"{"name":"bebok-index","repo":"a/b","enabled":true}"#,
-        );
-        // prompt_file lives in the slot manifest, not the declaration.
-        write_slot_file(
-            &root,
-            "bebok-plugin.json",
-            r#"{"name":"bebok-index","prompt_file":"CUSTOM.md"}"#,
-        );
-        write_slot_file(&root, "CUSTOM.md", "Custom index instructions here.");
-
-        let section = index_section(&root).unwrap();
-        assert_eq!(section, "Custom index instructions here.");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn slot_dir_with_default_agent_index_md() {
-        let root = temp_root("default-md");
-        write_decl(
-            &root,
-            r#"{"name":"bebok-index","repo":"a/b","enabled":true}"#,
-        );
-        write_slot_file(&root, "AGENT_INDEX.md", "My AGENT_INDEX content.");
-
-        let section = index_section(&root).unwrap();
-        assert_eq!(section, "My AGENT_INDEX content.");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn manifest_without_prompt_file_defaults_to_agent_index_md() {
-        let root = temp_root("no-prompt-file");
-        write_decl(
-            &root,
-            r#"{"name":"bebok-index","repo":"a/b","enabled":true}"#,
-        );
-        write_slot_file(&root, "AGENT_INDEX.md", "Default fallback content.");
-
-        let section = index_section(&root).unwrap();
-        assert_eq!(section, "Default fallback content.");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn disabled_declaration_returns_none() {
-        let root = temp_root("disabled");
-        write_decl(
-            &root,
-            r#"{"name":"bebok-index","repo":"a/b","enabled":false}"#,
-        );
-        // Even with a slot dir, disabled declaration means not available.
-        fs::create_dir_all(slot_dir(&root)).unwrap();
-
-        assert!(index_section(&root).is_none());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn slot_dir_exists_without_declaration_returns_available() {
-        let root = temp_root("slot-only");
-        // No declaration file, but slot dir exists.
-        fs::create_dir_all(slot_dir(&root)).unwrap();
-        write_slot_file(&root, "AGENT_INDEX.md", "Slot-only content.");
-
-        let section = index_section(&root).unwrap();
-        assert_eq!(section, "Slot-only content.");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn empty_prompt_file_falls_back_to_builtin() {
-        let root = temp_root("empty-md");
-        write_decl(
-            &root,
-            r#"{"name":"bebok-index","repo":"a/b","enabled":true}"#,
-        );
-        write_slot_file(&root, "AGENT_INDEX.md", "   \n  \n  ");
-
-        let section = index_section(&root).unwrap();
-        let expected = FALLBACK_SECTION.replace("<project-root>", &root.to_string_lossy());
-        assert_eq!(section, expected);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn custom_prompt_file_not_in_slot_falls_back() {
-        let root = temp_root("missing-custom");
-        write_decl(
-            &root,
-            r#"{"name":"bebok-index","repo":"a/b","enabled":true}"#,
-        );
-        // Slot manifest points at a custom file that doesn't exist.
-        write_slot_file(
-            &root,
-            "bebok-plugin.json",
-            r#"{"name":"bebok-index","prompt_file":"MISSING.md"}"#,
-        );
-        // Slot exists but the custom file doesn't.
-        fs::create_dir_all(slot_dir(&root)).unwrap();
-
-        let section = index_section(&root).unwrap();
-        let expected = FALLBACK_SECTION.replace("<project-root>", &root.to_string_lossy());
-        assert_eq!(section, expected);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    // --- New tests for <project-root> substitution ---
-
-    #[test]
-    fn index_section_substitutes_project_root_in_fallback() {
-        let root = temp_root("substitution");
-        write_decl(
-            &root,
-            r#"{"name":"bebok-index","repo":"a/b","enabled":true}"#,
-        );
-        fs::create_dir_all(slot_dir(&root)).unwrap();
-
-        let section = index_section(&root).unwrap();
-        // No unresolved placeholder remains.
-        assert!(
-            !section.contains("<project-root>"),
-            "output must not contain unresolved <project-root>"
-        );
-        // The actual root path must appear in the fetch fallback URLs.
-        let root_str = root.to_string_lossy();
-        assert!(
-            section.contains(&*root_str),
-            "output must contain the concrete root path"
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn index_section_substitutes_project_root_in_custom_file() {
-        let root = temp_root("sub-custom");
-        write_decl(
-            &root,
-            r#"{"name":"bebok-index","repo":"a/b","enabled":true}"#,
-        );
-        write_slot_file(&root, "AGENT_INDEX.md", "Search in <project-root> please.");
-
-        let section = index_section(&root).unwrap();
-        let root_str = root.to_string_lossy();
-        assert_eq!(section, format!("Search in {root_str} please."));
+    fn enabled_index_injects_section_with_project_root() {
+        let root = Path::new("/some/project");
+        let section =
+            index_section_with_config(root, &cfg(true), bebok_llm::Transport::Http).unwrap();
+        assert!(section.contains(SECTION_HEADING));
+        assert!(section.contains("code_index_search"));
+        assert!(section.contains("/some/project"));
         assert!(!section.contains("<project-root>"));
-        let _ = fs::remove_dir_all(&root);
+        // No leftovers of the plugin era.
+        assert!(!section.contains("/plugins/bebok-index"));
     }
 
     #[test]
-    fn sanitize_prompt_file_accepts_plain_names() {
-        assert_eq!(
-            sanitize_prompt_file("AGENT_INDEX.md").as_deref(),
-            Some("AGENT_INDEX.md")
-        );
-        assert_eq!(
-            sanitize_prompt_file("  CUSTOM.md  ").as_deref(),
-            Some("CUSTOM.md")
-        );
+    fn disabled_index_has_no_section() {
+        let root = Path::new("/some/project");
+        assert!(index_section_with_config(root, &cfg(false), bebok_llm::Transport::Http).is_none());
     }
 
     #[test]
-    fn sanitize_prompt_file_rejects_traversal() {
-        for evil in [
-            "",
-            "   ",
-            "../evil.md",
-            "sub/dir.md",
-            "sub\\dir.md",
-            "..\\evil.md",
-            "/etc/passwd",
-            "C:\\Windows\\x.md",
-            "....//x",
-        ] {
-            assert_eq!(sanitize_prompt_file(evil), None, "must reject '{evil}'");
-        }
-    }
-
-    #[test]
-    fn malicious_prompt_file_falls_back_to_default() {
-        let root = temp_root("traversal");
-        write_decl(
-            &root,
-            r#"{"name":"bebok-index","repo":"a/b","enabled":true}"#,
+    fn plugin_files_do_not_matter() {
+        // A leftover plugin slot neither enables nor customises the section.
+        let root = std::env::temp_dir().join(format!("bebok-ip-{}", uuid::Uuid::new_v4()));
+        let slot = root.join(".bebok").join("plugins").join("bebok-index");
+        std::fs::create_dir_all(&slot).unwrap();
+        std::fs::write(slot.join("AGENT_INDEX.md"), "CUSTOM TEXT").unwrap();
+        let section =
+            index_section_with_config(&root, &cfg(true), bebok_llm::Transport::Http).unwrap();
+        assert!(!section.contains("CUSTOM TEXT"));
+        assert!(
+            index_section_with_config(&root, &cfg(false), bebok_llm::Transport::Http).is_none()
         );
-        // Traversal attempt in the slot manifest must be ignored…
-        write_slot_file(
-            &root,
-            "bebok-plugin.json",
-            r#"{"name":"bebok-index","prompt_file":"../../evil.md"}"#,
-        );
-        // …so the default file is used instead.
-        write_slot_file(&root, "AGENT_INDEX.md", "Default wins.");
-
-        let section = index_section(&root).unwrap();
-        assert_eq!(section, "Default wins.");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn corrupt_declaration_hides_index() {
-        let root = temp_root("corrupt-decl");
-        write_decl(&root, "{not valid json");
-        fs::create_dir_all(slot_dir(&root)).unwrap();
-
-        // Fail closed (mirrors is_disabled): a corrupt file hides the index.
-        assert!(index_section(&root).is_none());
-        let _ = fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

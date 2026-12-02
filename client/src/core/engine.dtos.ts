@@ -1152,7 +1152,7 @@ export interface FsSearchResponse {
     truncated: boolean;
   };
   symbols: FsSymbolHit[];
-  /** The bebok-index plugin ranked the scanned files. */
+  /** The built-in code index ranked the scanned files. */
   indexed: boolean;
 }
 
@@ -1712,23 +1712,27 @@ export interface ProcessLogResponse {
   size: number;
 }
 
-/** `GET /plugins/bebok-index/status?directory=` payload: live code-index snapshot. */
+/** `GET /code-index/status?directory=` payload: built-in code-index snapshot. */
 export interface IndexStatusResponse {
+  /** `ready` | `indexing` | `disabled` (`code_index.enabled = false` or a failed build). */
   status: string;
   files: number;
   symbols: number;
-  /** Full-rebuild flag (`POST …/rebuild` echo); absent on plain status reads. */
+  /** Legacy full-rebuild echo of the former plugin; the engine no longer sends it. */
   rebuild?: boolean;
 }
 
-/** `POST /plugins/bebok-index/rebuild?directory=` payload: verbatim plugin JSON. */
+/** `POST /code-index/rebuild?directory=` payload: status snapshot after the kick. */
 export interface IndexRebuildResponse {
   status: string;
   files: number;
   symbols: number;
-  rebuild: boolean;
-  /** Failure flag echoed by the plugin (`false` = rebuild did not start). */
+  /** Legacy full-rebuild echo of the former plugin; the engine no longer sends it. */
+  rebuild?: boolean;
+  /** `false` = the rebuild did not start. */
   ok?: boolean;
+  /** Normalised project root the snapshot belongs to. */
+  directory?: string;
 }
 
 /** `GET /code-map` / `POST /code-map/regenerate` payload. */

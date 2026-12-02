@@ -312,6 +312,61 @@ async fn handle_message(state: &McpState, msg: Value) -> Option<Value> {
     })
 }
 
+/// The engine's CLI hook endpoint for the current CLI turn: the CLI child (and
+/// so this MCP server, which it spawns) inherits `BEBOK_HOOK_URL`
+/// (`http://127.0.0.1:<port>/cli-hook/<session>`) and the per-turn
+/// `BEBOK_HOOK_TOKEN`.
+struct HookEndpoint {
+    url: String,
+    token: String,
+}
+
+impl HookEndpoint {
+    fn from_env() -> Option<Self> {
+        let get = |k: &str| {
+            std::env::var(k)
+                .ok()
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        Some(Self {
+            url: get("BEBOK_HOOK_URL")?,
+            token: get("BEBOK_HOOK_TOKEN")?,
+        })
+    }
+
+    /// `POST <url>/ask`: the engine shows the popup and answers with the
+    /// tool's text once the user replies (or the question times out).
+    async fn ask(&self, args: &Value) -> Result<String, String> {
+        let budget = bebok_core::agent::question_tool::QUESTION_TIMEOUT
+            + std::time::Duration::from_secs(60);
+        let client = reqwest::Client::builder()
+            .timeout(budget)
+            .build()
+            .map_err(|e| format!("cannot build an HTTP client: {e}"))?;
+        let response = client
+            .post(format!("{}/ask", self.url.trim_end_matches('/')))
+            .bearer_auth(&self.token)
+            .json(args)
+            .send()
+            .await
+            .map_err(|e| format!("cannot reach the engine: {e}"))?;
+        let status = response.status();
+        let body: Value = response
+            .json()
+            .await
+            .map_err(|e| format!("bad answer from the engine: {e}"))?;
+        if !status.is_success() {
+            let detail = body.get("error").and_then(Value::as_str).unwrap_or("");
+            return Err(format!("the engine refused the question ({status}) {detail}"));
+        }
+        body.get("text")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "the engine answered without text".to_string())
+    }
+}
+
 fn initialize_result(params: &Value) -> Value {
     let requested = params.get("protocolVersion").and_then(Value::as_str);
     let version = requested
@@ -386,6 +441,22 @@ async fn call_tool(state: &McpState, id: Value, params: Value) -> Value {
     // YOLO: Bebok's permission engine is bypassed in MCP mode; the client
     // (Claude Code) is the only gatekeeper. Use --read-only / --exclude to
     // narrow what the client can call.
+
+    // Under a Bebok CLI turn (the `bebok` server in Claude's profile) this
+    // process has no UI session, so the question goes to the engine, which
+    // owns the session and its popup.
+    if name == bebok_core::agent::question_tool::QUESTION_TOOL
+        && let Some(hook) = HookEndpoint::from_env()
+    {
+        let text = match hook.ask(&args).await {
+            Ok(text) => text,
+            Err(e) => format!("ask_user: {e}"),
+        };
+        return ok_response(
+            id,
+            json!({"content": [{"type": "text", "text": text}], "isError": false}),
+        );
+    }
 
     let abort = state.shutdown.child_token();
     let key = id.to_string();

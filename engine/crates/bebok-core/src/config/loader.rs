@@ -13,8 +13,8 @@ use serde_json::Value;
 use bebok_llm::{ProviderSpec, Thinking};
 
 use super::model::{
-    AstSearchConfig, CodeGraphConfig, DelegationConfig, FleetConfig, ResolvedConfig, SshConfig,
-    UiConfig,
+    AstSearchConfig, CodeGraphConfig, CodeIndexConfig, DelegationConfig, FleetConfig,
+    ResolvedConfig, SshConfig, UiConfig,
 };
 
 /// Load and resolve configuration for a project directory from the config
@@ -178,6 +178,10 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
     if let Some(cg) = v.get("code_graph") {
         apply_code_graph(&mut cfg.code_graph, cg);
     }
+    // Code index: project overrides global per-field.
+    if let Some(ci) = v.get("code_index") {
+        apply_code_index(&mut cfg.code_index, ci);
+    }
     // AST search: project overrides global per-field.
     if let Some(as_cfg) = v.get("ast_search") {
         apply_ast_search(&mut cfg.ast_search, as_cfg);
@@ -244,6 +248,22 @@ pub fn apply_code_graph(cfg: &mut CodeGraphConfig, v: &Value) {
             .iter()
             .filter_map(|p| p.as_str().map(str::to_string))
             .collect();
+    }
+    if let Some(n) = v.get("max_files").and_then(|x| x.as_u64()) {
+        cfg.max_files = (n as usize).clamp(100, 50_000);
+    }
+}
+
+/// Apply one layer's `code_index` section on top of the current value.
+/// `enabled` accepts bool only (a bare bool, `"code_index": false`, works
+/// too); `max_files` clamps to `100..=50_000`.
+pub fn apply_code_index(cfg: &mut CodeIndexConfig, v: &Value) {
+    let enabled = match v {
+        Value::Bool(b) => Some(*b),
+        _ => v.get("enabled").and_then(|x| x.as_bool()),
+    };
+    if let Some(enabled) = enabled {
+        cfg.enabled = enabled;
     }
     if let Some(n) = v.get("max_files").and_then(|x| x.as_u64()) {
         cfg.max_files = (n as usize).clamp(100, 50_000);
@@ -868,6 +888,75 @@ mod tests {
         );
         apply(&mut cfg, &serde_json::json!({ "ssh": { "enabled": true } }));
         assert!(cfg.ssh.enabled, "a later layer must win");
+    }
+
+    // -- code_index ---------------------------------------------------------
+
+    #[test]
+    fn code_index_defaults_enabled() {
+        let cfg = ResolvedConfig::default();
+        assert!(cfg.code_index.enabled, "code index must be on by default");
+        assert_eq!(
+            cfg.code_index.max_files,
+            crate::config::DEFAULT_CODE_INDEX_MAX_FILES
+        );
+    }
+
+    #[test]
+    fn code_index_project_overrides_global() {
+        let (base, project_dir, db) = tmp("codeindex");
+        // Nothing stored -> default on.
+        let cfg = resolve(&db, &project_dir);
+        assert!(cfg.code_index.enabled);
+
+        global(
+            &db,
+            json!({ "code_index": { "enabled": false, "max_files": 2000 } }),
+        );
+        let cfg = resolve(&db, &project_dir);
+        assert!(!cfg.code_index.enabled);
+        assert_eq!(cfg.code_index.max_files, 2000);
+
+        // Project flips it back on; max_files is inherited (per-field).
+        project(
+            &db,
+            &project_dir,
+            json!({ "code_index": { "enabled": true } }),
+        );
+        let cfg = resolve(&db, &project_dir);
+        assert!(cfg.code_index.enabled);
+        assert_eq!(cfg.code_index.max_files, 2000);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn code_index_bare_bool_clamp_and_malformed() {
+        let mut cfg = ResolvedConfig::default();
+        apply(&mut cfg, &json!({ "code_index": false }));
+        assert!(!cfg.code_index.enabled);
+
+        let mut cfg = ResolvedConfig::default();
+        apply(
+            &mut cfg,
+            &json!({ "code_index": { "enabled": "nope", "max_files": "lots" } }),
+        );
+        assert!(
+            cfg.code_index.enabled,
+            "malformed enabled keeps the default"
+        );
+        assert_eq!(
+            cfg.code_index.max_files,
+            crate::config::DEFAULT_CODE_INDEX_MAX_FILES
+        );
+
+        apply(&mut cfg, &json!({ "code_index": { "max_files": 1 } }));
+        assert_eq!(cfg.code_index.max_files, 100);
+        apply(
+            &mut cfg,
+            &json!({ "code_index": { "max_files": 9_999_999 } }),
+        );
+        assert_eq!(cfg.code_index.max_files, 50_000);
     }
 
     // -- ast_search ---------------------------------------------------------

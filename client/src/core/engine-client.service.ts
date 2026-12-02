@@ -786,27 +786,26 @@ export class EngineClient {
   }
 
   /**
-   * `GET /plugins/bebok-index/status?directory=` -> live code-index snapshot
-   * (`plugin_status` verbatim JSON: `{ status, files, symbols }`). A disabled
-   * plugin answers 404 (not 409), surfaced as an error by `request()`.
+   * `GET /code-index/status?directory=` -> live snapshot of the built-in
+   * code index (`{ ok, status, files, symbols, directory }`). A project with
+   * `code_index.enabled = false` answers `status: "disabled"` (not an error).
    */
   getIndexStatus(directory: string): Promise<IndexStatusResponse> {
     return this.request<IndexStatusResponse>(
       'GET',
-      `/plugins/bebok-index/status?directory=${encodeURIComponent(directory)}`,
+      `/code-index/status?directory=${encodeURIComponent(directory)}`,
     );
   }
 
   /**
-   * `POST /plugins/bebok-index/rebuild?directory=` -> generic `plugin_invoke`:
-   * the engine returns the plugin's JSON verbatim, so no snapshot shape is
-   * guaranteed (expect `{ status, files, symbols, rebuild }` plus an optional
-   * `ok: false` failure flag). A disabled plugin answers 404 (not 409).
+   * `POST /code-index/rebuild?directory=` -> kicks a full rebuild and returns
+   * the status snapshot right after (`status: "disabled"` when the index is
+   * off for this project — nothing is rebuilt then).
    */
   rebuildIndex(directory: string): Promise<IndexRebuildResponse> {
     return this.request<IndexRebuildResponse>(
       'POST',
-      `/plugins/bebok-index/rebuild?directory=${encodeURIComponent(directory)}`,
+      `/code-index/rebuild?directory=${encodeURIComponent(directory)}`,
       {},
     );
   }

@@ -339,7 +339,9 @@ impl Provider for CliProvider {
 
     fn transport(&self) -> bebok_llm::Transport {
         bebok_llm::Transport::AgenticCli {
-            bebok_tools: false,
+            // Bebok's tools reach the CLI as the `bebok` MCP server when the
+            // backend can mount one and the managed profile gates it.
+            bebok_tools: self.backend.capabilities().mcp && self.spec.bebok_mcp_active(),
             native_tools: true,
         }
     }
@@ -830,6 +832,7 @@ mod tests {
                 profile: Default::default(),
                 profile_overrides: None,
                 system_prompt_mode: Default::default(),
+                bebok_tools: false,
             },
             PathBuf::from("/tmp"),
         );
@@ -983,6 +986,7 @@ mod resume_tests {
             profile: Default::default(),
             profile_overrides: None,
             system_prompt_mode: Default::default(),
+            bebok_tools: false,
         }
     }
 

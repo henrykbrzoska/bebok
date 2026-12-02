@@ -254,10 +254,16 @@ description map (`<project>/.bebok/code-map.json`, refreshed after 24 h,
 dependency graph from `use`/`mod`/imports (`code_graph/`, cached in
 `.bebok/code_graph.json`, `GET /code-graph`) read by `code_graph_depends` /
 `code_graph_dependents` / `code_graph_impact`; `ast_search` registers `code_ast`
-(embedded tree-sitter, Rust/TS/JS/PHP/Python, `max_files` cap); the
-`bebok-index` plugin backs `code_index_status` / `code_index_search` and
-`index_prompt.rs` tells every agent (incl. sub-agents) to query it before
-`grep`/`glob` (override text with `AGENT_INDEX.md` in the plugin slot). These
+(embedded tree-sitter, Rust/TS/JS/PHP/Python, `max_files` cap); `code_index`
+(on by default, `BEBOK_NO_INDEX=1` kill-switch) is the built-in tantivy index
+from the `bebok-index` crate, driven by `code_index/` (`CodeIndexManager`, one
+backend per project, stored under `<data>/bebok/code-index/<blake3(dir)>`) and
+backing `code_index_status` / `code_index_search`, Find in Files ranking and
+`/code-index/status|search|rebuild`; `index_prompt.rs` tells every agent (incl.
+sub-agents) to query it before `grep`/`glob`. It used to be a dynamic plugin:
+the name `bebok-index` is now blocked from install/toggle/listing
+(`plugin_decl::BUILTIN_PLUGINS`) and `/plugins/bebok-index/*` forwards to
+`/code-index/*` for one release. These
 tools live in `bebok-core` (not `bebok-tools`) to avoid a `core → tools → mcp →
 core` cycle and are registered conditionally in `store/instance_store.rs`.
 
@@ -267,8 +273,8 @@ points (before request, before tool — can veto, after tool, end of turn, after
 permission). *Dynamic* plugins are standalone binaries in
 `<project>/.bebok/plugins/<name>/`, declared by `<project>/.bebok/plugins/<name>.json`,
 spoken to over JSON-lines on stdio (`plugin_process.rs`). Only names listed in
-the remote registry (`plugin_registry.rs`, cached with a TTL, offline fallback
-= `bebok-index`) can be installed — via git clone or a prebuilt `asset_url`
+the remote registry (`plugin_registry.rs`, cached with a TTL, empty catalogue
+when offline with no cache) can be installed — via git clone or a prebuilt `asset_url`
 with `asset_sha256` and zip/tar-slip checks (`plugin_download.rs`). Routes:
 `/plugins`, `/plugins/registry`, `/plugins/{name}/install|toggle|update|status|{action}`;
 events `plugin.changed`, `plugin.install.progress`. `bebok-jev` (`jev_tool.rs`) is
@@ -464,7 +470,9 @@ then live bytes; JSON control frames `resize` / `input`. PTY env is scrubbed of
 - `code_map`, `code_graph` and `ast_search` are off by default: their tools and
   prompt sections simply do not exist until the project enables them, and the
   `code_graph_*` tools only read the cache (`{ok: false}` when never built).
-  `code_index_*` needs the `bebok-index` plugin installed in the project slot.
+  `code_index` is the exception: on by default; `code_index.enabled = false`
+  (or `BEBOK_NO_INDEX=1`) drops the tools and the prompt section and stops the
+  backend. A leftover `.bebok/plugins/bebok-index/` slot is ignored, not deleted.
 - `ssh` is on by default; disable it per project to drop the tool schema from
   every request when no remote host is involved.
 - Batch jobs always go through the `openrouter` provider spec (native Batch

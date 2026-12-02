@@ -320,10 +320,10 @@ impl<'a> RequestBuilder<'a> {
 
     /// Fire the `before.request` plugin hook and apply the (possibly mutated)
     /// system prompt back. Only the system prompt is applied back (messages
-    /// stay canonical on disk). When the `bebok-index` plugin is available,
-    /// a "code navigation" section is appended so every prompt (user
-    /// sessions and delegated sub-agents) instructs the model to orient via
-    /// code map → code graph → code AST before full-text index search.
+    /// stay canonical on disk). When the built-in code index is enabled
+    /// (`code_index.enabled`), an "Agent index" section is appended so every
+    /// prompt (user sessions and delegated sub-agents) instructs the model to
+    /// query the code index before falling back to `grep` / `glob`.
     pub async fn apply_request_hook(&self, req: &mut ChatRequest) {
         let hooks = PluginHost::global();
         if hooks.has_plugins().await {
@@ -336,8 +336,8 @@ impl<'a> RequestBuilder<'a> {
             req.system = payload.system;
         }
 
-        // Central enforcement: inject the code-navigation section when the
-        // plugin is available at this project's root.
+        // Central enforcement: inject the code-index section when the index
+        // is enabled for this project.
         let root = std::path::Path::new(self.state.directory());
         if let Some(section) = super::index_section_for_transport(root, self.transport) {
             if !req.system.is_empty() {
@@ -803,14 +803,13 @@ mod image_tests {
     /// Manual-preview guard (krok 6): the full assembly path — built request
     /// + `apply_request_hook` — carries exactly one section of each kind and
     /// never a hard-coded absolute project root. Simulates a `code` agent
-    /// with `verify.frontend=auto`, `verify.buildTest=auto` and the
-    /// `bebok-index` plugin slot present.
+    /// with `verify.frontend=auto`, `verify.buildTest=auto` and the built-in
+    /// code index on (the default).
     #[tokio::test]
     async fn assembled_request_hook_carries_exactly_one_section_of_each_kind() {
         let base = std::env::temp_dir().join(format!("bebok-hook-{}", uuid::Uuid::new_v4()));
         let project = base.join("project");
-        let slot = project.join(".bebok").join("plugins").join("bebok-index");
-        std::fs::create_dir_all(&slot).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
         let store = crate::store::InstanceStore::with_data_dir(base.join("data"));
         let session = store
             .create_session(project.to_str().unwrap(), "code", None)
@@ -853,7 +852,7 @@ mod image_tests {
             "Verification capabilities",
             "Build & test policy",
             "Asking the user",
-            "Code navigation",
+            super::super::index_prompt::SECTION_HEADING,
         ] {
             assert_eq!(
                 system.matches(name).count(),
@@ -878,7 +877,9 @@ mod image_tests {
         let verification = system.find("Verification capabilities").unwrap();
         let build_test = system.find("Build & test policy").unwrap();
         let question = system.find("Asking the user").unwrap();
-        let index = system.find("Code navigation").unwrap();
+        let index = system
+            .find(super::super::index_prompt::SECTION_HEADING)
+            .unwrap();
         assert!(
             host < verification && verification < build_test && build_test < question,
             "question section follows the build & test policy: {system}"
