@@ -24,8 +24,26 @@ pub fn load(directory: &Path) -> ResolvedConfig {
     super::store::load(directory)
 }
 
-/// Apply a config layer on top of the current value (project wins over global).
+/// Which config scope a layer comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    /// The `global` scope: every key applies.
+    Global,
+    /// A `project:<dir>` scope: provider configuration (`providers`,
+    /// `api_key`) is global-only and ignored here.
+    Project,
+}
+
+/// Apply a global config layer on top of the current value.
+/// Shorthand for [`apply_layer`] with [`Layer::Global`].
 pub fn apply(cfg: &mut ResolvedConfig, v: &Value) {
+    apply_layer(cfg, v, Layer::Global);
+}
+
+/// Apply a config layer on top of the current value (project wins over
+/// global). `providers` and `api_key` are honoured only for [`Layer::Global`].
+pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
+    let global = layer == Layer::Global;
     if let Some(model) = v.get("model").and_then(|x| x.as_str()) {
         cfg.model = model.to_string();
     }
@@ -35,7 +53,7 @@ pub fn apply(cfg: &mut ResolvedConfig, v: &Value) {
     if let Some(t) = v.get("thinking").and_then(|x| x.as_str()) {
         cfg.thinking = parse_thinking(t);
     }
-    if let Some(key) = v.get("api_key").and_then(|x| x.as_str()) {
+    if global && let Some(key) = v.get("api_key").and_then(|x| x.as_str()) {
         cfg.api_key = Some(key.to_string());
     }
     if let Some(budget) = v.get("context_budget").and_then(|x| x.as_u64()) {
@@ -66,9 +84,8 @@ pub fn apply(cfg: &mut ResolvedConfig, v: &Value) {
             cfg.models = v.get("models").cloned().unwrap_or_default();
         }
     }
-    // Providers are merged by name (global providers survive, project
-    // providers override/add), so a project can add its own provider.
-    if let Some(providers) = v.get("providers").and_then(|x| x.as_array()) {
+    // Providers are global-only; they merge by name over the built-ins.
+    if global && let Some(providers) = v.get("providers").and_then(|x| x.as_array()) {
         let specs: Vec<ProviderSpec> = providers
             .iter()
             .filter_map(|p| serde_json::from_value(p.clone()).ok())

@@ -2,7 +2,7 @@
 //!
 //! No new config sections: a CLI provider is an ordinary entry in
 //! `providers[]` with `kind: "cli"`, and everything CLI-specific lives in
-//! `extra`, which the JSONC writers already round-trip verbatim.
+//! `extra`, which the config store already round-trips verbatim.
 
 use serde_json::Value;
 

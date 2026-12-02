@@ -1464,8 +1464,8 @@ pub fn ensure_plugin_slots_ignored(root: &Path) -> Result<(), GitError> {
 /// A branch that already exists locally is checked out as-is (`base` is
 /// ignored); otherwise it is created from `base` (default: the current
 /// `HEAD`). The worktree's `.bebok/` is seeded with the project's own
-/// `.bebok/` files (config, agents, ...) that are not already present, so a
-/// gitignored project config still applies inside the worktree.
+/// `.bebok/` files (agents, skills, ...) that are not already present, so
+/// gitignored project files still apply inside the worktree.
 /// Returns the worktree path (not yet normalised).
 pub async fn add_worktree(
     root: &Path,
@@ -2431,10 +2431,10 @@ filename a.txt
         assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
         // An existing file without the entry gets it appended (no newline
         // at the end of the existing content).
-        std::fs::write(&file, "config.json").unwrap();
+        std::fs::write(&file, "notes.md").unwrap();
         ensure_worktrees_ignored(&root).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(text, "config.json\nworktrees/\n");
+        assert_eq!(text, "notes.md\nworktrees/\n");
     }
 
     #[test]
@@ -2758,16 +2758,16 @@ filename a.txt
         let fx = Fixture::new("worktree");
         let repo = fx.dir("repo");
         init_repo(&repo).await;
-        // A project config that should follow the session into the worktree.
+        // A project file that should follow the session into the worktree.
         std::fs::create_dir_all(repo.join(".bebok")).unwrap();
-        std::fs::write(repo.join(".bebok").join("config.json"), "{}").unwrap();
+        std::fs::write(repo.join(".bebok").join("notes.md"), "{}").unwrap();
 
         let path = add_worktree(&repo, "bebok/session-1", None).await.unwrap();
         assert_eq!(path, worktrees_dir(&repo).join("bebok").join("session-1"));
         assert!(path.join("README.md").is_file(), "checkout materialised");
         assert!(
-            path.join(".bebok").join("config.json").is_file(),
-            "config seeded"
+            path.join(".bebok").join("notes.md").is_file(),
+            ".bebok seeded"
         );
         assert_eq!(
             inspect(&path).await.branch.as_deref(),

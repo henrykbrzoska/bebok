@@ -87,7 +87,7 @@ the bind mount is slow).
 
 ```text
 engine/                      Rust workspace (virtual; edition 2024; rust ≥ 1.88; default-members = bebok-server)
-  crates/bebok-core/         config/ (loader, model, jsonc, writer, projects, providers, verify, diagnostics),
+  crates/bebok-core/         config/ (loader, model, store, store_ddl, writer, projects, providers, verify, diagnostics),
                              session/ (persist), store/ (instance_store, instance, lifecycle, session_state),
                              agent/ (preset, catalog, request, turn, gate, exec, observe, images, files,
                                delegation, delegation_policy, model_policy, supervision_tools, task_tool,
@@ -180,12 +180,17 @@ running; reports `is_worktree`). Data root: `dirs::data_dir()/bebok`
 (`%APPDATA%\bebok`, `~/.local/share/bebok`, `~/Library/Application Support/bebok`):
 `instances/<hash>/`, `sessions/<id>/session.json` + `msg-NNNNNN.json` + `changes/`.
 
-**Config** (`bebok-core/src/config/`): JSONC, layers defaults → global
-(`dirs::config_dir()/bebok/config.json`) → project (`<project>/.bebok/config.json`).
-Providers merge by name; `models`, `tool_safety`, `delegation` merge per key;
-`fleet` replaces. Writers round-trip JSONC with comments (atomic tmp+rename):
-`write_project_delta` / `write_global_delta` / `write_full_project`. Never rewrite a
-config file from a parsed value alone. Sections: `model`, `models`, `providers`,
+**Config** (`bebok-core/src/config/`): stored only in `bebok.db` (`config_kv`, one
+row per scope + top-level key; every change logged in `config_history`) — there are
+no config files. Layers: defaults → `global` scope → `project:<dir>` scope
+(`store.rs::load_scoped`). **Providers are global-only**: `providers` and top-level
+`api_key` are read from `global` only (`loader.rs::apply_layer`, `Layer::Project`
+skips them), `PUT /config` answers 400 when a project scope gets them, and
+`GET /models` saves fetched models to `global` (then reloads every instance);
+a project may still pick its own `model` / `models.<agent>`. Providers merge by
+name over the built-ins; `models`, `tool_safety`, `delegation` merge per key;
+`fleet` replaces. Writers (`writer.rs` → `store.rs`): `write_project_delta` /
+`write_global_delta` / `write_full_project` / `write_full_global`. Sections: `model`, `models`, `providers`,
 `api_key`, `max_tokens`, `thinking`, `sampling` (global + per-agent, over the
 hardcoded `agent/sampling_defaults.rs`), `context_budget`, `tool_output_cap`, `yolo`,
 `allowed_paths` (parsed, not yet enforced), `permission`, `mcp`, `skills`, `terminal`,
@@ -405,7 +410,7 @@ then live bytes; JSON control frames `resize` / `input`. PTY env is scrubbed of
   conditionally registered tools like `code_ast`, gated by its config flag in
   `store/instance_store.rs`); new routes
   through `routes/mod.rs`; new config keys through `config/loader.rs::apply`
-  plus the JSONC writers; new SSE event types documented in `event.rs`.
+  plus the `store.rs` writers; new SSE event types documented in `event.rs`.
 - **Client hygiene**: signals over RxJS, no zone.js, `npm run build` must pass;
   `data-testid` on new interactive elements; specs next to the file.
 - **Secrets**: never commit keys (`.gitignore` covers `.env*`, `.bebok/`); tests

@@ -245,7 +245,7 @@ mod tests {
         write(&tmp.0, "src/b.rs", "");
         write(&tmp.0, "a.txt", "");
         write(&tmp.0, "node_modules/x/index.js", "");
-        write(&tmp.0, ".bebok/config.json", "{}");
+        write(&tmp.0, ".bebok/agents/x.md", "");
         let (files, truncated) = list_files(&tmp.0, 100);
         assert_eq!(files, vec!["a.txt".to_string(), "src/b.rs".to_string()]);
         assert!(!truncated);

@@ -36,7 +36,7 @@
     @if (projectOverride(); as override) {
       <!-- Language-neutral notation: the project layer's own value. -->
       <span class="small faint mono" data-testid="build-test-override">
-        .bebok/config.json: verify.buildTest = {{ override }}
+        project override: verify.buildTest = {{ override }}
       </span>
     }
   </label>

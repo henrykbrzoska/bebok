@@ -61,10 +61,9 @@ pub async fn check_docker_endpoint(
 }
 
 /// `GET /models?directory=&provider=` -> list a provider's available models and
-/// persist them into the **project** config scope (`project:<directory>` in
-/// `bebok.db`) of the instance, so `GET /config` and the GUI's model selects
-/// see them (the project layer is authoritative over the global one). This is
-/// the GUI's "check available models" button.
+/// persist them into the **global** config scope of `bebok.db` (providers are
+/// global-only, shared by every project), so `GET /config` and the GUI's model
+/// selects see them. This is the GUI's "check available models" button.
 pub async fn list_models(
     State(state): State<AppState>,
     Query(q): Query<ModelsQuery>,
@@ -84,22 +83,16 @@ pub async fn list_models(
             .into_response()
     })?;
 
-    // Persist the fetched models into the instance's project config providers
-    // list, then reload so `GET /config` reflects them for the model selects.
-    config::save_provider_models_at(
+    // Persist the fetched models into the global providers list, then reload
+    // every instance (they all inherit it) so `GET /config` reflects them.
+    config::save_provider_models_global_at(
         instance.config_db_path(),
-        &instance.root,
         &q.provider,
         spec.kind,
         &models,
     )
     .map_err(|e| err_response(&CoreError::Other(e)))?;
-    state
-        .store
-        .reload_instance(&q.directory)
-        .await
-        .map_err(|e| err_response(&e))
-        .map(|_| ())?;
+    state.store.reload_all_instances().await;
 
     Ok(Json(
         serde_json::json!({ "provider": q.provider, "models": models }),

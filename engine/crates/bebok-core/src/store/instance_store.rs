@@ -612,6 +612,23 @@ impl InstanceStore {
         Ok(instance)
     }
 
+    /// Reload every open instance (e.g. after a `global` scope change, which
+    /// every project inherits). Failures are logged, never fatal.
+    pub async fn reload_all_instances(&self) {
+        let directories: Vec<String> = self
+            .instances
+            .read()
+            .await
+            .values()
+            .map(|i| i.directory.clone())
+            .collect();
+        for directory in directories {
+            if let Err(e) = self.reload_instance(&directory).await {
+                tracing::warn!("failed to reload {directory}: {e}");
+            }
+        }
+    }
+
     /// Reload the resolved config for a directory after `PUT /config` (or an
     /// external edit), recompile the permission engine, and re-sync MCP servers.
     pub async fn reload_instance(&self, directory: &str) -> Result<Arc<Instance>> {
@@ -1470,7 +1487,8 @@ mod tests {
         crate::config::store::write_delta_at(
             &store.config_db_path(),
             &crate::config::store::project_scope(&project),
-            &crate::config::jsonc::parse(r#"{ "ssh": { "enabled": false } }"#).unwrap(),
+            &serde_json::from_str::<serde_json::Value>(r#"{ "ssh": { "enabled": false } }"#)
+                .unwrap(),
         )
         .unwrap();
         let reloaded = store
@@ -1483,7 +1501,7 @@ mod tests {
         crate::config::store::write_delta_at(
             &store.config_db_path(),
             &crate::config::store::project_scope(&project),
-            &crate::config::jsonc::parse(r#"{ "ssh": false }"#).unwrap(),
+            &serde_json::from_str::<serde_json::Value>(r#"{ "ssh": false }"#).unwrap(),
         )
         .unwrap();
         let bare = store
@@ -1495,7 +1513,8 @@ mod tests {
         crate::config::store::write_delta_at(
             &store.config_db_path(),
             &crate::config::store::project_scope(&project),
-            &crate::config::jsonc::parse(r#"{ "ssh": { "enabled": true } }"#).unwrap(),
+            &serde_json::from_str::<serde_json::Value>(r#"{ "ssh": { "enabled": true } }"#)
+                .unwrap(),
         )
         .unwrap();
         let back = store
@@ -1540,7 +1559,8 @@ mod tests {
         crate::config::store::write_delta_at(
             &store.config_db_path(),
             &crate::config::store::project_scope(&project),
-            &crate::config::jsonc::parse(r#"{ "code_graph": { "enabled": true } }"#).unwrap(),
+            &serde_json::from_str::<serde_json::Value>(r#"{ "code_graph": { "enabled": true } }"#)
+                .unwrap(),
         )
         .unwrap();
         let reloaded = store
@@ -1563,7 +1583,8 @@ mod tests {
         crate::config::store::write_delta_at(
             &store.config_db_path(),
             &crate::config::store::project_scope(&project),
-            &crate::config::jsonc::parse(r#"{ "code_graph": { "enabled": false } }"#).unwrap(),
+            &serde_json::from_str::<serde_json::Value>(r#"{ "code_graph": { "enabled": false } }"#)
+                .unwrap(),
         )
         .unwrap();
         let off = store

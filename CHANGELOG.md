@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Providers are now shared by all projects: provider settings (and the
+  top-level `api_key`) live only in the global config. Provider settings that
+  were stored per project are moved into the global config automatically on
+  first start; "check available models" now saves to the global config too.
+- The Settings raw JSON editor works again and shows the stored config scopes
+  (`global` / `project:<dir>`).
+
+### Other
+
+- Removed the import of old `config.json` files ("Import bebok to DB" button,
+  `POST /config/import-to-db`) and the leftover file-config tables; a
+  `.bebok/config.json` in a project is now an ordinary file.
+
 ## 1.13.2 — 2026-11-27
 
 ### Fixes

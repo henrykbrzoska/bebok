@@ -1289,4 +1289,8 @@ export const de: Record<MessageKey, string> = {
   'explorer.hunkAfter': 'Jetzt',
   'explorer.hunkPureAdd': '(neues Fragment – vorher leer)',
   'explorer.hunkRestore': 'Dieses Fragment wiederherstellen',
+  'settings.rawTitleDb': 'Konfiguration (vollständiges JSON)',
+  'settings.rawHintDb': 'Gespeicherte Konfigurationsbereiche in der Bebok-Datenbank: Projekt überschreibt global. Bereich bearbeiten und speichern — der ganze Bereich wird ersetzt, danach laden alle Karten unten neu.',
+  'settings.savedRawDb': 'Konfiguration {scope} gespeichert.',
+  'settings.providersGlobalOnly': 'Provider und der globale api_key gelten global: eine Provider-Konfiguration für alle Projekte. Ein Projekt kann weiterhin ein eigenes Modell wählen.',
 };

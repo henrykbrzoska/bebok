@@ -1291,4 +1291,8 @@ export const uk: Record<MessageKey, string> = {
   'explorer.hunkAfter': 'Стало',
   'explorer.hunkPureAdd': '(новий фрагмент — раніше порожньо)',
   'explorer.hunkRestore': 'Відновити цей фрагмент',
+  'settings.rawTitleDb': 'Конфігурація (повний JSON)',
+  'settings.rawHintDb': 'Області конфігурації, збережені в базі bebok: проєкт перекриває глобальну. Відредагуйте область і збережіть — вся область буде замінена, а всі картки нижче перезавантажаться.',
+  'settings.savedRawDb': 'Конфігурацію {scope} збережено.',
+  'settings.providersGlobalOnly': 'Провайдери та головний api_key глобальні: одна конфігурація провайдерів для всіх проєктів. Проєкт усе ще може вибрати власну модель.',
 };

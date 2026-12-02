@@ -1290,4 +1290,8 @@ export const it: Record<MessageKey, string> = {
   'explorer.hunkAfter': 'Ora',
   'explorer.hunkPureAdd': '(nuovo frammento — prima vuoto)',
   'explorer.hunkRestore': 'Ripristina questo frammento',
+  'settings.rawTitleDb': 'Configurazione (JSON completo)',
+  'settings.rawHintDb': 'Ambiti di configurazione salvati nel database di bebok: il progetto sovrascrive il globale. Modifica un ambito e salva — l’intero ambito viene sostituito, poi tutte le schede sotto si ricaricano.',
+  'settings.savedRawDb': 'Configurazione {scope} salvata.',
+  'settings.providersGlobalOnly': 'I provider e l’api_key principale sono globali: un’unica configurazione dei provider per tutti i progetti. Un progetto può comunque scegliere il proprio modello.',
 };

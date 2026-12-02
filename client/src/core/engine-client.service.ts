@@ -23,7 +23,6 @@ import {
   CompactPreviewResponse,
   CompactResponse,
   ConfigResponse,
-  ImportToDbResponse,
   CreatePtyResponse,
   CreateSessionResponse,
   CreateSessionResult,
@@ -869,19 +868,6 @@ export class EngineClient {
       (opts?.scope ? `&scope=${encodeURIComponent(opts.scope)}` : '') +
       (opts?.replace ? '&replace=true' : '');
     return this.request<ConfigResponse>('PUT', `/config?${query}`, delta);
-  }
-
-  /**
-   * `POST /config/import-to-db?directory=` -> import .bebok/config.json files
-   * into DB. Returns `{ok, imported, deleted_files, mcp_mode}`. Defensive:
-   * the backend may not exist yet (404) or return `ok:false`.
-   */
-  importToDb(directory: string): Promise<ImportToDbResponse> {
-    return this.request<ImportToDbResponse>(
-      'POST',
-      `/config/import-to-db?directory=${encodeURIComponent(directory)}`,
-      {},
-    );
   }
 
   /**

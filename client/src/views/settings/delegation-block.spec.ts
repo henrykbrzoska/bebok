@@ -34,9 +34,9 @@ function configResponse(
     mcp: [],
     agents: [],
     runtimes: { python: '', python3: '', node: '', php: '', docker: '', git: '' },
-    files: {
-      global: { exists: false, path: '', content: '{}' },
-      project: { exists: true, path: '', content: JSON.stringify(projectLayer) },
+    scopes: {
+      global: { scope: 'global', exists: false, content: '{}' },
+      project: { scope: 'project:/p', exists: true, content: JSON.stringify(projectLayer) },
     },
   };
 }

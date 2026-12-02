@@ -32,9 +32,9 @@ function configResponse(verify?: Record<string, unknown>, projectContent = '{}')
     mcp: [],
     agents: [],
     runtimes: { python: '', python3: '', node: '', php: '', docker: '', git: '' },
-    files: {
-      global: { exists: false, path: '', content: '{}' },
-      project: { exists: projectContent !== '{}', path: '', content: projectContent },
+    scopes: {
+      global: { scope: 'global', exists: false, content: '{}' },
+      project: { scope: 'project:/p', exists: projectContent !== '{}', content: projectContent },
     },
   };
 }

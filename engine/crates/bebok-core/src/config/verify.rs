@@ -11,9 +11,9 @@
 //!   permission defaults are unchanged (`Ask`);
 //! * `off` — no policy text, no permission change.
 //!
-//! The section is stored like `browser`: global config with a project
-//! override (`<project>/.bebok/config.json`), the later layer replacing the
-//! earlier one. Malformed values fall back to the default.
+//! The section is stored like `browser`: `global` scope with a project
+//! override (`project:<dir>` scope in `bebok.db`), the later layer replacing
+//! the earlier one. Malformed values fall back to the default.
 
 use serde_json::Value;
 

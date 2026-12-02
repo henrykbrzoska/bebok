@@ -1,13 +1,13 @@
 //! `?directory=` query shared by directory-keyed endpoints.
 //!
 //! `PUT /config` additionally accepts `?scope=global|project` (which layer to
-//! write) and `?replace=true` (replace the whole file instead of merging).
+//! write) and `?replace=true` (replace the whole scope instead of merging).
 
 use serde::Deserialize;
 
 /// `?directory=` query for endpoints that require it (agents/mcp/config).
 /// `PUT /config` additionally accepts `?scope=global|project` (which layer to
-/// write) and `?replace=true` (replace the whole file instead of merging).
+/// write) and `?replace=true` (replace the whole scope instead of merging).
 #[derive(Deserialize)]
 pub struct DirectoryQuery {
     pub directory: String,

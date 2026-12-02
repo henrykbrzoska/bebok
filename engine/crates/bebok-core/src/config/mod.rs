@@ -1,9 +1,9 @@
 //! Layered configuration, stored in the config database (`bebok.db`).
 //!
 //! Precedence: defaults -> `global` scope -> `project:<dir>` scope -> request
-//! args. The JSON/JSONC config **files** are legacy: only [`import`] reads
-//! them (one-shot `POST /config/import-to-db`). There is no file fallback at
-//! runtime — an empty database resolves to the defaults.
+//! args. An empty database resolves to the defaults. Provider configuration
+//! (`providers`, top-level `api_key`) is global-only: project scopes may pick
+//! a different `model` / `models.<agent>`, but never define providers.
 //!
 //! `model` + provider selection are consumed here; `permission` rules are
 //! parsed by `crate::permission` straight from the per-scope rows (it needs the
@@ -13,14 +13,10 @@
 //! executed in the engine).
 
 pub mod diagnostics;
-pub mod export;
-pub mod import;
-pub mod jsonc;
 pub mod loader;
 pub mod model;
 pub mod projects;
 pub mod providers;
-pub mod secrets;
 pub mod store;
 pub mod store_ddl;
 pub mod verify;
@@ -37,14 +33,12 @@ pub use model::{
 
 // --- loader (load/apply/merge_providers/parse_thinking/provider_from_model) ---
 pub use loader::{
-    apply, apply_code_graph, apply_code_map, apply_delegation, apply_ssh, load, merge_providers,
-    parse_thinking, provider_from_model,
+    Layer, apply, apply_code_graph, apply_code_map, apply_delegation, apply_layer, apply_ssh, load,
+    merge_providers, parse_thinking, provider_from_model,
 };
 
 // --- store (the config DB is the only config source) ---
-// `global_config_path` / `project_config_path` exist for the one-shot import
-// only; the runtime never reads a config file.
-pub use store::{GLOBAL_SCOPE, global_config_path, project_config_path, project_scope};
+pub use store::{GLOBAL_SCOPE, project_scope};
 
 // --- writer (deltas + full scope replace, database only) ---
 pub use writer::{
@@ -58,11 +52,8 @@ pub use verify::FrontendVerify;
 // --- projects (registry stored under the global config's "projects" key) ---
 pub use projects::{ProjectEntry, ProjectPatch, ProjectsError};
 
-// --- providers (save_provider_models*) ---
-pub use providers::{
-    save_provider_models, save_provider_models_at, save_provider_models_global,
-    save_provider_models_global_at,
-};
+// --- providers (save_provider_models_global*; providers are global-only) ---
+pub use providers::{save_provider_models_global, save_provider_models_global_at};
 
 // --- diagnostics (record_unknown_tool/record_llm_error/ensure_global_runtimes) ---
 pub use diagnostics::{

@@ -4,7 +4,7 @@
  *
  * Radio group for `verify.frontend` (`auto` | `ask` | `off`) with help text
  * per mode, plus a scope switch: the policy is a user preference (global
- * config) that a project may override (`<project>/.bebok/config.json`).
+ * config) that a project may override (its `project:<dir>` scope).
  * Saving is a `PUT /config?scope=...` delta `{ verify: { frontend } }`; the
  * engine rebuilds the system prompt section and flips the `browser_*`
  * permission default on the next turn.
@@ -92,7 +92,7 @@ export class FrontendVerifyCard {
 
   /** The project layer sets its own value (overriding the global one). */
   readonly projectOverride = computed<FrontendVerify | null>(() =>
-    layerFrontendVerify(this.store.config()?.files?.project?.content),
+    layerFrontendVerify(this.store.config()?.scopes?.project?.content),
   );
 
   /** The mode currently shown on the radio group (pending or persisted). */

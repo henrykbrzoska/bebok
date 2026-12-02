@@ -32,9 +32,9 @@ function configResponse(sections?: Record<string, unknown>): ConfigResponse {
     mcp: [],
     agents: [],
     runtimes: { python: '', python3: '', node: '', php: '', docker: '', git: '' },
-    files: {
-      global: { exists: false, path: '', content: '{}' },
-      project: { exists: false, path: '', content: '{}' },
+    scopes: {
+      global: { scope: 'global', exists: false, content: '{}' },
+      project: { scope: 'project:/p', exists: false, content: '{}' },
     },
   };
 }
