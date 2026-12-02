@@ -24,17 +24,18 @@ pub mod writer;
 
 // --- model (ResolvedConfig + Default + model_for/provider_spec, Builder) ---
 pub use model::{
-    BuildTestMode, CodeGraphConfig, CodeMapConfig, DEFAULT_CODE_GRAPH_MAX_FILES,
-    DEFAULT_CODE_MAP_MAX_DEPTH, DEFAULT_CODE_MAP_MAX_TOKENS, DEFAULT_CONTEXT_BUDGET,
-    DEFAULT_DELEGATION_MAX_CONCURRENT, DEFAULT_MAX_TOKENS, DEFAULT_MODEL, DEFAULT_TOOL_OUTPUT_CAP,
-    DelegationConfig, FleetConfig, FleetMember, MAX_CUSTOM_CSS_FILES, MAX_CUSTOM_CSS_LEN,
-    MAX_DELEGATION_MAX_CONCURRENT, ResolvedConfig, ResolvedConfigBuilder, SshConfig, UiConfig,
+    BuildTestMode, CodeGraphConfig, CodeIndexConfig, CodeMapConfig, DEFAULT_CODE_GRAPH_MAX_FILES,
+    DEFAULT_CODE_INDEX_MAX_FILES, DEFAULT_CODE_MAP_MAX_DEPTH, DEFAULT_CODE_MAP_MAX_TOKENS,
+    DEFAULT_CONTEXT_BUDGET, DEFAULT_DELEGATION_MAX_CONCURRENT, DEFAULT_MAX_TOKENS, DEFAULT_MODEL,
+    DEFAULT_TOOL_OUTPUT_CAP, DelegationConfig, FleetConfig, FleetMember, MAX_CUSTOM_CSS_FILES,
+    MAX_CUSTOM_CSS_LEN, MAX_DELEGATION_MAX_CONCURRENT, ResolvedConfig, ResolvedConfigBuilder,
+    SshConfig, UiConfig,
 };
 
 // --- loader (load/apply/merge_providers/parse_thinking/provider_from_model) ---
 pub use loader::{
-    Layer, apply, apply_code_graph, apply_code_map, apply_delegation, apply_layer, apply_ssh, load,
-    merge_providers, parse_thinking, provider_from_model,
+    Layer, apply, apply_code_graph, apply_code_index, apply_code_map, apply_delegation,
+    apply_layer, apply_ssh, load, merge_providers, parse_thinking, provider_from_model,
 };
 
 // --- store (the config DB is the only config source) ---

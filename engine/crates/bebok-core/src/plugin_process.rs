@@ -77,7 +77,7 @@ fn split_entrypoint(cmd: &str) -> Vec<String> {
 /// The process is spawned lazily on first [`invoke`](Self::invoke) and kept
 /// alive for subsequent calls. Dropping the handle kills the child.
 pub struct PluginProcess {
-    /// Plugin id (e.g. `"bebok-index"`).
+    /// Plugin id (e.g. `"bebok-jev"`).
     name: String,
     /// Command to execute (may be bare name like `"sh"` for PATH resolution,
     /// or an absolute path).
@@ -102,7 +102,7 @@ impl PluginProcess {
     /// Build a process handle from a manifest's entrypoint + slot dir.
     ///
     /// `entrypoint` is the full command string (e.g.
-    /// `"bebok-index --plugin-server"`). When `None`, the default is
+    /// `"bebok-jev --plugin-server"`). When `None`, the default is
     /// `<slot_dir>/<name> --plugin-server`.
     pub fn new(name: &str, slot_dir: PathBuf, entrypoint: Option<&str>) -> Self {
         let default_ep = format!("{name} --plugin-server");
@@ -223,7 +223,7 @@ impl PluginProcess {
         }
 
         // Spawn via the resolved absolute path when the binary lives in the
-        // slot dir: a bare command (`bebok-index`) resolves via PATH, not via
+        // slot dir: a bare command (`bebok-jev`) resolves via PATH, not via
         // `current_dir`, so spawning it bare fails with ENOENT even though
         // the binary sits right next to us. `invoke` already verified
         // `resolved_binary().is_some()`, so this is guaranteed to find it.

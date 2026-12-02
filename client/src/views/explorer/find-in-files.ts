@@ -2,8 +2,8 @@
  * "Find in Files" dialog (Explorer, Ctrl/Cmd+Shift+F) - IntelliJ-style.
  *
  * Query field with Match case / Words / Regex toggles and a file mask, two
- * tabs - Text (gitignore-aware scan, file order ranked by the bebok-index
- * plugin when installed) and Symbols (tree-sitter definitions whose name
+ * tabs - Text (gitignore-aware scan, file order ranked by the built-in
+ * code index when enabled) and Symbols (tree-sitter definitions whose name
  * contains the query) - both from one `GET /fs/search` call. The result list
  * is keyboard driven (Up/Down, Enter opens, Esc closes) and the lower half
  * previews the selected hit in its file with surrounding lines.

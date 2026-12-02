@@ -132,9 +132,9 @@ impl InstanceStore {
     }
 
     /// Install a plugin slot from the central registry. The name must be
-    /// listed in the registry catalogue (fetched + cached; bundled
-    /// `bebok-index` fallback when offline) — anything else is a
-    /// `BadRequest` (no arbitrary URLs, only public repos). Creates the
+    /// listed in the registry catalogue (fetched + cached) — anything else
+    /// is a `BadRequest` (no arbitrary URLs, only public repos), as is a
+    /// former plugin that is now built in (`bebok-index`). Creates the
     /// declaration file (`enabled: true`) and publishes `plugin.changed`
     /// (`installed`). Idempotent: an existing declaration is kept (its
     /// `enabled` switch is preserved); a missing slot dir is installed.
@@ -154,6 +154,11 @@ impl InstanceStore {
         {
             return Err(CoreError::BadRequest(format!(
                 "invalid plugin name '{name}'"
+            )));
+        }
+        if crate::plugin_decl::is_builtin(name) {
+            return Err(CoreError::BadRequest(format!(
+                "'{name}' is built into the engine and no longer installed as a plugin"
             )));
         }
         let data_dir = self.data_dir().to_path_buf();
@@ -548,13 +553,9 @@ impl InstanceStore {
             instance
                 .tools
                 .register_tool(Arc::new(crate::agent::AskUserTool::new(weak.clone())));
-            // In-process code-index tools: delegate to the `bebok-index` plugin.
-            instance
-                .tools
-                .register_tool(Arc::new(crate::agent::CodeIndexStatus));
-            instance
-                .tools
-                .register_tool(Arc::new(crate::agent::CodeIndexSearch));
+            // Built-in code-index tools: gated on code_index.enabled (and the
+            // BEBOK_NO_INDEX kill-switch).
+            sync_code_index_tools(&instance, &instance.config_snapshot());
             // In-process code-graph tools: gated on code_graph.enabled and on
             // `tool_config` (an explicitly disabled dynamic tool is never
             // registered at all).
@@ -664,6 +665,9 @@ impl InstanceStore {
         instance
             .tools
             .set_builtin_enabled("ssh", config.ssh.enabled);
+
+        // Code index tools: register/unregister based on config toggle.
+        sync_code_index_tools(&instance, &config);
 
         // Code graph tools: register/unregister based on config toggle.
         if config.code_graph.enabled {
@@ -1045,6 +1049,26 @@ fn configure_browser(root: &Path, cfg: &config::ResolvedConfig) {
         root,
         bebok_tools::browser::BrowserSettings::from_config(&cfg.browser),
     );
+}
+
+/// Register the built-in code-index tools while `code_index.enabled` (and no
+/// `BEBOK_NO_INDEX=1`); otherwise unregister them and stop the project's
+/// index backend. Per-tool `tool_config` switches are applied afterwards by
+/// [`apply_tool_config`].
+fn sync_code_index_tools(instance: &Instance, config: &crate::config::ResolvedConfig) {
+    let settings = crate::code_index::IndexSettings::from_config(config);
+    if settings.enabled {
+        instance
+            .tools
+            .register_tool(Arc::new(crate::agent::CodeIndexStatus));
+        instance
+            .tools
+            .register_tool(Arc::new(crate::agent::CodeIndexSearch));
+    } else {
+        instance.tools.unregister_tool("code_index_status");
+        instance.tools.unregister_tool("code_index_search");
+        crate::code_index::CodeIndexManager::global().release(&instance.root);
+    }
 }
 
 /// Re-derive the registry's per-tool state from the resolved config:

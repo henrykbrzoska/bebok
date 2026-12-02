@@ -262,7 +262,7 @@ describe('GeneralTab index status refresh (404 -> unknown)', () => {
   it('quiet poll shows unknown after 3 consecutive failures', async () => {
     const statusSpy = jasmine
       .createSpy('getIndexStatus')
-      .and.returnValue(Promise.reject(new Error('engine GET /plugins/bebok-index/status -> 404')));
+      .and.returnValue(Promise.reject(new Error('engine GET /code-index/status -> 404')));
     await setupIndex(statusSpy);
     component.indexStatus.set({ status: 'ready', files: 1, symbols: 2 });
     await component.refreshIndexStatus(true);
@@ -277,7 +277,7 @@ describe('GeneralTab index status refresh (404 -> unknown)', () => {
   it('non-quiet refresh surfaces the 404 as indexError', async () => {
     const statusSpy = jasmine
       .createSpy('getIndexStatus')
-      .and.returnValue(Promise.reject(new Error('engine GET /plugins/bebok-index/status -> 404')));
+      .and.returnValue(Promise.reject(new Error('engine GET /code-index/status -> 404')));
     await setupIndex(statusSpy);
     await component.refreshIndexStatus();
     expect(component.indexError()).toContain('404');
@@ -361,7 +361,7 @@ describe('GeneralTab rebuild ok:false -> indexError', () => {
   it('sets indexError on a rejected rebuild', async () => {
     const rebuildSpy = jasmine
       .createSpy('rebuildIndex')
-      .and.returnValue(Promise.reject(new Error('engine POST /plugins/bebok-index/rebuild -> 404')));
+      .and.returnValue(Promise.reject(new Error('engine POST /code-index/rebuild -> 404')));
     await setupRebuild(rebuildSpy);
     await component.rebuildIndex();
     expect(component.indexError()).toContain('404');

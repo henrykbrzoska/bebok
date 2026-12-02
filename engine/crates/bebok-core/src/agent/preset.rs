@@ -609,7 +609,7 @@ mod tests {
         let (pat, action) = layer
             .first_match(&crate::permission::matcher::call_string(
                 "fetch",
-                &json!("http://127.0.0.1:8787/plugins/bebok-index/status?directory=/tmp"),
+                &json!("http://127.0.0.1:8787/code-index/status?directory=/tmp"),
             ))
             .expect("fetch GET should match");
         assert_eq!(pat, "fetch(*)");
@@ -619,7 +619,7 @@ mod tests {
         let (pat, action) = layer
             .first_match(&crate::permission::matcher::call_string(
                 "fetch",
-                &json!({"url": "http://127.0.0.1:8787/plugins/bebok-index/search", "method": "POST"}),
+                &json!({"url": "http://127.0.0.1:8787/code-index/search", "method": "POST"}),
             ))
             .expect("fetch POST should match");
         assert_eq!(pat, "fetch(*)");

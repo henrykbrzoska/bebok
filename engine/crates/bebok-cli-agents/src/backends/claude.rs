@@ -220,14 +220,27 @@ impl CliBackend for ClaudeBackend {
         // pre-grants exactly the capability the user opted into with
         // `extra.allow_write`; nothing is granted that `acceptEdits` would not
         // have approved interactively, and `bypassPermissions` stays banned.
+        //
+        // Bebok's own tools (the `bebok` MCP server, see the profile writer)
+        // are pre-granted the same way: under `-p` an unlisted MCP tool is
+        // denied outright. Each call is still gated by Bebok's `PreToolUse`
+        // hook, and a read-only turn mounts the server with `--read-only`.
+        let bebok_mcp = spec.bebok_mcp_active() && probe.has("--mcp-config");
         if req.write {
             args.push("--permission-mode".to_string());
             args.push("acceptEdits".to_string());
             args.push("--allowedTools".to_string());
             args.extend(WRITE_TOOLS.iter().map(|t| (*t).to_string()));
+            if bebok_mcp {
+                args.push(BEBOK_MCP_ALLOW.to_string());
+            }
         } else {
             args.push("--permission-mode".to_string());
             args.push("plan".to_string());
+            if bebok_mcp {
+                args.push("--allowedTools".to_string());
+                args.push(BEBOK_MCP_ALLOW.to_string());
+            }
             args.push("--disallowedTools".to_string());
             args.extend(MUTATING_TOOLS.iter().map(|t| (*t).to_string()));
         }
@@ -481,13 +494,26 @@ fn assistant_event(value: &Value, st: &mut CliStreamState) -> Option<CliEvent> {
     }
 
     let content = message.get("content").and_then(Value::as_array)?;
-    let streamed: &[String] = match message.get("id").and_then(Value::as_str) {
-        Some(id) if st.message_id.as_deref() == Some(id) => &st.streamed,
-        _ => &[],
+    // Current Claude Code emits the `assistant` line *before* the block's
+    // `content_block_stop`, so the block still streaming counts as shown too.
+    let streamed: Vec<String> = match message.get("id").and_then(Value::as_str) {
+        Some(id) if st.message_id.as_deref() == Some(id) => st
+            .streamed
+            .iter()
+            .cloned()
+            .chain(
+                st.block
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|b| !b.is_empty())
+                    .map(str::to_string),
+            )
+            .collect(),
+        _ => Vec::new(),
     };
     let blocks: Vec<&Value> = content
         .iter()
-        .filter(|block| !already_streamed(block, streamed))
+        .filter(|block| !already_streamed(block, &streamed))
         .collect();
 
     let text = blocks
@@ -771,6 +797,32 @@ fn hook_settings() -> Value {
     })
 }
 
+/// Name of Bebok's MCP server in the CLI's `mcp.json`; the CLI exposes its
+/// tools as `mcp__bebok__<tool>` (see `bebok_core::agent::tool_ref`).
+const BEBOK_MCP_SERVER: &str = "bebok";
+
+/// `--allowedTools` entry granting every tool of [`BEBOK_MCP_SERVER`].
+const BEBOK_MCP_ALLOW: &str = "mcp__bebok";
+
+/// The `mcp.json` entry that mounts Bebok's own tools: this binary in
+/// `mcp` mode, rooted at the project. A read-only turn gets a read-only server,
+/// so the mutating tools are not even listed.
+fn bebok_mcp_server(project: &Path, write: bool) -> Value {
+    // Same reasoning as `hook_settings`: run *this* engine binary.
+    let exe = std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "bebok-server".to_string());
+    let mut args = vec![
+        "mcp".to_string(),
+        "--project".to_string(),
+        project.display().to_string(),
+    ];
+    if !write {
+        args.push("--read-only".to_string());
+    }
+    json!({ "type": "stdio", "command": exe, "args": args })
+}
+
 /// `settings.json` values Bebok puts under its own control for a managed
 /// profile. `write` selects the permission posture; the rest is fixed.
 fn managed_base(write: bool) -> Value {
@@ -883,9 +935,18 @@ impl ProfileWriter for ClaudeBackend {
         }
 
         if probe.has("--mcp-config") {
+            // Strict MCP: none of the user's own servers, only Bebok's tools
+            // (when `extra.bebok_tools` is on). Every call still passes Bebok's
+            // `PreToolUse` hook, which maps `mcp__bebok__*` onto the native
+            // tool names so the usual permission rules apply.
+            let servers = if spec.bebok_mcp_active() {
+                json!({ BEBOK_MCP_SERVER: bebok_mcp_server(project, req.write) })
+            } else {
+                json!({})
+            };
             out.files.push(ProfileFile {
                 name: "mcp.json".into(),
-                contents: to_json_file(&json!({ "mcpServers": {} }))?,
+                contents: to_json_file(&json!({ "mcpServers": servers }))?,
             });
             out.args.push("--mcp-config".into());
             out.args.push(abs_path(dir, "mcp.json"));
@@ -1018,6 +1079,7 @@ mod tests {
             profile: Default::default(),
             profile_overrides: None,
             system_prompt_mode: Default::default(),
+            bebok_tools: false,
         }
     }
 
@@ -1581,6 +1643,29 @@ mod tests {
     }
 
     #[test]
+    fn full_message_before_block_stop_is_not_shown_twice() {
+        // Real Claude Code order: the `assistant` line lands between the last
+        // delta and `content_block_stop`.
+        let mut st = CliStreamState::default();
+        let lines = [
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_7"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello there"}}}"#,
+            r#"{"type":"assistant","message":{"id":"msg_7","content":[{"type":"text","text":"hello there"}]}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_stop","index":0}}"#,
+        ];
+        let texts: Vec<String> = lines
+            .iter()
+            .filter_map(|l| ClaudeBackend.parse_line(l, &mut st).ok().flatten())
+            .filter_map(|e| match e {
+                CliEvent::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, vec!["hello there".to_string()]);
+    }
+
+    #[test]
     fn tool_use_in_a_partially_streamed_message_is_still_shown() {
         let mut st = CliStreamState::default();
         let deltas = [
@@ -1773,6 +1858,70 @@ mod tests {
         let path = crate::profile::project_layer_path(project, "claude", name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, contents).unwrap();
+    }
+
+    #[test]
+    fn bebok_tools_mount_the_engine_as_a_strict_mcp_server() {
+        let probe = probe_with(&PROFILE_FLAGS);
+        let spec = CliSpec {
+            bebok_tools: true,
+            ..spec_with(&[])
+        };
+
+        let read_only = render_with(&spec, &request(), &probe).expect("renders");
+        let mcp: Value = serde_json::from_str(file_of(&read_only, "mcp.json")).unwrap();
+        let server = &mcp["mcpServers"]["bebok"];
+        assert_eq!(server["type"], "stdio");
+        let exe = std::env::current_exe().unwrap().display().to_string();
+        assert_eq!(server["command"], exe.as_str());
+        let project = request().cwd.display().to_string();
+        assert_eq!(
+            server["args"],
+            json!(["mcp", "--project", project, "--read-only"]),
+            "a read-only turn gets a read-only server"
+        );
+        assert!(read_only.args.iter().any(|a| a == "--strict-mcp-config"));
+
+        let write = CliRequest {
+            write: true,
+            ..request()
+        };
+        let writable = render_with(&spec, &write, &probe).expect("renders");
+        let mcp: Value = serde_json::from_str(file_of(&writable, "mcp.json")).unwrap();
+        assert_eq!(
+            mcp["mcpServers"]["bebok"]["args"],
+            json!(["mcp", "--project", project])
+        );
+    }
+
+    #[test]
+    fn bebok_tools_are_pre_granted_in_both_permission_postures() {
+        let probe = probe_with(&["--mcp-config"]);
+        let spec = CliSpec {
+            bebok_tools: true,
+            ..spec_with(&[])
+        };
+
+        let read_only = args_with(&spec, &request(), &probe);
+        let allowed = position(&read_only, "--allowedTools");
+        assert_eq!(read_only[allowed + 1], "mcp__bebok");
+        assert!(position(&read_only, "--disallowedTools") > allowed + 1);
+
+        let write = CliRequest {
+            write: true,
+            ..request()
+        };
+        let writable = args_with(&spec, &write, &probe);
+        assert!(writable.iter().any(|a| a == "mcp__bebok"));
+
+        // Off, or in `user` mode (no hook to gate the calls): nothing granted.
+        let off = args_with(&spec_with(&[]), &request(), &probe);
+        assert!(off.iter().all(|a| a != "mcp__bebok"));
+        let user = CliSpec {
+            profile: ProfileMode::User,
+            ..spec.clone()
+        };
+        assert!(args_with(&user, &request(), &probe).iter().all(|a| a != "mcp__bebok"));
     }
 
     #[test]

@@ -108,6 +108,9 @@ pub const DEFAULT_CODE_MAP_MAX_DEPTH: usize = 3;
 /// Default max files for the code graph index.
 pub const DEFAULT_CODE_GRAPH_MAX_FILES: usize = 5000;
 
+/// Default max files scanned by the built-in full-text code index.
+pub const DEFAULT_CODE_INDEX_MAX_FILES: usize = 10_000;
+
 /// Default max files parsed per `code_ast` query.
 pub const DEFAULT_AST_SEARCH_MAX_FILES: usize = 2000;
 
@@ -133,6 +136,30 @@ impl Default for CodeGraphConfig {
             enabled: false,
             ignore_patterns: Vec::new(),
             max_files: DEFAULT_CODE_GRAPH_MAX_FILES,
+        }
+    }
+}
+
+/// Built-in full-text code index (`code_index`).
+///
+/// When `enabled` (the default), the engine keeps a tantivy index of the
+/// project's files and exposes `code_index_status` / `code_index_search`.
+/// `BEBOK_NO_INDEX=1` switches it off regardless of this setting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CodeIndexConfig {
+    /// Master toggle: when false, no index is built and the tools and the
+    /// prompt section are withheld.
+    pub enabled: bool,
+    /// Maximum number of files to scan into the index.
+    pub max_files: usize,
+}
+
+impl Default for CodeIndexConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_files: DEFAULT_CODE_INDEX_MAX_FILES,
         }
     }
 }
@@ -405,6 +432,9 @@ pub struct ResolvedConfig {
     /// Code-graph indexing config (off by default; opt-in per project).
     #[serde(default)]
     pub code_graph: CodeGraphConfig,
+    /// Built-in full-text code index (on by default).
+    #[serde(default)]
+    pub code_index: CodeIndexConfig,
     /// AST-aware structural search (off by default; opt-in per project).
     #[serde(default)]
     pub ast_search: AstSearchConfig,
@@ -442,6 +472,7 @@ impl Default for ResolvedConfig {
             delegation: DelegationConfig::default(),
             code_map: CodeMapConfig::default(),
             code_graph: CodeGraphConfig::default(),
+            code_index: CodeIndexConfig::default(),
             ast_search: AstSearchConfig::default(),
             ssh: SshConfig::default(),
         }
@@ -714,6 +745,11 @@ impl ResolvedConfigBuilder {
         self
     }
 
+    pub fn code_index(mut self, code_index: CodeIndexConfig) -> Self {
+        self.inner.code_index = code_index;
+        self
+    }
+
     pub fn ast_search(mut self, ast_search: AstSearchConfig) -> Self {
         self.inner.ast_search = ast_search;
         self
@@ -847,6 +883,18 @@ mod tests {
                 .build_test_mode(),
             BuildTestMode::Auto
         );
+    }
+
+    #[test]
+    fn code_index_config_defaults_to_enabled() {
+        let cfg = CodeIndexConfig::default();
+        assert!(cfg.enabled);
+        assert_eq!(cfg.max_files, DEFAULT_CODE_INDEX_MAX_FILES);
+        assert!(ResolvedConfig::default().code_index.enabled);
+        // Missing keys keep the defaults.
+        let parsed: CodeIndexConfig = serde_json::from_str(r#"{"max_files":500}"#).unwrap();
+        assert!(parsed.enabled);
+        assert_eq!(parsed.max_files, 500);
     }
 
     #[test]

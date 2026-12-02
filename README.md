@@ -1,4 +1,4 @@
-# Bebok 1.9.4
+# Bebok 1.14.0
 
 Bebok is a local-first AI coding agent. A headless Rust engine (axum + tokio,
 HTTP + SSE + WebSocket) owns sessions, tools, permissions, sub-agents and
@@ -43,7 +43,17 @@ yet and nothing is released.
 ### Panels (right drawer, 320 px, multi-select)
 - **Session** - tokens, cache hit rate, cost, sub-agents, active MCP servers and
   skills, YOLO toggle.
-- **Explorer** - gitignore-aware lazy tree with viewer/editor served by the engine.
+- **Git** - working tree grouped into staged / unstaged / untracked, local
+  branches with upstream + ahead/behind, commit log with unified-diff overlay,
+  stage / unstage, commit (amend), reset, stash, checkout, branch create /
+  rename / delete, cherry-pick, remotes (fetch / pull / push), config get /
+  set, clone, tool detection (`git` / `gh` / `glab`) and a guarded `gh` /
+  `glab` forge runner, hand-rolled branch graph, live refresh on every change.
+- **Explorer** - gitignore-aware lazy tree with viewer/editor served by the
+  engine, git gutter (per-line uncommitted-change markers, click for
+  HEAD-vs-working diff with fragment restore), per-file history
+  (`git log --follow` + diff, compare with working) and blame column,
+  including repos nested under the project root.
 - **Terminal** - engine-owned PTYs (xterm.js, 1 MiB scrollback, survive GUI
   restarts) plus **Processes**: background `bash` jobs with log tailing and kill.
 - **Agents** - live sub-agent list with a read-only streaming transcript overlay.
@@ -86,6 +96,11 @@ yet and nothing is released.
 - Settings > Providers detects installed CLI agents (binary path, version,
   one-click "Add as provider"), shows their capabilities and has a "Test"
   button that runs the CLI and prints its output.
+- Managed profiles (`bebok` / `isolated`) enforce Bebok's permission engine
+  through CLI hooks and mount Bebok's own tools (`code_index_*`, `code_ast`,
+  `browser_*`, `ssh`, `fetch`) as the `bebok` MCP server
+  (`extra.bebok_tools`, default on). In `user` profile only the CLI's own
+  flags apply.
 - Reads only by default: without `allow_write` the CLI gets
   `--permission-mode plan` *and* an explicit `--disallowedTools Edit Write Bash`.
   `bypassPermissions` is never emitted, even with writes enabled.
@@ -110,7 +125,9 @@ yet and nothing is released.
 ### Providers & models
 - Catalog-driven provider settings ("Test connection", model list, per-provider
   env var hint), vendored [models.dev](https://models.dev) snapshot for context
-  windows, pricing and cheaper-sibling mapping.
+  windows, pricing and cheaper-sibling mapping. Providers (and the top-level
+  `api_key`) live only in the global config and are shared by all projects;
+  per-project provider settings migrate to global automatically on first start.
 - Streaming with retry/backoff and vendor-neutral error mapping (rate limits,
   `retry_after`), prompt-cache accounting, cost per session.
 - Reasoning effort mapped per provider (`reasoning_effort` for OpenAI-compatible,
@@ -134,8 +151,9 @@ yet and nothing is released.
 - **Stats** screen: per-project / per-model / per-day usage and cost
   with sortable tables (sidebar button now opens Schedules; Stats moved to a
   card in Settings → General).
-- Code navigation: local full-text code index (tantivy, auto-rebuild after
-  writes, `code_index_status` / `code_index_search` tools), AST-aware
+- Code navigation: built-in local full-text code index (tantivy,
+  auto-rebuild after writes, `code_index_status` / `code_index_search` tools,
+  on by default), AST-aware
   structural search (`code_ast`, opt-in via `ast_search.enabled`),
   module dependency graph (`code_graph_*`, opt-in via `code_graph.enabled`),
   pre-computed code map (`code_map.*`, opt-in).
@@ -184,7 +202,7 @@ The API key comes from the provider entry in config, else `<NAME>_API_KEY`
 | `groq` | openai | `https://api.groq.com/openai/v1` |
 | `qwen` | openai | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` |
 | `openrouter` | openai | `https://openrouter.ai/api/v1` |
-| `opencode` | openai | `https://opencode.ai/zen/v1` (`OPENCODE_API_KEY`; `muse-spark`/`gpt`/`grok` families route to `/responses`) |
+| `opencode` | openai | `https://opencode.ai/inference/v1` (`OPENCODE_API_KEY`; `muse-spark`/`gpt`/`grok` families route to `/responses`) |
 | `ollama` | openai | `http://localhost:11434/v1` (no key) |
 | *your CLI* | cli | none — runs the binary in the project root (see below) |
 
@@ -211,17 +229,17 @@ A CLI provider needs no endpoint and no key — the CLI authenticates itself:
 is the only switch that lets the CLI modify files, and `timeout_secs` (default
 `900`) bounds a turn. See [docs/cli-agents.md](docs/cli-agents.md).
 
-## Downloads (1.9.4)
+## Downloads (1.14.0)
 
-Release page: <https://github.com/henrykbrzoska/bebok/releases/tag/1.9.4>
+Release page: <https://github.com/henrykbrzoska/bebok/releases/tag/1.14.0>
 (all assets built by the release workflow; checksums in `SHA256SUMS.txt`).
 
 | OS | Desktop app | Headless engine |
 |---|---|---|
-| Windows x64 | `bebok_1.9.4_x64-setup.exe` (NSIS), `bebok_1.9.4_x64_en-US.msi`, `bebok-1.9.4-windows-x64-portable.zip` | `bebok-server-1.9.4-windows-x64.exe` |
-| Linux x64 | `bebok_1.9.4_amd64.deb`, `bebok_1.9.4_amd64.AppImage`, `bebok-1.9.4-linux-x64-portable.tar.gz` | `bebok-server-1.9.4-linux-x64` |
-| macOS Apple silicon | `bebok_1.9.4_aarch64.dmg`, `bebok_1.9.4_aarch64.app.tar.gz` | `bebok-server-1.9.4-macos-arm64` |
-| macOS Intel | `bebok_1.9.4_x64.dmg`, `bebok_1.9.4_x64.app.tar.gz` | `bebok-server-1.9.4-macos-x64` |
+| Windows x64 | `bebok_1.14.0_x64-setup.exe` (NSIS), `bebok_1.14.0_x64_en-US.msi`, `bebok-1.14.0-windows-x64-portable.zip` | `bebok-server-1.14.0-windows-x64.exe` |
+| Linux x64 | `bebok_1.14.0_amd64.deb`, `bebok_1.14.0_amd64.AppImage`, `bebok-1.14.0-linux-x64-portable.tar.gz` | `bebok-server-1.14.0-linux-x64` |
+| macOS Apple silicon | `bebok_1.14.0_aarch64.dmg`, `bebok_1.14.0_aarch64.app.tar.gz` | `bebok-server-1.14.0-macos-arm64` |
+| macOS Intel | `bebok_1.14.0_x64.dmg`, `bebok_1.14.0_x64.app.tar.gz` | `bebok-server-1.14.0-macos-x64` |
 
 The builds are **unsigned**. macOS: Gatekeeper blocks the first launch -
 right-click > Open, or `xattr -dr com.apple.quarantine /Applications/bebok.app`.
@@ -353,16 +371,21 @@ or a rule says otherwise.
 
 ```text
 engine/                    Rust workspace (edition 2024; default-members = bebok-server)
-  crates/bebok-core/       config/, session/, agent/ (presets, delegation, fleet_gen, verify prompts),
-                           permission/, store/, change_tracking, git, stats, tool_safety, plugin,
-                           context, event bus, code_index tools
-  crates/bebok-server/     binary: cli, auth (token), cors, middleware, routes/ (route table), services/
+  crates/bebok-core/       config/ (SQLite `bebok.db`: global + project scopes, history),
+                           session/, agent/ (presets, delegation, fleet_gen, verify prompts),
+                           permission/, store/, change_tracking, git (incl. file diff/blame),
+                           stats, tool_safety, plugin, code index backend,
+                           context, event bus
+  crates/bebok-server/     binary: cli, auth (token), cors, middleware, routes/ (route table), services/; `mcp` subcommand
   crates/bebok-tools/      Tool trait + built-ins, browser/ (CDP + remote pull queue),
                            processes (background bash), pathguard
   crates/bebok-llm/        providers (incl. opencode, openrouter_batch), protocols
                            (openai_chat, openai_responses, anthropic_messages), model_catalog, cost, cache_policy
+  crates/bebok-index/      tantivy full-text index backend (used by bebok-core)
   crates/bebok-mcp/        rmcp bridge        crates/bebok-skills/  AGENTS.md + skills
   crates/bebok-pty/        PTY manager (portable-pty, scrollback ring, tickets)
+  crates/bebok-cli-agents/ agentic CLIs as providers (backends/, hooks, MCP bridge)
+  crates/bebok-ast-cli/    standalone `bebok-ast` binary (Rust/TS legacy helper)
 client/                    Angular 20.3 (standalone, signals, zoneless) + Tauri 2 shell (src-tauri/)
   src/app | core | views (start, chat, explorer, terminal, settings, stats, about, debug,
     browser-view, updates, schedules) | src/ui (shell, sidebar, right-drawer/panels,

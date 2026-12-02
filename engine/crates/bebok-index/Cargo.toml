@@ -1,0 +1,22 @@
+[package]
+name = "bebok-index"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Built-in per-project code index for Bebok: file scan, tantivy full-text search, background orchestrator and filesystem watcher."
+
+[dependencies]
+async-trait.workspace = true
+blake3.workspace = true
+dirs.workspace = true
+ignore.workspace = true
+notify.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tantivy = "0.22"
+
+[dev-dependencies]
+uuid.workspace = true

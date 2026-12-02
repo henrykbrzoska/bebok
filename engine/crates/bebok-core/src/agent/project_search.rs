@@ -3,7 +3,7 @@
 //!
 //! A gitignore-aware walk over the project with a literal / whole-word /
 //! regex matcher and an optional file mask (`*.rs, *.ts`). When the caller
-//! already knows which files are most relevant (the `bebok-index` plugin's
+//! already knows which files are most relevant (the built-in code index
 //! ranking) they are passed in `priority` and searched first, so a capped
 //! result set still shows the best files.
 

@@ -25,6 +25,7 @@ anyhow.workspace = true
 
 bebok-llm = { path = "../bebok-llm" }
 bebok-cli-agents = { path = "../bebok-cli-agents" }
+bebok-index = { path = "../bebok-index" }
 bebok-mcp = { path = "../bebok-mcp" }
 bebok-skills = { path = "../bebok-skills" }
 bebok-tools = { path = "../bebok-tools" }

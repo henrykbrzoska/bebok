@@ -4,9 +4,9 @@
 //!
 //! ```json
 //! {
-//!   "name": "bebok-index",
-//!   "repo": "henrykbrzoska/bebok-index",
-//!   "url": "https://github.com/henrykbrzoska/bebok-index",
+//!   "name": "bebok-jev",
+//!   "repo": "henrykbrzoska/bebok-jev",
+//!   "url": "https://github.com/henrykbrzoska/bebok-jev",
 //!   "enabled": true
 //! }
 //! ```
@@ -26,24 +26,25 @@ use crate::error::{CoreError, Result};
 /// Directory below `.bebok/` holding plugin declarations.
 pub const PLUGINS_SUBDIR: [&str; 2] = [".bebok", "plugins"];
 
-/// The only plugin the engine knows how to install: `name` +
-/// `owner/repo` pinned here so the server cannot be pointed at an arbitrary
-/// URL (no generic network fetch/clone).
-pub const KNOWN_PLUGIN_NAME: &str = "bebok-index";
-/// `owner/repo` of the known plugin.
-pub const KNOWN_PLUGIN_REPO: &str = "henrykbrzoska/bebok-index";
-/// Clone URL of the known plugin.
-pub const KNOWN_PLUGIN_URL: &str = "https://github.com/henrykbrzoska/bebok-index";
+/// Former plugins that are now built into the engine. Their leftover
+/// declaration files / slot dirs are ignored (never deleted), they are
+/// hidden from plugin listings and cannot be installed again.
+pub const BUILTIN_PLUGINS: &[&str] = &["bebok-index"];
+
+/// True when `name` is a former plugin that is now part of the engine.
+pub fn is_builtin(name: &str) -> bool {
+    BUILTIN_PLUGINS.contains(&name)
+}
 
 /// On-disk declaration of one plugin (`<project>/.bebok/plugins/<name>.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginDecl {
-    /// File stem and plugin id (e.g. `"bebok-index"`).
+    /// File stem and plugin id (e.g. `"bebok-jev"`).
     pub name: String,
-    /// `owner/repo` shorthand (e.g. `"henrykbrzoska/bebok-index"`).
+    /// `owner/repo` shorthand (e.g. `"henrykbrzoska/bebok-jev"`).
     #[serde(default)]
     pub repo: String,
-    /// Clone URL (e.g. `"https://github.com/henrykbrzoska/bebok-index"`).
+    /// Clone URL (e.g. `"https://github.com/henrykbrzoska/bebok-jev"`).
     #[serde(default)]
     pub url: String,
     /// Local on/off switch (default: enabled when absent).
@@ -62,18 +63,6 @@ fn default_enabled() -> bool {
 }
 
 impl PluginDecl {
-    /// Declaration for the known `bebok-index` plugin.
-    pub fn bebok_index(enabled: bool) -> Self {
-        Self {
-            name: KNOWN_PLUGIN_NAME.to_string(),
-            repo: KNOWN_PLUGIN_REPO.to_string(),
-            url: KNOWN_PLUGIN_URL.to_string(),
-            enabled,
-            asset_url: None,
-            asset_sha256: None,
-        }
-    }
-
     /// Validate field values (non-empty name, `owner/repo` repo shape when
     /// present, `http(s)://` URL when present). Called on read and write.
     pub fn validate(&self) -> Result<()> {
@@ -279,7 +268,8 @@ pub fn write_decl(root: &Path, decl: &PluginDecl) -> Result<PathBuf> {
 
 /// List every declared plugin of a project (sorted by name), each with its
 /// derived `installed` flag. Unreadable/invalid files are skipped (logged),
-/// never fatal — one broken declaration must not hide the rest.
+/// never fatal — one broken declaration must not hide the rest. Leftover
+/// declarations of [`BUILTIN_PLUGINS`] are skipped too.
 pub fn list_declared(root: &Path) -> Vec<DeclaredPlugin> {
     let dir = plugins_dir(root);
     let mut out = Vec::new();
@@ -298,6 +288,7 @@ pub fn list_declared(root: &Path) -> Vec<DeclaredPlugin> {
     entries.sort();
     for path in entries {
         match read_decl(&path) {
+            Ok(decl) if is_builtin(&decl.name) => {}
             Ok(decl) => {
                 let installed = install_dir(root, &decl.name).is_dir();
                 out.push(DeclaredPlugin::with_state(root, decl, installed));
@@ -334,9 +325,7 @@ pub fn set_enabled(root: &Path, name: &str, enabled: bool) -> Result<DeclaredPlu
 /// the declaration file exists and is parseable with `enabled == false`,
 /// **or** the declaration exists but is unreadable/invalid. A broken
 /// declaration is fail-closed (treated as disabled and logged) so that a
-/// corrupt file cannot silently flip a plugin back on: this mirrors
-/// [`crate::agent::index_prompt::index_section`], which returns `None`
-/// instead of injecting the prompt in the same situation. A *missing*
+/// corrupt file cannot silently flip a plugin back on. A *missing*
 /// declaration still returns `false` ("assume enabled").
 pub fn is_disabled(root: &Path, name: &str) -> bool {
     let path = decl_path(root, name);
@@ -366,22 +355,37 @@ mod tests {
         base
     }
 
+    /// Declaration of a sample third-party plugin.
+    fn sample(enabled: bool) -> PluginDecl {
+        PluginDecl {
+            name: "sample-plugin".to_string(),
+            repo: "henrykbrzoska/sample-plugin".to_string(),
+            url: "https://github.com/henrykbrzoska/sample-plugin".to_string(),
+            enabled,
+            asset_url: None,
+            asset_sha256: None,
+        }
+    }
+
     #[test]
-    fn bebok_index_decl_round_trips() {
+    fn sample_decl_round_trips() {
         let root = temp_root("roundtrip");
-        let decl = PluginDecl::bebok_index(true);
+        let decl = sample(true);
         decl.validate().unwrap();
         let path = write_decl(&root, &decl).unwrap();
-        assert_eq!(path, decl_path(&root, "bebok-index"));
+        assert_eq!(path, decl_path(&root, "sample-plugin"));
         let back = read_decl(&path).unwrap();
         assert_eq!(back, decl);
 
         // The exact contract shape from the brief.
         let text = std::fs::read_to_string(&path).unwrap();
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(value["name"], "bebok-index");
-        assert_eq!(value["repo"], "henrykbrzoska/bebok-index");
-        assert_eq!(value["url"], "https://github.com/henrykbrzoska/bebok-index");
+        assert_eq!(value["name"], "sample-plugin");
+        assert_eq!(value["repo"], "henrykbrzoska/sample-plugin");
+        assert_eq!(
+            value["url"],
+            "https://github.com/henrykbrzoska/sample-plugin"
+        );
         assert_eq!(value["enabled"], true);
 
         let _ = std::fs::remove_dir_all(&root);
@@ -437,18 +441,18 @@ mod tests {
     #[test]
     fn list_skips_broken_files_and_reports_installed() {
         let root = temp_root("list");
-        write_decl(&root, &PluginDecl::bebok_index(true)).unwrap();
+        write_decl(&root, &sample(true)).unwrap();
         // Broken JSON + wrong shape: skipped, not fatal.
         std::fs::write(decl_path(&root, "broken"), "{not json").unwrap();
         std::fs::write(decl_path(&root, "empty"), "{}").unwrap();
 
         let listed = list_declared(&root);
         assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].name, "bebok-index");
+        assert_eq!(listed[0].name, "sample-plugin");
         assert!(!listed[0].installed);
 
         // A checkout dir flips `installed` without touching the file.
-        std::fs::create_dir_all(install_dir(&root, "bebok-index")).unwrap();
+        std::fs::create_dir_all(install_dir(&root, "sample-plugin")).unwrap();
         let listed = list_declared(&root);
         assert!(listed[0].installed);
 
@@ -458,14 +462,38 @@ mod tests {
     #[test]
     fn set_enabled_flips_the_switch_and_rejects_unknown() {
         let root = temp_root("toggle");
-        write_decl(&root, &PluginDecl::bebok_index(true)).unwrap();
-        let off = set_enabled(&root, "bebok-index", false).unwrap();
+        write_decl(&root, &sample(true)).unwrap();
+        let off = set_enabled(&root, "sample-plugin", false).unwrap();
         assert!(!off.enabled);
-        assert_eq!(off.name, "bebok-index");
-        assert!(!read_decl(&decl_path(&root, "bebok-index")).unwrap().enabled);
-        let on = set_enabled(&root, "bebok-index", true).unwrap();
+        assert_eq!(off.name, "sample-plugin");
+        assert!(
+            !read_decl(&decl_path(&root, "sample-plugin"))
+                .unwrap()
+                .enabled
+        );
+        let on = set_enabled(&root, "sample-plugin", true).unwrap();
         assert!(on.enabled);
         assert!(set_enabled(&root, "nope", true).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn list_hides_leftover_builtin_plugins() {
+        let root = temp_root("builtin");
+        std::fs::create_dir_all(plugins_dir(&root)).unwrap();
+        std::fs::write(
+            decl_path(&root, "bebok-index"),
+            r#"{"name":"bebok-index","repo":"henrykbrzoska/bebok-index","enabled":true}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(install_dir(&root, "bebok-index")).unwrap();
+        write_decl(&root, &sample(true)).unwrap();
+        let names: Vec<_> = list_declared(&root).into_iter().map(|d| d.name).collect();
+        assert_eq!(names, vec!["sample-plugin".to_string()]);
+        // Ignored, not deleted.
+        assert!(decl_path(&root, "bebok-index").is_file());
+        assert!(is_builtin("bebok-index"));
+        assert!(!is_builtin("bebok-jev"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -479,23 +507,23 @@ mod tests {
     #[test]
     fn is_disabled_true_when_enabled_false() {
         let root = temp_root("is-disabled-false");
-        write_decl(&root, &PluginDecl::bebok_index(false)).unwrap();
-        assert!(is_disabled(&root, KNOWN_PLUGIN_NAME));
+        write_decl(&root, &sample(false)).unwrap();
+        assert!(is_disabled(&root, "sample-plugin"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn is_disabled_false_when_enabled_true() {
         let root = temp_root("is-disabled-true");
-        write_decl(&root, &PluginDecl::bebok_index(true)).unwrap();
-        assert!(!is_disabled(&root, KNOWN_PLUGIN_NAME));
+        write_decl(&root, &sample(true)).unwrap();
+        assert!(!is_disabled(&root, "sample-plugin"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn is_disabled_false_when_no_declaration() {
         let root = temp_root("is-disabled-none");
-        assert!(!is_disabled(&root, KNOWN_PLUGIN_NAME));
+        assert!(!is_disabled(&root, "sample-plugin"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

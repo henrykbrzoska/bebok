@@ -62,7 +62,7 @@ export class GeneralTab implements OnDestroy {
   readonly pluginsError = signal<string | null>(null);
   readonly busyName = signal<string | null>(null);
 
-  /** Code index snapshot (`GET /plugins/bebok-index/status?directory=`). */
+  /** Built-in code index snapshot (`GET /code-index/status?directory=`). */
   readonly indexStatus = signal<IndexStatusResponse | null>(null);
   readonly indexLoading = signal(false);
   readonly indexRebuilding = signal(false);
@@ -297,10 +297,6 @@ export class GeneralTab implements OnDestroy {
         kind: 'success',
       });
       await this.refreshPlugins();
-      // bebok-index backs the code-index card: re-read its status too.
-      if (name === 'bebok-index') {
-        await this.refreshIndexStatus();
-      }
     } catch (err) {
       console.error('plugin install failed', err);
       this.toasts.show(this.t('settings.pluginError', { msg: describeError(err) }), {
@@ -355,10 +351,6 @@ export class GeneralTab implements OnDestroy {
         kind: 'success',
       });
       await this.refreshPlugins();
-      // bebok-index backs the code-index card: re-read its status too.
-      if (row.name === 'bebok-index') {
-        await this.refreshIndexStatus();
-      }
     } catch (err) {
       const raw = describeError(err);
       // Full failure detail goes to the log (request line + status + body);
@@ -394,10 +386,6 @@ export class GeneralTab implements OnDestroy {
         kind: 'success',
       });
       await this.refreshPlugins();
-      // bebok-index backs the code-index card: re-read its status too.
-      if (row.name === 'bebok-index') {
-        await this.refreshIndexStatus();
-      }
     } catch (err) {
       console.error('plugin toggle failed', err);
       this.toasts.show(this.t('settings.pluginError', { msg: describeError(err) }), {

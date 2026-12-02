@@ -125,8 +125,8 @@ does. Add `engine-client.service.ts` methods + specs alongside.
   symbols, indexed}`.
   - Text: `agent/project_search.rs`, gitignore-aware walk (skips `.git`,
     `node_modules`, `target`, `.bebok`, binaries, files > 4 MB), one hit
-    per line, limit 500 (max 2000). When the `bebok-index` plugin is
-    installed, its ranking for the query (`code_index_tools::
+    per line, limit 500 (max 2000). When the built-in code index is
+    enabled (`code_index.enabled`, default on), its ranking for the query (`code_index_tools::
     index_ranked_paths`) is scanned first so a capped result keeps the most
     relevant files (`indexed: true`, shown as a badge). The index alone
     is not enough: it returns paths, not lines.

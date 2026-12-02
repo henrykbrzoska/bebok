@@ -994,6 +994,7 @@ mod tests {
             profile: Default::default(),
             profile_overrides: None,
             system_prompt_mode: Default::default(),
+            bebok_tools: false,
         }
     }
 

@@ -49,7 +49,7 @@ impl Hook {
     pub const PERMISSION_RESOLVED: Hook = Hook("permission.resolved");
     /// After a file was written by a tool (success only). Payload:
     /// [`FileWriteHook`]. Observer plugins subscribe here (e.g. the
-    /// index plugin rescans on file writes).
+    /// built-in `index-rescan` plugin nudges the code index).
     pub const AFTER_FILE_WRITE: Hook = Hook("after.file_write");
     /// After a store instance was created. Payload:
     /// [`InstanceCreatedHook`]. Emit-only today (no subscriber in-tree).

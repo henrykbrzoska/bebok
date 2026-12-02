@@ -95,6 +95,9 @@ enum HookEvent {
     Post,
     /// End of the CLI turn.
     Stop,
+    /// `ask_user` forwarded by the CLI's `bebok` MCP server: that process has
+    /// no UI session of its own, so the engine shows the question popup.
+    Ask,
 }
 
 impl HookEvent {
@@ -103,6 +106,7 @@ impl HookEvent {
             "pre" => Some(Self::Pre),
             "post" => Some(Self::Post),
             "stop" => Some(Self::Stop),
+            "ask" => Some(Self::Ask),
             _ => None,
         }
     }
@@ -138,12 +142,63 @@ const PATH_TOOLS: &[&str] = &[
     "LS",
 ];
 
+/// Prefix the CLI gives the tools of Bebok's own MCP server (`mcp.json`
+/// entry `bebok`, see the Claude profile writer).
+const BEBOK_MCP_PREFIX: &str = "mcp__bebok__";
+
+/// Bebok tools (reached through the MCP bridge) that can change the tree.
+const BEBOK_MUTATING: &[&str] = &[
+    "bash",
+    "bash_kill",
+    "write_file",
+    "edit_file",
+    "append_file",
+    "sed",
+    "rm",
+    "mv",
+    "cp",
+    "mkdir",
+    "touch",
+    "chmod",
+    "ln",
+    "gzip",
+];
+
+/// Bebok tools whose `path` argument is the file they rewrite in place.
+const BEBOK_WRITE_PATH_TOOLS: &[&str] = &["write_file", "edit_file", "append_file", "sed"];
+
+/// A call to Bebok's own tool through the CLI's `bebok` MCP server.
+///
+/// SECURITY: the MCP server executes without asking (its client is the
+/// gatekeeper), so this hook is the gate. The call is evaluated under the
+/// tool's *native* name with its real arguments: it is Bebok's own tool doing
+/// the work, so the user's ordinary rules (`bash(git *)`, `edit_file(src/**)`)
+/// apply exactly as they do for the in-process agent, not the `cli:` ones.
+fn map_bebok_call(native: &str, input: &Value, root: &std::path::Path) -> MappedCall {
+    let read_only = !BEBOK_MUTATING.contains(&native);
+    let tracked_path = BEBOK_WRITE_PATH_TOOLS
+        .contains(&native)
+        .then(|| input.get("path").and_then(Value::as_str))
+        .flatten()
+        .map(|raw| project_relative(raw, root))
+        .filter(|rel| !rel.is_empty());
+    MappedCall {
+        engine_tool: native.to_string(),
+        args: input.clone(),
+        read_only,
+        tracked_path,
+    }
+}
+
 /// Translate `(tool_name, tool_input)` into the engine's rule text.
 ///
 /// The `cli:` prefix is deliberate: a rule written for Bebok's own `bash` tool
 /// must not silently authorise an arbitrary command line the CLI assembled, and
 /// vice versa. Users who want one rule for both write it twice.
 fn map_call(tool_name: &str, input: &Value, root: &std::path::Path) -> MappedCall {
+    if let Some(native) = tool_name.strip_prefix(BEBOK_MCP_PREFIX) {
+        return map_bebok_call(native, input, root);
+    }
     let read_only = !MUTATING.contains(&tool_name);
     let engine_tool = format!("cli:{tool_name}");
 
@@ -330,7 +385,45 @@ pub async fn hook(
             Ok(value) => (StatusCode::OK, Json(value)).into_response(),
             Err(reason) => status_json(StatusCode::BAD_REQUEST, &reason),
         },
+        HookEvent::Ask => match run_ask(&state, session_id, payload).await {
+            Ok(value) => (StatusCode::OK, Json(value)).into_response(),
+            Err(reason) => status_json(StatusCode::BAD_REQUEST, &reason),
+        },
     }
+}
+
+/// Run `ask_user` on behalf of the CLI's `bebok` MCP server, in the real UI
+/// session, and hand the tool's text output back (`{"text": ...}`).
+///
+/// The tool runs in its own task under a token cancelled when this request is
+/// dropped (the CLI turn aborted, the MCP process died): the question then
+/// resolves as `aborted` and its popup closes instead of dangling.
+async fn run_ask(state: &AppState, session_id: Uuid, args: Value) -> Result<Value, String> {
+    let session = state
+        .store
+        .open_session(session_id)
+        .await
+        .map_err(|e| format!("session {session_id} is not open: {e}"))?;
+    let instance = state
+        .store
+        .get_or_create_instance(session.directory())
+        .await
+        .map_err(|e| format!("no instance for the session directory: {e}"))?;
+    let tool = instance
+        .tools
+        .get(bebok_core::agent::question_tool::QUESTION_TOOL)
+        .ok_or_else(|| "ask_user is not available in this project".to_string())?;
+    let abort = CancellationToken::new();
+    let _cancel_on_drop = abort.clone().drop_guard();
+    let ctx = bebok_tools::ToolCtx {
+        root: instance.root.clone(),
+        session_id: session_id.to_string(),
+        abort,
+    };
+    let out = tokio::spawn(async move { tool.execute(ctx, args).await })
+        .await
+        .map_err(|e| format!("ask_user failed: {e}"))?;
+    Ok(json!({ "text": out.text }))
 }
 
 /// Gate one CLI tool call. `Err` is the deny reason.
@@ -365,7 +458,7 @@ async fn run_pre(state: &AppState, session_id: Uuid, payload: &Value) -> Result<
 
     // 1. Build & test policy: a hard gate that runs before the permission
     //    engine, exactly like the in-process agent loop does (`turn.rs`).
-    if tool_name == "Bash"
+    if (tool_name == "Bash" || mapped.engine_tool == "bash")
         && let Some(denied) =
             bebok_core::agent::check_build_test_policy(&config, "bash", &mapped.args)
     {
@@ -574,6 +667,37 @@ mod tests {
             mapped.args,
             json!({ "url": "http://127.0.0.1:8787/session" })
         );
+    }
+
+    #[test]
+    fn bebok_mcp_calls_map_to_the_native_tool_and_its_rules() {
+        let bash = map_call(
+            "mcp__bebok__bash",
+            &json!({ "command": "git status" }),
+            &test_root(),
+        );
+        assert_eq!(bash.engine_tool, "bash");
+        assert_eq!(bash.args, json!({ "command": "git status" }));
+        assert!(!bash.read_only);
+        assert_eq!(bash.tracked_path, None);
+
+        let edit = map_call(
+            "mcp__bebok__edit_file",
+            &json!({ "path": test_path("src/x.rs"), "old_string": "a", "new_string": "b" }),
+            &test_root(),
+        );
+        assert_eq!(edit.engine_tool, "edit_file");
+        assert!(!edit.read_only);
+        assert_eq!(edit.tracked_path.as_deref(), Some("src/x.rs"));
+
+        let search = map_call(
+            "mcp__bebok__code_index_search",
+            &json!({ "query": "map_call" }),
+            &test_root(),
+        );
+        assert_eq!(search.engine_tool, "code_index_search");
+        assert!(search.read_only);
+        assert_eq!(search.tracked_path, None);
     }
 
     #[test]

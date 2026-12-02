@@ -1,10 +1,13 @@
 //! Plugin declaration routes (TOR B — silnik): `GET /plugins` lists declared
 //! plugins from `<project>/.bebok/plugins/*.json` plus the registered
 //! in-process host names; `POST /plugins/{name}/install` creates the
-//! declaration + slot dir (for any name listed in the plugin registry —
-//! the bundled offline fallback only contains `bebok-index`); `POST
-//! /plugins/{name}/toggle` flips the `enabled` switch. Thin handlers: all
-//! logic lives in `bebok_core::{plugin_decl, InstanceStore}`.
+//! declaration + slot dir (for any name listed in the plugin registry);
+//! `POST /plugins/{name}/toggle` flips the `enabled` switch. Thin handlers:
+//! all logic lives in `bebok_core::{plugin_decl, InstanceStore}`.
+//!
+//! `bebok-index` is built into the engine now: installing, updating or
+//! toggling it is a 400, and its old `status` / `search` / `rebuild` routes
+//! forward to `/code-index/*` for one release (deprecated).
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -12,8 +15,28 @@ use axum::response::IntoResponse;
 use serde::Deserialize;
 
 use crate::error::{ApiError, err_response};
+use crate::routes::code_index;
 use crate::routes::common::DirectoryQuery;
 use crate::state::AppState;
+
+/// Former plugin name that now maps onto the built-in `/code-index/*` routes.
+const LEGACY_INDEX_PLUGIN: &str = "bebok-index";
+
+/// 400 for management routes hit with a plugin that is now built in.
+fn builtin_plugin_error(name: &str) -> axum::response::Response {
+    ApiError::bad_request(format!(
+        "'{name}' is built into the engine and no longer installed as a plugin \
+         (use /code-index/* and the code_index config section)"
+    ))
+    .into_response()
+}
+
+/// Log the use of a deprecated `/plugins/bebok-index/*` route.
+fn warn_legacy_route(action: &str) {
+    tracing::warn!(
+        "deprecated route /plugins/{LEGACY_INDEX_PLUGIN}/{action}: use /code-index/{action} instead"
+    );
+}
 
 /// Lazily register a declared, enabled, installed dynamic plugin on the
 /// global [`PluginHost`](bebok_core::PluginHost) if it is not already
@@ -106,10 +129,10 @@ pub async fn list_plugins(
 }
 
 /// `GET /plugins/registry` -> the installable-plugin catalogue from the
-/// central registry (fetched + cached; bundled `bebok-index` fallback when
-/// offline): `{ plugins: [{name, repo, url, description}], cached: bool }`
+/// central registry (fetched + cached; empty when offline without a cache):
+/// `{ plugins: [{name, repo, url, description}], cached: bool }`
 /// (`cached` is true when served from the fresh on-disk cache, false when
-/// fetched from the network, read from a stale cache, or bundled).
+/// fetched from the network, read from a stale cache, or empty).
 pub async fn plugin_registry(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
@@ -126,9 +149,8 @@ pub async fn plugin_registry(
 /// its `bebok-plugin.json` manifest and create the declaration file.
 /// The name must be listed in the plugin registry; anything else is a 400
 /// (no arbitrary URLs, only public repos). Any registry-listed plugin is
-/// accepted — the registry is just a catalogue (currently its only entry
-/// is `bebok-index`, and the offline bundled fallback contains only it).
-/// Idempotent: keeps an existing declaration.
+/// accepted — the registry is just a catalogue. A built-in former plugin
+/// (`bebok-index`) is a 400. Idempotent: keeps an existing declaration.
 pub async fn install_plugin(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -157,6 +179,9 @@ pub async fn update_plugin(
     Path(name): Path<String>,
     Query(q): Query<DirectoryQuery>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    if bebok_core::is_builtin_plugin(&name) {
+        return Err(builtin_plugin_error(&name));
+    }
     let instance = state
         .store
         .get_or_create_instance(&q.directory)
@@ -235,6 +260,9 @@ pub async fn toggle_plugin(
     Query(q): Query<DirectoryQuery>,
     Json(body): Json<PluginToggleBody>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    if bebok_core::is_builtin_plugin(&name) {
+        return Err(builtin_plugin_error(&name));
+    }
     let instance = state
         .store
         .get_or_create_instance(&q.directory)
@@ -285,12 +313,17 @@ pub async fn toggle_plugin(
 /// plugin subprocess. The plugin receives `{"directory": <project dir>}` as
 /// the input. Returns `{"ok":true,...}` from the plugin's `status` action,
 /// or 404 when no plugin with that name is registered or the plugin is
-/// disabled for this project.
+/// disabled for this project. `bebok-index` forwards to
+/// `GET /code-index/status` (deprecated, kept for one release).
 pub async fn plugin_status(
     State(state): State<AppState>,
     Path(name): Path<String>,
     Query(q): Query<DirectoryQuery>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    if name == LEGACY_INDEX_PLUGIN {
+        warn_legacy_route("status");
+        return code_index::status(State(state), Query(q)).await;
+    }
     let instance = state
         .store
         .get_or_create_instance(&q.directory)
@@ -332,6 +365,9 @@ pub async fn plugin_status(
 /// dedicated `update_plugin` route first, so this guard only fires for
 /// names where the dedicated routes don't match (defence in depth), but it
 /// must stay so the generic `{action}` route never shadows them.
+///
+/// `bebok-index` `search` / `rebuild` forward to `POST /code-index/*`
+/// (deprecated, kept for one release); its other actions are a 404.
 pub async fn plugin_invoke(
     State(state): State<AppState>,
     Path((name, action)): Path<(String, String)>,
@@ -343,6 +379,24 @@ pub async fn plugin_invoke(
             "action '{action}' is reserved — use POST /plugins/{{name}}/{action} instead"
         ))
         .into_response());
+    }
+    if name == LEGACY_INDEX_PLUGIN {
+        return match action.as_str() {
+            "search" => {
+                warn_legacy_route("search");
+                let body: code_index::CodeIndexSearchBody =
+                    serde_json::from_value(body).unwrap_or_default();
+                code_index::search(State(state), Query(q), Some(Json(body))).await
+            }
+            "rebuild" => {
+                warn_legacy_route("rebuild");
+                code_index::rebuild(State(state), Query(q)).await
+            }
+            _ => Err(ApiError::not_found(format!(
+                "action '{action}' is not available: '{name}' is built in, see /code-index/*"
+            ))
+            .into_response()),
+        };
     }
     let instance = state
         .store
@@ -468,6 +522,89 @@ done
         format!("sh {} --plugin-server", stub.display())
     }
 
+    /// Third-party plugin used by the install/toggle tests.
+    const SAMPLE: &str = "sample-plugin";
+
+    /// Write a fresh registry cache listing `name` (no network involved).
+    fn seed_registry(base: &std::path::Path, name: &str) {
+        let file = bebok_core::PluginRegistryFile {
+            plugins: vec![bebok_core::RegistryPlugin {
+                name: name.to_string(),
+                repo: format!("henrykbrzoska/{name}"),
+                url: format!("https://github.com/henrykbrzoska/{name}"),
+                description: String::new(),
+                version: None,
+                asset_url: None,
+                asset_sha256: None,
+            }],
+        };
+        bebok_core::plugin_registry::write_cached_registry(&base.join("data"), &file).unwrap();
+    }
+
+    async fn status_of(resp: axum::response::Response) -> (axum::http::StatusCode, String) {
+        let (parts, body) = resp.into_parts();
+        let bytes = axum::body::to_bytes(body, 64 * 1024).await.unwrap();
+        (parts.status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// `bebok-index` is built in: install / update / toggle are 400 (even
+    /// with a stale catalogue listing it), and the old status route forwards
+    /// to `/code-index/status`.
+    #[tokio::test]
+    async fn builtin_index_plugin_is_rejected_and_status_forwards() {
+        let base = temp_base("builtin");
+        let project = base.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let dir = project.to_str().unwrap().to_string();
+        let state = state_for(&base);
+        seed_registry(&base, "bebok-index");
+
+        let err = install_plugin(
+            State(state.clone()),
+            Path("bebok-index".to_string()),
+            Query(query(&dir)),
+        )
+        .await
+        .expect_err("built-in plugin install must fail");
+        let (code, text) = status_of(err).await;
+        assert_eq!(code, axum::http::StatusCode::BAD_REQUEST);
+        assert!(text.contains("built into the engine"), "{text}");
+        assert!(!project.join(".bebok").join("plugins").exists());
+
+        let err = update_plugin(
+            State(state.clone()),
+            Path("bebok-index".to_string()),
+            Query(query(&dir)),
+        )
+        .await
+        .expect_err("built-in plugin update must fail");
+        assert_eq!(status_of(err).await.0, axum::http::StatusCode::BAD_REQUEST);
+
+        let err = toggle_plugin(
+            State(state.clone()),
+            Path("bebok-index".to_string()),
+            Query(query(&dir)),
+            Json(PluginToggleBody {
+                enabled: Some(true),
+            }),
+        )
+        .await
+        .expect_err("built-in plugin toggle must fail");
+        assert_eq!(status_of(err).await.0, axum::http::StatusCode::BAD_REQUEST);
+
+        let s = plugin_status(
+            State(state.clone()),
+            Path("bebok-index".to_string()),
+            Query(query(&dir)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(s["ok"], true);
+        assert_eq!(s["directory"], dir);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[tokio::test]
     async fn list_install_toggle_roundtrip() {
         let base = temp_base("roundtrip");
@@ -484,17 +621,18 @@ done
         assert!(listed.get("plugins").is_some());
         assert!(listed.get("hooks").is_some());
 
-        // Install the known plugin: declaration + slot dir appear.
-        // Offline hermetic: pre-seed the slot dir with a minimal fixture
-        // manifest so `install_plugin` skips the network (live registry
-        // fetch + ~9 MB asset download / git clone) and only exercises
-        // the declaration bookkeeping under test. The real download path
-        // is covered by `bebok-core`'s `plugin_download` unit tests.
-        let slot_dir = project.join(".bebok").join("plugins").join("bebok-index");
+        // Install a registry-listed plugin: declaration + slot dir appear.
+        // Offline hermetic: a fresh registry cache lists the plugin (no
+        // registry fetch) and a pre-seeded slot dir with a minimal fixture
+        // manifest makes `install_plugin` skip the asset download / git
+        // clone, so only the declaration bookkeeping is exercised. The real
+        // download path is covered by `bebok-core`'s `plugin_download` tests.
+        seed_registry(&base, SAMPLE);
+        let slot_dir = project.join(".bebok").join("plugins").join(SAMPLE);
         std::fs::create_dir_all(&slot_dir).unwrap();
         std::fs::write(
             slot_dir.join("bebok-plugin.json"),
-            r#"{"name":"bebok-index","version":"0.0.0-test","min_engine_version":"0.0.0"}"#,
+            format!(r#"{{"name":"{SAMPLE}","version":"0.0.0-test","min_engine_version":"0.0.0"}}"#),
         )
         .unwrap();
         // NOTE: on failure, dump the error response body (status +
@@ -502,7 +640,7 @@ done
         // the opaque `Response` debug.
         let installed = match install_plugin(
             State(state.clone()),
-            Path("bebok-index".to_string()),
+            Path(SAMPLE.to_string()),
             Query(query(&dir)),
         )
         .await
@@ -520,24 +658,21 @@ done
                 );
             }
         };
-        assert_eq!(installed["plugin"]["name"], "bebok-index");
-        assert_eq!(installed["plugin"]["repo"], "henrykbrzoska/bebok-index");
+        assert_eq!(installed["plugin"]["name"], SAMPLE);
+        assert_eq!(
+            installed["plugin"]["repo"],
+            format!("henrykbrzoska/{SAMPLE}")
+        );
         assert_eq!(installed["plugin"]["enabled"], true);
         assert_eq!(installed["plugin"]["installed"], true);
         assert!(
             project
                 .join(".bebok")
                 .join("plugins")
-                .join("bebok-index.json")
+                .join(format!("{SAMPLE}.json"))
                 .is_file()
         );
-        assert!(
-            project
-                .join(".bebok")
-                .join("plugins")
-                .join("bebok-index")
-                .is_dir()
-        );
+        assert!(slot_dir.is_dir());
 
         // Listed now with installed = true.
         let listed = list_plugins(State(state.clone()), Query(query(&dir)))
@@ -545,13 +680,13 @@ done
             .unwrap();
         let declared = listed["declared"].as_array().unwrap();
         assert_eq!(declared.len(), 1);
-        assert_eq!(declared[0]["name"], "bebok-index");
+        assert_eq!(declared[0]["name"], SAMPLE);
         assert_eq!(declared[0]["installed"], true);
 
         // Toggle off (explicit) then on (flip).
         let off = toggle_plugin(
             State(state.clone()),
-            Path("bebok-index".to_string()),
+            Path(SAMPLE.to_string()),
             Query(query(&dir)),
             Json(PluginToggleBody {
                 enabled: Some(false),
@@ -562,7 +697,7 @@ done
         assert_eq!(off["plugin"]["enabled"], false);
         let on = toggle_plugin(
             State(state.clone()),
-            Path("bebok-index".to_string()),
+            Path(SAMPLE.to_string()),
             Query(query(&dir)),
             Json(PluginToggleBody { enabled: None }),
         )
@@ -573,7 +708,7 @@ done
         // Install is idempotent: keeps the enabled switch.
         let _ = toggle_plugin(
             State(state.clone()),
-            Path("bebok-index".to_string()),
+            Path(SAMPLE.to_string()),
             Query(query(&dir)),
             Json(PluginToggleBody {
                 enabled: Some(false),
@@ -583,7 +718,7 @@ done
         .unwrap();
         let again = install_plugin(
             State(state.clone()),
-            Path("bebok-index".to_string()),
+            Path(SAMPLE.to_string()),
             Query(query(&dir)),
         )
         .await

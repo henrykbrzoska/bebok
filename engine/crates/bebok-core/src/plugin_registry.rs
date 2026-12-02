@@ -42,7 +42,7 @@ pub const PLUGIN_MANIFEST_FILE: &str = "bebok-plugin.json";
 /// One registry entry (an installable plugin).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegistryPlugin {
-    /// Plugin id (also the slot dir name, e.g. `"bebok-index"`).
+    /// Plugin id (also the slot dir name, e.g. `"bebok-jev"`).
     pub name: String,
     /// `owner/repo` shorthand.
     #[serde(default)]
@@ -68,7 +68,7 @@ pub struct RegistryPlugin {
 }
 
 /// The registry file (`plugins.json`): `{ "plugins": [...] }`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginRegistryFile {
     #[serde(default)]
     pub plugins: Vec<RegistryPlugin>,
@@ -161,7 +161,7 @@ pub struct PluginManifest {
     /// Human-readable blurb.
     #[serde(default)]
     pub description: String,
-    /// Optional entrypoint command (e.g. `"bebok-index --plugin-server"`).
+    /// Optional entrypoint command (e.g. `"bebok-jev --plugin-server"`).
     /// When absent, the engine defaults to `<slot_dir>/<name> --plugin-server`.
     /// Backward-compatible: old manifests without this field still work.
     #[serde(default)]
@@ -172,10 +172,8 @@ pub struct PluginManifest {
     /// Platform-specific entrypoint override for Unix.
     #[serde(default)]
     pub entrypoint_unix: Option<String>,
-    /// Prompt file bundled with the plugin (e.g. `"AGENT_INDEX.md"`):
-    /// a plain file name resolved against the slot dir. Absolute paths,
-    /// `..` segments and separators are rejected by
-    /// [`crate::agent::index_prompt::sanitize_prompt_file`].
+    /// Prompt file bundled with the plugin (legacy manifest field, kept so
+    /// older manifests still parse; the engine no longer reads it).
     #[serde(default)]
     pub prompt_file: Option<String>,
     /// Optional manifest of archive assets (JSON value).
@@ -307,8 +305,8 @@ pub async fn fetch_registry(url: &str) -> Result<PluginRegistryFile> {
 /// Load the catalogue: fresh cache wins; otherwise fetch, persist the cache
 /// (best-effort — a read-only data dir still yields the fetched list), and
 /// fall back to a stale cache when the network fails. `Err` only when there
-/// is neither cache nor network (the caller may fall back to the bundled
-/// `bebok-index` entry).
+/// is neither cache nor network (the caller may fall back to an empty
+/// catalogue).
 pub async fn load_registry(data_dir: &Path, url: &str) -> Result<PluginRegistryFile> {
     if cache_is_fresh(data_dir)
         && let Some(cached) = read_cached_registry(data_dir)
@@ -330,33 +328,21 @@ pub async fn load_registry(data_dir: &Path, url: &str) -> Result<PluginRegistryF
     }
 }
 
-/// Bundled fallback: the catalogue contains just `bebok-index` (used when
-/// offline with an empty cache, so the first plugin keeps working).
-pub fn fallback_registry() -> PluginRegistryFile {
-    PluginRegistryFile {
-        plugins: vec![RegistryPlugin {
-            name: crate::plugin_decl::KNOWN_PLUGIN_NAME.to_string(),
-            repo: crate::plugin_decl::KNOWN_PLUGIN_REPO.to_string(),
-            url: crate::plugin_decl::KNOWN_PLUGIN_URL.to_string(),
-            description: "Per-instance code index for Bebok.".to_string(),
-            version: None,
-            asset_url: None,
-            asset_sha256: None,
-        }],
-    }
-}
-
-/// Catalogue with availability: `load_registry`, falling back to
-/// [`fallback_registry`] when offline with an empty cache. Never fails for
-/// network reasons — only for truly unusable inputs.
+/// Catalogue with availability: `load_registry`, falling back to an empty
+/// catalogue when offline with an empty cache. Never fails for network
+/// reasons. Entries for plugins that are now built into the engine
+/// ([`crate::plugin_decl::BUILTIN_PLUGINS`]) are dropped.
 pub async fn load_registry_or_fallback(data_dir: &Path, url: &str) -> PluginRegistryFile {
-    match load_registry(data_dir, url).await {
+    let mut reg = match load_registry(data_dir, url).await {
         Ok(reg) => reg,
         Err(e) => {
-            tracing::warn!("plugin registry unavailable ({e}); using bundled fallback");
-            fallback_registry()
+            tracing::warn!("plugin registry unavailable ({e}); using an empty catalogue");
+            PluginRegistryFile::default()
         }
-    }
+    };
+    reg.plugins
+        .retain(|p| !crate::plugin_decl::is_builtin(&p.name));
+    reg
 }
 
 /// Latest tag of a clone (newest version-sorted tag, `v`-prefix tolerated).
@@ -541,10 +527,37 @@ mod tests {
         assert!(no_min.engine_compatible("0.0.1"));
     }
 
-    #[test]
-    fn fallback_registry_contains_bebok_index() {
-        let reg = fallback_registry();
-        let entry = reg.find("bebok-index").expect("fallback has bebok-index");
-        assert_eq!(entry.repo, "henrykbrzoska/bebok-index");
+    #[tokio::test]
+    async fn registry_drops_builtin_plugins() {
+        let data = std::env::temp_dir().join(format!("bebok-reg-builtin-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&data).unwrap();
+        let file = PluginRegistryFile {
+            plugins: vec![
+                RegistryPlugin {
+                    name: "bebok-index".to_string(),
+                    repo: "henrykbrzoska/bebok-index".to_string(),
+                    url: "https://github.com/henrykbrzoska/bebok-index".to_string(),
+                    description: String::new(),
+                    version: None,
+                    asset_url: None,
+                    asset_sha256: None,
+                },
+                RegistryPlugin {
+                    name: "bebok-jev".to_string(),
+                    repo: "henrykbrzoska/bebok-jev".to_string(),
+                    url: "https://github.com/henrykbrzoska/bebok-jev".to_string(),
+                    description: String::new(),
+                    version: None,
+                    asset_url: None,
+                    asset_sha256: None,
+                },
+            ],
+        };
+        write_cached_registry(&data, &file).unwrap();
+        // Fresh cache: no network involved.
+        let reg = load_registry_or_fallback(&data, "https://invalid.invalid/plugins.json").await;
+        assert!(reg.find("bebok-index").is_none());
+        assert!(reg.find("bebok-jev").is_some());
+        let _ = std::fs::remove_dir_all(&data);
     }
 }

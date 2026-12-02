@@ -17,6 +17,7 @@ pub mod changes;
 pub mod cli;
 pub mod cli_hook;
 pub mod code_graph;
+pub mod code_index;
 pub mod code_map;
 pub mod common;
 pub mod config;
@@ -234,6 +235,10 @@ pub fn build_api_router() -> Router<AppState> {
             "/code-graph/regenerate",
             post(code_graph::regenerate_code_graph),
         )
+        // Built-in full-text code index (on by default: `code_index.enabled`).
+        .route("/code-index/status", get(code_index::status))
+        .route("/code-index/search", post(code_index::search))
+        .route("/code-index/rebuild", post(code_index::rebuild))
         .route("/plugins", get(plugins::list_plugins))
         .route("/plugins/registry", get(plugins::plugin_registry))
         .route("/plugins/{name}/install", post(plugins::install_plugin))
