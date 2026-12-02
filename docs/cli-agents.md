@@ -54,7 +54,7 @@ Status as of the CLI-parity work (`docs/plans/cli-parity/`):
 ## Configuration
 
 A CLI is an ordinary provider entry — no new config section. `extra` is already
-round-tripped verbatim by the JSONC writers, so nothing in the loader or the
+round-tripped verbatim by the config store (`bebok.db`), so nothing in the loader or the
 writers had to change.
 
 ```jsonc

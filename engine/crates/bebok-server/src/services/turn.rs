@@ -628,7 +628,6 @@ mod tests {
             | ApiError::NotFound(m)
             | ApiError::Conflict(m)
             | ApiError::Forbidden(m)
-            | ApiError::Gone(m)
             | ApiError::BadGateway(m)
             | ApiError::ServiceUnavailable(m)
             | ApiError::Internal(m)
@@ -696,7 +695,7 @@ mod tests {
         bebok_core::config::store::write_delta_at(
             &store.config_db_path(),
             &bebok_core::config::project_scope(&project),
-            &bebok_core::config::jsonc::parse(r#"{
+            &serde_json::from_str::<serde_json::Value>(r#"{
                  "delegation": { "mode": "auto" },
                  "fleet": { "enabled": true, "members": [
                      { "name": "ask-openai-gpt-4.1-nano", "agent": "ask", "model": "openai/gpt-4.1-nano" },
@@ -767,7 +766,7 @@ mod tests {
         bebok_core::config::store::write_delta_at(
             &store.config_db_path(),
             &bebok_core::config::project_scope(&project),
-            &bebok_core::config::jsonc::parse(
+            &serde_json::from_str::<serde_json::Value>(
                 r#"{
                  "verify": { "frontend": "auto", "buildTest": "auto" },
                  "fleet": { "enabled": true, "members": [

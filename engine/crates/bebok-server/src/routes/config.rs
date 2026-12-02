@@ -15,7 +15,7 @@ use crate::state::AppState;
 /// document of each config **scope** (the storage is `bebok.db`, there are no
 /// config files any more).
 ///
-/// `scopes` carries each scope's raw JSONC text with credentials removed, so
+/// `scopes` carries each scope's stored JSON with credentials removed, so
 /// the GUI's raw JSON editor can edit *actual* stored text (the resolved
 /// `config` is merged and cannot be written back):
 /// `scopes.global` = the `global` scope, `scopes.project` = the
@@ -41,13 +41,9 @@ fn config_response(instance: &Instance) -> serde_json::Value {
                 "content": "{}",
             });
         }
-        let text = bebok_core::db::open_db_at(&db)
-            .ok()
-            .and_then(|conn| config::export::export_scope(&conn, &scope).ok())
-            .unwrap_or_else(|| "{}".to_string());
-        // Do not return unparsed text: secrets may also occur in JSONC comments,
-        // which the editor must not receive.
-        let mut parsed = config::jsonc::parse(&text).unwrap_or_else(|_| serde_json::json!({}));
+        let mut parsed = config::store::read_scope_at(&db, &scope)
+            .map(serde_json::Value::Object)
+            .unwrap_or_else(|| serde_json::json!({}));
         redact_secrets(&mut parsed);
         let content = serde_json::to_string_pretty(&parsed).unwrap_or_else(|_| "{}".into());
         serde_json::json!({
@@ -162,175 +158,6 @@ fn restore_secrets(incoming: &mut serde_json::Value, previous: &serde_json::Valu
     }
 }
 
-/// `POST /config/import-to-db?directory=` -> import everything into bebok.db:
-/// all sessions of all instances, the global config
-/// (`~/.config/bebok/config.json`) and the `.bebok/config.json` of every known
-/// project (registry + session directories + `directory`). Idempotent: a
-/// second call with unchanged files is a no-op. The response carries `steps`
-/// (human-readable log), `sessions` counters and a per-project `projects` list. Project `mcp` is ignored (MCP is global-only); project `skills`
-/// contributes only per-skill disables. Each file is retired to `*.bak` once
-/// the DB holds its content.
-///
-/// Response: `{ ok, imported: {scopes, keys, secrets}, deleted_files, backups,
-/// unchanged, skipped, mcp_mode, conflicts: {count, items, summary} }`.
-/// This is the ONLY endpoint that touches config **files**: the engine reads
-/// and writes every scope in `bebok.db`, and after the import a config file is
-/// ignored (and retired to `*.bak`, or deleted with `--keep-backup` off).
-pub async fn import_config_to_db(
-    State(state): State<AppState>,
-    Query(q): Query<DirectoryQuery>,
-) -> Result<Json<serde_json::Value>, axum::response::Response> {
-    use bebok_core::config;
-
-    let instance = state
-        .store
-        .get_or_create_instance(&q.directory)
-        .await
-        .map_err(|e| err_response(&e))?;
-    let current_root = instance.root.clone();
-    let global_path = config::global_config_path();
-    // The config DB of *this* store, so a test store never writes the real one.
-    let db_path = state.store.config_db_path();
-
-    let mut steps: Vec<String> = Vec::new();
-
-    // Claude CLI detection is logged on every run; it only matters for summaries.
-    let claude = config::import::detect_claude();
-    let claude_note = claude
-        .as_ref()
-        .map(|p| format!("claude-cli found at {}", p.display()))
-        .unwrap_or_else(|| "claude-cli not found (plain code merge)".into());
-    tracing::info!("config import: {claude_note}");
-    steps.push(claude_note);
-
-    let outcome = tokio::task::spawn_blocking(move || -> Result<_, String> {
-        use bebok_core::session::persist;
-        let mut steps = Vec::new();
-        let db_path = db_path;
-
-        // 1. Sessions: every instance's session dirs -> `sessions`/`messages`.
-        let data_root = persist::data_root();
-        let sessions = persist::import_all_sessions(&data_root)?;
-        let msg = format!(
-            "sessions: {} scanned, {} imported, {} skipped, {} failed",
-            sessions.scanned, sessions.imported, sessions.skipped, sessions.failed
-        );
-        tracing::info!("config import: {msg}");
-        steps.push(msg);
-
-        // 2. Every known project: registry (read before the global file is
-        //    retired) + session directories + the current one.
-        let mut dirs: Vec<std::path::PathBuf> = vec![current_root.clone()];
-        let registry = config::projects::load_at(&db_path);
-        let from_sessions = persist::session_directories(&data_root).unwrap_or_default();
-        for d in registry.iter().map(|p| p.path.clone()).chain(from_sessions) {
-            let path = std::path::PathBuf::from(&d);
-            if path.is_dir() && !dirs.contains(&path) {
-                dirs.push(path);
-            }
-        }
-        steps.push(format!(
-            "projects: {} found ({} in registry)",
-            dirs.len(),
-            registry.len()
-        ));
-
-        // 3. Global config (first pass) + each project's `.bebok/config.json`.
-        let conn = bebok_core::db::open_db_at(&db_path)?;
-        let mut merged = config::import::ImportReport::default();
-        let mut projects = Vec::new();
-        let mut errors = Vec::new();
-        for dir in &dirs {
-            let project_path = config::project_config_path(dir);
-            let had_file = project_path.is_file();
-            match config::import::import_to_db(&conn, dir, &global_path, &project_path) {
-                Ok(r) => {
-                    let status = if !had_file {
-                        "no config"
-                    } else if r.unchanged.iter().any(|s| s.starts_with("project:")) {
-                        "unchanged"
-                    } else {
-                        "imported"
-                    };
-                    projects.push(serde_json::json!({
-                        "directory": dir.to_string_lossy(),
-                        "status": status,
-                        "keys": r.keys,
-                    }));
-                    merged.scopes.extend(r.scopes);
-                    merged.keys += r.keys;
-                    merged.secrets += r.secrets;
-                    merged.unchanged.extend(r.unchanged);
-                    merged.deleted_files.extend(r.deleted_files);
-                    merged.backups.extend(r.backups);
-                    merged.skipped.extend(r.skipped);
-                    merged.conflicts.extend(r.conflicts);
-                }
-                Err(e) => {
-                    tracing::warn!("config import: {} failed: {e}", dir.display());
-                    projects.push(serde_json::json!({
-                        "directory": dir.to_string_lossy(),
-                        "status": "error",
-                        "error": e,
-                    }));
-                    errors.push(format!("{}: {e}", dir.display()));
-                }
-            }
-        }
-        steps.push(format!(
-            "config: {} scope(s), {} key(s), {} secret(s) written; {} file(s) retired to .bak",
-            merged.scopes.len(),
-            merged.keys,
-            merged.secrets,
-            merged.deleted_files.len()
-        ));
-
-        // 4. The DB is the config: nothing else to switch, the runtime reads
-        //    every scope from `bebok.db` and never from a file.
-        steps.push("config lives in bebok.db (no file fallback)".into());
-        Ok((sessions, projects, merged, errors, steps))
-    })
-    .await
-    .map_err(|e| err_response(&CoreError::Other(e.to_string())))?
-    .map_err(|e| err_response(&CoreError::Other(e)))?;
-    let (sessions, projects, report, errors, more_steps) = outcome;
-    steps.extend(more_steps);
-
-    let summary = config::import::summarize_conflicts(&report.conflicts, claude.as_deref()).await;
-
-    // Always reload: the scopes may have just been created or updated.
-    state
-        .store
-        .reload_instance(&q.directory)
-        .await
-        .map_err(|e| err_response(&e))?;
-
-    Ok(Json(serde_json::json!({
-        "ok": errors.is_empty() && sessions.failed == 0,
-        "steps": steps,
-        "claude": claude.map(|p| p.to_string_lossy().into_owned()),
-        "sessions": sessions,
-        "projects": projects,
-        "errors": errors,
-        "imported": {
-            "scopes": report.scopes.len(),
-            "keys": report.keys,
-            "secrets": report.secrets,
-        },
-        "scopes": report.scopes,
-        "unchanged": report.unchanged,
-        "deleted_files": report.deleted_files,
-        "backups": report.backups,
-        "skipped": report.skipped,
-        "mcp_mode": "global_only",
-        "conflicts": {
-            "count": report.conflicts.len(),
-            "items": report.conflicts,
-            "summary": summary,
-        },
-    })))
-}
-
 /// `GET /config?directory=` -> resolved config view (config + skills + mcp + agents).
 pub async fn get_config(
     State(state): State<AppState>,
@@ -344,8 +171,14 @@ pub async fn get_config(
     Ok(Json(config_response(&instance)))
 }
 
-/// `PUT /config?directory=` -> write a config delta to the project file and
-/// reload. Returns the resolved config view (same shape as `GET /config`).
+/// Top-level keys that only the `global` scope may hold: one provider
+/// configuration is shared by every project.
+const GLOBAL_ONLY_KEYS: [&str; 2] = ["providers", "api_key"];
+
+/// `PUT /config?directory=[&scope=global][&replace=true]` -> write a config
+/// delta to a scope in `bebok.db` and reload. `providers` / `api_key` are
+/// accepted only with `scope=global` (400 otherwise). Returns the resolved
+/// config view (same shape as `GET /config`).
 pub async fn put_config(
     State(state): State<AppState>,
     Query(q): Query<DirectoryQuery>,
@@ -371,6 +204,16 @@ pub async fn put_config(
     // deleted); partial bodies merge top-level keys.
     let scope_global = q.scope.as_deref() == Some("global");
     let replace = q.replace.unwrap_or(false);
+    if !scope_global
+        && let Some(key) = GLOBAL_ONLY_KEYS
+            .iter()
+            .find(|k| delta.get(**k).is_some_and(|v| !v.is_null()))
+    {
+        return Err(ApiError::bad_request(format!(
+            "'{key}' is global-only (providers are shared by all projects); use ?scope=global"
+        ))
+        .into_response());
+    }
     let db = instance.config_db_path().to_path_buf();
     let scope_id = if scope_global {
         config::GLOBAL_SCOPE.to_string()
@@ -445,6 +288,10 @@ pub async fn put_config(
     };
     write.map_err(|e| err_response(&CoreError::Other(e)))?;
 
+    // Every project inherits the global scope: refresh the other instances.
+    if scope_global {
+        state.store.reload_all_instances().await;
+    }
     let instance = state
         .store
         .reload_instance(&q.directory)
@@ -535,14 +382,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn config_route_never_returns_project_api_key() {
+    async fn config_route_never_returns_api_keys() {
         let base = std::env::temp_dir().join(format!("bebok-config-http-{}", uuid::Uuid::new_v4()));
         let root = base.join("root");
-        std::fs::create_dir_all(root.join(".bebok")).unwrap();
-        std::fs::write(
-            root.join(".bebok/config.json"),
-            "{\n // comment-secret-443\n \"api_key\": \"root-secret-443\", \"providers\": [{\"name\":\"openai\",\"api_key\":\"provider-secret-443\"}]\n}",
-        ).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
         let state = AppState {
             store: bebok_core::InstanceStore::with_data_dir(base.join("data")),
             #[cfg(not(target_os = "android"))]
@@ -553,6 +396,15 @@ mod tests {
             command_queue: Arc::new(tokio::sync::Mutex::new(crate::state::CommandRegistry::new())),
             batches: Arc::new(bebok_core::BatchStore::new()),
         };
+        bebok_core::config::store::write_delta_at(
+            &state.store.config_db_path(),
+            bebok_core::config::GLOBAL_SCOPE,
+            &serde_json::json!({
+                "api_key": "root-secret-443",
+                "providers": [{ "name": "openai", "api_key": "provider-secret-443" }],
+            }),
+        )
+        .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -580,24 +432,10 @@ mod tests {
         stream.read_to_end(&mut response).await.unwrap();
         let response = String::from_utf8(response).unwrap();
         assert!(response.starts_with("HTTP/1.1 200"), "{response}");
-        for secret in [
-            "root-secret-443",
-            "provider-secret-443",
-            "comment-secret-443",
-        ] {
+        for secret in ["root-secret-443", "provider-secret-443"] {
             assert!(!response.contains(secret), "leaked {secret}");
         }
         assert!(response.contains("has_key"));
-        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-        let request = format!(
-            "GET /fs/file?directory={directory}&path=.bebok%2Fconfig.json HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {auth}\r\nConnection: close\r\n\r\n"
-        );
-        stream.write_all(request.as_bytes()).await.unwrap();
-        let mut response = Vec::new();
-        stream.read_to_end(&mut response).await.unwrap();
-        let response = String::from_utf8(response).unwrap();
-        assert!(response.starts_with("HTTP/1.1 403"), "{response}");
-        assert!(!response.contains("root-secret-443"));
         server.abort();
         remove_test_dir(&base);
     }

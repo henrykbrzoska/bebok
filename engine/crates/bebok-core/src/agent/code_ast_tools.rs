@@ -229,7 +229,8 @@ mod tests {
         crate::config::store::write_delta_at(
             &db,
             &crate::config::store::project_scope(&root),
-            &crate::config::jsonc::parse(r#"{ "ast_search": { "enabled": false } }"#).unwrap(),
+            &serde_json::from_str::<serde_json::Value>(r#"{ "ast_search": { "enabled": false } }"#)
+                .unwrap(),
         )
         .unwrap();
         let tool = CodeAstSearch::new(db);
@@ -258,7 +259,8 @@ mod tests {
         crate::config::store::write_delta_at(
             &db,
             &crate::config::store::project_scope(&root),
-            &crate::config::jsonc::parse(r#"{ "ast_search": { "enabled": true } }"#).unwrap(),
+            &serde_json::from_str::<serde_json::Value>(r#"{ "ast_search": { "enabled": true } }"#)
+                .unwrap(),
         )
         .unwrap();
         let tool = CodeAstSearch::new(db);
@@ -299,7 +301,8 @@ mod tests {
         crate::config::store::write_delta_at(
             &db,
             &crate::config::store::project_scope(&root),
-            &crate::config::jsonc::parse(r#"{ "ast_search": { "enabled": true } }"#).unwrap(),
+            &serde_json::from_str::<serde_json::Value>(r#"{ "ast_search": { "enabled": true } }"#)
+                .unwrap(),
         )
         .unwrap();
         let tool = CodeAstSearch::new(db);
@@ -323,7 +326,8 @@ mod tests {
         crate::config::store::write_delta_at(
             &db,
             &crate::config::store::project_scope(&root),
-            &crate::config::jsonc::parse(r#"{ "ast_search": { "enabled": true } }"#).unwrap(),
+            &serde_json::from_str::<serde_json::Value>(r#"{ "ast_search": { "enabled": true } }"#)
+                .unwrap(),
         )
         .unwrap();
         let tool = CodeAstSearch::new(db);
@@ -385,7 +389,8 @@ pub fn world() -> i32 { 42 }
         crate::config::store::write_delta_at(
             &db,
             &crate::config::store::project_scope(&root),
-            &crate::config::jsonc::parse(r#"{ "ast_search": { "enabled": true } }"#).unwrap(),
+            &serde_json::from_str::<serde_json::Value>(r#"{ "ast_search": { "enabled": true } }"#)
+                .unwrap(),
         )
         .unwrap();
         let tool = CodeAstSearch::new(db);

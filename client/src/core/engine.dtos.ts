@@ -1017,18 +1017,20 @@ export interface DockerStatus {
   error?: string | null;
 }
 
-/** One raw config layer file (global `~/.config/bebok/config.json` or project `<dir>/.bebok/config.json`). */
-export interface ConfigLayerFile {
+/** One stored config scope in `bebok.db` (`global` or `project:<dir>`), secrets redacted. */
+export interface ConfigScopeDoc {
+  /** Scope key: `global` or `project:<dir>`. */
+  scope: string;
+  /** Whether the scope holds any key. */
   exists: boolean;
-  path: string;
-  /** Raw file text (`{}` when the file does not exist yet). */
+  /** Pretty-printed JSON of the scope (`{}` when empty). */
   content: string;
 }
 
 /** Which layer `PUT /config` writes to. */
 export type ConfigScope = 'project' | 'global';
 
-/** Shape of `GET /config` / `PUT /config` (resolved view + raw layer files). */
+/** Shape of `GET /config` / `PUT /config` (resolved view + raw scope documents). */
 export interface ConfigResponse {
   config: ResolvedConfig;
   /** Effective provider registry (built-ins + config overrides). */
@@ -1037,27 +1039,8 @@ export interface ConfigResponse {
   mcp: McpStatus[];
   agents: AgentInfo[];
   runtimes: Runtimes;
-  /** Untouched layer contents for the raw JSON editor (`config.json` tab). */
-  files: { global: ConfigLayerFile; project: ConfigLayerFile };
-}
-
-/** `POST /config/import-to-db?directory=` response. */
-export interface ImportToDbResponse {
-  ok: boolean;
-  imported?: { scopes: number; keys: number; secrets: number };
-  scopes?: string[];
-  /** Human-readable log of what the import did, in order. */
-  steps?: string[];
-  /** Path of the claude CLI used for the conflict summary, if found. */
-  claude?: string | null;
-  sessions?: { scanned: number; imported: number; skipped: number; failed: number; errors?: string[] };
-  projects?: { directory: string; status: string; keys?: number; error?: string }[];
-  errors?: string[];
-  conflicts?: { count: number; summary?: { source: string; text: string } };
-  deleted_files?: string[];
-  mcp_mode?: string;
-  error?: string;
-  message?: string;
+  /** Stored scope contents for the raw JSON editor. */
+  scopes: { global: ConfigScopeDoc; project: ConfigScopeDoc };
 }
 
 // ---------------------------------------------------------------------------

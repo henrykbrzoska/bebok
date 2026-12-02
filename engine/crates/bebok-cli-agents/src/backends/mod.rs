@@ -20,7 +20,7 @@ pub fn all_backends() -> Vec<Arc<dyn CliBackend>> {
 
 /// Look up a backend by its `extra.backend` id.
 ///
-/// Matching is case-insensitive: the id lands in a hand-edited JSONC file and
+/// Matching is case-insensitive: the id is typed by hand (raw JSON editor) and
 /// `"Claude"` is not a different backend.
 pub fn backend_for(id: &str) -> Option<Arc<dyn CliBackend>> {
     let wanted = id.trim();

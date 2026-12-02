@@ -10,7 +10,7 @@
  * token can be highlighted inline instead of in a toast.
  *
  * The schema mirrors `bebok-core/src/config/loader.rs::apply_layer` - the keys
- * the engine actually reads out of a `config.json` layer.
+ * the engine actually reads out of a stored config scope.
  */
 
 export type TokenKind =

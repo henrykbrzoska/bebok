@@ -33,13 +33,6 @@ pub fn build_app() -> (Router, AppState) {
     let debug = Arc::new(DebugLog::new(
         bebok_core::session::persist::data_root().join("debug.log"),
     ));
-    // `BEBOK_CONFIG_BACKEND` is gone: config always comes from `bebok.db`. Say
-    // so loudly instead of silently ignoring a stale dev habit.
-    if std::env::var("BEBOK_CONFIG_BACKEND").is_ok() {
-        tracing::error!(
-            "BEBOK_CONFIG_BACKEND is ignored: config is stored in the bebok database only              (import legacy config files with POST /config/import-to-db)"
-        );
-    }
     {
         // Forward engine-side LLM debug events into the debug log.
         // Survives broadcast lag (a lagged receiver resyncs) and only exits

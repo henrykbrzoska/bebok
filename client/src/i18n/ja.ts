@@ -1287,4 +1287,8 @@ export const ja: Record<MessageKey, string> = {
   'explorer.hunkAfter': '現在',
   'explorer.hunkPureAdd': '（新規部分 — 以前は空）',
   'explorer.hunkRestore': 'この部分を復元',
+  'settings.rawTitleDb': '設定（完全な JSON）',
+  'settings.rawHintDb': 'bebok データベースに保存された設定スコープ：プロジェクトがグローバルを上書きします。スコープを編集して保存すると、スコープ全体が置き換えられ、下のすべてのカードが再読み込みされます。',
+  'settings.savedRawDb': '{scope} の設定を保存しました。',
+  'settings.providersGlobalOnly': 'プロバイダーとトップレベルの api_key はグローバルです：すべてのプロジェクトで 1 つのプロバイダー設定を共有します。プロジェクトは引き続き独自のモデルを選択できます。',
 };

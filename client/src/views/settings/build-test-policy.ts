@@ -5,7 +5,7 @@
  * Radio group for `verify.buildTest` (`auto` | `ask` | `off`) with help text
  * per mode, plus the same scope switch as the frontend card: the policy is a
  * user preference (global config) that a project may override
- * (`<project>/.bebok/config.json`). Saving is a `PUT /config?scope=...` delta
+ * (its `project:<dir>` scope). Saving is a `PUT /config?scope=...` delta
  * `{ verify: { buildTest } }`; the engine rebuilds the system-prompt section
  * (`agent::build_test_section`) on the next turn.
  *
@@ -92,7 +92,7 @@ export class BuildTestPolicyCard {
 
   /** The project layer sets its own value (overriding the global one). */
   readonly projectOverride = computed<BuildTestMode | null>(() =>
-    layerBuildTest(this.store.config()?.files?.project?.content),
+    layerBuildTest(this.store.config()?.scopes?.project?.content),
   );
 
   /** The mode currently shown on the radio group (pending or persisted). */

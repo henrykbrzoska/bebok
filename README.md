@@ -275,17 +275,19 @@ stdout is reserved for the `BEBOK_READY` handshake.
 
 ## Configuration
 
-Configuration is JSONC (comments preserved on write), layered
-defaults -> global -> project (`<project>/.bebok/config.json`, providers merge
-by name). The global file lives in the OS config directory (`dirs::config_dir()`):
+Configuration is stored in the engine database `bebok.db` (override with
+`BEBOK_DB`) and edited through Settings (or `GET`/`PUT /config`); there are no
+config files. It is layered defaults -> global -> project. **Providers are
+global**: `providers` and the top-level `api_key` live only in the global scope
+and are shared by every project; a project can still choose its own `model`.
 
-| OS | Global config | Engine data (sessions, digests) |
+| OS | Config directory (agents, skills) | Engine data (`bebok.db`, sessions) |
 |---|---|---|
-| Linux | `~/.config/bebok/config.json` | `~/.local/share/bebok/` |
-| Windows | `%APPDATA%\bebok\config.json` | `%APPDATA%\bebok\` |
-| macOS | `~/Library/Application Support/bebok/config.json` | `~/Library/Application Support/bebok/` |
+| Linux | `~/.config/bebok/` | `~/.local/share/bebok/` |
+| Windows | `%APPDATA%\bebok\` | `%APPDATA%\bebok\` |
+| macOS | `~/Library/Application Support/bebok/` | `~/Library/Application Support/bebok/` |
 
-Custom agents, `AGENTS.md` and `skill/*/SKILL.md` go next to it (`bebok/agent/`,
+Custom agents, `AGENTS.md` and `skill/*/SKILL.md` go in the config directory (`bebok/agent/`,
 `bebok/AGENTS.md`, `bebok/skill/`); the diagnostic log `bebok/debug.log` is cleared
 on every start and served only with `BEBOK_DIAGNOSTIC=1`. Background process logs
 land in `<project>/.bebok/run/<id>.log`.

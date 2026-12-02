@@ -1291,4 +1291,8 @@ export const pt: Record<MessageKey, string> = {
   'explorer.hunkAfter': 'Agora',
   'explorer.hunkPureAdd': '(novo fragmento — antes vazio)',
   'explorer.hunkRestore': 'Restaurar este fragmento',
+  'settings.rawTitleDb': 'Configuração (JSON completo)',
+  'settings.rawHintDb': 'Escopos de configuração guardados na base de dados do bebok: o projeto sobrepõe o global. Edite um escopo e guarde — o escopo inteiro é substituído e todos os cartões abaixo são recarregados.',
+  'settings.savedRawDb': 'Configuração {scope} guardada.',
+  'settings.providersGlobalOnly': 'Os provedores e o api_key principal são globais: uma única configuração de provedores para todos os projetos. Um projeto ainda pode escolher o seu próprio modelo.',
 };

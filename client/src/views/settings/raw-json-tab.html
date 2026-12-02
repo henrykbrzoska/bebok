@@ -1,6 +1,6 @@
 <div class="tab-head">
-  <h2>{{ t('settings.rawTitle') }}</h2>
-  <p>{{ t('settings.rawHint') }}</p>
+  <h2>{{ t('settings.rawTitleDb') }}</h2>
+  <p>{{ t('settings.rawHintDb') }}</p>
 </div>
 
 <div class="card raw-wide">
@@ -19,10 +19,13 @@
       [attr.aria-selected]="store.rawTab() === 'global'"
       (click)="store.setRawTab('global')"
     >{{ t('settings.rawGlobal') }}</button>
-    <span class="layer-path mono small faint" [attr.title]="layerPath()">
-      {{ layerPath() }}@if (!layerExists()) { · {{ t('settings.rawMissing') }} }
+    <span class="layer-path mono small faint" [attr.title]="layerScope()">
+      {{ layerScope() }}@if (!layerExists()) { · {{ t('settings.rawMissing') }} }
     </span>
   </div>
+  @if (store.rawTab() === 'project') {
+    <p class="card-sub" data-testid="raw-providers-global">{{ t('settings.providersGlobalOnly') }}</p>
+  }
 
   <div class="raw-split">
     <section class="pane" [attr.aria-label]="t('settings.rawEasyTitle')">
@@ -50,7 +53,7 @@
           autocomplete="off"
           autocapitalize="off"
           wrap="off"
-          [attr.aria-label]="t('settings.rawTitle')"
+          [attr.aria-label]="t('settings.rawTitleDb')"
           [ngModel]="text()"
           (ngModelChange)="setText($event)"
           (scroll)="syncScroll($event)"

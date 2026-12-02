@@ -219,7 +219,6 @@ pub fn spawn_scheduler(state: AppState) {
                             | crate::error::ApiError::NotFound(m)
                             | crate::error::ApiError::Conflict(m)
                             | crate::error::ApiError::Forbidden(m)
-                            | crate::error::ApiError::Gone(m)
                             | crate::error::ApiError::BadGateway(m)
                             | crate::error::ApiError::ServiceUnavailable(m)
                             | crate::error::ApiError::Internal(m)

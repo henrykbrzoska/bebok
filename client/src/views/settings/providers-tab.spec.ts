@@ -41,9 +41,9 @@ function configResponse(): ConfigResponse {
     mcp: [],
     agents: [],
     runtimes: { python: '', python3: '', node: '', php: '', docker: '', git: '' },
-    files: {
-      global: { exists: false, path: '', content: '{}' },
-      project: { exists: false, path: '', content: '{}' },
+    scopes: {
+      global: { scope: 'global', exists: false, content: '{}' },
+      project: { scope: 'project:/p', exists: false, content: '{}' },
     },
   };
 }
@@ -122,6 +122,9 @@ describe('ProvidersTab', () => {
   it('F3-4: saving providers is what writes the config', async () => {
     await component.store.saveProviders();
     expect(engine.putConfig).toHaveBeenCalled();
+    // Providers are global-only: always written to the global scope.
+    const opts = (engine.putConfig as jasmine.Spy).calls.mostRecent().args[2];
+    expect(opts).toEqual({ scope: 'global' });
   });
 
   it('F3-5: the kind select is disabled for a built-in provider', async () => {

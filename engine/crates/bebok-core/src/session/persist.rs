@@ -390,57 +390,6 @@ pub fn import_sessions_once(root: &Path) -> Result<bool, String> {
     })
 }
 
-/// Counters of a forced session import (the "Import to DB" button).
-#[derive(Debug, Default, Clone, serde::Serialize)]
-pub struct SessionImportStats {
-    pub scanned: usize,
-    pub imported: usize,
-    pub skipped: usize,
-    pub failed: usize,
-    pub errors: Vec<String>,
-}
-
-/// Re-import every session directory into `bebok.db`, ignoring the one-shot
-/// sentinel (upserts are idempotent). Marks the import done when nothing failed.
-pub fn import_all_sessions(root: &Path) -> Result<SessionImportStats, String> {
-    with_conn(&root.join("bebok.db"), |conn| {
-        let mut stats = SessionImportStats::default();
-        for (instance_hash, dir) in session_dirs(root) {
-            stats.scanned += 1;
-            match import_one(conn, &instance_hash, &dir) {
-                Ok(true) => stats.imported += 1,
-                Ok(false) => stats.skipped += 1,
-                Err(e) => {
-                    stats.failed += 1;
-                    if stats.errors.len() < 20 {
-                        stats.errors.push(format!("{}: {e}", dir.display()));
-                    }
-                }
-            }
-        }
-        if stats.failed == 0 {
-            db::set_import_done(conn, now_ms())?;
-        }
-        Ok(stats)
-    })
-}
-
-/// Distinct project directories of the live sessions stored in `bebok.db`.
-pub fn session_directories(root: &Path) -> Result<Vec<String>, String> {
-    with_conn(&root.join("bebok.db"), |conn| {
-        let mut stmt = conn
-            .prepare(
-                "SELECT DISTINCT directory FROM sessions \
-                 WHERE directory <> '' AND deleted_at IS NULL ORDER BY directory",
-            )
-            .map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))
-            .map_err(|e| e.to_string())?;
-        Ok(rows.flatten().collect())
-    })
-}
-
 /// Every `<root>/instances/<hash>/sessions/<id>` directory, with its hash.
 fn session_dirs(root: &Path) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();

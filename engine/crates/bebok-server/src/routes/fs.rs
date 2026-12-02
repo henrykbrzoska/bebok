@@ -22,53 +22,6 @@ pub struct FsQuery {
     pub binary: bool,
 }
 
-/// Response for a legacy `<project>/.bebok/config.json` write.
-///
-/// The file is not read by the engine any more (config lives in the bebok
-/// database), so recreating it would silently do nothing. Answer `410 Gone`
-/// with the new location so an agent learns where the config went.
-fn config_file_gone() -> axum::response::Response {
-    ApiError::gone(
-        "config is stored in the bebok database, not in .bebok/config.json \
-         (use GET/PUT /config, or the Settings raw JSON editor, scope project)",
-    )
-    .into_response()
-}
-
-fn is_project_config_path(root: &std::path::Path, rel: &str) -> bool {
-    let portable = rel.replace('\\', "/");
-    // `write_file_text` creates missing files, so canonicalization alone is
-    // insufficient when config.json does not exist yet. Normalize the
-    // validated relative path and compare it to the protected path first.
-    let mut normalized = std::path::PathBuf::new();
-    for component in std::path::Path::new(&portable).components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::Normal(part) => normalized.push(part),
-            _ => return false,
-        }
-    }
-    let config_rel = std::path::Path::new(".bebok").join("config.json");
-    if normalized == config_rel
-        || (cfg!(windows)
-            && normalized
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&config_rel.to_string_lossy()))
-    {
-        return true;
-    }
-
-    let target = root.join(portable);
-    let config_path = bebok_core::config::project_config_path(root);
-    matches!(
-        (
-            std::fs::canonicalize(target),
-            std::fs::canonicalize(config_path),
-        ),
-        (Ok(target), Ok(config_path)) if target == config_path
-    )
-}
-
 /// Map a file extension to a MIME media type for binary responses.
 fn media_type_from_path(rel: &str) -> &'static str {
     let ext = std::path::Path::new(rel)
@@ -137,14 +90,6 @@ pub async fn fs_file(
     let rel = q.path.as_deref().unwrap_or(".");
     bebok_core::explorer::validate_rel(&instance.root, rel)
         .map_err(|e| ApiError::bad_request(e).into_response())?;
-    // GET /config is the only HTTP surface for config contents; it redacts
-    // credentials. The generic file viewer must not expose the raw file.
-    if is_project_config_path(&instance.root, rel) {
-        return Err(
-            ApiError::forbidden("use /config to inspect project configuration").into_response(),
-        );
-    }
-
     if q.binary {
         read_binary(&instance.root, rel)
     } else {
@@ -196,9 +141,6 @@ pub async fn fs_file_write(
         .await
         .map_err(|e| err_response(&e))?;
     let rel = q.path.as_deref().unwrap_or(".");
-    if is_project_config_path(&instance.root, rel) {
-        return Err(config_file_gone());
-    }
     let content = body
         .get("content")
         .and_then(|c| c.as_str())
@@ -224,9 +166,6 @@ pub async fn fs_file_create(
         .await
         .map_err(|e| err_response(&e))?;
     let rel = q.path.as_deref().unwrap_or(".");
-    if is_project_config_path(&instance.root, rel) {
-        return Err(config_file_gone());
-    }
     match bebok_core::explorer::create_file(&instance.root, rel) {
         Ok(()) => Ok(Json(serde_json::json!({ "path": rel, "created": true }))),
         Err(e) => Err(ApiError::bad_request(e.to_string()).into_response()),
@@ -263,9 +202,6 @@ pub async fn fs_path_delete(
         .await
         .map_err(|e| err_response(&e))?;
     let rel = q.path.as_deref().unwrap_or(".");
-    if is_project_config_path(&instance.root, rel) {
-        return Err(config_file_gone());
-    }
     match bebok_core::explorer::delete_path(&instance.root, rel, q.recursive()) {
         Ok(()) => Ok(Json(serde_json::json!({ "path": rel, "deleted": true }))),
         Err(e) => Err(ApiError::bad_request(e.to_string()).into_response()),
@@ -308,9 +244,6 @@ pub async fn fs_rename(
         .get("to")
         .and_then(|v| v.as_str())
         .ok_or_else(|| ApiError::bad_request("missing 'to'").into_response())?;
-    if is_project_config_path(&instance.root, from) || is_project_config_path(&instance.root, to) {
-        return Err(config_file_gone());
-    }
     match bebok_core::explorer::rename_path(&instance.root, from, to) {
         Ok(()) => Ok(Json(
             serde_json::json!({ "from": from, "to": to, "renamed": true }),
@@ -371,76 +304,6 @@ mod tests {
         let response = String::from_utf8(response).unwrap();
         assert!(response.starts_with("HTTP/1.1 400"), "{response}");
         assert!(!response.contains("[fonts]"));
-        server.abort();
-        remove_test_dir(&base);
-    }
-
-    #[tokio::test]
-    async fn file_route_reports_the_retired_config_file_as_gone() {
-        let base =
-            std::env::temp_dir().join(format!("bebok-fs-config-http-{}", uuid::Uuid::new_v4()));
-        let root = base.join("root");
-        let config = root.join(".bebok/config.json");
-        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
-        let original = "{\n  \"model\": \"openai/gpt-4o\"\n}\n";
-        std::fs::write(&config, original).unwrap();
-        let state = AppState {
-            store: bebok_core::InstanceStore::with_data_dir(base.join("data")),
-            #[cfg(not(target_os = "android"))]
-            ptys: Arc::new(bebok_pty::PtyManager::new()),
-            debug: Arc::new(bebok_core::DebugLog::new(base.join("debug.log"))),
-            llm_trace: Arc::new(bebok_core::LlmTrace::new(2)),
-            remote_extensions: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
-            command_queue: Arc::new(tokio::sync::Mutex::new(crate::state::CommandRegistry::new())),
-            batches: Arc::new(bebok_core::BatchStore::new()),
-        };
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                crate::routes::build_api_router().with_state(state),
-            )
-            .await
-            .unwrap();
-        });
-
-        let directory = root
-            .to_string_lossy()
-            .replace('\\', "%5C")
-            .replace(':', "%3A")
-            .replace('/', "%2F");
-        let auth = crate::auth::token();
-        let request_body = r#"{"content":"mutated"}"#;
-        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-        let request = format!(
-            "PUT /fs/file?directory={directory}&path=.%5C.bebok%5C.%5Cconfig.json HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {auth}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{request_body}",
-            request_body.len()
-        );
-        stream.write_all(request.as_bytes()).await.unwrap();
-        let mut response = Vec::new();
-        stream.read_to_end(&mut response).await.unwrap();
-        let response = String::from_utf8(response).unwrap();
-        assert!(response.starts_with("HTTP/1.1 410"), "{response}");
-        assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
-
-        // The protected file must remain protected even when it is absent and
-        // the generic writer would otherwise create it.
-        std::fs::remove_file(&config).unwrap();
-        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-        let request = format!(
-            "PUT /fs/file?directory={directory}&path=.%5C.bebok%5C.%5Cconfig.json HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {auth}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{request_body}",
-            request_body.len()
-        );
-        stream.write_all(request.as_bytes()).await.unwrap();
-        let mut response = Vec::new();
-        stream.read_to_end(&mut response).await.unwrap();
-        let response = String::from_utf8(response).unwrap();
-        assert!(response.starts_with("HTTP/1.1 410"), "{response}");
-        assert!(
-            !config.exists(),
-            "the retired config file must not be recreated"
-        );
         server.abort();
         remove_test_dir(&base);
     }

@@ -105,7 +105,7 @@ registry. Do NOT pretend to be inside any specific project. When the user asks f
 coding work in a project, delegate to the `code` preset via a `task` call.
 
 Multi-project scope:
-- Read the global registry at ~/.bebok/config.json or project .bebok/config.json.
+- Read the project registry and config via the engine (`GET /config`, `GET /projects`) or Settings.
 - Use `list_dir`, `stat`, `read_file`, `glob`, `find` to discover project structures.
 - Track status across projects via session context or stored notes.
 

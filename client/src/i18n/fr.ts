@@ -1290,4 +1290,8 @@ export const fr: Record<MessageKey, string> = {
   'explorer.hunkAfter': 'Maintenant',
   'explorer.hunkPureAdd': '(nouveau fragment — précédemment vide)',
   'explorer.hunkRestore': 'Restaurer ce fragment',
+  'settings.rawTitleDb': 'Configuration (JSON complet)',
+  'settings.rawHintDb': 'Portées de configuration stockées dans la base bebok : le projet remplace le global. Modifiez une portée et enregistrez — toute la portée est remplacée, puis toutes les cartes ci-dessous se rechargent.',
+  'settings.savedRawDb': 'Configuration {scope} enregistrée.',
+  'settings.providersGlobalOnly': 'Les fournisseurs et l’api_key principal sont globaux : une seule configuration des fournisseurs pour tous les projets. Un projet peut toujours choisir son propre modèle.',
 };

@@ -4,21 +4,17 @@
 //! - `global`             — the global layer,
 //! - `project:<dir>`      — that project's layer.
 //!
-//! `config_docs.raw_jsonc` keeps the pretty-printed document of each scope so
-//! the GUI's raw JSON editor can round-trip it; `config_history` records every
-//! key change.
-//!
-//! The JSON/JSONC config **files** are only ever touched by
-//! [`super::import`] (`POST /config/import-to-db`) and by the fresh-install
-//! helpers in [`global_config_path`] / [`project_config_path`]. Nothing in the
-//! runtime reads them: there is no file fallback, and an empty database simply
+//! `config_history` records every key change. An empty database simply
 //! resolves to [`ResolvedConfig::default`].
+//!
+//! Provider configuration (`providers`, top-level `api_key`) is global-only:
+//! it is read from the `global` scope and ignored in project scopes.
 
 use rusqlite::Connection;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-use super::loader::apply;
+use super::loader::{Layer, apply_layer};
 use super::model::ResolvedConfig;
 
 /// Path of the config/session database: `$BEBOK_DB`, else
@@ -45,24 +41,6 @@ pub fn project_scope(directory: &Path) -> String {
         return format!("project:{}", canon.to_string_lossy());
     }
     format!("project:{}", directory.to_string_lossy())
-}
-
-/// Location of the legacy **global config file**.
-///
-/// Only the config import reads it (one-time, `POST /config/import-to-db`).
-/// It is never part of the runtime config path.
-pub fn global_config_path() -> PathBuf {
-    dirs::config_dir()
-        .map(|d| d.join("bebok").join("config.json"))
-        .unwrap_or_else(|| PathBuf::from("bebok-config.json"))
-}
-
-/// Location of the legacy **project config file** (`<dir>/.bebok/config.json`).
-///
-/// Only the config import reads it. It is never part of the runtime config
-/// path.
-pub fn project_config_path(directory: &Path) -> PathBuf {
-    directory.join(".bebok").join("config.json")
 }
 
 /// Open (creating if needed) the config database at the default path.
@@ -118,7 +96,12 @@ pub fn load_scoped(db_path: &Path, directory: &Path) -> Result<ResolvedConfig, S
             if let Some(obj) = read_scope_conn(&conn, scope)
                 && !obj.is_empty()
             {
-                apply(&mut cfg, &Value::Object(obj));
+                let layer = if scope == GLOBAL_SCOPE {
+                    Layer::Global
+                } else {
+                    Layer::Project
+                };
+                apply_layer(&mut cfg, &Value::Object(obj), layer);
             }
         }
     }
@@ -145,8 +128,7 @@ pub fn load(directory: &Path) -> ResolvedConfig {
 }
 
 /// Write a partial config delta (one row per top-level key) into `scope` of the
-/// database at `db_path`, recording history and refreshing the scope's raw
-/// document. A JSON `null` value deletes the key.
+/// database at `db_path`, recording history. A JSON `null` value deletes the key.
 pub fn write_delta_at(db_path: &Path, scope: &str, delta: &Value) -> Result<(), String> {
     let conn = crate::db::open_db_at(db_path)?;
     let obj = delta.as_object().ok_or("delta must be object")?;
@@ -180,26 +162,6 @@ pub fn write_delta_at(db_path: &Path, scope: &str, delta: &Value) -> Result<(), 
             conn.execute(
                 "INSERT INTO config_history(scope,key,old_value,new_value,ts) VALUES(?1,?2,?3,?4,?5)",
                 rusqlite::params![scope, k, old, if v.is_null() { None } else { Some(vj) }, now],
-            )
-            .map_err(|e| e.to_string())?;
-            // Keep the raw JSONC round-trip document in sync.
-            let raw: Option<String> = conn
-                .query_row(
-                    "SELECT raw_jsonc FROM config_docs WHERE scope=?1",
-                    [scope],
-                    |r| r.get(0),
-                )
-                .ok();
-            let raw = raw.unwrap_or_else(|| "{}".to_string());
-            let doc = super::jsonc::JsoncDocument::parse(&raw).map_err(|e| e.to_string())?;
-            let new_raw = if v.is_null() {
-                doc.with_remove(k)
-            } else {
-                doc.with_set(k, v)
-            };
-            conn.execute(
-                "INSERT INTO config_docs(scope,raw_jsonc,dirty) VALUES(?1,?2,1) ON CONFLICT(scope) DO UPDATE SET raw_jsonc=excluded.raw_jsonc, dirty=1",
-                rusqlite::params![scope, new_raw],
             )
             .map_err(|e| e.to_string())?;
         }
@@ -240,11 +202,6 @@ pub fn write_full_at(db_path: &Path, scope: &str, value: &Value) -> Result<(), S
             )
             .map_err(|e| e.to_string())?;
         }
-        conn.execute(
-            "INSERT INTO config_docs(scope,raw_jsonc,dirty) VALUES(?1,?2,1) ON CONFLICT(scope) DO UPDATE SET raw_jsonc=excluded.raw_jsonc, dirty=1",
-            rusqlite::params![scope, pretty],
-        )
-        .map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO config_history(scope,key,old_value,new_value,ts) VALUES(?1,?2,NULL,?3,?4)",
             rusqlite::params![scope, "__full__", pretty, now],
@@ -339,26 +296,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Regression: the config files are dead once the DB exists. A file edited
-    /// after the import must never change the resolved config (this was a real
-    /// bug: a dev engine started before the import kept reading the file).
     #[test]
-    fn file_changed_after_import_is_ignored() {
-        let (base, db) = temp_db("regression");
+    fn providers_and_api_key_are_global_only() {
+        let (base, db) = temp_db("global-only");
         let project = base.join("project");
-        write_delta_at(&db, GLOBAL_SCOPE, &json!({ "model": "zai/from-db" })).unwrap();
-
-        std::fs::create_dir_all(project.join(".bebok")).unwrap();
-        std::fs::write(
-            project.join(".bebok").join("config.json"),
-            r#"{ "model": "zai/from-file" }"#,
+        write_delta_at(
+            &db,
+            GLOBAL_SCOPE,
+            &json!({ "api_key": "g-key", "providers": [{ "name": "shared", "kind": "openai" }] }),
         )
         .unwrap();
-        let global_file = base.join("global.json");
-        std::fs::write(&global_file, r#"{ "model": "zai/from-file" }"#).unwrap();
-
+        write_delta_at(
+            &db,
+            &project_scope(&project),
+            &json!({
+                "api_key": "p-key",
+                "providers": [{ "name": "local-only", "kind": "openai" }],
+                "model": "shared/m"
+            }),
+        )
+        .unwrap();
         let cfg = load_scoped(&db, &project).unwrap();
-        assert_eq!(cfg.model, "zai/from-db", "the file must be ignored");
+        assert_eq!(cfg.api_key.as_deref(), Some("g-key"));
+        assert!(cfg.providers.iter().any(|p| p.name == "shared"));
+        assert!(!cfg.providers.iter().any(|p| p.name == "local-only"));
+        assert_eq!(cfg.model, "shared/m", "model stays per project");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

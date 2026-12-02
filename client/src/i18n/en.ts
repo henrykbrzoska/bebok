@@ -1298,5 +1298,9 @@ export const en = {
   'explorer.hunkAfter': 'Now',
   'explorer.hunkPureAdd': '(new fragment — previously empty)',
   'explorer.hunkRestore': 'Restore this fragment',
+  'settings.rawTitleDb': 'Config (full JSON)',
+  'settings.rawHintDb': 'Stored config scopes in the bebok database: project overrides global. Edit a scope and save — the whole scope is replaced, then every card below reloads.',
+  'settings.savedRawDb': '{scope} config saved.',
+  'settings.providersGlobalOnly': 'Providers and the top-level api_key are global: one provider setup is shared by every project. A project can still choose its own model.',
 };
 export type MessageKey = keyof typeof en;

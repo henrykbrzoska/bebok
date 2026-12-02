@@ -38,7 +38,7 @@ pub fn open_memory() -> Result<Connection, String> {
 
 /// Schema version this build expects. Bump it and add a `MIGRATION_Vn` block
 /// when the schema changes; never edit an applied migration.
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 fn init_db(conn: &Connection) -> Result<(), String> {
     // Required for `ON DELETE CASCADE` (batch_items -> batches).
@@ -76,6 +76,180 @@ fn init_db(conn: &Connection) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     conn.execute_batch(crate::config::store_ddl::MIGRATION_CONFIG)
         .map_err(|e| e.to_string())?;
+    // V3 needs `config_kv`, so it runs after the config DDL above.
+    if current < 3 {
+        apply_migration_fn(conn, 3, migrate_v3)?;
+    }
+    Ok(())
+}
+
+/// [`apply_migration`] for a step written in Rust: `step` runs inside the
+/// same transaction that records `version`.
+fn apply_migration_fn(
+    conn: &Connection,
+    version: i64,
+    step: fn(&Connection) -> Result<(), String>,
+) -> Result<(), String> {
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    step(&tx)?;
+    tx.execute(
+        "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+        rusqlite::params![version, crate::util::now_ms()],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+/// v3: providers are global-only, and the legacy config-file tables go.
+///
+/// 1. `providers` / `api_key` of every `project:*` scope are folded into the
+///    `global` scope ([`fold_project_providers`]), then deleted from the
+///    projects.
+/// 2. `config_docs`, `config_import_state`, `config_secrets` and
+///    `config_meta` (JSONC round-trip + file import bookkeeping) are dropped.
+fn migrate_v3(conn: &Connection) -> Result<(), String> {
+    fold_project_providers(conn)?;
+    conn.execute(
+        "DELETE FROM config_kv WHERE scope LIKE 'project:%' AND key IN ('providers', 'api_key')",
+        [],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute_batch(
+        "DROP TABLE IF EXISTS config_docs;
+         DROP TABLE IF EXISTS config_import_state;
+         DROP TABLE IF EXISTS config_secrets;
+         DROP TABLE IF EXISTS config_meta;",
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Merge every project's `providers` (by `name`) and top-level `api_key` into
+/// the `global` scope, recording each change in `config_history`.
+///
+/// An existing global entry wins; its empty fields (`endpoint`, `api_key`,
+/// `models`, `extra`) are filled from the project. Project-only providers are
+/// appended. A project `api_key` is copied only when global has none.
+fn fold_project_providers(conn: &Connection) -> Result<(), String> {
+    use serde_json::Value;
+
+    let read = |scope: &str, key: &str| -> Result<Option<Value>, String> {
+        let text: Option<String> = conn
+            .query_row(
+                "SELECT value_json FROM config_kv WHERE scope = ?1 AND key = ?2",
+                rusqlite::params![scope, key],
+                |r| r.get(0),
+            )
+            .map(Some)
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                e => Err(e.to_string()),
+            })?;
+        Ok(text.and_then(|t| serde_json::from_str(&t).ok()))
+    };
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT scope, key, value_json FROM config_kv
+             WHERE scope LIKE 'project:%' AND key IN ('providers', 'api_key')
+             ORDER BY scope, key",
+        )
+        .map_err(|e| e.to_string())?;
+    let rows: Vec<(String, String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+    drop(stmt);
+    if rows.is_empty() {
+        return Ok(());
+    }
+
+    let global = crate::config::GLOBAL_SCOPE;
+    let old_providers = read(global, "providers")?;
+    let old_api_key = read(global, "api_key")?;
+    let mut providers: Vec<Value> = old_providers
+        .as_ref()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    let mut api_key = old_api_key.clone();
+
+    let is_empty = |v: Option<&Value>| match v {
+        None | Some(Value::Null) => true,
+        Some(Value::String(s)) => s.trim().is_empty(),
+        Some(Value::Array(a)) => a.is_empty(),
+        Some(Value::Object(o)) => o.is_empty(),
+        _ => false,
+    };
+
+    for (_scope, key, text) in &rows {
+        let Ok(value) = serde_json::from_str::<Value>(text) else {
+            continue;
+        };
+        if key == "api_key" {
+            if is_empty(api_key.as_ref()) && !is_empty(Some(&value)) {
+                api_key = Some(value);
+            }
+            continue;
+        }
+        for entry in value.as_array().into_iter().flatten() {
+            let Some(name) = entry.get("name").and_then(|n| n.as_str()) else {
+                continue;
+            };
+            match providers
+                .iter_mut()
+                .find(|p| p.get("name").and_then(|n| n.as_str()) == Some(name))
+            {
+                Some(existing) => {
+                    let Some(existing) = existing.as_object_mut() else {
+                        continue;
+                    };
+                    for field in ["endpoint", "api_key", "models", "extra"] {
+                        if is_empty(existing.get(field)) && !is_empty(entry.get(field)) {
+                            existing.insert(field.to_string(), entry[field].clone());
+                        }
+                    }
+                }
+                None => providers.push(entry.clone()),
+            }
+        }
+    }
+
+    let now = crate::util::now_ms();
+    let new_providers = (!providers.is_empty()).then_some(Value::Array(providers));
+    for (key, old, new) in [
+        ("providers", old_providers, new_providers),
+        ("api_key", old_api_key, api_key),
+    ] {
+        let Some(new) = new else { continue };
+        if old.as_ref() == Some(&new) {
+            continue;
+        }
+        let new_json = serde_json::to_string(&new).map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO config_kv (scope, key, value_json, revision, updated_at)
+             VALUES (?1, ?2, ?3, 1, ?4)
+             ON CONFLICT(scope, key) DO UPDATE SET value_json = excluded.value_json,
+                 revision = revision + 1, updated_at = excluded.updated_at",
+            rusqlite::params![global, key, new_json, now],
+        )
+        .map_err(|e| e.to_string())?;
+        let old_json = old.map(|v| v.to_string());
+        conn.execute(
+            "INSERT INTO config_history (scope, key, old_value, new_value, ts)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![global, key, old_json, new_json, now],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    // The project rows are deleted by the caller; record that too.
+    for (scope, key, text) in &rows {
+        conn.execute(
+            "INSERT INTO config_history (scope, key, old_value, new_value, ts)
+             VALUES (?1, ?2, ?3, NULL, ?4)",
+            rusqlite::params![scope, key, text, now],
+        )
+        .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -812,18 +986,101 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(versions, vec![1, 2]);
+        assert_eq!(versions, vec![1, 2, 3]);
         let projects: i64 = conn
             .query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))
             .unwrap();
         assert_eq!(projects, 1);
         drop(conn);
-        // Reopening a v2 database must not re-apply V2 (would fail: table exists).
+        // Reopening must not re-apply V2 (would fail: table exists).
         let conn = open_db_at(&path).unwrap();
         let versions: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(versions, 2);
+        assert_eq!(versions, 3);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migration_v3_folds_project_providers_into_global_and_drops_legacy_tables() {
+        let dir = std::env::temp_dir().join(format!("bebok-db-v3-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("bebok.db");
+        {
+            // A v2 database: legacy config tables + providers in two projects.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);",
+            )
+            .unwrap();
+            conn.execute_batch(MIGRATION_V1).unwrap();
+            conn.execute_batch(MIGRATION_V2).unwrap();
+            conn.execute_batch(crate::config::store_ddl::MIGRATION_CONFIG)
+                .unwrap();
+            conn.execute_batch(
+                "INSERT INTO schema_migrations (version, applied_at) VALUES (1, 0), (2, 0);
+                 CREATE TABLE config_docs (scope TEXT PRIMARY KEY, raw_jsonc TEXT NOT NULL DEFAULT '{}');
+                 CREATE TABLE config_import_state (scope TEXT PRIMARY KEY, source_path TEXT NOT NULL);
+                 CREATE TABLE config_secrets (id INTEGER PRIMARY KEY, scope TEXT NOT NULL);
+                 CREATE TABLE config_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+            )
+            .unwrap();
+            let put = |scope: &str, key: &str, value: serde_json::Value| {
+                conn.execute(
+                    "INSERT INTO config_kv (scope, key, value_json, updated_at) VALUES (?1, ?2, ?3, 0)",
+                    rusqlite::params![scope, key, value.to_string()],
+                )
+                .unwrap();
+            };
+            put(
+                "global",
+                "providers",
+                serde_json::json!([{ "name": "zai", "kind": "openai", "endpoint": "https://g/v1" }]),
+            );
+            put(
+                "project:/a",
+                "providers",
+                serde_json::json!([
+                    { "name": "zai", "kind": "openai", "endpoint": "https://a/v1",
+                      "api_key": "zai-key", "models": ["glm-5"] },
+                    { "name": "local", "kind": "openai", "endpoint": "http://localhost:1/v1" }
+                ]),
+            );
+            put("project:/a", "model", serde_json::json!("zai/glm-5"));
+            put("project:/b", "api_key", serde_json::json!("top-key"));
+        }
+
+        let conn = open_db_at(&path).unwrap();
+        for table in [
+            "config_docs",
+            "config_import_state",
+            "config_secrets",
+            "config_meta",
+        ] {
+            assert!(!table_exists(&conn, table), "{table} must be dropped");
+        }
+        let get = |scope: &str, key: &str| -> Option<serde_json::Value> {
+            conn.query_row(
+                "SELECT value_json FROM config_kv WHERE scope = ?1 AND key = ?2",
+                rusqlite::params![scope, key],
+                |r| r.get::<_, String>(0),
+            )
+            .ok()
+            .map(|t| serde_json::from_str(&t).unwrap())
+        };
+        let providers = get("global", "providers").unwrap();
+        let providers = providers.as_array().unwrap();
+        assert_eq!(providers.len(), 2);
+        assert_eq!(providers[0]["name"], "zai");
+        assert_eq!(providers[0]["endpoint"], "https://g/v1", "global wins");
+        assert_eq!(providers[0]["api_key"], "zai-key", "empty field filled");
+        assert_eq!(providers[0]["models"][0], "glm-5");
+        assert_eq!(providers[1]["name"], "local", "project-only appended");
+        assert_eq!(get("global", "api_key").unwrap(), "top-key");
+        assert!(get("project:/a", "providers").is_none());
+        assert!(get("project:/b", "api_key").is_none());
+        assert_eq!(get("project:/a", "model").unwrap(), "zai/glm-5", "kept");
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
     }

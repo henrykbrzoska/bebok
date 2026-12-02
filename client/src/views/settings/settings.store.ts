@@ -162,8 +162,9 @@ export class SettingsStore {
   readonly rawGlobalText = signal('{}');
   readonly rawProjectExists = signal(false);
   readonly rawGlobalExists = signal(false);
-  readonly rawProjectPath = signal('');
-  readonly rawGlobalPath = signal('');
+  /** Scope keys of the raw layers (`project:<dir>` / `global`). */
+  readonly rawProjectScope = signal('');
+  readonly rawGlobalScope = signal('global');
 
   /**
    * Flat list of selectable models (`provider/model`): only usable providers
@@ -249,12 +250,12 @@ export class SettingsStore {
     this.phpPath.set(cfg.runtimes.php);
     this.dockerPath.set(cfg.runtimes.docker);
     this.gitPath.set(cfg.runtimes.git);
-    this.rawProjectText.set(cfg.files?.project?.content ?? '{}');
-    this.rawGlobalText.set(cfg.files?.global?.content ?? '{}');
-    this.rawProjectExists.set(!!cfg.files?.project?.exists);
-    this.rawGlobalExists.set(!!cfg.files?.global?.exists);
-    this.rawProjectPath.set(cfg.files?.project?.path ?? '');
-    this.rawGlobalPath.set(cfg.files?.global?.path ?? '');
+    this.rawProjectText.set(cfg.scopes?.project?.content ?? '{}');
+    this.rawGlobalText.set(cfg.scopes?.global?.content ?? '{}');
+    this.rawProjectExists.set(!!cfg.scopes?.project?.exists);
+    this.rawGlobalExists.set(!!cfg.scopes?.global?.exists);
+    this.rawProjectScope.set(cfg.scopes?.project?.scope ?? '');
+    this.rawGlobalScope.set(cfg.scopes?.global?.scope ?? 'global');
 
     // Keep the list selections valid after a reload.
     if (!this.providers().some((p) => p.name === this.selectedProvider())) {
@@ -300,7 +301,8 @@ export class SettingsStore {
     this.error.set(null);
     this.saved.set(null);
     try {
-      await this.engine.putConfig(dir, { providers: this.providersToPersist() });
+      // Providers are global-only: one provider config for every project.
+      await this.engine.putConfig(dir, { providers: this.providersToPersist() }, { scope: 'global' });
       this.saved.set(this.i18n.t('settings.savedProviders'));
       await this.reload();
     } catch (err) {
@@ -853,7 +855,7 @@ export class SettingsStore {
     this.saved.set(null);
   }
 
-  /** Save the active layer: the whole editor text replaces the layer file. */
+  /** Save the active layer: the whole editor text replaces the stored scope. */
   async saveRaw(): Promise<void> {
     const dir = this.directory();
     if (!dir || this.saving()) {
@@ -876,7 +878,7 @@ export class SettingsStore {
     this.saved.set(null);
     try {
       await this.engine.putConfig(dir, parsed, { scope, replace: true });
-      this.saved.set(this.i18n.t('settings.savedRaw', { scope }));
+      this.saved.set(this.i18n.t('settings.savedRawDb', { scope }));
       await this.reload();
     } catch (err) {
       this.error.set(this.describe(err));

@@ -1287,4 +1287,8 @@ export const ko: Record<MessageKey, string> = {
   'explorer.hunkAfter': '현재',
   'explorer.hunkPureAdd': '(새 조각 — 이전에는 비어 있음)',
   'explorer.hunkRestore': '이 조각 복원',
+  'settings.rawTitleDb': '설정 (전체 JSON)',
+  'settings.rawHintDb': 'bebok 데이터베이스에 저장된 설정 범위: 프로젝트가 전역을 덮어씁니다. 범위를 편집하고 저장하면 범위 전체가 교체되고 아래의 모든 카드가 다시 로드됩니다.',
+  'settings.savedRawDb': '{scope} 설정을 저장했습니다.',
+  'settings.providersGlobalOnly': '프로바이더와 최상위 api_key는 전역입니다: 모든 프로젝트가 하나의 프로바이더 설정을 공유합니다. 프로젝트는 여전히 자체 모델을 선택할 수 있습니다.',
 };

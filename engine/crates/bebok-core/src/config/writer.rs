@@ -98,9 +98,10 @@ mod tests {
         )
         .unwrap();
 
-        // The project scope wins over the global one on reload.
+        // The project scope wins over the global one on reload, except for
+        // provider configuration: `api_key` is global-only.
         let cfg = store::load_scoped(&db, &project_dir).unwrap();
-        assert_eq!(cfg.api_key.as_deref(), Some(k_project.as_str()));
+        assert_eq!(cfg.api_key.as_deref(), Some(k_global.as_str()));
         assert_eq!(cfg.model, "zai/glm-5.3");
         assert_eq!(cfg.skills["commit-helper"], false);
 

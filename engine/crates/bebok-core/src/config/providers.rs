@@ -1,12 +1,13 @@
 //! Provider-model persistence: upsert fetched models into the `providers`
-//! list of the `global` or a project config scope in `bebok.db`.
+//! list of the `global` config scope in `bebok.db`. Providers are global-only:
+//! one provider configuration is shared by every project.
 
 use std::path::Path;
 
 use bebok_llm::ProviderKind;
 
-use super::store::{self as config_store, GLOBAL_SCOPE, project_scope};
-use super::writer::{write_global_delta, write_project_delta};
+use super::store::{self as config_store, GLOBAL_SCOPE};
+use super::writer::write_global_delta;
 
 /// Persist a provider's known models into the **global** config scope
 /// (`providers` list, upsert by name, preserving kind/endpoint/api_key).
@@ -19,22 +20,6 @@ pub fn save_provider_models_global(
     write_global_delta(&delta)
 }
 
-/// Persist a provider's known models into a **project's** config scope
-/// (upsert by name, preserving kind/endpoint/api_key). This is what the GUI's
-/// "check available models" button calls for an instance/directory: the
-/// project layer is authoritative, so the fetched models surface in
-/// `GET /config` (global-only writes would be masked when a project
-/// re-declares the provider).
-pub fn save_provider_models(
-    directory: &Path,
-    name: &str,
-    kind: ProviderKind,
-    models: &[String],
-) -> Result<(), String> {
-    let delta = upsert_provider_models(&project_scope(directory), name, kind, models)?;
-    write_project_delta(directory, &delta)
-}
-
 /// [`save_provider_models_global`] against an explicit config database.
 pub fn save_provider_models_global_at(
     db_path: &Path,
@@ -44,19 +29,6 @@ pub fn save_provider_models_global_at(
 ) -> Result<(), String> {
     let delta = upsert_provider_models_in(db_path, GLOBAL_SCOPE, name, kind, models)?;
     config_store::write_delta_at(db_path, GLOBAL_SCOPE, &delta)
-}
-
-/// [`save_provider_models`] against an explicit config database.
-pub fn save_provider_models_at(
-    db_path: &Path,
-    directory: &Path,
-    name: &str,
-    kind: ProviderKind,
-    models: &[String],
-) -> Result<(), String> {
-    let scope = project_scope(directory);
-    let delta = upsert_provider_models_in(db_path, &scope, name, kind, models)?;
-    config_store::write_delta_at(db_path, &scope, &delta)
 }
 
 /// Read the `providers` array of `scope` and upsert `models` into the matching
@@ -158,12 +130,11 @@ mod tests {
     }
 
     #[test]
-    fn project_upsert_preserves_kind_endpoint_and_key_of_an_existing_entry() {
-        let (base, dir, db) = tmp("project");
-        let scope = project_scope(&dir);
+    fn global_upsert_preserves_kind_endpoint_and_key_of_an_existing_entry() {
+        let (base, _dir, db) = tmp("existing");
         config_store::write_delta_at(
             &db,
-            &scope,
+            GLOBAL_SCOPE,
             &json!({ "providers": [
                 { "name": "zai", "kind": "openai", "endpoint": "https://x/v1",
                   "api_key": "real-key", "models": ["old"] }
@@ -171,9 +142,9 @@ mod tests {
         )
         .unwrap();
 
-        save_provider_models_at(&db, &dir, "zai", ProviderKind::Openai, &["new".into()]).unwrap();
+        save_provider_models_global_at(&db, "zai", ProviderKind::Openai, &["new".into()]).unwrap();
 
-        let obj = config_store::read_scope_at(&db, &scope).unwrap();
+        let obj = config_store::read_scope_at(&db, GLOBAL_SCOPE).unwrap();
         let providers = obj["providers"].as_array().unwrap();
         assert_eq!(providers.len(), 1, "matching provider is updated in place");
         assert_eq!(providers[0]["models"][0], "new");
@@ -187,11 +158,11 @@ mod tests {
 
     #[test]
     fn other_config_keys_are_untouched() {
-        let (base, dir, db) = tmp("keep");
-        let scope = project_scope(&dir);
-        config_store::write_delta_at(&db, &scope, &json!({ "model": "zai/glm-5" })).unwrap();
-        save_provider_models_at(&db, &dir, "zai", ProviderKind::Openai, &["glm-5".into()]).unwrap();
-        let obj = config_store::read_scope_at(&db, &scope).unwrap();
+        let (base, _dir, db) = tmp("keep");
+        config_store::write_delta_at(&db, GLOBAL_SCOPE, &json!({ "model": "zai/glm-5" })).unwrap();
+        save_provider_models_global_at(&db, "zai", ProviderKind::Openai, &["glm-5".into()])
+            .unwrap();
+        let obj = config_store::read_scope_at(&db, GLOBAL_SCOPE).unwrap();
         assert_eq!(obj.get("model").unwrap(), "zai/glm-5");
         assert!(obj.contains_key("providers"));
         let _ = std::fs::remove_dir_all(&base);

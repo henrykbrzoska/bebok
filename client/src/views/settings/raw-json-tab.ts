@@ -68,8 +68,9 @@ export class RawJsonTab {
 
   readonly highlighted = computed(() => highlightJson(this.text(), this.diagnostics()));
 
-  readonly layerPath = computed(() =>
-    this.store.rawTab() === 'project' ? this.store.rawProjectPath() : this.store.rawGlobalPath(),
+  /** Scope key of the active layer (`project:<dir>` / `global`). */
+  readonly layerScope = computed(() =>
+    this.store.rawTab() === 'project' ? this.store.rawProjectScope() : this.store.rawGlobalScope(),
   );
 
   readonly layerExists = computed(() =>

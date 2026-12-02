@@ -1288,4 +1288,8 @@ export const hi: Record<MessageKey, string> = {
   'explorer.hunkAfter': 'अब',
   'explorer.hunkPureAdd': '(नया अंश — पहले खाली)',
   'explorer.hunkRestore': 'यह अंश पुनर्स्थापित करें',
+  'settings.rawTitleDb': 'कॉन्फ़िग (पूरा JSON)',
+  'settings.rawHintDb': 'bebok डेटाबेस में संग्रहीत कॉन्फ़िग स्कोप: प्रोजेक्ट ग्लोबल को ओवरराइड करता है। स्कोप संपादित करके सहेजें — पूरा स्कोप बदल दिया जाता है, फिर नीचे के सभी कार्ड फिर से लोड होते हैं।',
+  'settings.savedRawDb': '{scope} कॉन्फ़िग सहेजा गया।',
+  'settings.providersGlobalOnly': 'प्रोवाइडर और शीर्ष-स्तरीय api_key ग्लोबल हैं: सभी प्रोजेक्ट एक ही प्रोवाइडर सेटअप साझा करते हैं। प्रोजेक्ट फिर भी अपना मॉडल चुन सकता है।',
 };

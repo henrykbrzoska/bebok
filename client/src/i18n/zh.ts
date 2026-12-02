@@ -1287,4 +1287,8 @@ export const zh: Record<MessageKey, string> = {
   'explorer.hunkAfter': '现在',
   'explorer.hunkPureAdd': '（新增片段 — 之前为空）',
   'explorer.hunkRestore': '恢复此片段',
+  'settings.rawTitleDb': '配置（完整 JSON）',
+  'settings.rawHintDb': '保存在 bebok 数据库中的配置作用域：项目覆盖全局。编辑一个作用域并保存——整个作用域会被替换，然后下方所有卡片重新加载。',
+  'settings.savedRawDb': '{scope} 配置已保存。',
+  'settings.providersGlobalOnly': '提供商和顶层 api_key 是全局的：所有项目共享一套提供商配置。项目仍可选择自己的模型。',
 };

@@ -370,8 +370,7 @@ pub fn read_cache(path: &Path) -> Option<CodeMapCache> {
     Some(cache)
 }
 
-/// Atomic cache write (tmp + rename), same pattern as the JSONC config
-/// writers. Creates `<project>/.bebok/` when missing.
+/// Atomic cache write (tmp + rename). Creates `<project>/.bebok/` when missing.
 pub fn write_cache(path: &Path, cache: &CodeMapCache) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
