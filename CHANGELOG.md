@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.14.0 — 2026-12-02
+
+### Features
+- **config**: global-only providers, scope-based raw JSON editor (77cb3e3)
+
+### Other
+- update README to 1.14.0 (git panel, gutter, global providers, MCP bridge) (9d335b5)
+- release 1.13.3 (#53) (5777e2a)
+- release 1.13.3 (a2247af)
+- release 1.13.2 (d8dca17)
+
 ## 1.13.3 — 2026-12-02
 
 ### Features
