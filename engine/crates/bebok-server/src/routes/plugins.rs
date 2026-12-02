@@ -600,7 +600,12 @@ done
         .await
         .unwrap();
         assert_eq!(s["ok"], true);
-        assert_eq!(s["directory"], dir);
+        // CI's Windows TEMP may use an 8.3 path (RUNNER~1) while the store
+        // canonicalizes the root (runneradmin): compare canonical forms.
+        assert_eq!(
+            std::fs::canonicalize(s["directory"].as_str().unwrap()).unwrap(),
+            std::fs::canonicalize(&dir).unwrap()
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }
