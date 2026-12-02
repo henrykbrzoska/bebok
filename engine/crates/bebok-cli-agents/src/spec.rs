@@ -246,10 +246,13 @@ mod tests {
         let off = CliSpec::from_extra(&extra(json!({ "backend": "claude", "bebok_tools": false })))
             .unwrap();
         assert!(!off.bebok_mcp_active());
-        let user = CliSpec::from_extra(&extra(json!({ "backend": "claude", "profile": "user" })))
-            .unwrap();
+        let user =
+            CliSpec::from_extra(&extra(json!({ "backend": "claude", "profile": "user" }))).unwrap();
         assert!(user.bebok_tools);
-        assert!(!user.bebok_mcp_active(), "user mode has no hook to gate MCP calls");
+        assert!(
+            !user.bebok_mcp_active(),
+            "user mode has no hook to gate MCP calls"
+        );
     }
 
     #[test]

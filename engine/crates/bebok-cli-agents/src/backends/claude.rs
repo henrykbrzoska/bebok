@@ -1921,7 +1921,11 @@ mod tests {
             profile: ProfileMode::User,
             ..spec.clone()
         };
-        assert!(args_with(&user, &request(), &probe).iter().all(|a| a != "mcp__bebok"));
+        assert!(
+            args_with(&user, &request(), &probe)
+                .iter()
+                .all(|a| a != "mcp__bebok")
+        );
     }
 
     #[test]

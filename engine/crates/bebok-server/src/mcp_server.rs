@@ -338,8 +338,8 @@ impl HookEndpoint {
     /// `POST <url>/ask`: the engine shows the popup and answers with the
     /// tool's text once the user replies (or the question times out).
     async fn ask(&self, args: &Value) -> Result<String, String> {
-        let budget = bebok_core::agent::question_tool::QUESTION_TIMEOUT
-            + std::time::Duration::from_secs(60);
+        let budget =
+            bebok_core::agent::question_tool::QUESTION_TIMEOUT + std::time::Duration::from_secs(60);
         let client = reqwest::Client::builder()
             .timeout(budget)
             .build()
@@ -358,7 +358,9 @@ impl HookEndpoint {
             .map_err(|e| format!("bad answer from the engine: {e}"))?;
         if !status.is_success() {
             let detail = body.get("error").and_then(Value::as_str).unwrap_or("");
-            return Err(format!("the engine refused the question ({status}) {detail}"));
+            return Err(format!(
+                "the engine refused the question ({status}) {detail}"
+            ));
         }
         body.get("text")
             .and_then(Value::as_str)
