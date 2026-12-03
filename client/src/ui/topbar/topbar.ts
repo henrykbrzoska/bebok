@@ -3,7 +3,8 @@
  *
  * Left: breadcrumb - "Directory" always links back to Start, followed by the
  * current context (the session id in monospace on Chat, the screen name
- * elsewhere). Right: on Chat only, the right-drawer toggle which highlights
+ * elsewhere). Right: version chip, About, the `?` chip that replays the
+ * onboarding tour (every screen) and, on Chat only, the right-drawer toggle which highlights
  * while the drawer is open. The density toggle that used to sit here was
  * removed in F7-2 (compact spacing is now the app's only layout).
  *
@@ -17,6 +18,7 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import { RouterLink } from '@angular/router';
 
 import { SessionMeta, isSubAgentSession, parentSessionId } from '../../core/engine.dtos';
+import { TutorialStore } from '../../core/tutorial.store';
 import { UpdateStore } from '../../core/update.store';
 import { I18nService } from '../../i18n/i18n.service';
 import { ChatSessionStore } from '../../views/chat/chat-session.store';
@@ -44,6 +46,7 @@ export class Topbar {
   private readonly i18n = inject(I18nService);
   private readonly chat = inject(ChatSessionStore);
   private readonly project = inject(ProjectSessionsStore);
+  private readonly tutorial = inject(TutorialStore);
 
   readonly t = this.i18n.t.bind(this.i18n);
 
@@ -109,6 +112,14 @@ export class Topbar {
 
   toggleDrawer(): void {
     this.shell.toggleRightDrawer();
+  }
+
+  /** Whether the onboarding tour is running (highlights the `?` chip). */
+  readonly tutorialActive = this.tutorial.active;
+
+  /** Replay the onboarding tour (the `?` chip, always visible). */
+  startTutorial(): void {
+    this.tutorial.start();
   }
 }
 

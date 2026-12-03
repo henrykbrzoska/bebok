@@ -5,7 +5,7 @@
 </div>
 
 <div class="split">
-  <div class="side">
+  <div class="side" data-tour="provider-list">
     @for (provider of store.providers(); track provider.name) {
       <button
         type="button"
@@ -276,6 +276,7 @@
         <div class="actions spread">
           <button
             type="button"
+            data-tour="provider-test"
             (click)="checkModels(provider)"
             [disabled]="store.checkingProvider() !== null"
           >
@@ -285,7 +286,13 @@
               {{ t('settings.testConnection') }}
             }
           </button>
-          <button type="button" class="primary" (click)="store.saveProviders()" [disabled]="store.saving()">
+          <button
+            type="button"
+            class="primary"
+            data-tour="provider-save"
+            (click)="store.saveProviders()"
+            [disabled]="store.saving()"
+          >
             {{ t('settings.saveProviders') }}
           </button>
         </div>
@@ -344,7 +351,7 @@
 <!-- CLI agents: external agentic CLIs (Claude Code) the engine can drive as
      keyless providers. Kept below the provider editor because it is the
      on-ramp: "Add as provider" creates the entry the form then edits. -->
-<div class="card cli-card">
+<div class="card cli-card" data-tour="cli-card">
   <h3>{{ t('settings.cliAgentsTitle') }}</h3>
   <p class="card-sub">{{ t('settings.cliAgentsHint') }}</p>
 

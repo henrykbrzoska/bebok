@@ -80,6 +80,14 @@
   text-decoration: none;
 }
 
+.chip.tutorial {
+  display: inline-flex;
+  align-items: center;
+  min-width: 26px;
+  justify-content: center;
+  font-weight: 600;
+}
+
 .about-icon {
   font-size: var(--fs-12-5);
   line-height: 1;

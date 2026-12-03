@@ -166,17 +166,17 @@ describe('classifyInline', () => {
 describe('renderClassifiedInlineCode', () => {
   it('wraps a relative path as a clickable preview link when pathLinkClass is given', () => {
     const html = renderClassifiedInlineCode('apps/api', { pathLinkClass: 'preview-link' });
-    expect(html).toBe('<a href="apps/api" class="preview-link ic ic-path">apps/api</a>');
+    expect(html).toBe('<a href="apps/api" class="preview-link ic ic-path"><span class="ic-body">apps/api</span><span class="ic-copy" role="button" tabindex="0" title="Copy" aria-label="Copy">⧉</span></a>');
   });
 
   it('does not make a Windows absolute path clickable', () => {
     const html = renderClassifiedInlineCode('C:\\projects\\bebok', { pathLinkClass: 'preview-link' });
-    expect(html).toBe('<code class="ic ic-path">C:\\projects\\bebok</code>');
+    expect(html).toBe('<code class="ic ic-path"><span class="ic-body">C:\\projects\\bebok</span><span class="ic-copy" role="button" tabindex="0" title="Copy" aria-label="Copy">⧉</span></code>');
   });
 
   it('renders a plain path chip when no pathLinkClass is configured', () => {
     const html = renderClassifiedInlineCode('apps/api');
-    expect(html).toBe('<code class="ic ic-path">apps/api</code>');
+    expect(html).toBe('<code class="ic ic-path"><span class="ic-body">apps/api</span><span class="ic-copy" role="button" tabindex="0" title="Copy" aria-label="Copy">⧉</span></code>');
   });
 
   it('opens an http(s) URL as a real external link', () => {
@@ -186,7 +186,7 @@ describe('renderClassifiedInlineCode', () => {
 
   it('renders a bare route as plain colored text, not a link', () => {
     const html = renderClassifiedInlineCode('/api/health');
-    expect(html).toBe('<code class="ic ic-route">/api/health</code>');
+    expect(html).toBe('<code class="ic ic-route"><span class="ic-body">/api/health</span><span class="ic-copy" role="button" tabindex="0" title="Copy" aria-label="Copy">⧉</span></code>');
     expect(html).not.toContain('<a ');
   });
 

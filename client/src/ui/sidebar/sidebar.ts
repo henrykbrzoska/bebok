@@ -25,11 +25,14 @@ import { Router } from '@angular/router';
 import { AgentInfo, SessionMeta, isSubAgentSession, parentSessionId } from '../../core/engine.dtos';
 import { EngineClient } from '../../core/engine-client.service';
 import { EventsStore } from '../../core/events.store';
+import { ExplorerSelectionStore } from '../../core/explorer-selection.store';
 import { OpenSessionsStore } from '../../core/open-sessions.store';
 import { SessionActivityStore } from '../../core/session-activity.store';
 import { ToolSafetyStore } from '../../core/tool-safety.store';
 import { I18nService } from '../../i18n/i18n.service';
 import { LANGUAGES, type Language } from '../../i18n';
+import { ContextMenuDirective } from '../context-menu/context-menu.directive';
+import { ContextMenuService } from '../context-menu/context-menu.service';
 import { BranchBadge } from '../new-session-dialog/branch-badge';
 import { NewSessionDialog } from '../new-session-dialog/new-session-dialog';
 import { NewSessionDialogStore } from '../new-session-dialog/new-session-dialog.store';
@@ -37,6 +40,7 @@ import { ProjectSessionsStore } from '../shell/project-sessions.store';
 import { ShellStore, type Screen } from '../shell/shell.store';
 import { StatusDot, type StatusTone } from '../status-dot/status-dot';
 import { NavIcon, type NavIconName } from './nav-icon';
+import { SIDEBAR_SESSION_PROVIDER, isRemoteEngineUrl, type SidebarSessionPayload } from './sidebar.menus';
 
 /** Indent per nesting level of a sub-agent row (px). */
 const ROW_INDENT_PX = 14;
@@ -48,7 +52,7 @@ const MAX_ROW_DEPTH = 4;
 @Component({
   selector: 'app-sidebar',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, StatusDot, BranchBadge, NewSessionDialog, NavIcon],
+  imports: [FormsModule, StatusDot, BranchBadge, NewSessionDialog, NavIcon, ContextMenuDirective],
   templateUrl: './sidebar.html',
   styleUrl: './sidebar.css',
 })
@@ -63,6 +67,12 @@ export class Sidebar {
   private readonly engine = inject(EngineClient);
   private readonly i18n = inject(I18nService);
   private readonly router = inject(Router);
+  private readonly menus = inject(ContextMenuService);
+  private readonly explorerSelection = inject(ExplorerSelectionStore);
+
+  constructor() {
+    this.menus.register(SIDEBAR_SESSION_PROVIDER);
+  }
 
   /** Engine URL with the per-launch capability token (`…/?token=…`), shown on click. */
   readonly engineUrl = computed(() => this.engine.engineUrlWithToken());
@@ -284,6 +294,41 @@ export class Sidebar {
 
   isCurrentSession(session: SessionMeta): boolean {
     return this.shell.currentSessionId() === session.id;
+  }
+
+  /**
+   * Payload for the `sidebar.session` context menu: copy callbacks go
+   * through `ContextMenuService.copyText` (clipboard + fallback), Explorer
+   * navigation through `ExplorerSelectionStore` + router, the file-manager
+   * reveal through `EngineClient.fsReveal` (local engine only — the provider
+   * disables the item on a remote engine).
+   */
+  sessionMenuData(session: SessionMeta): SidebarSessionPayload {
+    return {
+      session,
+      remoteEngine: isRemoteEngineUrl(this.engine.engineUrlWithToken()),
+      actions: {
+        copyText: (text: string) => void this.menus.copyText(text),
+        openInExplorer: () => {
+          const dir = session.directory ?? '';
+          if (!dir) {
+            return;
+          }
+          // `?directory=` is what pins the Explorer to *this* session's
+          // folder; without it the view falls back to the last directory the
+          // engine remembers (the project root) and shows the wrong tree.
+          this.explorerSelection.openInExplorer(dir, '');
+          void this.router.navigate(['/explorer'], { queryParams: { directory: dir } });
+        },
+        showInFileManager: () => {
+          const dir = session.directory ?? '';
+          if (!dir) {
+            return;
+          }
+          void this.engine.fsReveal(dir).catch(() => {});
+        },
+      },
+    };
   }
 
   openSession(session: SessionMeta): void {

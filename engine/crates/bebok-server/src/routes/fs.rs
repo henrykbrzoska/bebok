@@ -1,6 +1,7 @@
 //! Explorer routes: `GET /fs/tree`, `GET/PUT/POST /fs/file`, `POST /fs/dir`,
 //! `DELETE /fs/path`, `POST /fs/rename`, `GET /fs/definition`, `GET /fs/search`,
-//! `POST /fs/complete`, `GET/PUT /fs/workspace`.
+//! `POST /fs/complete`, `GET/PUT /fs/workspace`, `POST /fs/resolve`,
+//! `POST /fs/reveal`.
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -426,8 +427,8 @@ pub struct FsSearchQuery {
 
 /// `GET /fs/search` -> `{ text: {results, files_matched, files_searched,
 /// truncated}, symbols: [...], indexed: bool }`. Text hits come from a
-/// gitignore-aware scan whose file order follows the `bebok-index` ranking
-/// when the plugin is available; symbols are tree-sitter definitions whose
+/// gitignore-aware scan whose file order follows the built-in code index
+/// ranking when the index is enabled and ready; symbols are tree-sitter definitions whose
 /// name contains the query (only for identifier-like, non-regex queries).
 pub async fn fs_search(
     State(state): State<AppState>,
@@ -619,4 +620,91 @@ pub async fn fs_workspace_put(
         .map_err(|e| ApiError::internal(e.to_string()).into_response())?
         .map_err(|e| ApiError::internal(e).into_response())?;
     Ok(Json(serde_json::json!({ "saved": true })))
+}
+
+/// `POST /fs/resolve?directory=` query (the paths travel in the body).
+#[derive(Deserialize)]
+pub struct FsResolveQuery {
+    pub directory: String,
+}
+
+/// `POST /fs/resolve` body: paths mentioned in free text.
+#[derive(Deserialize)]
+pub struct FsResolveBody {
+    pub paths: Vec<String>,
+}
+
+/// `POST /fs/resolve` -> `{ results: [{ input, status, path, line, candidates }] }`:
+/// maps paths mentioned in text (`src/x.rs:12`, a suffix such as
+/// `template/sf/list.phtml`, `a/…` from a diff) onto real project files.
+/// `status` is `exact | suffix | ambiguous | dir | none`; suffix matches use a
+/// gitignore-aware file list cached per project for ~30 s. Max 200 paths.
+pub async fn fs_resolve(
+    State(state): State<AppState>,
+    Query(q): Query<FsResolveQuery>,
+    Json(body): Json<FsResolveBody>,
+) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    if body.paths.len() > super::fs_path::MAX_RESOLVE_PATHS {
+        return Err(ApiError::bad_request(format!(
+            "too many paths: {} (max {})",
+            body.paths.len(),
+            super::fs_path::MAX_RESOLVE_PATHS
+        ))
+        .into_response());
+    }
+    let instance = state
+        .store
+        .get_or_create_instance(&q.directory)
+        .await
+        .map_err(|e| err_response(&e))?;
+    let root = instance.root.clone();
+    let results = tokio::task::spawn_blocking(move || {
+        let mut list: Option<std::sync::Arc<Vec<String>>> = None;
+        let mut files = || {
+            list.get_or_insert_with(|| super::fs_path::cached_files(&root))
+                .clone()
+        };
+        body.paths
+            .iter()
+            .map(|p| super::fs_path::resolve_one(&root, p, &mut files))
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()).into_response())?;
+    Ok(Json(serde_json::json!({ "results": results })))
+}
+
+/// `POST /fs/reveal` body: project-relative path, default `.` (the root).
+#[derive(Deserialize)]
+pub struct FsRevealBody {
+    #[serde(default)]
+    pub path: Option<String>,
+}
+
+/// `POST /fs/reveal?directory=` -> opens `path` in the OS file manager
+/// (`explorer.exe` / `open` / `xdg-open`, falling back to `gio open`) and
+/// returns `{ ok: true, path: <absolute> }` without waiting for it.
+pub async fn fs_reveal(
+    State(state): State<AppState>,
+    Query(q): Query<FsResolveQuery>,
+    Json(body): Json<FsRevealBody>,
+) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    let instance = state
+        .store
+        .get_or_create_instance(&q.directory)
+        .await
+        .map_err(|e| err_response(&e))?;
+    let rel = body.path.as_deref().unwrap_or(".");
+    bebok_core::explorer::validate_rel(&instance.root, rel)
+        .map_err(|e| ApiError::bad_request(e).into_response())?;
+    let abs = super::fs_path::abs_path(&instance.root, &rel.replace('\\', "/"));
+    if std::fs::metadata(&abs).is_err() {
+        return Err(ApiError::bad_request(format!("path not found: {rel}")).into_response());
+    }
+    super::fs_path::open_in_file_manager(&abs).map_err(|e| {
+        ApiError::internal(format!("failed to open file manager: {e}")).into_response()
+    })?;
+    Ok(Json(
+        serde_json::json!({ "ok": true, "path": abs.to_string_lossy() }),
+    ))
 }

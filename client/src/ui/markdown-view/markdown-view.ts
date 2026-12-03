@@ -17,12 +17,23 @@ import {
   Component,
   ViewEncapsulation,
   computed,
+  inject,
   input,
   output,
 } from '@angular/core';
 
+import { I18nService } from '../../i18n/i18n.service';
+import { ContextMenuService } from '../context-menu/context-menu.service';
 import { renderMarkdownView } from './markdown-view.render';
+import { splitLineRef } from '../../core/line-ref';
 import { resolveRelativePath } from './relative-path';
+
+/** A followed relative link, with the line it points at (`a.rs#L23`, `a.rs:23`). */
+export interface MarkdownLinkTarget {
+  path: string;
+  line?: number;
+  column?: number;
+}
 
 @Component({
   selector: 'app-markdown-view',
@@ -124,21 +135,61 @@ export class MarkdownViewComponent {
 
   /** Emits the resolved engine path when a relative link is clicked. */
   readonly linkClick = output<string>();
+  /** The same click as `linkClick`, plus the "go to line" part of the href. */
+  readonly linkTarget = output<MarkdownLinkTarget>();
 
   readonly html = computed(() => renderMarkdownView(this.source()));
 
+  private readonly i18n = inject(I18nService);
+  private readonly menus = inject(ContextMenuService);
+  readonly t = this.i18n.t.bind(this.i18n);
+
   onClick(event: MouseEvent): void {
     const target = event.target as HTMLElement | null;
+    // A fenced code block carries a copy affordance (see
+    // `ui/code-highlight`: `.code-block` + `.code-copy`); it wins over any
+    // link the block might sit next to.
+    const copy = target?.closest?.('.code-copy') as HTMLElement | null;
+    if (copy) {
+      event.preventDefault();
+      const block = copy.closest('.code-block') ?? copy.parentElement;
+      const code = block?.querySelector('pre code') ?? block?.querySelector('pre');
+      const text = code?.textContent ?? '';
+      if (!text.trim()) {
+        return;
+      }
+      const glyph = copy.textContent ?? '⧉';
+      const title = copy.getAttribute('title') ?? '';
+      void this.menus.copyText(text).then((ok) => {
+        if (!ok) {
+          return;
+        }
+        copy.classList.add('copied');
+        copy.setAttribute('title', this.t('chat.copied'));
+        copy.setAttribute('aria-label', this.t('chat.copied'));
+        copy.textContent = '✓';
+        setTimeout(() => {
+          copy.classList.remove('copied');
+          copy.setAttribute('title', title);
+          copy.setAttribute('aria-label', title);
+          copy.textContent = glyph;
+        }, 1500);
+      });
+      return;
+    }
     const anchor = target?.closest?.('a.relative-link') as HTMLAnchorElement | null;
     if (!anchor) {
       return;
     }
     const href = anchor.getAttribute('href') ?? '';
-    const resolved = resolveRelativePath(this.basePath(), href);
+    // `src/a.rs#L23` / `src/a.rs:23`: resolve the file part, keep the line.
+    const ref = splitLineRef(href);
+    const resolved = resolveRelativePath(this.basePath(), ref.line !== undefined ? ref.path : href);
     if (resolved === null) {
       return;
     }
     event.preventDefault();
     this.linkClick.emit(resolved);
+    this.linkTarget.emit({ path: resolved, line: ref.line, column: ref.column });
   }
 }

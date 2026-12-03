@@ -18,6 +18,7 @@ import { provideRouter } from '@angular/router';
 import { Part, ToolSafetyEntry } from '../../../core/engine.dtos';
 import { ToolSafetyStore } from '../../../core/tool-safety.store';
 import { UiPrefsStore } from '../../../core/ui-prefs.store';
+import { ContextMenuService } from '../../../ui/context-menu/context-menu.service';
 import { CHAT_TOOL_PROVIDER } from '../chat.menus';
 import { ToolPartComponent } from './tool-part';
 
@@ -471,5 +472,128 @@ describe('ToolPartComponent context menu (chat.tool)', () => {
     expect(data.output).toBe('');
     const items = CHAT_TOOL_PROVIDER.build({ data, selection: '' });
     expect(items[0].disabled).toBeTrue();
+  });
+});
+
+describe('ToolPartComponent copy buttons', () => {
+  let fixture: ComponentFixture<ToolPartComponent>;
+  let prefs: UiPrefsStore;
+  let menus: ContextMenuService;
+
+  function toggle(): HTMLButtonElement {
+    return fixture.nativeElement.querySelector('.head-toggle');
+  }
+
+  function copyButton(testid: string): HTMLButtonElement | null {
+    return fixture.nativeElement.querySelector(`[data-testid="${testid}"]`);
+  }
+
+  /** copyText resolves asynchronously; let the click handler finish. */
+  async function settle(): Promise<void> {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await fixture.whenStable();
+  }
+
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [ToolPartComponent],
+      providers: [provideZonelessChangeDetection(), provideRouter([])],
+    });
+    prefs = TestBed.inject(UiPrefsStore);
+    prefs.setExpandToolCallsByDefault(false);
+    menus = TestBed.inject(ContextMenuService);
+    spyOn(menus, 'copyText').and.resolveTo(true);
+    fixture = TestBed.createComponent(ToolPartComponent);
+  });
+
+  afterEach(() => {
+    prefs.setExpandToolCallsByDefault(false);
+  });
+
+  it('copies the raw bash command (not the JSON args) and the raw output', async () => {
+    fixture.componentRef.setInput('part', BASH);
+    await fixture.whenStable();
+    toggle().click();
+    await fixture.whenStable();
+
+    const inputBtn = copyButton('copy-tool-input')!;
+    expect(inputBtn).not.toBeNull();
+    expect(inputBtn.getAttribute('aria-label')).toBe('Copy command');
+
+    inputBtn.click();
+    await settle();
+    expect(menus.copyText).toHaveBeenCalledWith('npm test -- --watch=false');
+
+    const outputBtn = copyButton('copy-tool-output')!;
+    expect(outputBtn.getAttribute('aria-label')).toBe('Copy tool output');
+    outputBtn.click();
+    await settle();
+    expect(menus.copyText).toHaveBeenCalledWith('ok');
+  });
+
+  it('copies the argument JSON for a non-bash tool', async () => {
+    fixture.componentRef.setInput('part', READ);
+    await fixture.whenStable();
+    toggle().click();
+    await fixture.whenStable();
+
+    const inputBtn = copyButton('copy-tool-input')!;
+    expect(inputBtn.getAttribute('aria-label')).toBe('Copy tool input');
+    inputBtn.click();
+    await settle();
+    const copied = (menus.copyText as jasmine.Spy).calls.mostRecent().args[0] as string;
+    expect(copied).toContain('src/main.ts');
+    expect(copied).not.toContain('<');
+  });
+
+  it('shows the "copied" glyph and label after a successful copy', async () => {
+    fixture.componentRef.setInput('part', BASH);
+    await fixture.whenStable();
+    toggle().click();
+    await fixture.whenStable();
+
+    copyButton('copy-tool-input')!.click();
+    await settle();
+
+    const btn = copyButton('copy-tool-input')!;
+    expect(btn.classList.contains('copied')).toBeTrue();
+    expect(btn.textContent!.trim()).toBe('✓');
+    expect(btn.getAttribute('aria-label')).toBe('Copied');
+  });
+
+  it('does not show the copied state when the clipboard write fails', async () => {
+    (menus.copyText as jasmine.Spy).and.resolveTo(false);
+    fixture.componentRef.setInput('part', BASH);
+    await fixture.whenStable();
+    toggle().click();
+    await fixture.whenStable();
+
+    copyButton('copy-tool-input')!.click();
+    await settle();
+    expect(copyButton('copy-tool-input')!.classList.contains('copied')).toBeFalse();
+  });
+
+  it('copies the error text from a failed call', async () => {
+    fixture.componentRef.setInput('part', FAILED);
+    await fixture.whenStable();
+    toggle().click();
+    await fixture.whenStable();
+
+    const outputBtn = copyButton('copy-tool-output')!;
+    expect(outputBtn).not.toBeNull();
+    outputBtn.click();
+    await settle();
+    expect(menus.copyText).toHaveBeenCalledWith('boom');
+  });
+
+  it('has no output copy button while the call is still running', async () => {
+    fixture.componentRef.setInput('part', FETCH_RUNNING);
+    await fixture.whenStable();
+    toggle().click();
+    await fixture.whenStable();
+
+    expect(copyButton('copy-tool-input')).not.toBeNull();
+    expect(copyButton('copy-tool-output')).toBeNull();
   });
 });

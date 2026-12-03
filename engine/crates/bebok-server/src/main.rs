@@ -30,9 +30,11 @@ mod state;
 /// Default `RUST_LOG` when the environment does not set one. chromiumoxide's
 /// CDP handler logs a WARN for every event it cannot deserialise (~20 per
 /// `browser_open` against current Chrome, all harmless), so it is capped at
-/// ERROR to keep the engine log readable (E2E R12).
+/// ERROR to keep the engine log readable (E2E R12). tantivy logs every
+/// segment flush / merge / GC'd file at INFO (hundreds of lines per code
+/// index build), so it is capped at WARN.
 fn default_log_filter() -> &'static str {
-    "info,chromiumoxide::handler=error"
+    "info,chromiumoxide::handler=error,tantivy=warn"
 }
 
 #[tokio::main]

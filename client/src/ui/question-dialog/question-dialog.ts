@@ -9,6 +9,7 @@ import {
   linkedSignal,
   output,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 
@@ -410,13 +411,25 @@ export class QuestionDialog implements OnDestroy {
     });
     // Resync: if a `question.asked` event was missed (reconnect, late mount),
     // the turn would block forever with no dialog. Ask the engine for pending
-    // prompts whenever the active session changes.
+    // prompts whenever the active session changes, and again every time the
+    // event stream comes back up - a drop in the SSE connection is exactly
+    // when a prompt can be missed. The engine also re-publishes an
+    // unanswered question every few seconds, so this is the second net rather
+    // than the only one.
     effect(() => {
       const sessionID = this.activeSessionID();
       if (!sessionID) {
         return;
       }
       void this.resync(sessionID);
+    });
+    effect(() => {
+      const live = this.events.state() === 'live';
+      const sessionID = this.activeSessionID();
+      if (!live || !sessionID) {
+        return;
+      }
+      untracked(() => void this.resync(sessionID));
     });
     // Focus the first answer control of a new prompt so keyboard users can start at once.
     effect(() => {

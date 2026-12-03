@@ -447,9 +447,23 @@ async fn call_tool(state: &McpState, id: Value, params: Value) -> Value {
     // Under a Bebok CLI turn (the `bebok` server in Claude's profile) this
     // process has no UI session, so the question goes to the engine, which
     // owns the session and its popup.
-    if name == bebok_core::agent::question_tool::QUESTION_TOOL
-        && let Some(hook) = HookEndpoint::from_env()
-    {
+    if name == bebok_core::agent::question_tool::QUESTION_TOOL {
+        let Some(hook) = HookEndpoint::from_env() else {
+            // Standalone MCP mode (`claude mcp add bebok -- bebok-server mcp`),
+            // or a `profile: "user"` CLI turn: no engine owns this process, so
+            // there is no window to show a prompt in and nobody to answer it.
+            // Failing fast beats the alternative - the tool used to block on a
+            // question no client could ever see, until the 15-minute timeout
+            // (or until the process was killed, which came back as a bare
+            // "ask_user: aborted"). The model can then just ask in chat.
+            let text = "ask_user is unavailable here: this Bebok MCP server has no \
+                        attached engine UI to ask the question in. Ask the user in \
+                        the chat message instead of calling this tool.";
+            return ok_response(
+                id,
+                json!({"content": [{"type": "text", "text": text}], "isError": false}),
+            );
+        };
         let text = match hook.ask(&args).await {
             Ok(text) => text,
             Err(e) => format!("ask_user: {e}"),

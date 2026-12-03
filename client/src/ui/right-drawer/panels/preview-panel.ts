@@ -32,6 +32,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  afterRenderEffect,
   DestroyRef,
   ElementRef,
   computed,
@@ -45,8 +46,9 @@ import { Router } from '@angular/router';
 
 import { EngineClient } from '../../../core/engine-client.service';
 import { ExplorerSelectionStore, PreviewRequest } from '../../../core/explorer-selection.store';
+import { splitLineRef } from '../../../core/line-ref';
 import { I18nService } from '../../../i18n/i18n.service';
-import { MarkdownViewComponent } from '../../markdown-view/markdown-view';
+import { MarkdownViewComponent, type MarkdownLinkTarget } from '../../markdown-view/markdown-view';
 
 function describe(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -172,6 +174,38 @@ export class PreviewPanel {
   private readonly pickerInput = viewChild<ElementRef<HTMLInputElement>>('pickerInput');
 
   readonly currentPath = computed<string | null>(() => this.history()[this.historyIndex()] ?? null);
+
+  /** "Go to line" target of the current document (a `a.rs:23` link, a picker
+   *  query `a.rs:23`); null when the document was opened without one. */
+  readonly targetLine = signal<number | null>(null);
+  private targetColumn: number | undefined;
+  /** Set when a target arrives; the next render scrolls it into view once. */
+  private scrollToTarget = false;
+  /**
+   * The raw view split around the target line, so that one line can be
+   * highlighted without re-rendering the file line by line. Null when there
+   * is no target or the file is shorter than the target.
+   */
+  readonly rawParts = computed<{ before: string; hit: string; after: string } | null>(() => {
+    const line = this.targetLine();
+    const text = this.content();
+    if (!line || !text) {
+      return null;
+    }
+    let start = 0;
+    for (let n = 1; n < line; n += 1) {
+      const nl = text.indexOf('\n', start);
+      if (nl < 0) {
+        return null;
+      }
+      start = nl + 1;
+    }
+    const end = text.indexOf('\n', start);
+    const stop = end < 0 ? text.length : end;
+    return { before: text.slice(0, start), hit: text.slice(start, stop), after: text.slice(stop) };
+  });
+  /** Show the source (not the rendered markdown) when a line was asked for. */
+  readonly showRendered = computed(() => this.isMarkdown() && this.targetLine() === null);
   /** Last path segment - the header shows this, the tooltip the full path. */
   readonly currentName = computed(() => {
     const p = this.currentPath();
@@ -203,7 +237,8 @@ export class PreviewPanel {
   );
 
   readonly pickerResults = computed<string[]>(() => {
-    const q = this.pickerQuery().trim().toLowerCase();
+    // `a.rs:23` / `a.rs line 23` filter by the file part only.
+    const q = splitLineRef(this.pickerQuery()).path.toLowerCase();
     const files = this.pickerFiles();
     const list = q ? files.filter((f) => fuzzyMatch(f.toLowerCase(), q)) : files;
     return list.slice(0, PICKER_MAX_RESULTS);
@@ -227,20 +262,39 @@ export class PreviewPanel {
         this.openRequest(req);
       });
     });
+    // Bring the targeted line into view once per target (not on every poll).
+    afterRenderEffect(() => {
+      if (!this.rawParts()) {
+        return;
+      }
+      untracked(() => {
+        if (!this.scrollToTarget) {
+          return;
+        }
+        const hit = this.host.nativeElement.querySelector<HTMLElement>('.line-hit');
+        if (hit) {
+          this.scrollToTarget = false;
+          hit.scrollIntoView({ block: 'center', inline: 'nearest' });
+        }
+      });
+    });
     this.pollTimer = window.setInterval(() => void this.checkModified(), POLL_MS);
     this.destroyRef.onDestroy(() => window.clearInterval(this.pollTimer));
   }
 
-  /** Follow a relative link resolved by `app-markdown-view`. */
-  navigate(path: string): Promise<void> {
+  /** Follow a relative link resolved by `app-markdown-view` (a string from
+   *  older callers, or `{path, line, column}` for `[x](a.rs#L23)`). */
+  navigate(link: string | MarkdownLinkTarget): Promise<void> {
+    const { path, line, column } = typeof link === 'string' ? { path: link } : link;
     const dir = this.activeDirectory();
     if (!dir) {
       return Promise.resolve();
     }
     if (this.pinned() && this.currentPath() && path !== this.currentPath()) {
-      this.blockedRequest.set({ directory: dir, path, nonce: -1 });
+      this.blockedRequest.set({ directory: dir, path, nonce: -1, line, column });
       return Promise.resolve();
     }
+    this.setTarget(line, column);
     const trimmed = this.history().slice(0, this.historyIndex() + 1);
     trimmed.push(path);
     this.history.set(trimmed);
@@ -253,6 +307,7 @@ export class PreviewPanel {
       return Promise.resolve();
     }
     this.historyIndex.update((i) => i - 1);
+    this.setTarget(undefined);
     return this.reload();
   }
 
@@ -261,6 +316,7 @@ export class PreviewPanel {
       return Promise.resolve();
     }
     this.historyIndex.update((i) => i + 1);
+    this.setTarget(undefined);
     return this.reload();
   }
 
@@ -287,7 +343,7 @@ export class PreviewPanel {
     this.blockedRequest.set(null);
     if (req.nonce === -1) {
       // A relative link inside the document: keep it in the history stack.
-      void this.navigate(req.path);
+      void this.navigate({ path: req.path, line: req.line, column: req.column });
       return;
     }
     this.openRequest(req);
@@ -304,7 +360,7 @@ export class PreviewPanel {
     if (!dir || !path) {
       return;
     }
-    this.selection.openInExplorer(dir, path);
+    this.selection.openInExplorer(dir, path, this.targetLine() ?? undefined, this.targetColumn);
     await this.router.navigate(['/explorer'], { queryParams: { directory: dir } });
   }
 
@@ -375,7 +431,8 @@ export class PreviewPanel {
     this.blockedRequest.set(null);
     // Goes through the shared request path so the drawer reveal + history
     // reset behave exactly like an Explorer "Open in preview" (F9-3).
-    this.selection.openInPreview(dir, path);
+    const { line, column } = splitLineRef(this.pickerQuery());
+    this.selection.openInPreview(dir, path, line, column);
   }
 
   /** Visible for the spec: the walk that feeds the picker. */
@@ -424,10 +481,17 @@ export class PreviewPanel {
 
   private openRequest(req: PreviewRequest): void {
     this.blockedRequest.set(null);
+    this.setTarget(req.line, req.column);
     this.activeDirectory.set(req.directory);
     this.history.set([req.path]);
     this.historyIndex.set(0);
     void this.load(req.directory, req.path);
+  }
+
+  private setTarget(line: number | undefined, column?: number): void {
+    this.targetLine.set(line && line > 0 ? line : null);
+    this.targetColumn = line ? column : undefined;
+    this.scrollToTarget = !!line;
   }
 
   private reload(): Promise<void> {

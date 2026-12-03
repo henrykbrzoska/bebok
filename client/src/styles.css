@@ -457,3 +457,94 @@ app-text-part .md .ic-jt-bool {
 app-text-part .md .ic-jt-punct {
   color: var(--text-faint);
 }
+
+/* --- Copy buttons on fenced code blocks ---------------------------------
+ * `highlightBlockHtml` (ui/code-highlight) wraps each block in `.code-block`
+ * and appends a `.code-copy` span. It is a span, not a button, because
+ * Angular's [innerHTML] sanitizer strips <button>. The `.md pre` look is
+ * untouched - the wrapper only anchors the absolutely positioned glyph. */
+.code-block {
+  position: relative;
+}
+.code-copy {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 20px;
+  padding: 1px 5px;
+  font-size: var(--fs-11);
+  line-height: 1.4;
+  text-align: center;
+  color: var(--fg-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control-sm);
+  cursor: pointer;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.code-block:hover .code-copy,
+.code-copy:focus-visible {
+  opacity: 1;
+}
+.code-copy:hover {
+  color: var(--text);
+}
+.code-copy.copied {
+  opacity: 1;
+  color: var(--success);
+  border-color: var(--success);
+}
+
+/* --- Copy affordance on inline code chips --------------------------------
+ * `core/inline-classify.ts` splices a `.ic-copy` span (plus an `.ic-body`
+ * wrapper around the payload, so a shell chip's `$` glyph never reaches the
+ * clipboard) into shell / http / route / env / package / path chips. The
+ * click is delegated by the rendering host (chat text part, Preview). */
+.ic-copy {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 2px;
+  font-size: 0.85em;
+  line-height: 1;
+  color: var(--text-faint);
+  border-radius: 3px;
+  cursor: pointer;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+.ic:hover > .ic-copy,
+.ic-copy:focus-visible,
+.ic-copy.copied {
+  opacity: 1;
+}
+.ic-copy:hover {
+  color: var(--text);
+}
+.ic-copy.copied {
+  color: var(--success);
+}
+/* A chip inside a link must not inherit the link's underline on the glyph. */
+a .ic-copy {
+  text-decoration: none;
+}
+
+/* Onboarding tour (@pantarey.io/ngx-guided-tour-lite, see core/tutorial.store.ts):
+   map the library's custom properties onto the app theme so the popover
+   follows light/dark and custom CSS. */
+:root {
+  --guided-tour-primary: var(--accent);
+  --guided-tour-bg: var(--surface-2);
+  --guided-tour-arrow-bg: var(--surface-2);
+  --guided-tour-text: var(--text);
+  --guided-tour-text-secondary: var(--text-muted);
+  --guided-tour-text-muted: var(--text-faint);
+  --guided-tour-border: var(--border-strong);
+  --guided-tour-divider: var(--border);
+  --guided-tour-radius: var(--radius-card);
+  --guided-tour-max-width: 340px;
+  --guided-tour-font: var(--font-sans);
+  --guided-tour-z-index: 10000;
+}

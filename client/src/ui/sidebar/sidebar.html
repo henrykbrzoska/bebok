@@ -19,12 +19,13 @@
     ></div>
   }
   <div class="head">
-    <img class="logo" src="/logo.svg" alt="" aria-hidden="true" />
+    <img class="logo" src="/logo.svg" alt="" aria-hidden="true" data-tour="brand" />
     @if (expanded()) {
       <div class="brand">Bebok</div>
       <button
         type="button"
         class="palette-btn"
+        data-tour="palette"
         (click)="shell.openCommandPalette()"
         [title]="t('shell.openPalette')"
         [attr.aria-label]="t('shell.openPalette')"
@@ -48,6 +49,7 @@
       <button
         type="button"
         class="project-row"
+        data-tour="project"
         (click)="switchProject()"
         [title]="t('sidebar.switchProject')"
       >
@@ -71,7 +73,7 @@
       />
     </div>
 
-    <div class="new-block">
+    <div class="new-block" data-tour="new-session">
       <select
         class="agent-select"
         [ngModel]="selectedAgent()"
@@ -96,7 +98,7 @@
       </button>
     </div>
 
-    <div class="session-list" role="list">
+    <div class="session-list" role="list" data-tour="sessions">
       @for (group of groups(); track group.key) {
         <div class="group-label">{{ t(group.labelKey) }}</div>
         @for (row of group.rows; track row.session.id) {
@@ -111,6 +113,8 @@
             [attr.data-subagent]="row.subAgent ? 'true' : null"
             (click)="openSession(row.session)"
             [title]="rowTooltip(row)"
+            [appContextMenu]="'sidebar.session'"
+            [appContextMenuData]="sessionMenuData(row.session)"
           >
             <span class="session-head">
               @if (row.subAgent) {
@@ -142,7 +146,7 @@
 
     <!-- F9-13: icon rail (horizontal in the expanded sidebar). Tooltip: a
          small CSS tooltip after ~300ms (`data-tip`) + aria-label. -->
-    <nav class="nav-rail" [attr.aria-label]="t('sidebar.navLabel')">
+    <nav class="nav-rail" [attr.aria-label]="t('sidebar.navLabel')" data-tour="nav">
       @for (item of navItems; track item.screen) {
         <button
           type="button"
@@ -153,6 +157,7 @@
           [attr.aria-label]="t(item.labelKey)"
           [attr.aria-current]="isActive(item.screen) ? 'page' : null"
           [attr.data-testid]="'nav-' + item.screen"
+          [attr.data-tour]="item.screen === 'settings' ? 'settings' : null"
         >
           <app-nav-icon [name]="item.icon" />
           @if (item.screen === 'settings' && uncategorizedCount() > 0) {

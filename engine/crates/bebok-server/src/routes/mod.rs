@@ -25,6 +25,7 @@ pub mod debug;
 pub mod events;
 pub mod fs;
 pub mod fs_browse;
+pub mod fs_path;
 pub mod git;
 pub mod mcp;
 pub mod meta;
@@ -151,6 +152,8 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/fs/files", get(fs::fs_files))
         .route("/fs/symbols", get(fs::fs_symbols))
         .route("/fs/complete", post(fs::fs_complete))
+        .route("/fs/resolve", post(fs::fs_resolve))
+        .route("/fs/reveal", post(fs::fs_reveal))
         .route(
             "/fs/workspace",
             get(fs::fs_workspace_get).put(fs::fs_workspace_put),

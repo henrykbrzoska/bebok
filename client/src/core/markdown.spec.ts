@@ -81,25 +81,25 @@ describe('renderMarkdown', () => {
   describe('F8-3 inline code classification', () => {
     it('gives a file path its own chip and makes a relative one clickable', () => {
       const html = renderMarkdown('see `apps/api`');
-      expect(html).toContain('<a href="apps/api" class="preview-link ic ic-path">apps/api</a>');
+      expect(html).toContain('<a href="apps/api" class="preview-link ic ic-path"><span class="ic-body">apps/api</span><span class="ic-copy" role="button" tabindex="0" title="Copy" aria-label="Copy">⧉</span></a>');
     });
 
     it('does not linkify a Windows absolute path, only colors it', () => {
       const html = renderMarkdown('open `C:\\projects\\bebok\\README.md`');
-      expect(html).toContain('<code class="ic ic-path">C:\\projects\\bebok\\README.md</code>');
+      expect(html).toContain('<code class="ic ic-path"><span class="ic-body">C:\\projects\\bebok\\README.md</span><span class="ic-copy" role="button" tabindex="0" title="Copy" aria-label="Copy">⧉</span></code>');
       expect(html).not.toContain('<a href="C:');
     });
 
     it('badges an HTTP method + route', () => {
       const html = renderMarkdown('call `GET /api/health`');
       expect(html).toContain(
-        '<code class="ic ic-http"><span class="ic-method ic-method-get">GET</span> /api/health</code>',
+        '<code class="ic ic-http"><span class="ic-body"><span class="ic-method ic-method-get">GET</span> /api/health</span><span class="ic-copy" role="button" tabindex="0" title="Copy" aria-label="Copy">⧉</span></code>',
       );
     });
 
     it('renders a shell command as a terminal-like chip', () => {
       const html = renderMarkdown('run `npm exec nx -- generate lib`');
-      expect(html).toContain('<code class="ic ic-shell"><span class="ic-shell-glyph">$</span>npm exec nx -- generate lib</code>');
+      expect(html).toContain('<code class="ic ic-shell"><span class="ic-shell-glyph">$</span><span class="ic-body">npm exec nx -- generate lib</span><span class="ic-copy" role="button" tabindex="0" title="Copy" aria-label="Copy">⧉</span></code>');
     });
 
     it('tokenizes an inline JSON object', () => {
@@ -111,7 +111,7 @@ describe('renderMarkdown', () => {
 
     it('splits a package@version chip into name and faint version', () => {
       const html = renderMarkdown('needs `@nx/angular@23.2.1`');
-      expect(html).toContain('<code class="ic ic-package">@nx/angular<span class="ic-pkg-version">@23.2.1</span></code>');
+      expect(html).toContain('<code class="ic ic-package"><span class="ic-body">@nx/angular<span class="ic-pkg-version">@23.2.1</span></span><span class="ic-copy" role="button" tabindex="0" title="Copy" aria-label="Copy">⧉</span></code>');
     });
 
     it('keeps everything HTML-escaped no matter the classified kind', () => {

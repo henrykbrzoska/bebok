@@ -44,7 +44,7 @@ export function readLayerDelegation(json: string): Partial<DelegationConfig> | n
   imports: [FormsModule],
   styleUrls: ['./settings-shared.css'],
   template: `
-    <div class="card delegation" data-testid="delegation-card">
+    <div class="card delegation" data-testid="delegation-card" data-tour="delegation">
       <h3>{{ t('settings.delegationTitle') }}</h3>
       <p class="card-sub">{{ t('settings.delegationHint') }}</p>
 

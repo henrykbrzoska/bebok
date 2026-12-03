@@ -34,6 +34,13 @@ pub const QUESTION_TOOL: &str = "ask_user";
 /// has to decide on its own, so the failure is reported as a tool error).
 pub const QUESTION_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
+/// How often a still-unanswered `question.asked` is re-published while the
+/// turn waits. Clients de-duplicate by `requestID`, so this only ever adds a
+/// repeat delivery - never a second popup - and a client that missed the
+/// first event (lagged SSE stream, reconnect, page opened late) still gets
+/// the prompt instead of leaving the agent blocked until the timeout.
+pub const QUESTION_REPUBLISH: Duration = Duration::from_secs(3);
+
 /// Maximum questions per `ask_user` call.
 pub const MAX_QUESTIONS: usize = 4;
 /// Minimum / maximum options per question.
@@ -351,7 +358,7 @@ impl Tool for AskUserTool {
             "messageIndex": message_index,
             "questions": questions_value,
         });
-        let (tx, rx) = oneshot::channel();
+        let (tx, mut rx) = oneshot::channel();
         registry().insert(
             request_id.clone(),
             PendingQuestion {
@@ -362,22 +369,45 @@ impl Tool for AskUserTool {
         );
 
         let bus: EventBus = store.bus();
-        bus.publish(Event::question_asked(
-            session.directory(),
-            &ctx.session_id,
-            &request_id,
-            message_index,
-            properties["questions"].clone(),
-        ));
+        let ask = |bus: &EventBus| {
+            bus.publish(Event::question_asked(
+                session.directory(),
+                &ctx.session_id,
+                &request_id,
+                message_index,
+                properties["questions"].clone(),
+            ));
+        };
+        ask(&bus);
 
-        let outcome = tokio::select! {
-            biased;
-            _ = ctx.abort.cancelled() => Outcome::Aborted,
-            answer = rx => match answer {
-                Ok(answers) => Outcome::Answered(answers),
-                Err(_) => Outcome::Aborted,
-            },
-            _ = tokio::time::sleep(QUESTION_TIMEOUT) => Outcome::TimedOut,
+        // The question is the one event a turn *blocks* on, so a single lost
+        // delivery used to strand the agent: `GET /event` silently skips
+        // events when its broadcast subscriber lags (a long streaming answer
+        // easily produces more than the 1024-event buffer), and a client that
+        // reconnects mid-question has no way to learn it was asked. Repeating
+        // the same `question.asked` every few seconds is idempotent - clients
+        // key pending prompts by `requestID` and ignore the repeats - and it
+        // makes a missed event self-healing instead of a 15-minute deadlock.
+        let mut republish = tokio::time::interval(QUESTION_REPUBLISH);
+        republish.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        republish.tick().await; // the first tick is immediate; already sent above
+
+        let outcome = {
+            let mut timeout = std::pin::pin!(tokio::time::sleep(QUESTION_TIMEOUT));
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = ctx.abort.cancelled() => break Outcome::Aborted,
+                    answer = &mut rx => {
+                        break match answer {
+                            Ok(answers) => Outcome::Answered(answers),
+                            Err(_) => Outcome::Aborted,
+                        };
+                    }
+                    _ = &mut timeout => break Outcome::TimedOut,
+                    _ = republish.tick() => ask(&bus),
+                }
+            }
         };
         // Drop the entry if still pending (timeout / abort); a delivered
         // answer has already removed it.

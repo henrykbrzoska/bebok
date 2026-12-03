@@ -16,14 +16,14 @@ import { GeneralTab, pluginUpdateErrorKey } from './general-tab';
 import { SettingsStore } from './settings.store';
 
 const REGISTRY = {
-  plugins: [{ name: 'bebok-index', repo: 'o/r', url: 'https://example.test/r', description: 'desc' }],
+  plugins: [{ name: 'bebok-jev', repo: 'o/r', url: 'https://example.test/r', description: 'desc' }],
 };
 
 function declared(extra: Record<string, unknown>): unknown {
   return {
     declared: [
       {
-        name: 'bebok-index',
+        name: 'bebok-jev',
         repo: 'o/r',
         url: 'https://example.test/r',
         enabled: true,
@@ -95,13 +95,13 @@ describe('GeneralTab plugin update button (Plan B)', () => {
     fixture.detectChanges();
   }
 
-  function row(name = 'bebok-index'): HTMLElement {
+  function row(name = 'bebok-jev'): HTMLElement {
     return (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>(
       `[data-testid="plugin-row-${name}"]`,
     )!;
   }
 
-  function updateButton(name = 'bebok-index'): HTMLButtonElement | null {
+  function updateButton(name = 'bebok-jev'): HTMLButtonElement | null {
     return (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
       `[data-testid="plugin-update-${name}"]`,
     );
@@ -115,7 +115,7 @@ describe('GeneralTab plugin update button (Plan B)', () => {
     expect(updateButton()).toBeNull();
     expect(
       (fixture.nativeElement as HTMLElement).querySelector(
-        '[data-testid="plugin-install-bebok-index"]',
+        '[data-testid="plugin-install-bebok-jev"]',
       ),
     ).not.toBeNull();
   });
@@ -127,7 +127,7 @@ describe('GeneralTab plugin update button (Plan B)', () => {
     expect(btn.textContent?.trim()).toBe(`${i18n.t('settings.pluginUpdate')} v1.2.3`);
     expect(btn.classList.contains('primary')).toBeTrue();
     expect(btn.classList.contains('ghost')).toBeFalse();
-    const warn = row().querySelector('[data-testid="plugin-binary-missing-bebok-index"]');
+    const warn = row().querySelector('[data-testid="plugin-binary-missing-bebok-jev"]');
     expect(warn?.textContent?.trim()).toBe(i18n.t('settings.pluginBinaryMissing'));
   });
 
@@ -137,7 +137,7 @@ describe('GeneralTab plugin update button (Plan B)', () => {
     expect(btn.textContent).toContain('v1.2.3');
     expect(btn.classList.contains('ghost')).toBeTrue();
     expect(btn.classList.contains('primary')).toBeFalse();
-    expect(row().querySelector('[data-testid="plugin-binary-missing-bebok-index"]')).toBeNull();
+    expect(row().querySelector('[data-testid="plugin-binary-missing-bebok-jev"]')).toBeNull();
   });
 
   it('omits the version from the label when the engine reports none', async () => {
@@ -178,15 +178,15 @@ describe('GeneralTab plugin update button (Plan B)', () => {
   it('update() posts to the engine, toasts and refreshes the list', async () => {
     await setup({ declared: declared({ version: '1.2.3', binary: 'missing' }) });
     const spy = spyOn(engine, 'updatePlugin').and.returnValue(
-      Promise.resolve({ plugin: { name: 'bebok-index' } } as never),
+      Promise.resolve({ plugin: { name: 'bebok-jev' } } as never),
     );
     const fetches = (engine.listPlugins as jasmine.Spy).calls.count();
     await component.update(component.rows()[0]);
-    expect(spy).toHaveBeenCalledWith('C:/tmp/project', 'bebok-index');
+    expect(spy).toHaveBeenCalledWith('C:/tmp/project', 'bebok-jev');
     // The list is re-fetched so the row shows the fresh version/binary state.
     expect((engine.listPlugins as jasmine.Spy).calls.count()).toBe(fetches + 1);
     expect(toasts.toasts().length).toBe(1);
-    expect(toasts.toasts()[0].text).toBe(i18n.t('settings.pluginUpdated', { name: 'bebok-index' }));
+    expect(toasts.toasts()[0].text).toBe(i18n.t('settings.pluginUpdated', { name: 'bebok-jev' }));
     expect(toasts.toasts()[0].kind).toBe('success');
     expect(component.busyName()).toBeNull();
   });
@@ -194,7 +194,7 @@ describe('GeneralTab plugin update button (Plan B)', () => {
   it('update() maps binary_missing onto the localised message', async () => {
     await setup({ declared: declared({ version: '1.2.3', binary: 'missing' }) });
     spyOn(engine, 'updatePlugin').and.returnValue(
-      Promise.reject(new Error('engine POST /plugins/bebok-index/update -> 503: {"error":"binary_missing"}')),
+      Promise.reject(new Error('engine POST /plugins/bebok-jev/update -> 503: {"error":"binary_missing"}')),
     );
     await component.update(component.rows()[0]);
     const toast = toasts.toasts()[toasts.toasts().length - 1];
@@ -218,7 +218,7 @@ describe('GeneralTab plugin update button (Plan B)', () => {
   it('update() is a no-op while another row is busy or without a directory', async () => {
     await setup({ declared: declared({}) });
     const spy = spyOn(engine, 'updatePlugin').and.returnValue(
-      Promise.resolve({ plugin: { name: 'bebok-index' } } as never),
+      Promise.resolve({ plugin: { name: 'bebok-jev' } } as never),
     );
     component.busyName.set('other');
     await component.update(component.rows()[0]);

@@ -14,6 +14,7 @@ import { provideRouter } from '@angular/router';
 
 import { Message, Part } from '../../../core/engine.dtos';
 import { UiPrefsStore } from '../../../core/ui-prefs.store';
+import { ContextMenuService } from '../../../ui/context-menu/context-menu.service';
 import { MessageRowComponent, RenderedPart, ToolGroup, groupParts } from './message-row';
 
 function tool(name: string, state: 'completed' | 'error' | 'running' = 'completed'): Part {
@@ -305,5 +306,76 @@ describe('MessageRowComponent tool groups (F6-1)', () => {
     await fixture.whenStable();
 
     expect(groupButton()!.querySelector('.group-sep')!.textContent!.trim()).toBe('·');
+  });
+});
+
+describe('MessageRowComponent copy-message button (user bubble)', () => {
+  let fixture: ComponentFixture<MessageRowComponent>;
+  let menus: ContextMenuService;
+
+  function root(): HTMLElement {
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  function copyButton(): HTMLButtonElement | null {
+    return root().querySelector<HTMLButtonElement>('[data-testid="copy-user-message"]');
+  }
+
+  /** copyText resolves asynchronously; let the click handler finish. */
+  async function settle(): Promise<void> {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await fixture.whenStable();
+  }
+
+  beforeEach(() => {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [MessageRowComponent],
+      providers: [provideZonelessChangeDetection(), provideRouter([])],
+    });
+    menus = TestBed.inject(ContextMenuService);
+    spyOn(menus, 'copyText').and.resolveTo(true);
+    fixture = TestBed.createComponent(MessageRowComponent);
+  });
+
+  it('renders a copy button in a user bubble with an aria-label', async () => {
+    fixture.componentRef.setInput('message', { id: 'u1', role: 'user', parts: [text('hello there')] });
+    await fixture.whenStable();
+
+    const btn = copyButton();
+    expect(btn).not.toBeNull();
+    expect(btn!.getAttribute('aria-label')).toBe('Copy message');
+    expect(btn!.textContent!.trim()).toBe('⧉');
+    expect(root().querySelector('.bubble [data-testid="copy-user-message"]')).not.toBeNull();
+  });
+
+  it('copies the plain message text and flips the glyph to ✓ with a "Copied" label', async () => {
+    fixture.componentRef.setInput(
+      'message',
+      { id: 'u1', role: 'user', parts: [text('first'), text('second')] },
+    );
+    await fixture.whenStable();
+
+    copyButton()!.click();
+    await settle();
+    expect(menus.copyText).toHaveBeenCalledWith('first\n\nsecond');
+
+    expect(copyButton()!.textContent!.trim()).toBe('✓');
+    expect(copyButton()!.classList.contains('copied')).toBeTrue();
+    expect(copyButton()!.getAttribute('aria-label')).toBe('Copied');
+  });
+
+  it('does not render the copy button on assistant messages', async () => {
+    fixture.componentRef.setInput('message', { id: 'a1', role: 'assistant', parts: [text('reply')] });
+    await fixture.whenStable();
+
+    expect(copyButton()).toBeNull();
+  });
+
+  it('does not render the copy button on a user message with no text', async () => {
+    fixture.componentRef.setInput('message', { id: 'u2', role: 'user', parts: [] });
+    await fixture.whenStable();
+
+    expect(copyButton()).toBeNull();
   });
 });
