@@ -393,9 +393,21 @@ export function highlightCode(code: string, options: HighlightOptions = {}): Hig
   return { html: escapeHtml(code), language: null };
 }
 
-/** `highlightCode`, wrapped in `<pre><code class="hljs language-...">`. */
+/**
+ * `highlightCode`, wrapped in `<div class="code-block"><pre><code class="hljs
+ * language-...">…</code></pre><span class="code-copy">` - the copy affordance
+ * sits next to the block. A `<span>` (not a `<button>`, and no `data-*`):
+ * Angular's sanitizer strips both from `[innerHTML]`, while `class`, `role`,
+ * `tabindex`, `title` and `aria-label` survive. The label is a fixed glyph;
+ * the click handler (text-part) swaps it for a "copied" state.
+ */
 export function highlightBlockHtml(code: string, options: HighlightOptions = {}): string {
   const { html, language } = highlightCode(code, options);
   const cls = language ? `hljs language-${language}` : 'hljs';
-  return `<pre><code class="${cls}">${html}</code></pre>`;
+  return (
+    `<div class="code-block">` +
+    `<pre><code class="${cls}">${html}</code></pre>` +
+    `<span class="code-copy" role="button" tabindex="0" title="Copy" aria-label="Copy">⧉</span>` +
+    `</div>`
+  );
 }

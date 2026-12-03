@@ -1,8 +1,9 @@
 /**
  * "Code intelligence" card, shown in Settings -> General.
  *
- * On/off toggles for the three code-analysis features the engine reads from
- * config: `code_map` (directory map injected into the system prompt),
+ * On/off toggles for the code-analysis features the engine reads from
+ * config: `code_index` (built-in full-text index behind code_index_* and
+ * Find in Files, on by default), `code_map` (directory map injected into the system prompt),
  * `code_graph` (module dependency graph behind the code_graph_* tools),
  * `ast_search` (structural search behind the code_ast tool) and `ssh`
  * (persistent remote shells behind the ssh tool). Each toggle is
@@ -36,6 +37,10 @@ export class CodeFeaturesCard {
   readonly store = inject(SettingsStore);
   readonly t = this.i18n.t.bind(this.i18n);
 
+  // --- code index -----------------------------------------------------------
+  /** Built-in full-text index (`code_index`); on by default. */
+  readonly codeIndexEnabled = signal(true);
+
   // --- code map -------------------------------------------------------------
   readonly codeMapEnabled = signal(false);
   readonly codeMapRegenerating = signal(false);
@@ -65,6 +70,7 @@ export class CodeFeaturesCard {
       if (!cfg) {
         return;
       }
+      this.codeIndexEnabled.set(cfg.code_index?.enabled !== false);
       this.codeMapEnabled.set(!!cfg.code_map?.enabled);
       this.codeGraphEnabled.set(!!cfg.code_graph?.enabled);
       this.astSearchEnabled.set(!!cfg.ast_search?.enabled);
@@ -73,6 +79,10 @@ export class CodeFeaturesCard {
   }
 
   // --- toggles ---------------------------------------------------------------
+
+  async toggleCodeIndex(enabled: boolean): Promise<void> {
+    await this.saveEnabled('code_index', enabled);
+  }
 
   async toggleCodeMap(enabled: boolean): Promise<void> {
     await this.saveEnabled('code_map', enabled);
@@ -136,7 +146,7 @@ export class CodeFeaturesCard {
 
   /** Persist one `{ <section>: { enabled } }` delta and adopt the response. */
   private async saveEnabled(
-    section: 'code_map' | 'code_graph' | 'ast_search' | 'ssh',
+    section: 'code_index' | 'code_map' | 'code_graph' | 'ast_search' | 'ssh',
     enabled: boolean,
   ): Promise<void> {
     const dir = this.store.directory();

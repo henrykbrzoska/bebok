@@ -1,5 +1,88 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- A short guided tour introduces the app on first launch: project picker,
+  new session, session list, command palette, navigation, updates and the
+  chat panels. It then opens Settings by itself and points at the real
+  controls: save a provider before you test it, add Claude Code / Grok CLI
+  as a provider, the agent types, tools, skills and code intelligence. Once
+  a provider with models is saved it also shows how to pick a model for the
+  code, ask, plan and orchestrator agents and how to add the orchestrator's
+  sub-agents. Replay it any time with the `?` button in the top bar or
+  "Show the tutorial" in the command palette (Ctrl/Cmd+K).
+- File paths mentioned in chat are now checked against the project before
+  they become links. A path the agent writes relative to the wrong directory
+  (`template/sf/kawy/listing.phtml` instead of
+  `app/design/frontend/.../template/sf/kawy/listing.phtml`) is resolved to the
+  real file, and a mention that matches nothing stops being clickable instead
+  of opening "Cannot open …". A path with several matches opens the best one
+  (dotted underline, the alternatives in the tooltip); a directory mention
+  opens it in the system file manager.
+- File links jump to the line they mention. Chat understands the usual ways
+  of pointing at a line - `question_tool.rs:23`, `a.rs:23:5`, `Foo.cs(23,5)`,
+  `a.py#L23`, `a.rs line 23`, `File "a.py", line 23`, `a.php on line 9`,
+  `line 23 in a.rs` (also "linia 23", "Zeile 23", ...) - and a file name with
+  a line is clickable even without a folder in front of it. A click opens the
+  file in Preview scrolled to that line and highlighted; Ctrl/Cmd+click opens
+  it in the Explorer editor with the caret on the line. Go to File
+  (Ctrl/Cmd+Shift+N), the Preview "Open file…" picker and `#L23` links inside
+  previewed markdown accept the same forms, and "Open in Explorer" from
+  Preview keeps the line.
+- Code blocks in chat and in the Preview panel have a copy button, and so do
+  shell commands, HTTP routes, env vars, package names and path chips. The
+  copied text never includes the `$` / `>` prompt glyph.
+- The last tool call's command/arguments/output and your own messages have a
+  copy button too.
+- Right-click a session in the sidebar to copy its title, id or directory,
+  open it in the Bebok Explorer, or reveal the folder in the system file
+  manager.
+- The code index is built into Bebok. Nothing to install per project any
+  more: `code_index_status` / `code_index_search`, the Find in Files ranking
+  and the auto-refresh after edits work out of the box, also in MCP mode.
+  Settings → General → Code intelligence has a Code index switch (on by
+  default); turning it off removes the tools and their prompt section.
+  Searching by part of a file name now works, and searching with an
+  extension filter returns up to the full limit of results.
+
+### Fixes
+
+- The code index no longer rebuilds itself from scratch on every launch and
+  project switch. Only files changed since the last run are re-read, an
+  unchanged project costs no disk writes, and a busy index (for example while
+  a second Bebok process uses it) is retried instead of being reported as
+  disabled. Switching projects and loading Settings no longer stall while it
+  works.
+
+- "Open in Bebok Explorer" on a sidebar session now opens that session's own
+  folder. It used to fall back to the last directory the engine remembered
+  (the project root) and, when the session ran in a git worktree, was
+  immediately snapped back to the project root; the empty file path also
+  produced a `400: not a file:` error. Opening the Explorer while it is
+  already on screen now switches directories too, instead of ignoring the
+  click.
+- `ask_user` no longer strands a turn when its prompt is missed. The question
+  is re-published every few seconds while it waits (clients ignore the
+  repeats), the question popup re-checks the engine whenever the event stream
+  reconnects, and a standalone Bebok MCP server without an attached engine now
+  answers "ask_user is unavailable here" instead of blocking for fifteen
+  minutes and then reporting "aborted".
+
+### Other
+
+- New engine endpoints `POST /fs/resolve` (map path mentions onto project
+  files) and `POST /fs/reveal` (open a project folder in the OS file
+  manager).
+- New engine endpoints `GET /code-index/status`, `POST /code-index/search`
+  and `POST /code-index/rebuild`; the old `/plugins/bebok-index/*` routes
+  forward to them for one release. A leftover `.bebok/plugins/bebok-index/`
+  install is ignored (not deleted) and `bebok-index` can no longer be
+  installed as a plugin. The index now lives under
+  `<data dir>/bebok/code-index/` and is built once from scratch after the
+  update.
+
 ## 1.14.0 — 2026-12-02
 
 ### Features

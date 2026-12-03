@@ -8,6 +8,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { SessionMeta } from '../../core/engine.dtos';
+import { TutorialStore } from '../../core/tutorial.store';
 import { ChatSessionStore } from '../../views/chat/chat-session.store';
 import { ProjectSessionsStore } from '../shell/project-sessions.store';
 import { ShellStore } from '../shell/shell.store';
@@ -31,8 +32,10 @@ describe('Topbar (F9-12 sub-agent breadcrumb)', () => {
   let currentSessionId: ReturnType<typeof signal<string | null>>;
   let sessions: ReturnType<typeof signal<SessionMeta[]>>;
   let chat: ChatSessionStore;
+  let tutorial: { active: ReturnType<typeof signal<boolean>>; start: jasmine.Spy };
 
   beforeEach(() => {
+    tutorial = { active: signal(false), start: jasmine.createSpy('start') };
     currentSessionId = signal<string | null>('child-1');
     sessions = signal<SessionMeta[]>([]);
     TestBed.resetTestingModule();
@@ -52,6 +55,7 @@ describe('Topbar (F9-12 sub-agent breadcrumb)', () => {
           },
         },
         { provide: ProjectSessionsStore, useValue: { sessions } },
+        { provide: TutorialStore, useValue: tutorial },
       ],
     });
     chat = TestBed.inject(ChatSessionStore);
@@ -96,5 +100,14 @@ describe('Topbar (F9-12 sub-agent breadcrumb)', () => {
     expect(
       (fixture.nativeElement as HTMLElement).querySelector('[data-testid="crumb-parent"]'),
     ).toBeNull();
+  });
+
+  it('has a tutorial button with the Panels toggle that replays the tour', () => {
+    const host = fixture.nativeElement as HTMLElement;
+    const btn = host.querySelector('[data-testid="tutorial-btn"]') as HTMLButtonElement;
+    expect(btn).not.toBeNull();
+    expect(host.querySelector('[data-tour="panels"]')).not.toBeNull();
+    btn.click();
+    expect(tutorial.start).toHaveBeenCalledTimes(1);
   });
 });

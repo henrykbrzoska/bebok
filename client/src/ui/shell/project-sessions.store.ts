@@ -81,8 +81,6 @@ export class ProjectSessionsStore {
     if (directory) {
       this.engine.saveDirectory(directory);
       if (changedDirectory) {
-        // Debug trace: project switch triggers code-index rebuild + refresh.
-        console.info(`[project] switched to ${directory} — rebuilding code index + refreshing`);
         void this.refreshCodeIndex(directory);
       }
     } else {
@@ -92,32 +90,30 @@ export class ProjectSessionsStore {
     await this.refresh();
   }
 
-  /** Rebuild the selected project's code index, then refresh its status. */
+  /**
+   * Warm the selected project's code index. `GET /code-index/status` lazily
+   * starts the built-in index, whose first run is incremental (only files
+   * changed since the last run are re-read), so a launch or project switch
+   * never forces a full rebuild — that stays a manual action in Settings.
+   * Best-effort: indexing must not prevent Bebok or switching from loading.
+   */
   private async refreshCodeIndex(directory: string): Promise<void> {
     try {
       await this.engine.connect();
-      // Manual disable→enable in Settings is what revives a stale index, so
-      // a project switch (and launch) replays it programmatically: toggle
-      // OFF unregisters the plugin from the global host, toggle ON registers
-      // it back from this project's slot dir. Best-effort — indexing must
-      // not prevent Bebok or project switching from loading.
-      await this.rebindProjectPlugins(directory);
-      const rebuild = await this.engine.rebuildIndex(directory);
-      console.info(`[project] index rebuild for ${directory}:`, rebuild);
-      const status = await this.engine.getIndexStatus(directory);
-      console.info(`[project] index status for ${directory}:`, status);
+      await Promise.all([
+        this.engine.getIndexStatus(directory),
+        this.rebindProjectPlugins(directory),
+      ]);
     } catch (err) {
-      // Indexing is best-effort: a missing, disabled or unavailable plugin
-      // must not prevent Bebok or project switching from loading.
       console.warn(`[project] code index refresh failed for ${directory}`, err);
     }
   }
 
   /**
-   * Programmatic disable→enable of this project's enabled plugins: replays
-   * the manual Settings toggle that revives a stale index (toggle OFF
-   * unregisters the plugin globally, toggle ON re-registers it from this
-   * project's slot dir). Failures are logged and swallowed — best-effort.
+   * Programmatic disable→enable of this project's enabled dynamic plugins
+   * (e.g. `bebok-jev`): the plugin host is keyed by name only, so a plugin
+   * registered from another project's slot dir must be re-registered from
+   * this one. Failures are logged and swallowed — best-effort.
    */
   private async rebindProjectPlugins(directory: string): Promise<void> {
     let declared;

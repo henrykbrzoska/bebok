@@ -151,6 +151,28 @@ describe('CodeFeaturesCard', () => {
     expect(component.sshEnabled()).toBeFalse();
   });
 
+  it('the code index toggle is on by default and persists { code_index: { enabled } }', async () => {
+    await setup();
+    expect(component.codeIndexEnabled()).toBeTrue();
+
+    spyOn(engine, 'putConfig').and.callFake((_dir: string, delta: unknown) =>
+      Promise.resolve(configResponse(delta as Record<string, unknown>)),
+    );
+
+    await component.toggleCodeIndex(false);
+    fixture.detectChanges();
+
+    expect(engine.putConfig).toHaveBeenCalledWith('/tmp/project', {
+      code_index: { enabled: false },
+    });
+    expect(component.codeIndexEnabled()).toBeFalse();
+  });
+
+  it('the code index toggle reflects a disabled config section', async () => {
+    await setup({ code_index: { enabled: false } });
+    expect(component.codeIndexEnabled()).toBeFalse();
+  });
+
   it('a failed save reports the error and keeps the switch unchanged', async () => {
     await setup();
     spyOn(engine, 'putConfig').and.returnValue(Promise.reject(new Error('engine down')));

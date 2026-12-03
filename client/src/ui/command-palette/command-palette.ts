@@ -26,6 +26,7 @@ import { COMPACT_REQUESTED_EVENT } from '../compact-confirm-dialog/compact-confi
 import { ChatSessionStore } from '../../views/chat/chat-session.store';
 import { ProjectSessionsStore } from '../shell/project-sessions.store';
 import { ShellStore } from '../shell/shell.store';
+import { TutorialStore } from '../../core/tutorial.store';
 
 type ActionId =
   | 'newSession'
@@ -35,6 +36,7 @@ type ActionId =
   | 'openTerminal'
   | 'openSchedules'
   | 'openAbout'
+  | 'startTutorial'
   | 'settingsMcp'
   | 'settingsSkills'
   | 'settingsAgents'
@@ -50,6 +52,7 @@ interface PaletteAction {
     | 'palette.openTerminal'
     | 'palette.openSchedules'
     | 'palette.openAbout'
+    | 'palette.startTutorial'
     | 'palette.settingsMcp'
     | 'palette.settingsSkills'
     | 'palette.settingsAgents'
@@ -65,6 +68,7 @@ const ACTIONS: PaletteAction[] = [
   { id: 'openTerminal', labelKey: 'palette.openTerminal' },
   { id: 'openSchedules', labelKey: 'palette.openSchedules' },
   { id: 'openAbout', labelKey: 'palette.openAbout' },
+  { id: 'startTutorial', labelKey: 'palette.startTutorial' },
   { id: 'settingsMcp', labelKey: 'palette.settingsMcp' },
   { id: 'settingsSkills', labelKey: 'palette.settingsSkills' },
   { id: 'settingsAgents', labelKey: 'palette.settingsAgents' },
@@ -84,6 +88,7 @@ const ACTIONS: PaletteAction[] = [
 export class CommandPalette {
   private readonly shell = inject(ShellStore);
   private readonly router = inject(Router);
+  private readonly tutorial = inject(TutorialStore);
   private readonly engine = inject(EngineClient);
   private readonly project = inject(ProjectSessionsStore);
   private readonly i18n = inject(I18nService);
@@ -170,6 +175,9 @@ export class CommandPalette {
         return;
       case 'openAbout':
         await this.router.navigate(['/about']);
+        return;
+      case 'startTutorial':
+        this.tutorial.start();
         return;
       case 'settingsMcp':
         await this.goSettings('mcp', directory);

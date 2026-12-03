@@ -1,6 +1,27 @@
-<div class="card" data-testid="code-features-card">
+<div class="card" data-testid="code-features-card" data-tour="code-features">
   <h3>{{ t('settings.codeFeaturesTitle') }}</h3>
   <p class="card-sub">{{ t('settings.codeFeaturesHint') }}</p>
+
+  <div class="feature-row" data-testid="code-index-row">
+    <span
+      class="dot"
+      [class.ok]="codeIndexEnabled()"
+      [class.idle]="!codeIndexEnabled()"
+      aria-hidden="true"
+    ></span>
+    <span class="feature-info">
+      <span class="feature-name">{{ t('settings.codeIndexToggleTitle') }}</span>
+      <span class="feature-hint small faint">{{ t('settings.codeIndexToggleHint') }}</span>
+    </span>
+    <span class="feature-actions">
+      <button
+        type="button"
+        data-testid="code-index-toggle"
+        [disabled]="saving()"
+        (click)="toggleCodeIndex(!codeIndexEnabled())"
+      >{{ codeIndexEnabled() ? t('settings.pluginDisable') : t('settings.pluginEnable') }}</button>
+    </span>
+  </div>
 
   <div class="feature-row" data-testid="code-map-row">
     <span

@@ -82,10 +82,21 @@ export class SettingsView implements OnInit {
   readonly t = this.i18n.t.bind(this.i18n);
   readonly tabs = SETTINGS_TABS;
 
-  /** Tab requested through `?tab=` (command palette deep links). */
-  private readonly requestedTab = toSignal(
-    this.route.queryParamMap.pipe(map((p) => p.get('tab'))),
-    { initialValue: this.route.snapshot.queryParamMap.get('tab') },
+  /**
+   * Tab requested through `?tab=` (command palette deep links), plus an
+   * optional `?agent=` / `?provider=` list selection (the onboarding tour).
+   */
+  private readonly requested = toSignal(
+    this.route.queryParamMap.pipe(
+      map((p) => ({ tab: p.get('tab'), agent: p.get('agent'), provider: p.get('provider') })),
+    ),
+    {
+      initialValue: {
+        tab: this.route.snapshot.queryParamMap.get('tab'),
+        agent: this.route.snapshot.queryParamMap.get('agent'),
+        provider: this.route.snapshot.queryParamMap.get('provider'),
+      },
+    },
   );
 
   constructor() {
@@ -133,10 +144,17 @@ export class SettingsView implements OnInit {
   }
 
   private applyRequestedTab(): void {
-    const raw = (this.requestedTab() ?? '').toLowerCase();
-    const tab = TAB_ALIASES[raw];
+    const req = this.requested();
+    const tab = TAB_ALIASES[(req.tab ?? '').toLowerCase()];
     if (tab) {
       this.store.tab.set(tab);
+    }
+    // Kept by `reload()` once the config arrives, as long as the name exists.
+    if (req.agent) {
+      this.store.selectedAgent.set(req.agent);
+    }
+    if (req.provider) {
+      this.store.selectedProvider.set(req.provider);
     }
   }
 }

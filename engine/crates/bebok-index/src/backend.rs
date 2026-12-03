@@ -93,7 +93,7 @@ pub const INDEX_INVALIDATING_TOOLS: &[&str] = &[
 ];
 
 /// Version of the on-disk / wire code-index schema owned by this contract.
-pub const CODE_INDEX_SCHEMA_VERSION: u32 = 2;
+pub const CODE_INDEX_SCHEMA_VERSION: u32 = 3;
 
 impl From<crate::search::Hit> for CodeIndexHit {
     fn from(h: crate::search::Hit) -> Self {

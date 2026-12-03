@@ -20,6 +20,7 @@
  * separate render path (`ui/code-highlight`) and are not touched here.
  */
 
+import { splitLineRef, withLineRef } from './line-ref';
 import { LINK_REL } from './linkify';
 
 export type InlineKind =
@@ -62,13 +63,26 @@ const BACKSLASH_RE = /\\/;
 // signal enough.
 const KNOWN_EXTS = new Set([
   'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'json', 'md', 'markdown',
-  'rs', 'py', 'go', 'java', 'kt', 'kts', 'c', 'h', 'cpp', 'hpp', 'cs',
+  'rs', 'py', 'go', 'java', 'kt', 'kts', 'c', 'h', 'cpp', 'hpp', 'cc', 'cs',
   'sh', 'bash', 'zsh', 'ps1', 'psm1', 'yml', 'yaml', 'toml', 'css', 'scss',
   'less', 'html', 'htm', 'txt', 'lock', 'env', 'ini', 'xml', 'sql',
   'png', 'jpg', 'jpeg', 'svg', 'gif', 'conf', 'config', 'gitignore',
+  // Web/template stacks: a Magento/Shopware/Laravel storefront mentions
+  // `listing.phtml` or `header.liquid` in prose and it must rank as a path,
+  // not as an opaque code span.
+  'php', 'phtml', 'phpt', 'twig', 'blade', 'liquid', 'hbs', 'handlebars',
+  'ejs', 'njk', 'mustache', 'cshtml', 'razor', 'aspx', 'jsp', 'jspf',
+  'vue', 'svelte', 'astro', 'jsx', 'tsx',
+  // Scripting / data formats that show up in tool output.
+  'rb', 'erb', 'ex', 'exs', 'swift', 'scala', 'lua', 'pl', 'pm', 'r', 'jl',
+  'proto', 'graphql', 'gql', 'tf', 'gradle', 'properties', 'csv', 'tsv',
+  'pdf', 'ico', 'webp', 'woff', 'woff2', 'ttf', 'otf', 'map', 'wasm',
 ]);
 
-const SLASH_PATH_RE = /^\.{0,2}\/?(?:[\w.-]+\/)+[\w.-]+$/;
+// A slash-delimited path, optionally ending in `/` - a directory mention
+// (`template/sf/kawy/`) is a path too, and the resolver turns it into an
+// "open this folder" link instead of a file preview.
+const SLASH_PATH_RE = /^\.{0,2}\/?(?:[\w.-]+\/)+[\w.-]*$/;
 const BARE_FILE_RE = /^[\w-]+\.([A-Za-z0-9]{1,10})$/;
 
 const NUMBER_RE = /^\d+$/;
@@ -166,6 +180,11 @@ function looksLikeJson(decoded: string): boolean {
   );
 }
 
+/** `true` when the last path segment ends in a known source/data extension. */
+export function hasKnownFileExtension(pathLike: string): boolean {
+  return lastSegmentHasKnownExtension(pathLike);
+}
+
 function lastSegmentHasKnownExtension(pathLike: string): boolean {
   const lastSegment = pathLike.split(/[\\/]/).pop() ?? '';
   const dot = lastSegment.lastIndexOf('.');
@@ -173,6 +192,40 @@ function lastSegmentHasKnownExtension(pathLike: string): boolean {
     return false;
   }
   return KNOWN_EXTS.has(lastSegment.slice(dot + 1).toLowerCase());
+}
+
+/** Escape a decoded value for a double-quoted HTML attribute. */
+function escapeAttr(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/** A span (already stripped of any line reference) that names a file. */
+function isPathText(p: string): boolean {
+  if (WIN_PATH_RE.test(p) || BACKSLASH_RE.test(p)) {
+    return true;
+  }
+  if (SLASH_PATH_RE.test(p)) {
+    return !p.endsWith('/');
+  }
+  return BARE_FILE_RE.test(p) && lastSegmentHasKnownExtension(p);
+}
+
+/**
+ * A path carrying a "go to line" reference - `a.rs:23`, `Foo.cs(23,5)`,
+ * `a.py#L23`, `a.php on line 23`, ... (see `core/line-ref.ts`). Returns the
+ * split reference, or null when the span is not such a path.
+ */
+function pathWithLine(decoded: string) {
+  const ref = splitLineRef(decoded);
+  if (ref.line === undefined || !isPathText(ref.path)) {
+    return null;
+  }
+  return ref;
 }
 
 /** Classify one inline-code span's content. See module header for the
@@ -192,6 +245,11 @@ export function classifyInline(text: string): InlineKind {
   }
   if (looksLikeShell(decoded)) {
     return 'shell';
+  }
+  // Before PACKAGE/ROUTE: `src/a.rs:23` would otherwise read as a route
+  // (`:23` hides the known extension) and lose its link.
+  if (pathWithLine(decoded)) {
+    return 'path';
   }
   if (PACKAGE_RE.test(decoded)) {
     return 'package';
@@ -277,6 +335,25 @@ export function highlightInlineJson(escaped: string): string {
   return out;
 }
 
+/**
+ * The copy affordance spliced into a chip. A `<span role="button">` rather
+ * than a `<button>`: this markup goes through `[innerHTML]` and Angular's
+ * sanitizer drops `<button>` elements (and every `data-*` attribute), but
+ * keeps `span` + `class`/`role`/`tabindex`/`title`/`aria-label`.
+ *
+ * The click is handled by a delegated listener in the rendering host
+ * (`views/chat/parts/text-part.ts`, `ui/markdown-view`), which copies the
+ * chip's `.ic-body` text - never the whole chip, so an injected shell prompt
+ * glyph (`$` / `>`) stays out of the clipboard.
+ */
+const COPY_SPAN =
+  '<span class="ic-copy" role="button" tabindex="0" title="Copy" aria-label="Copy">⧉</span>';
+
+/** Wrap a chip payload so the copy handler can grab exactly its text. */
+function chipBody(escaped: string): string {
+  return `<span class="ic-body">${escaped}</span>`;
+}
+
 export interface ClassifiedInlineCodeOptions {
   /**
    * Class to add (alongside `ic ic-path`) when a `path`-classified span is
@@ -309,8 +386,9 @@ export function renderClassifiedInlineCode(escaped: string, options: ClassifiedI
       const methodClass = `ic-method-${parsed.method.toLowerCase()}`;
       return (
         `<code class="ic ic-http">` +
+        `<span class="ic-body">` +
         `<span class="ic-method ${methodClass}">${parsed.method}</span> ${parsed.route}` +
-        `</code>`
+        `</span>${COPY_SPAN}</code>`
       );
     }
 
@@ -318,7 +396,11 @@ export function renderClassifiedInlineCode(escaped: string, options: ClassifiedI
       const decoded = decodeBasicEntities(escaped.trim());
       const firstWord = stripQuotes(decoded.trim().split(/\s+/)[0] ?? '').toLowerCase();
       const glyph = WINDOWS_SHELL_CMDS.has(firstWord) ? '&gt;' : '$';
-      return `<code class="ic ic-shell"><span class="ic-shell-glyph">${glyph}</span>${escaped}</code>`;
+      return (
+        `<code class="ic ic-shell">` +
+        `<span class="ic-shell-glyph">${glyph}</span>${chipBody(escaped)}${COPY_SPAN}` +
+        `</code>`
+      );
     }
 
     case 'package': {
@@ -326,17 +408,21 @@ export function renderClassifiedInlineCode(escaped: string, options: ClassifiedI
       if (!parsed) {
         break;
       }
-      return `<code class="ic ic-package">${parsed.name}<span class="ic-pkg-version">@${parsed.version}</span></code>`;
+      return (
+        `<code class="ic ic-package"><span class="ic-body">` +
+        `${parsed.name}<span class="ic-pkg-version">@${parsed.version}</span>` +
+        `</span>${COPY_SPAN}</code>`
+      );
     }
 
     case 'url':
       return `<a href="${escaped}" target="_blank" rel="${LINK_REL}" class="ic ic-url">${escaped}</a>`;
 
     case 'route':
-      return `<code class="ic ic-route">${escaped}</code>`;
+      return `<code class="ic ic-route">${chipBody(escaped)}${COPY_SPAN}</code>`;
 
     case 'env':
-      return `<code class="ic ic-env">${escaped}</code>`;
+      return `<code class="ic ic-env">${chipBody(escaped)}${COPY_SPAN}</code>`;
 
     case 'number':
       return `<code class="ic ic-number">${escaped}</code>`;
@@ -346,10 +432,18 @@ export function renderClassifiedInlineCode(escaped: string, options: ClassifiedI
 
     case 'path': {
       const decoded = decodeBasicEntities(escaped.trim());
-      if (options.pathLinkClass && isRelativePath(decoded)) {
-        return `<a href="${escaped}" class="${options.pathLinkClass} ic ic-path">${escaped}</a>`;
+      // `a.rs line 23` / `Foo.cs(23,5)` / `a.py#L23`: the chip keeps its text,
+      // the href carries the canonical `path:line[:col]` the engine resolves.
+      const ref = pathWithLine(decoded);
+      const target = ref ? ref.path : decoded;
+      if (options.pathLinkClass && isRelativePath(target)) {
+        const href = ref ? escapeAttr(withLineRef(ref.path, ref.line, ref.column)) : escaped;
+        return (
+          `<a href="${href}" class="${options.pathLinkClass} ic ic-path">` +
+          `${chipBody(escaped)}${COPY_SPAN}</a>`
+        );
       }
-      return `<code class="ic ic-path">${escaped}</code>`;
+      return `<code class="ic ic-path">${chipBody(escaped)}${COPY_SPAN}</code>`;
     }
 
     case 'code':

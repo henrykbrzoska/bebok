@@ -159,15 +159,16 @@
     <div class="preview-image">
       <img [src]="imageUrl()" [alt]="currentPath()" data-testid="preview-image" />
     </div>
-  } @else if (isMarkdown()) {
+  } @else if (showRendered()) {
     <div class="body">
       <app-markdown-view
         [source]="content()"
         [basePath]="currentPath() ?? ''"
-        (linkClick)="navigate($event)"
+        (linkTarget)="navigate($event)"
       />
     </div>
   } @else {
-    <pre class="raw"><code>{{ content() }}</code></pre>
+    <!-- One line on purpose: whitespace inside <pre> is kept verbatim. -->
+    <pre class="raw" data-testid="preview-raw"><code>@if (rawParts(); as parts) {<span>{{ parts.before }}</span><mark class="line-hit" data-testid="preview-line-hit" [attr.data-line]="targetLine()">{{ parts.hit }}</mark><span>{{ parts.after }}</span>} @else {<span>{{ content() }}</span>}</code></pre>
   }
 </div>

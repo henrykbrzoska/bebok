@@ -803,6 +803,11 @@ export interface ResolvedConfig {
     max_files?: number;
     ignore_patterns?: string[];
   };
+  /** Built-in full-text code index behind code_index_* and Find in Files (on by default). */
+  code_index?: {
+    enabled?: boolean;
+    max_files?: number;
+  };
   /** AST-aware structural search backing the code_ast tool (opt-in). */
   ast_search?: {
     enabled?: boolean;
@@ -1137,6 +1142,30 @@ export interface FsSymbolHit {
 export interface FsFilesResponse {
   files: string[];
   truncated: boolean;
+}
+
+/**
+ * `POST /fs/resolve` - how one path mentioned in text maps onto the project.
+ *  - `exact`      relative path exists as a file
+ *  - `suffix`     unique suffix match against the project file list
+ *  - `ambiguous`  several files match; `path` is the best-ranked one
+ *  - `dir`        the path exists but is a directory
+ *  - `none`       nothing in the project matches (the link must not work)
+ *  - `unavailable` the engine does not serve `/fs/resolve` (client-side only)
+ */
+export type PathResolveStatus = 'exact' | 'suffix' | 'ambiguous' | 'dir' | 'none' | 'unavailable';
+
+/** One entry of `POST /fs/resolve`'s `results` array. */
+export interface FsResolveResult {
+  /** The input exactly as it was sent (the key to map results back by). */
+  input: string;
+  status: PathResolveStatus;
+  /** Project-relative path (`/`-separated); null for `none`. */
+  path?: string | null;
+  /** Line number parsed from a `:42` / `:42:7` suffix, when present. */
+  line?: number | null;
+  /** Ranked matches for `ambiguous` (best first, `path` included). */
+  candidates?: string[];
 }
 
 /** `GET /fs/symbols` - definitions whose name contains the query. */

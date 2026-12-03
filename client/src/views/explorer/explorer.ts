@@ -21,7 +21,9 @@ import {
   viewChild,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute } from '@angular/router';
+import { map } from 'rxjs';
 
 import { EngineClient } from '../../core/engine-client.service';
 import { FsCompleteItem, FsDefinitionHit, FsEntry, FileDiffHunk, GitLogEntry } from '../../core/engine.dtos';
@@ -152,6 +154,11 @@ interface DirState {
 export class ExplorerView implements OnInit {
   private readonly engine = inject(EngineClient);
   private readonly route = inject(ActivatedRoute);
+  /** `?directory=` as a signal, so a re-navigation is picked up (ngOnInit runs once). */
+  private readonly routeDirectory = toSignal(
+    this.route.queryParamMap.pipe(map((params) => params.get('directory'))),
+    { initialValue: this.route.snapshot.queryParamMap.get('directory') },
+  );
   private readonly i18n = inject(I18nService);
   private readonly selection = inject(ExplorerSelectionStore);
   private readonly project = inject(ProjectSessionsStore);
@@ -168,6 +175,9 @@ export class ExplorerView implements OnInit {
   /** Last `ExplorerSelectionStore.openRequest()` nonce this view has already
    *  acted on (F7-3), so a stale/repeated request is never replayed. */
   private lastOpenNonce = 0;
+  /** Project directory the tree currently follows; a *change* here means the
+   *  user switched project (as opposed to opening a session worktree). */
+  private projectDirSeen: string | null = null;
 
   constructor() {
     this.menus.register(EXPLORER_FILE_PROVIDER);
@@ -197,6 +207,23 @@ export class ExplorerView implements OnInit {
         }
         this.lastOpenNonce = req.nonce;
         this.selection.clearOpenRequest();
+        if (!req.path) {
+          // "Open in Bebok Explorer" on a session only asks for its
+          // *directory*: show the root tree of that directory and open no
+          // tab. Passing the empty path down used to reach
+          // `GET /fs/file?path=` and fail with "400: not a file: ".
+          untracked(() => void this.loadRoot());
+          return;
+        }
+        if (req.line !== undefined) {
+          // "Go to line" (a `a.rs:23` chat link, Preview's "Open in
+          // Explorer" on a targeted line): open, then put the caret there -
+          // the same path Go to File / Find in Files take.
+          void untracked(() =>
+            this.navigate({ path: req.path, line: req.line, column: req.column ?? 1 }),
+          );
+          return;
+        }
         void this.openFile({ name: '', path: req.path, is_dir: false, depth: 0, expanded: false });
         // E2E R9: also expand the tree down to the file so it is highlighted in
         // context instead of every folder staying collapsed.
@@ -204,16 +231,50 @@ export class ExplorerView implements OnInit {
       },
       { allowSignalWrites: true },
     );
+    // The view stays mounted while the route's `?directory=` changes (the
+    // sidebar's "Open in Bebok Explorer", the drawer's file list): adopt the
+    // new directory instead of keeping the tree on the previous project.
+    effect(
+      () => {
+        const wanted = this.routeDirectory();
+        if (!wanted || wanted === this.directory()) {
+          return;
+        }
+        this.directory.set(wanted);
+        this.resetState();
+        void this.loadRoot();
+      },
+      { allowSignalWrites: true },
+    );
     // A project switch while Explorer is open reloads the tree for the new
-    // project (otherwise it keeps showing the previous project's files).
+    // project (otherwise it keeps showing the previous project's files). It
+    // must key on the *project* directory changing, not on any difference
+    // from the shown one: a session opened in a git worktree
+    // (`<root>/.bebok/worktrees/<branch>`) legitimately points the tree at a
+    // subdirectory, and comparing against `project.directory()` used to
+    // snap it straight back to the project root.
     effect(
       () => {
         const dir = this.project.directory();
-        if (dir && dir !== this.directory()) {
-          this.directory.set(dir);
-          this.resetState();
-          void this.loadRoot();
+        if (!dir) {
+          return;
         }
+        // First observation is not a switch - it only seeds the tracker, so a
+        // directory this view was opened with is never overwritten.
+        if (this.projectDirSeen === null) {
+          this.projectDirSeen = dir;
+          return;
+        }
+        if (dir === this.projectDirSeen) {
+          return;
+        }
+        this.projectDirSeen = dir;
+        if (dir === this.directory()) {
+          return;
+        }
+        this.directory.set(dir);
+        this.resetState();
+        void this.loadRoot();
       },
       { allowSignalWrites: true },
     );
@@ -628,6 +689,10 @@ export class ExplorerView implements OnInit {
     this.directory.set(
       this.route.snapshot.queryParamMap.get('directory') ?? this.engine.readLastDirectory(),
     );
+    // Seed the project-switch tracker: the initial value is not a switch, so
+    // the effect below must not overwrite a directory this view was opened
+    // with (a session worktree, a deep link).
+    this.projectDirSeen = this.project.directory();
     if (!this.engine.connected()) {
       try {
         await this.engine.connect();
@@ -741,7 +806,10 @@ export class ExplorerView implements OnInit {
 
   async openFile(node: FsNode): Promise<void> {
     const dir = this.directory();
-    if (!dir) {
+    // An empty path is a *directory* request ("open the session folder"), not
+    // a file: reading it would only produce `400: not a file: ` from the
+    // engine and an empty editor tab.
+    if (!dir || !node.path) {
       return;
     }
     this.stashActive();

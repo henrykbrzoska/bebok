@@ -9,8 +9,11 @@
  *   subsequence).
  * - `dir/name` patterns: the part after the last `/` must match the file
  *   name, the part before it the directory path.
- * - A trailing `:line[:column]` is split off and returned separately.
+ * - A trailing `:line[:column]` (or any other line syntax from
+ *   `core/line-ref.ts`) is split off and returned separately.
  */
+
+import { splitLineRef } from '../../core/line-ref';
 
 export interface FuzzyMatch {
   score: number;
@@ -41,18 +44,25 @@ const BONUS_CASE = 1;
 const GAP = 1;
 const LEADING_GAP_MAX = 6;
 
-/** Split `foo.ts:12:3` into the pattern and the location. */
+/**
+ * Split a Go to File query into the pattern and the location. Every line
+ * syntax `core/line-ref.ts` knows works: `foo.ts:12:3`, `Foo.cs(12,3)`,
+ * `foo.py#L12`, `foo.rs line 12`, `foo.php on line 12`, `foo.rs linia 12`...
+ * so a location copied from a compiler, a stack trace or a chat answer can be
+ * pasted as is.
+ */
 export function parseGotoQuery(raw: string): GotoQuery {
-  let text = raw.trim();
-  let line: number | undefined;
-  let column: number | undefined;
-  const m = /:(\d+)(?::(\d+))?$/.exec(text);
-  if (m) {
-    line = Number(m[1]);
-    column = m[2] !== undefined ? Number(m[2]) : undefined;
-    text = text.slice(0, m.index);
+  // A bare `:12` (no file yet) keeps the recent-files list, now at line 12.
+  const bare = /^\s*:(\d+)(?::(\d+))?\s*$/.exec(raw);
+  if (bare) {
+    return {
+      pattern: '',
+      line: Number(bare[1]) || undefined,
+      column: bare[2] !== undefined ? Number(bare[2]) || undefined : undefined,
+    };
   }
-  return { pattern: text.replace(/[\s*]+/g, '').replace(/\\/g, '/'), line, column };
+  const { path, line, column } = splitLineRef(raw);
+  return { pattern: path.replace(/[\s*]+/g, '').replace(/\\/g, '/'), line, column };
 }
 
 function isBoundary(target: string, j: number): boolean {

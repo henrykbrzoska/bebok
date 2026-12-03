@@ -41,6 +41,7 @@ import {
   FsSearchOptions,
   FsSearchResponse,
   FsFilesResponse,
+  FsResolveResult,
   FsSymbolsResponse,
   FsFileResponse,
   FsTreeResponse,
@@ -1074,6 +1075,28 @@ export class EngineClient {
       'POST',
       `/fs/rename?directory=${encodeURIComponent(directory)}`,
       { from, to },
+    );
+  }
+
+  /**
+   * `POST /fs/resolve` - map path mentions from prose (`src/main.rs:42`,
+   * `template/sf/kawy/listing.phtml`) onto real project files. One request
+   * per rendered burst; see `core/path-resolve.store.ts`.
+   */
+  fsResolve(directory: string, paths: string[]): Promise<FsResolveResult[]> {
+    return this.request<{ results: FsResolveResult[] }>(
+      'POST',
+      `/fs/resolve?directory=${encodeURIComponent(directory)}`,
+      { paths },
+    ).then((d) => d.results ?? []);
+  }
+
+  /** `POST /fs/reveal` — otwiera katalog w systemowym menedżerze plików (engine musi działać lokalnie). */
+  fsReveal(directory: string, path = ''): Promise<{ ok: boolean; path: string }> {
+    return this.request<{ ok: boolean; path: string }>(
+      'POST',
+      `/fs/reveal?directory=${encodeURIComponent(directory)}`,
+      { path },
     );
   }
 

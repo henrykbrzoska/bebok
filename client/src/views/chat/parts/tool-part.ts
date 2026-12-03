@@ -1,4 +1,4 @@
-import { Component, computed, inject, input, linkedSignal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, input, linkedSignal, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { NgTemplateOutlet } from '@angular/common';
 
@@ -25,6 +25,9 @@ import { ToolSafetyStore } from '../../../core/tool-safety.store';
 import { UiPrefsStore } from '../../../core/ui-prefs.store';
 import { I18nService } from '../../../i18n/i18n.service';
 import { safetyLegend } from './safety-legend';
+
+/** How long the copy glyph shows "copied" before it reverts. */
+const COPY_FEEDBACK_MS = 1500;
 
 /**
  * Tool-call block (F2-6 / F2-9).
@@ -128,19 +131,52 @@ import { safetyLegend } from './safety-legend';
           @if (isExternal()) {
             <span class="external-badge" data-testid="tool-external-badge">{{ t('chat.tool.externalBy') }}</span>
           }
-          <div class="section-label">{{ t('tool.arguments') }}</div>
+          <div class="section-head">
+            <div class="section-label">{{ t('tool.arguments') }}</div>
+            <button
+              type="button"
+              class="copy-btn"
+              data-testid="copy-tool-input"
+              [class.copied]="copiedKind() === 'input'"
+              [title]="copiedKind() === 'input' ? t('chat.copied') : inputCopyLabel()"
+              [attr.aria-label]="copiedKind() === 'input' ? t('chat.copied') : inputCopyLabel()"
+              (click)="copy('input', inputCopyText())"
+            >{{ copiedKind() === 'input' ? '✓' : '⧉' }}</button>
+          </div>
           <pre class="panel"><code>{{ inputText() }}</code></pre>
 
           @switch (kind()) {
             @case ('completed') {
               @if (outputText()) {
-                <div class="section-label">{{ t('tool.output') }}</div>
+                <div class="section-head">
+                  <div class="section-label">{{ t('tool.output') }}</div>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    data-testid="copy-tool-output"
+                    [class.copied]="copiedKind() === 'output'"
+                    [title]="copiedKind() === 'output' ? t('chat.copied') : t('ctx.copyToolOutput')"
+                    [attr.aria-label]="copiedKind() === 'output' ? t('chat.copied') : t('ctx.copyToolOutput')"
+                    (click)="copy('output', outputText())"
+                  >{{ copiedKind() === 'output' ? '✓' : '⧉' }}</button>
+                </div>
                 <app-diff-view [text]="outputText()" [fileLabel]="filePath()" />
               }
             }
             @case ('error') {
               @if (errorText()) {
-                <div class="section-label danger">{{ t('tool.error') }}</div>
+                <div class="section-head">
+                  <div class="section-label danger">{{ t('tool.error') }}</div>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    data-testid="copy-tool-output"
+                    [class.copied]="copiedKind() === 'output'"
+                    [title]="copiedKind() === 'output' ? t('chat.copied') : t('ctx.copyToolOutput')"
+                    [attr.aria-label]="copiedKind() === 'output' ? t('chat.copied') : t('ctx.copyToolOutput')"
+                    (click)="copy('output', errorText())"
+                  >{{ copiedKind() === 'output' ? '✓' : '⧉' }}</button>
+                </div>
                 <pre class="panel error"><code [innerHTML]="errorHtml()"></code></pre>
               }
             }
@@ -365,6 +401,13 @@ import { safetyLegend } from './safety-legend';
       gap: var(--space-6);
     }
 
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--space-8);
+      min-width: 0;
+    }
     .section-label {
       font-size: var(--fs-11);
       text-transform: uppercase;
@@ -373,6 +416,34 @@ import { safetyLegend } from './safety-legend';
     }
     .section-label.danger {
       color: var(--danger);
+    }
+
+    /* Copy affordance next to a section label (raw text, see copy()). */
+    .copy-btn {
+      flex: none;
+      min-width: 22px;
+      padding: 0 6px;
+      font-size: var(--fs-11);
+      line-height: 1.5;
+      background: none;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-control-sm);
+      color: var(--text-faint);
+      cursor: pointer;
+      opacity: 0.6;
+      transition: opacity 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    .tool-details:hover .copy-btn,
+    .copy-btn:focus-visible {
+      opacity: 1;
+    }
+    .copy-btn:hover {
+      color: var(--text);
+    }
+    .copy-btn.copied {
+      opacity: 1;
+      color: var(--success);
+      border-color: var(--success);
     }
 
     .panel {
@@ -554,8 +625,47 @@ export class ToolPartComponent {
    *  plain text, no markdown (it is a raw tool/engine error message). */
   readonly errorHtml = computed(() => escapeAndLinkify(this.errorText()));
 
+  /** Which copy button was just used ("copied" glyph until the timer resets it). */
+  readonly copiedKind = signal<'input' | 'output' | null>(null);
+  /** Raw shell command of a `bash` call ('' for any other tool). */
+  private readonly commandText = computed(() => {
+    const input = this.state().input as Record<string, unknown> | undefined;
+    const command = input?.['command'];
+    return this.name() === 'bash' && typeof command === 'string' ? command : '';
+  });
+  /** What the arguments' copy button copies: the raw command, else the args JSON. */
+  readonly inputCopyText = computed(() => this.commandText() || this.inputText());
+  readonly inputCopyLabel = computed(() =>
+    this.commandText() ? this.t('ctx.copyCommand') : this.t('ctx.copyToolInput'),
+  );
+
+  private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+  private destroyed = false;
+
   constructor() {
     this.menus.register(CHAT_TOOL_PROVIDER);
+    inject(DestroyRef).onDestroy(() => {
+      this.destroyed = true;
+      if (this.copyResetTimer !== null) {
+        clearTimeout(this.copyResetTimer);
+      }
+    });
+  }
+
+  /** Copy `text` (the raw string, never the highlighted DOM) and flash the glyph. */
+  async copy(kind: 'input' | 'output', text: string): Promise<void> {
+    const ok = await this.menus.copyText(text);
+    if (!ok || this.destroyed) {
+      return;
+    }
+    this.copiedKind.set(kind);
+    if (this.copyResetTimer !== null) {
+      clearTimeout(this.copyResetTimer);
+    }
+    this.copyResetTimer = setTimeout(() => {
+      this.copyResetTimer = null;
+      this.copiedKind.set(null);
+    }, COPY_FEEDBACK_MS);
   }
 
   /** Payload for the `chat.tool` context menu (copy output / input). */

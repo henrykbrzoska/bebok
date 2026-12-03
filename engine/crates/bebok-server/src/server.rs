@@ -128,8 +128,8 @@ pub async fn serve(bind: BindSpec) -> anyhow::Result<()> {
     // delivers to all subscribers; attach is idempotent, first bus wins.)
     let bus = state.store.bus();
     bebok_core::PluginHost::global().attach(&bus).await;
-    // Auto-rebuild: in-process plugin that debounces file writes
-    // and triggers bebok-index rebuild.
+    // Auto-rescan: in-process plugin that debounces file writes and nudges
+    // the built-in code index (incremental rescan).
     bebok_core::PluginHost::global()
         .register(std::sync::Arc::new(
             bebok_core::plugin::index_rescan::IndexRescanPlugin::new(),

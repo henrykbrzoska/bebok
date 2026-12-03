@@ -24,6 +24,10 @@ export interface PreviewRequest {
   directory: string;
   path: string;
   nonce: number;
+  /** 1-based line to bring into view ("go to line"), when the source had one. */
+  line?: number;
+  /** 1-based column on `line`. */
+  column?: number;
 }
 
 /**
@@ -37,6 +41,19 @@ export interface ExplorerOpenRequest {
   directory: string;
   path: string;
   nonce: number;
+  /** 1-based line to bring into view ("go to line"), when the source had one. */
+  line?: number;
+  /** 1-based column on `line`. */
+  column?: number;
+}
+
+/** Only valid (positive) positions make it into a request; absent otherwise,
+ *  so a request without a line keeps its old shape. */
+function lineFields(line?: number, column?: number): { line?: number; column?: number } {
+  if (!line || line < 1) {
+    return {};
+  }
+  return column && column > 0 ? { line, column } : { line };
 }
 
 @Injectable({ providedIn: 'root' })
@@ -73,19 +90,19 @@ export class ExplorerSelectionStore {
    *  is opened if closed, the Preview pill turned on, the section expanded
    *  and scrolled into view (`UiPrefsStore.revealRightDrawerPanel`), so no
    *  caller has to repeat that dance. */
-  openInPreview(directory: string, path: string): void {
+  openInPreview(directory: string, path: string, line?: number, column?: number): void {
     this.select(directory, path);
     this.previewNonce += 1;
-    this.previewRequest.set({ directory, path, nonce: this.previewNonce });
+    this.previewRequest.set({ directory, path, nonce: this.previewNonce, ...lineFields(line, column) });
     this.prefs.revealRightDrawerPanel('preview');
   }
 
   /** Select `path` and ask the full-screen Explorer to open it (F7-3): the
    *  right-drawer Explorer panel calls this, then navigates to `/explorer`. */
-  openInExplorer(directory: string, path: string): void {
+  openInExplorer(directory: string, path: string, line?: number, column?: number): void {
     this.select(directory, path);
     this.openNonce += 1;
-    this.openRequest.set({ directory, path, nonce: this.openNonce });
+    this.openRequest.set({ directory, path, nonce: this.openNonce, ...lineFields(line, column) });
   }
 
   /** Consume the pending "open in Explorer" request so a later, unrelated

@@ -8,6 +8,7 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { of } from 'rxjs';
 
 import { EngineClient } from '../../core/engine-client.service';
 import { ExplorerSelectionStore } from '../../core/explorer-selection.store';
@@ -39,6 +40,9 @@ describe('ExplorerView "Open in preview" (F6-11)', () => {
               paramMap: convertToParamMap({}),
               queryParamMap: convertToParamMap({}),
             },
+            // The view watches `?directory=` as a stream, so a re-navigation
+            // (sidebar "Open in Bebok Explorer") is picked up without a remount.
+            queryParamMap: of(convertToParamMap({})),
           },
         },
       ],
@@ -105,6 +109,9 @@ describe('ExplorerView content-pane syntax highlighting (F7-4)', () => {
               paramMap: convertToParamMap({}),
               queryParamMap: convertToParamMap({}),
             },
+            // The view watches `?directory=` as a stream, so a re-navigation
+            // (sidebar "Open in Bebok Explorer") is picked up without a remount.
+            queryParamMap: of(convertToParamMap({})),
           },
         },
       ],
@@ -174,6 +181,9 @@ describe('ExplorerView "open in Explorer" request (F7-3)', () => {
                 directoryQueryParam ? { directory: directoryQueryParam } : {},
               ),
             },
+            // The view watches `?directory=` as a stream, so a re-navigation
+            // (sidebar "Open in Bebok Explorer") is picked up without a remount.
+            queryParamMap: of(convertToParamMap({})),
           },
         },
       ],
@@ -253,6 +263,7 @@ describe('ExplorerView "open in Explorer" request (F7-3)', () => {
       provide: ActivatedRoute,
       useValue: {
         snapshot: { firstChild: null, data: {}, paramMap: convertToParamMap({}), queryParamMap },
+        queryParamMap: of(queryParamMap),
       },
     };
     fsFile = jasmine.createSpy('fsFile').and.resolveTo({ path: 'a.ts', content: 'hello' });
@@ -320,6 +331,9 @@ describe('ExplorerView editor tabs', () => {
               paramMap: convertToParamMap({}),
               queryParamMap: convertToParamMap({}),
             },
+            // The view watches `?directory=` as a stream, so a re-navigation
+            // (sidebar "Open in Bebok Explorer") is picked up without a remount.
+            queryParamMap: of(convertToParamMap({})),
           },
         },
       ],

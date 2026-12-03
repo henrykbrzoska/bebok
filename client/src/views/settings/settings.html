@@ -6,6 +6,7 @@
         type="button"
         role="tab"
         class="rail-tab"
+        [attr.data-tour]="'settings-tab-' + tab"
         [class.active]="store.tab() === tab"
         [attr.aria-selected]="store.tab() === tab"
         (click)="select(tab)"

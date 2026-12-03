@@ -315,3 +315,14 @@
   object-fit: contain;
   border-radius: var(--radius-control-sm);
 }
+
+/* "Go to line": the targeted line of the raw view (a `a.rs:23` link). It
+   spans the full width so it reads as a line marker, not a text selection. */
+.raw .line-hit {
+  display: inline-block;
+  min-width: 100%;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  box-shadow: inset 2px 0 0 var(--accent);
+  color: inherit;
+  border-radius: 2px;
+}

@@ -164,7 +164,7 @@ The project is the directory Claude Code was started in. Options (append after
 
 - Claude Code (\`claude\` on PATH) for the installer.
 ${platform === 'linux' ? '- glibc-based Linux with OpenSSL 3 (`libssl.so.3`) — any current distro.\n' : ''}- Browser tools need Chrome/Chromium installed (or \`BEBOK_BROWSER=<path>\`).
-- \`code_index_*\` needs the \`bebok-index\` plugin installed in the project's \`.bebok/plugins/\`.
+- \`code_index_*\` uses the built-in code index (on by default; \`code_index.enabled = false\` or \`BEBOK_NO_INDEX=1\` turns it off). No plugin install needed.
 
 ## Uninstall
 

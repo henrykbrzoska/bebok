@@ -36,6 +36,7 @@
       [class.update]="update.available() !== null"
       [title]="versionTitle()"
       data-testid="version-chip"
+      data-tour="version"
     >
       <span class="mono">{{ update.currentVersion() ?? '…' }}</span>
       @if (update.available(); as available) {
@@ -51,10 +52,23 @@
       <span class="about-icon" aria-hidden="true">👻</span>
       <span class="about-label">{{ t('topbar.about') }}</span>
     </a>
+    <button
+      type="button"
+      class="chip tutorial"
+      (click)="startTutorial()"
+      [class.on]="tutorialActive()"
+      [title]="t('topbar.tutorial')"
+      [attr.aria-label]="t('topbar.tutorial')"
+      data-testid="tutorial-btn"
+      data-tour="tutorial-btn"
+    >
+      <span aria-hidden="true">?</span>
+    </button>
     @if (isChat()) {
       <button
         type="button"
         class="chip panels"
+        data-tour="panels"
         [class.on]="drawerOpen()"
         (click)="toggleDrawer()"
         [title]="t('topbar.togglePanels')"

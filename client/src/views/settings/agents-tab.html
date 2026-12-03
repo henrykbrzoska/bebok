@@ -4,7 +4,11 @@
 </div>
 
 <div class="split">
-  <div class="side">
+  <div
+    class="side"
+    data-tour="agent-list"
+    [attr.data-tour-models]="store.availableModels().length > 0 ? 'yes' : 'no'"
+  >
     <input
       type="text"
       class="agent-filter"
@@ -38,7 +42,7 @@
         <h3 class="mono">{{ agent.name }}</h3>
         <p class="card-sub">{{ agent.description ?? t('settings.noDescription') }}</p>
 
-        <label class="field">
+        <label class="field" data-tour="agent-model">
           <span class="micro-label">{{ t('settings.modelOverride') }}</span>
           <app-model-select
             [models]="store.availableModels()"
@@ -73,7 +77,7 @@
       </div>
 
       @if (agent.name === 'orchestrator') {
-        <div class="card">
+        <div class="card" data-tour="fleet-card">
           <h3>{{ t('settings.fleetTitle') }}</h3>
           <p class="card-sub">{{ t('settings.fleetHint') }}</p>
 
@@ -153,8 +157,14 @@
           }
 
           <div class="actions spread">
-            <button type="button" (click)="store.addFleetMember()">{{ t('settings.fleetAdd') }}</button>
-            <button type="button" class="primary" (click)="store.saveFleet()" [disabled]="store.saving()">
+            <button type="button" data-tour="fleet-add" (click)="store.addFleetMember()">{{ t('settings.fleetAdd') }}</button>
+            <button
+              type="button"
+              class="primary"
+              data-tour="fleet-save"
+              (click)="store.saveFleet()"
+              [disabled]="store.saving()"
+            >
               {{ t('settings.fleetSave') }}
             </button>
           </div>

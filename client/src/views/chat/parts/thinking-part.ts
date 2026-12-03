@@ -3,6 +3,7 @@ import { Component, computed, inject, input, signal } from '@angular/core';
 import { Part, ThinkingPart } from '../../../core/engine.dtos';
 import { renderMarkdown } from '../../../core/markdown';
 import { I18nService } from '../../../i18n/i18n.service';
+import { ContextMenuService } from '../../../ui/context-menu/context-menu.service';
 
 /**
  * Reasoning block (F2-5): a bordered `--surface` card, clearly distinct from
@@ -28,7 +29,7 @@ import { I18nService } from '../../../i18n/i18n.service';
         <span class="chevron" aria-hidden="true">{{ open() ? '▾' : '▸' }}</span>
       </button>
       @if (open()) {
-        <div class="body" [innerHTML]="html()"></div>
+        <div class="body" [innerHTML]="html()" (click)="onClick($event)"></div>
       }
     </div>
   `,
@@ -112,12 +113,59 @@ import { I18nService } from '../../../i18n/i18n.service';
 })
 export class ThinkingPartComponent {
   private readonly i18n = inject(I18nService);
+  private readonly menus = inject(ContextMenuService);
   readonly t = this.i18n.t.bind(this.i18n);
 
   readonly part = input.required<Part>();
   private readonly thinkingPart = computed(() => this.part() as ThinkingPart);
   readonly open = signal(false);
   readonly html = computed(() => renderMarkdown(this.thinkingPart().text));
+
+  /**
+   * Copy affordances inside the thinking text (`renderMarkdown` emits the
+   * same `.code-copy` / `.ic-copy` spans as the answer body) - the reasonings
+   * block has no link handling of its own, so only the copy path is wired.
+   */
+  onClick(event: MouseEvent): void {
+    const target = event.target as HTMLElement | null;
+    const button = target?.closest?.('.ic-copy, .code-copy') as HTMLElement | null;
+    if (!button) {
+      // A path chip in the reasoning text is not a navigable link here (there
+      // is no session-scoped resolver in this component) - swallow the click
+      // instead of letting the browser navigate to a relative URL.
+      if (target?.closest?.('a.preview-link')) {
+        event.preventDefault();
+      }
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const scope = button.closest('.code-block') ?? button.parentElement;
+    const body = button.classList.contains('ic-copy')
+      ? (button.parentElement?.querySelector('.ic-body') ?? scope)
+      : (scope?.querySelector('pre code') ?? scope?.querySelector('pre'));
+    const text = body?.textContent ?? '';
+    if (!text.trim()) {
+      return;
+    }
+    const glyph = button.textContent ?? '\u29c9';
+    const title = button.getAttribute('title') ?? '';
+    void this.menus.copyText(text).then((ok) => {
+      if (!ok) {
+        return;
+      }
+      button.classList.add('copied');
+      button.setAttribute('title', this.t('chat.copied'));
+      button.setAttribute('aria-label', this.t('chat.copied'));
+      button.textContent = '\u2713';
+      setTimeout(() => {
+        button.classList.remove('copied');
+        button.setAttribute('title', title);
+        button.setAttribute('aria-label', title);
+        button.textContent = glyph;
+      }, 1500);
+    });
+  }
 
   /** Character count shown next to the header while collapsed, e.g. "1234 chars". */
   readonly charCount = computed(() => this.thinkingPart().text.trim().length);

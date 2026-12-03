@@ -1,4 +1,4 @@
-import { Component, computed, inject, input, linkedSignal, output } from '@angular/core';
+import { Component, DestroyRef, computed, inject, input, linkedSignal, output, signal } from '@angular/core';
 
 import { Message, Part, SafetyResolver, ToolStateKind } from '../../../core/engine.dtos';
 import { ToolSafetyStore } from '../../../core/tool-safety.store';
@@ -16,6 +16,9 @@ import { PartRendererComponent } from './part-renderer';
 import { RenderedPart, SafetyCounts, ToolGroupComponent, summarizeToolRun } from './tool-group';
 
 export type { RenderedPart };
+
+/** How long the copy-message glyph shows "copied" before it reverts. */
+const COPY_FEEDBACK_MS = 1500;
 
 /**
  * A run of >= 2 consecutive tool calls folded into one collapsible summary
@@ -140,6 +143,19 @@ function makeGroup(
               />
             }
           }
+          @if (plainText()) {
+            <div class="bubble-actions">
+              <button
+                type="button"
+                class="copy-btn"
+                data-testid="copy-user-message"
+                [class.copied]="copied()"
+                [title]="copied() ? t('chat.copied') : t('ctx.copyMessage')"
+                [attr.aria-label]="copied() ? t('chat.copied') : t('ctx.copyMessage')"
+                (click)="copyMessage()"
+              >{{ copied() ? '✓' : '⧉' }}</button>
+            </div>
+          }
         </div>
       </div>
     } @else {
@@ -228,6 +244,39 @@ function makeGroup(
       border-color: var(--accent);
     }
 
+    /* Copy-whole-message glyph, tucked under the bubble text; revealed on
+       row hover / keyboard focus like the rollback button. */
+    .bubble-actions {
+      display: flex;
+      justify-content: flex-end;
+      margin-top: 2px;
+    }
+    .copy-btn {
+      min-width: 22px;
+      padding: 0 6px;
+      font-size: var(--fs-11);
+      line-height: 1.5;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-control-sm);
+      color: var(--text-faint);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    .user-row:hover .copy-btn,
+    .copy-btn:focus-visible {
+      opacity: 1;
+    }
+    .copy-btn:hover {
+      color: var(--text);
+    }
+    .copy-btn.copied {
+      opacity: 1;
+      color: var(--success);
+      border-color: var(--success);
+    }
+
     /* --- assistant turn: no bubble --- */
     .assistant-row {
       display: flex;
@@ -290,9 +339,20 @@ export class MessageRowComponent {
   readonly sessionModel = input<string>('');
   readonly isUser = computed(() => this.message().role === 'user');
 
+  /** True for ~1.5 s after the copy-message button was used. */
+  readonly copied = signal(false);
+  private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+  private destroyed = false;
+
   constructor() {
     this.menus.register(CHAT_USER_PROVIDER);
     this.menus.register(CHAT_ASSISTANT_PROVIDER);
+    inject(DestroyRef).onDestroy(() => {
+      this.destroyed = true;
+      if (this.copyResetTimer !== null) {
+        clearTimeout(this.copyResetTimer);
+      }
+    });
   }
 
   /** Plain text of the message (text/thinking parts joined) for copy/quote. */
@@ -302,6 +362,22 @@ export class MessageRowComponent {
       .filter(Boolean)
       .join('\n\n'),
   );
+
+  /** Copy the whole message text and flash the glyph to "copied" briefly. */
+  async copyMessage(): Promise<void> {
+    const ok = await this.menus.copyText(this.plainText());
+    if (!ok || this.destroyed) {
+      return;
+    }
+    this.copied.set(true);
+    if (this.copyResetTimer !== null) {
+      clearTimeout(this.copyResetTimer);
+    }
+    this.copyResetTimer = setTimeout(() => {
+      this.copyResetTimer = null;
+      this.copied.set(false);
+    }, COPY_FEEDBACK_MS);
+  }
 
   readonly menuData = computed<ChatMessagePayload>(() => ({
     messageId: this.message().id,
