@@ -99,6 +99,7 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
         ("runtimes", &mut cfg.runtimes),
         ("browser", &mut cfg.browser),
         ("verify", &mut cfg.verify),
+        ("xdebug", &mut cfg.xdebug),
     ] {
         if let Some(section) = v.get(key) {
             *field = section.clone();

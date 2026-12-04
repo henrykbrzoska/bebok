@@ -818,6 +818,14 @@ export interface ResolvedConfig {
   ssh?: {
     enabled?: boolean;
   };
+  /** Xdebug (DBGp) debugger: listener, path mappings, SSH tunnels (opt-in). */
+  xdebug?: XdebugConfigDto | boolean;
+  /** Session sharing host (invites, guests, tunnel) - off by default. */
+  share?: {
+    enabled?: boolean;
+    /** Public path the tunnel proxies (`/` by default). */
+    path?: string;
+  };
 }
 
 /** `verify` config section (WP-AUTOVERIFY / F8-1). */
@@ -1916,4 +1924,324 @@ export interface FileDiffResponse {
   hunks: FileDiffHunk[];
   added: number;
   removed: number;
+}
+
+// ---------------------------------------------------------------------------
+// Xdebug (DBGp) debugger - `/xdebug/*` routes and `xdebug.*` events
+// ---------------------------------------------------------------------------
+
+/** `xdebug.servers[].mappings[]`: server path -> project path. */
+export interface XdebugPathMapping {
+  /** Absolute path on the server (`/var/www/html`). */
+  remote: string;
+  /** Project-relative (or absolute) local path (`.`, `web`). */
+  local: string;
+}
+
+/** `xdebug.servers[].tunnel`: reverse SSH forward for a remote host. */
+export interface XdebugSshTunnel {
+  enabled: boolean;
+  /** `user@host` or a `~/.ssh/config` alias. */
+  target: string;
+  /** Port Xdebug connects to on the remote host. */
+  remote_port: number;
+  ssh_port?: number | null;
+  identity_file?: string | null;
+  extra_args?: string[];
+}
+
+export interface XdebugServerDto {
+  name: string;
+  /** Informational (site URL). */
+  host: string;
+  mappings: XdebugPathMapping[];
+  tunnel?: XdebugSshTunnel | null;
+  /** The server's `xdebug.trigger_value` (sent as the trigger cookie). */
+  trigger_value?: string;
+}
+
+/** The project's `xdebug` config section. */
+export interface XdebugConfigDto {
+  enabled?: boolean;
+  port?: number;
+  bind?: string;
+  break_at_first_line?: boolean;
+  idekey?: string;
+  max_children?: number;
+  max_data?: number;
+  max_depth?: number;
+  servers?: XdebugServerDto[];
+}
+
+export type XdebugSessionState = 'starting' | 'running' | 'break' | 'stopping' | 'stopped';
+
+export interface XdebugSessionInfo {
+  id: string;
+  idekey: string;
+  language: string;
+  file_uri: string;
+  entry?: string;
+  server?: string;
+  peer: string;
+  state: XdebugSessionState;
+  /** Paused location, project-relative (absent when it does not map). */
+  file?: string;
+  remote_file?: string;
+  line?: number;
+  reason?: string;
+  exception?: string;
+  started_at: number;
+}
+
+export interface XdebugBreakpoint {
+  id: string;
+  /** Project-relative path. */
+  file: string;
+  line: number;
+  condition?: string;
+  enabled: boolean;
+}
+
+export interface XdebugFrame {
+  level: number;
+  where: string;
+  file?: string;
+  remote_file: string;
+  line: number;
+}
+
+export interface XdebugContextName {
+  id: number;
+  name: string;
+}
+
+export interface XdebugProperty {
+  name: string;
+  fullname: string;
+  type: string;
+  classname?: string;
+  facet?: string;
+  value?: string;
+  size?: number;
+  has_children: boolean;
+  numchildren: number;
+  page?: number;
+  pagesize?: number;
+  children?: XdebugProperty[];
+}
+
+export interface XdebugTunnelStatus {
+  server: string;
+  target: string;
+  remote_port: number;
+  /** `starting` | `up` | `failed` | `closed`. */
+  state: string;
+  error?: string;
+}
+
+/** `GET /xdebug/status`. */
+export interface XdebugStatus {
+  enabled: boolean;
+  listening: boolean;
+  port: number;
+  bind: string;
+  breakAtFirstLine: boolean;
+  servers: {
+    name: string;
+    host: string;
+    mappings: XdebugPathMapping[];
+    tunnel: string | null;
+    /** Implicit server (ddev detected), not stored in the config. */
+    auto?: boolean;
+  }[];
+  /** Last request / command started by Bebok (`POST /xdebug/run`). */
+  lastRun?: XdebugRun | null;
+  tunnels: XdebugTunnelStatus[];
+  sessions: XdebugSessionInfo[];
+  breakpoints: XdebugBreakpoint[];
+}
+
+export type XdebugAction = 'run' | 'step_into' | 'step_over' | 'step_out' | 'stop' | 'detach';
+
+export interface XdebugEvalResponse {
+  ok: boolean;
+  result?: XdebugProperty | null;
+  error?: string;
+}
+
+/** A debugged request / CLI command Bebok started (`xdebug.run` event). */
+export interface XdebugRun {
+  id: string;
+  kind: 'http' | 'command';
+  target: string;
+  state: 'running' | 'done' | 'failed';
+  startedAt: number;
+  status?: number;
+  exitCode?: number | null;
+  ms?: number;
+  error?: string;
+  output?: string;
+}
+
+// ---------------------------------------------------------------------------
+// PR1 host: session sharing (invites, guests, tunnel)
+// ---------------------------------------------------------------------------
+
+/** One share invite (`POST /session/{id}/share`, `GET /session/{id}/share`). */
+export interface ShareInvite {
+  /** Invite identifier used by `DELETE /share/{invite}` and the QR route. */
+  invite: string;
+  /** Short human-typable code the guest enters to join. */
+  code?: string;
+  /** Public link (tunnel URL + invite) the guest opens. */
+  url?: string;
+  /** Unix ms (or ISO string, both normalised to ms by `parseShareInvite`). */
+  expiresAt?: number;
+  /** True when a guest joining through this invite needs an explicit approval. */
+  requireApproval?: boolean;
+}
+
+/** Where the share tunnel currently stands. */
+export type ShareTunnelState =
+  | 'off'
+  | 'starting'
+  | 'connected'
+  | 'error'
+  | 'unavailable'
+  | 'unknown';
+
+/** One connected guest of a shared session. */
+export interface ShareGuest {
+  id: string;
+  name?: string;
+  role: string;
+  /** Unix ms, when the engine reports it. */
+  joinedAt?: number;
+}
+
+/** `GET /session/{id}/share` -> the whole share snapshot of one session. */
+export interface ShareStatusResponse {
+  enabled: boolean;
+  tunnelState: ShareTunnelState;
+  /** Public base URL of the tunnel, when one is up. */
+  publicUrl?: string;
+  /** Human-readable tunnel detail (error message / "starting" hint). */
+  tunnelMessage?: string;
+  invites: ShareInvite[];
+  guests: ShareGuest[];
+}
+
+/** `GET /share/probe` -> is sharing usable here, and over which URL. */
+export interface ShareProbeResponse {
+  enabled: boolean;
+  tunnelState: ShareTunnelState;
+  publicUrl?: string;
+  tunnelMessage?: string;
+}
+
+/** A guest asking to join a shared session (`share.join.asked`). */
+export interface ShareJoinRequest {
+  requestID: string;
+  /** Invite the guest used (may be empty for a code-matched request). */
+  invite?: string;
+  /** Display name the guest sent. */
+  name?: string;
+  /** Session the request belongs to, when the payload carries it. */
+  sessionID?: string;
+  askedAt: number;
+}
+
+/** `POST /session/{id}/share` body. */
+export interface CreateShareBody {
+  /** Invite lifetime in minutes (0 / absent = no expiry). */
+  ttlMinutes?: number;
+  /** Require the host to approve every guest (off by default). */
+  requireApproval?: boolean;
+}
+
+/** Roles a guest can be given. */
+export const SHARE_GUEST_ROLES: readonly string[] = ['viewer', 'asker', 'driver'];
+
+function pickString(source: Record<string, unknown>, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = source[key];
+    if (typeof value === 'string' && value.length > 0) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+function toMillis(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value < 1e12 ? value * 1000 : value;
+  }
+  if (typeof value === 'string' && value) {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? undefined : parsed;
+  }
+  return undefined;
+}
+
+/** Tolerant `ShareInvite` parser: accepts snake_case and ISO timestamps. */
+export function parseShareInvite(raw: unknown): ShareInvite | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const invite = pickString(obj, 'invite', 'id', 'token', 'code') ?? '';
+  if (!invite) {
+    return null;
+  }
+  return {
+    invite,
+    code: pickString(obj, 'code', 'short_code', 'shortCode'),
+    url: pickString(obj, 'url', 'link'),
+    expiresAt: toMillis(obj['expiresAt'] ?? obj['expires_at']),
+    requireApproval:
+      typeof obj['requireApproval'] === 'boolean'
+        ? obj['requireApproval']
+        : obj['require_approval'] === true
+          ? true
+          : undefined,
+  };
+}
+
+/** Tolerant `ShareGuest` parser (snake_case + `guest` as the id). */
+export function parseShareGuest(raw: unknown): ShareGuest | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const id = pickString(obj, 'id', 'guest', 'guestID', 'guest_id');
+  if (!id) {
+    return null;
+  }
+  return {
+    id,
+    name: pickString(obj, 'name', 'label'),
+    role: pickString(obj, 'role') ?? 'viewer',
+    joinedAt: toMillis(obj['joinedAt'] ?? obj['joined_at']),
+  };
+}
+
+/** Anything the engine's state field may say -> our small closed set. */
+export function parseTunnelState(value: unknown): ShareTunnelState {
+  const text = typeof value === 'string' ? value.toLowerCase() : '';
+  if (text === 'connected' || text === 'up' || text === 'ready' || text === 'open') {
+    return 'connected';
+  }
+  if (text === 'starting' || text === 'connecting' || text === 'pending') {
+    return 'starting';
+  }
+  if (text === 'error' || text === 'failed' || text === 'down') {
+    return 'error';
+  }
+  if (text === 'unavailable' || text === 'disabled') {
+    return 'unavailable';
+  }
+  if (text === 'off' || text === 'stopped' || text === 'idle' || text === 'closed') {
+    return 'off';
+  }
+  return 'unknown';
 }

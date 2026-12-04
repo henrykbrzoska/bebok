@@ -1,7 +1,7 @@
 # CLI agents
 
 Bebok can run a turn — or a delegated sub-agent — through an external agentic
-CLI instead of an HTTP API. Claude Code is the first backend, Grok Build the second; the design makes
+CLI instead of an HTTP API. Claude Code is the first backend, Grok Build the second, Codex CLI the third; the design makes
 adding another one a single file.
 
 ## Why a separate crate
@@ -256,6 +256,42 @@ Differences:
 `--always-approve` / `bypassPermissions` is never emitted. In a headless run Grok cannot ask,
 so a shell command with a file redirect (`echo x > f`) is cancelled even with `allow_write`;
 plain commands and the `write` / `search_replace` tools work.
+
+## Codex CLI backend
+
+`extra.backend: "codex"` (provider `codex-cli`, models `gpt-5-codex`, `gpt-5`, `gpt-5-mini`;
+binary override `BEBOK_CODEX_BIN`). Sign in once with `codex login`, or set
+`OPENAI_API_KEY` / `CODEX_API_KEY`: the runner scrubs `*API_KEY*` variables, and the
+Codex backend forwards these two to the Codex child only.
+
+The turn runs as `codex exec --json --skip-git-repo-check [--model M] --sandbox <mode>
+[extra.args] [resume <thread_id>] -`, with the prompt on stdin. Codex emits its own JSONL
+dialect, parsed by `CodexBackend::parse_line`:
+
+| Codex event | Bebok event |
+|---|---|
+| `thread.started` | session key (resume) |
+| `item.completed` `agent_message` / `reasoning` | text / thinking |
+| `item.completed` `command_execution` / `file_change` / `mcp_tool_call` | native tool row (`Bash` / `Edit` / `mcp__server__tool`) |
+| `item.completed` `web_search` / `todo_list` | tool activity |
+| `turn.completed.usage` | usage (`cached_input_tokens` → cache read) |
+| `turn.failed`, `error` | run failed |
+| `item.started` / `item.updated` | ignored (the completed item carries everything) |
+
+| | Claude | Codex |
+|---|---|---|
+| Prompt | stdin stream-json | stdin plain text (`-`) |
+| System prompt | `--append-system-prompt[-file]` / profile | prepended to the prompt in `<system_instructions>` |
+| Read-only | `plan` + `--disallowedTools` | `--sandbox read-only` |
+| `allow_write` | `acceptEdits` + tool list | `--sandbox workspace-write` |
+| Resume | `--resume <id>` | `exec resume <thread_id>` (only when `codex --help` lists `resume`) |
+| Managed profile, permission hooks | yes | **no** (Codex uses its own `~/.codex/config.toml`) |
+| Images, MCP bridge | yes | no |
+
+`danger-full-access`, `--dangerously-bypass-approvals-and-sandbox` and `--yolo` are never
+emitted and are refused in `extra.args`. Not yet checked against a live binary: the argv
+order of `exec … resume`, and the exact `item.*` field names (unknown fields degrade to
+empty strings, unknown item types to a generic tool row).
 
 ## Native tool rows
 

@@ -22,6 +22,7 @@ import { I18nService } from '../../i18n/i18n.service';
 import { ToastStore } from '../../ui/toast/toast.store';
 import { SettingsStore } from './settings.store';
 import { CodeFeaturesCard } from './code-features-card';
+import { XdebugCard } from './xdebug-card';
 import { ChatSessionStore } from '../chat/chat-session.store';
 
 /** One plugin row: registry catalogue entry + per-project declared state. */
@@ -39,7 +40,7 @@ export interface PluginRow {
 
 @Component({
   selector: 'app-settings-general',
-  imports: [CodeFeaturesCard],
+  imports: [CodeFeaturesCard, XdebugCard],
   templateUrl: './general-tab.html',
   styleUrls: ['./settings-shared.css', './general-tab.css'],
 })

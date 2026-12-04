@@ -1,0 +1,277 @@
+<div class="card" data-testid="xdebug-card">
+  <h3>{{ t('xdebug.settingsTitle') }}</h3>
+  <p class="card-sub">{{ t('xdebug.settingsHint') }}</p>
+
+  <label class="check-row">
+    <input
+      type="checkbox"
+      data-testid="xdebug-enabled"
+      [checked]="form().enabled"
+      (change)="set('enabled', checked($event))"
+    />
+    <span>{{ t('xdebug.enabledLabel') }}</span>
+  </label>
+
+  <div class="grid-2">
+    <label class="field">
+      <span class="micro-label">{{ t('xdebug.port') }}</span>
+      <input
+        type="number"
+        min="1"
+        max="65535"
+        data-testid="xdebug-port"
+        [value]="form().port"
+        (change)="set('port', num($event, 9003))"
+      />
+    </label>
+    <label class="field">
+      <span class="micro-label">{{ t('xdebug.bind') }}</span>
+      <input
+        type="text"
+        class="mono"
+        data-testid="xdebug-bind"
+        [value]="form().bind"
+        (input)="set('bind', str($event))"
+        placeholder="0.0.0.0"
+      />
+    </label>
+    <label class="field">
+      <span class="micro-label">{{ t('xdebug.idekey') }}</span>
+      <input
+        type="text"
+        class="mono"
+        data-testid="xdebug-idekey"
+        [value]="form().idekey"
+        (input)="set('idekey', str($event))"
+        [placeholder]="t('xdebug.idekeyAny')"
+      />
+    </label>
+    <label class="field">
+      <span class="micro-label">{{ t('xdebug.maxDepth') }}</span>
+      <input
+        type="number"
+        min="1"
+        max="10"
+        data-testid="xdebug-max-depth"
+        [value]="form().max_depth"
+        (change)="set('max_depth', num($event, 1))"
+      />
+    </label>
+  </div>
+
+  <label class="check-row">
+    <input
+      type="checkbox"
+      data-testid="xdebug-break-first"
+      [checked]="form().break_at_first_line"
+      (change)="set('break_at_first_line', checked($event))"
+    />
+    <span>{{ t('xdebug.breakAtFirstLine') }}</span>
+  </label>
+
+  <span class="micro-label servers-label">{{ t('xdebug.servers') }}</span>
+  <p class="small muted">{{ t('xdebug.serversHint') }}</p>
+  @for (a of autoServers(); track a.name) {
+    <p class="small muted" data-testid="xdebug-auto-server">
+      {{ t('xdebug.autoServer') }}: {{ a.host }} · {{ a.mappings[0]?.remote }} → {{ a.mappings[0]?.local }}
+    </p>
+  }
+
+  @for (srv of form().servers; track $index; let i = $index) {
+    <div class="server" data-testid="xdebug-server">
+      <div class="server-head">
+        <input
+          type="text"
+          class="name"
+          data-testid="xdebug-server-name"
+          [value]="srv.name"
+          (input)="setServer(i, { name: str($event) })"
+          [placeholder]="t('xdebug.serverName')"
+          [attr.aria-label]="t('xdebug.serverName')"
+        />
+        <input
+          type="text"
+          class="host mono"
+          data-testid="xdebug-server-host"
+          [value]="srv.host"
+          (input)="setServer(i, { host: str($event) })"
+          placeholder="https://myproject.ddev.site"
+          [attr.aria-label]="t('xdebug.serverHost')"
+        />
+        <input
+          type="password"
+          class="mono"
+          autocomplete="off"
+          data-testid="xdebug-server-trigger"
+          [value]="srv.trigger_value"
+          (input)="setServer(i, { trigger_value: str($event) })"
+          placeholder="xdebug.trigger_value"
+          [title]="t('xdebug.triggerValueHint')"
+          [attr.aria-label]="t('xdebug.triggerValueHint')"
+        />
+        <button
+          type="button"
+          class="row-btn"
+          data-testid="xdebug-server-remove"
+          (click)="removeServer(i)"
+          [title]="t('xdebug.removeServer')"
+        >
+          ✕
+        </button>
+      </div>
+
+      <span class="micro-label">{{ t('xdebug.mappings') }}</span>
+      @for (m of srv.mappings; track $index; let j = $index) {
+        <div class="mapping" data-testid="xdebug-mapping">
+          <input
+            type="text"
+            class="mono"
+            data-testid="xdebug-mapping-remote"
+            [value]="m.remote"
+            (input)="setMapping(i, j, { remote: str($event) })"
+            placeholder="/var/www/html"
+            [attr.aria-label]="t('xdebug.mappingRemote')"
+          />
+          <span class="arrow" aria-hidden="true">→</span>
+          <input
+            type="text"
+            class="mono"
+            data-testid="xdebug-mapping-local"
+            [value]="m.local"
+            (input)="setMapping(i, j, { local: str($event) })"
+            placeholder="."
+            [attr.aria-label]="t('xdebug.mappingLocal')"
+          />
+          <button
+            type="button"
+            class="row-btn"
+            data-testid="xdebug-mapping-remove"
+            (click)="removeMapping(i, j)"
+            [title]="t('xdebug.removeMapping')"
+          >
+            ✕
+          </button>
+        </div>
+      }
+      <button
+        type="button"
+        class="dashed-btn"
+        data-testid="xdebug-mapping-add"
+        (click)="addMapping(i)"
+      >
+        ＋ {{ t('xdebug.addMapping') }}
+      </button>
+
+      <label class="check-row">
+        <input
+          type="checkbox"
+          data-testid="xdebug-tunnel-toggle"
+          [checked]="!!srv.tunnel"
+          (change)="toggleTunnel(i, checked($event))"
+        />
+        <span>{{ t('xdebug.tunnel') }}</span>
+      </label>
+      @if (srv.tunnel; as tn) {
+        <div class="tunnel">
+          <p class="small muted">{{ t('xdebug.tunnelHint', { port: tn.remote_port }) }}</p>
+          <div class="grid-2">
+            <label class="field">
+              <span class="micro-label">{{ t('xdebug.tunnelTarget') }}</span>
+              <input
+                type="text"
+                class="mono"
+                data-testid="xdebug-tunnel-target"
+                [value]="tn.target"
+                (input)="setTunnel(i, { target: str($event) })"
+                placeholder="user@dev.example.com"
+              />
+            </label>
+            <label class="field">
+              <span class="micro-label">{{ t('xdebug.tunnelRemotePort') }}</span>
+              <input
+                type="number"
+                min="1"
+                max="65535"
+                data-testid="xdebug-tunnel-remote-port"
+                [value]="tn.remote_port"
+                (change)="setTunnel(i, { remote_port: num($event, 9003) })"
+              />
+            </label>
+            <label class="field">
+              <span class="micro-label">{{ t('xdebug.tunnelSshPort') }}</span>
+              <input
+                type="text"
+                class="mono"
+                data-testid="xdebug-tunnel-ssh-port"
+                [value]="tn.ssh_port"
+                (input)="setTunnel(i, { ssh_port: str($event) })"
+                placeholder="22"
+              />
+            </label>
+            <label class="field">
+              <span class="micro-label">{{ t('xdebug.tunnelIdentity') }}</span>
+              <input
+                type="text"
+                class="mono"
+                data-testid="xdebug-tunnel-identity"
+                [value]="tn.identity_file"
+                (input)="setTunnel(i, { identity_file: str($event) })"
+                placeholder="~/.ssh/id_ed25519"
+              />
+            </label>
+          </div>
+          <label class="field">
+            <span class="micro-label">{{ t('xdebug.tunnelExtraArgs') }}</span>
+            <input
+              type="text"
+              class="mono"
+              data-testid="xdebug-tunnel-extra-args"
+              [value]="tn.extra_args"
+              (input)="setTunnel(i, { extra_args: str($event) })"
+              placeholder="-J jump@bastion"
+            />
+          </label>
+          <label class="check-row">
+            <input
+              type="checkbox"
+              data-testid="xdebug-tunnel-enabled"
+              [checked]="tn.enabled"
+              (change)="setTunnel(i, { enabled: checked($event) })"
+            />
+            <span>{{ t('xdebug.tunnelEnabled') }}</span>
+          </label>
+        </div>
+      }
+    </div>
+  }
+  <button type="button" class="dashed-btn" data-testid="xdebug-server-add" (click)="addServer()">
+    ＋ {{ t('xdebug.addServer') }}
+  </button>
+
+  @if (error()) {
+    <p class="inline-error" data-testid="xdebug-save-error">{{ error() }}</p>
+  }
+  <div class="actions">
+    <button
+      type="button"
+      class="primary"
+      data-testid="xdebug-save"
+      [disabled]="!dirty() || saving()"
+      (click)="save()"
+    >
+      {{ t('xdebug.save') }}
+    </button>
+    <button
+      type="button"
+      class="ghost"
+      data-testid="xdebug-reset"
+      [disabled]="!dirty() || saving()"
+      (click)="reset()"
+    >
+      {{ t('xdebug.revert') }}
+    </button>
+    @if (saved()) {
+      <span class="saved-msg">{{ t('xdebug.saved') }}</span>
+    }
+  </div>
+</div>

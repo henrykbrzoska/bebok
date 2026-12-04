@@ -873,6 +873,135 @@ mod tests {
             "Done must be last: {events:?}"
         );
     }
+
+    /// A canned `codex exec --json` stream through the real runner, parsed by
+    /// the Codex backend (no `codex` install needed).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn codex_stream_reaches_one_final_done() {
+        use crate::backend::{CliCapabilities, CliStreamState};
+
+        struct FakeCodex;
+
+        impl CliBackend for FakeCodex {
+            fn id(&self) -> &'static str {
+                "fake-codex"
+            }
+            fn label(&self) -> &'static str {
+                "Fake Codex"
+            }
+            fn capabilities(&self) -> CliCapabilities {
+                CliCapabilities::default()
+            }
+            fn default_models(&self) -> Vec<String> {
+                vec!["gpt-5-codex".into()]
+            }
+            fn binary_names(&self) -> &'static [&'static str] {
+                &["sh"]
+            }
+            fn env_override(&self) -> &'static str {
+                "BEBOK_FAKE_CODEX_BIN"
+            }
+            fn build_command(
+                &self,
+                _spec: &CliSpec,
+                _req: &CliRequest,
+                _probe: &crate::backend::CliProbe,
+                _scratch: &mut crate::backend::TurnScratch,
+            ) -> Result<(String, Vec<String>), CliError> {
+                let jsonl = concat!(
+                    r#"{"type":"thread.started","thread_id":"t-1"}"#,
+                    "\n",
+                    r#"{"type":"turn.started"}"#,
+                    "\n",
+                    r#"{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"ls","status":"in_progress"}}"#,
+                    "\n",
+                    r#"{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"ls","aggregated_output":"a","exit_code":0,"status":"completed"}}"#,
+                    "\n",
+                    r#"{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"hello"}}"#,
+                    "\n",
+                    r#"{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":3}}"#,
+                    "\n",
+                );
+                Ok((
+                    "sh".to_string(),
+                    vec![
+                        "-c".to_string(),
+                        format!("printf '%s' \"{}\"", jsonl.replace('"', "\\\"")),
+                    ],
+                ))
+            }
+            fn parse_line(
+                &self,
+                line: &str,
+                st: &mut CliStreamState,
+            ) -> Result<Option<CliEvent>, CliError> {
+                crate::backends::backend_for("codex")
+                    .expect("codex backend")
+                    .parse_line(line, st)
+            }
+        }
+
+        let provider = CliProvider::new(
+            Arc::new(FakeCodex),
+            CliSpec {
+                backend: "fake-codex".into(),
+                command: None,
+                args: Vec::new(),
+                mode: crate::backend::CliMode::Agent,
+                allow_write: false,
+                timeout_secs: 30,
+                max_turns: None,
+                profile: Default::default(),
+                profile_overrides: None,
+                system_prompt_mode: Default::default(),
+                bebok_tools: false,
+            },
+            PathBuf::from("/tmp"),
+        );
+
+        let events: Vec<_> = provider
+            .stream(ChatRequest {
+                model: "fake-codex/gpt-5-codex".into(),
+                system: String::new(),
+                messages: vec![bebok_llm::ChatMessage::user("hi")],
+                tools: Vec::new(),
+                max_tokens: 128,
+                thinking: bebok_llm::Thinking::Off,
+                sampling: bebok_llm::Sampling::default(),
+            })
+            .await
+            .expect("streams")
+            .collect()
+            .await;
+
+        let texts: Vec<_> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                Ok(StreamEvent::Text(t)) => Some(t.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, vec!["hello".to_string()]);
+        let dones: Vec<_> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                Ok(StreamEvent::Done(u)) => Some(u.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(dones.len(), 1, "exactly one Done: {events:?}");
+        assert_eq!(dones[0].input_tokens, 6);
+        assert_eq!(dones[0].output_tokens, 3);
+        assert!(
+            matches!(events.last(), Some(Ok(StreamEvent::Done(_)))),
+            "Done must be last: {events:?}"
+        );
+        assert!(
+            !events.iter().any(|e| e.is_err()),
+            "no errors expected: {events:?}"
+        );
+    }
 }
 
 /// Resume behaviour against a recording fake CLI (no real `claude` needed).

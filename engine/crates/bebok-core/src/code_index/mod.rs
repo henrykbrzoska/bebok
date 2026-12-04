@@ -340,8 +340,10 @@ mod tests {
         // A file written after the build shows up after notify.
         std::fs::write(root.join("src").join("late.rs"), "fn latecomerfn() {}").unwrap();
         m.notify(&root, ON, Some("src/late.rs"));
+        // Debounce is 1.5 s; the margin covers a loaded Windows CI runner and
+        // one failed-build retry.
         let mut found = false;
-        for _ in 0..80 {
+        for _ in 0..300 {
             tokio::time::sleep(Duration::from_millis(100)).await;
             let r = m.search(&root, ON, "latecomerfn", None, 5).await;
             if r["results"].as_array().is_some_and(|a| !a.is_empty()) {

@@ -230,6 +230,15 @@
           </button>
           <button
             class="pane-btn"
+            data-testid="explorer-debug-toggle"
+            [class.active]="debugDockOpen()"
+            (click)="toggleDebugDock()"
+            [title]="t('xdebug.dockToggle')"
+          >
+            {{ t('xdebug.debug') }}
+          </button>
+          <button
+            class="pane-btn"
             data-testid="explorer-find-in-files"
             (click)="openFindInFiles()"
             [title]="t('findInFiles.title') + ' (Ctrl+Shift+F)'"
@@ -384,7 +393,7 @@
             <app-find-bar scope="explorer" [text]="draftContent()" [container]="findContainer()" />
           }
           <div class="code-editor" [class.goto-armed]="gotoArmed() && canGoto()">
-            <pre #gutterEl class="line-gutter" aria-hidden="false">@for (n of draftLineNumbers().split('\n'); track $index) {<span [class]="gutterClass($index + 1)" (click)="openHunkDialog($index + 1)">{{ n }}{{ $last ? '' : '\n' }}</span>}</pre>
+            <pre #gutterEl class="line-gutter" aria-hidden="false">@for (n of draftLineNumbers().split('\n'); track $index) {<span [class]="gutterClass($index + 1) + debugGutterClass($index + 1)" [attr.title]="gutterTitle($index + 1)" (click)="onGutterClick($event, $index + 1)">{{ n }}{{ $last ? '' : '\n' }}</span>}</pre>
             <pre
               #editorLayer
               class="editor-layer"
@@ -493,7 +502,7 @@
             <app-find-bar scope="explorer" [text]="fileContent()" [container]="findContainer()" />
           }
           <div class="file-content-wrap" #readOnlyWrap (scroll)="updateMinimapViewport()">
-            <pre class="line-gutter" aria-hidden="false">@for (n of fileLineNumbers().split('\n'); track $index) {<span [class]="gutterClass($index + 1)" (click)="openHunkDialog($index + 1)">{{ n }}{{ $last ? '' : '\n' }}</span>}</pre>
+            <pre class="line-gutter" aria-hidden="false">@for (n of fileLineNumbers().split('\n'); track $index) {<span [class]="gutterClass($index + 1) + debugGutterClass($index + 1)" [attr.title]="gutterTitle($index + 1)" (click)="onGutterClick($event, $index + 1)">{{ n }}{{ $last ? '' : '\n' }}</span>}</pre>
             <pre class="file-body file-content"><code class="hljs" [innerHTML]="highlightedFileContent().html"></code></pre>
             <div class="minimap" (click)="onMinimapClick($event)" (mousedown)="onMinimapDragStart($event)">
               <canvas #minimapCanvasRO width="64" height="400"></canvas>
@@ -523,6 +532,34 @@
       </aside>
     }
   </div>
+  @if (debugDockOpen()) {
+    <div class="debug-dock" data-testid="explorer-debug-dock" [style.height.px]="debugDockHeight()">
+      <div
+        class="debug-dock-handle"
+        role="separator"
+        aria-orientation="horizontal"
+        data-testid="explorer-debug-dock-resize"
+        (pointerdown)="onDockResizeStart($event)"
+        (pointermove)="onDockResizeMove($event)"
+        (pointerup)="onDockResizeEnd($event)"
+        (pointercancel)="onDockResizeEnd($event)"
+      ></div>
+      <div class="debug-dock-bar">
+        <span class="debug-dock-title">{{ t('xdebug.debug') }}</span>
+        <span class="spacer"></span>
+        <button
+          class="side-preview-close"
+          data-testid="explorer-debug-dock-close"
+          (click)="toggleDebugDock()"
+          [title]="t('drawer.close')"
+          [attr.aria-label]="t('drawer.close')"
+        >
+          ✕
+        </button>
+      </div>
+      <app-debug-panel class="debug-dock-body" layout="wide" />
+    </div>
+  }
   @if (findInFilesOpen() && directory()) {
     <app-find-in-files
       [directory]="directory()!"

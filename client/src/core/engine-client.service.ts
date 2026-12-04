@@ -10,6 +10,15 @@ import { Injectable, computed, signal } from '@angular/core';
 import { authFetch, getEngineToken, onEngineUnauthorized } from './auth.interceptor';
 import {
   AbortResponse,
+  XdebugAction,
+  XdebugBreakpoint,
+  XdebugContextName,
+  XdebugEvalResponse,
+  XdebugFrame,
+  XdebugProperty,
+  XdebugRun,
+  XdebugSessionInfo,
+  XdebugStatus,
   AbortTaskResponse,
   AgentEntry,
   AgentInfo,
@@ -109,6 +118,14 @@ import {
   FileDiffResponse,
   FileBlameResponse,
   BlameLine,
+  CreateShareBody,
+  ShareGuest,
+  ShareInvite,
+  ShareProbeResponse,
+  ShareStatusResponse,
+  parseShareGuest,
+  parseShareInvite,
+  parseTunnelState,
 } from './engine.dtos';
 import {
   BOOTSTRAP_ENGINE_PARAM,
@@ -1786,6 +1803,300 @@ export class EngineClient {
   }
 
   // ---------------------------------------------------------------------------
+  // Xdebug (DBGp) - see engine routes/xdebug.rs
+  // ---------------------------------------------------------------------------
+
+  private xdebugPath(path: string, directory: string, extra = ''): string {
+    return `/xdebug${path}?directory=${encodeURIComponent(directory)}${extra}`;
+  }
+
+  /** `GET /xdebug/status` -> listener, tunnels, sessions and breakpoints. */
+  xdebugStatus(directory: string): Promise<XdebugStatus> {
+    return this.request<XdebugStatus>('GET', this.xdebugPath('/status', directory));
+  }
+
+  /** `POST /xdebug/listen` `{ enabled }` -> status after the change. */
+  xdebugListen(directory: string, enabled: boolean): Promise<XdebugStatus> {
+    return this.request<XdebugStatus>('POST', this.xdebugPath('/listen', directory), { enabled });
+  }
+
+  /** `POST /xdebug/run` -> start a debugged request (`url`) or CLI `command` in the background. */
+  xdebugRun(
+    directory: string,
+    spec: { url?: string; command?: string; method?: string; body?: string },
+  ): Promise<XdebugRun> {
+    return this.request<XdebugRun>('POST', this.xdebugPath('/run', directory), spec);
+  }
+
+  xdebugBreakpoints(directory: string): Promise<XdebugBreakpoint[]> {
+    return this.request<XdebugBreakpoint[]>('GET', this.xdebugPath('/breakpoints', directory));
+  }
+
+  xdebugAddBreakpoint(
+    directory: string,
+    file: string,
+    line: number,
+    condition?: string,
+  ): Promise<XdebugBreakpoint> {
+    return this.request<XdebugBreakpoint>('POST', this.xdebugPath('/breakpoints', directory), {
+      file,
+      line,
+      condition: condition || undefined,
+    });
+  }
+
+  /** `POST /xdebug/breakpoints/toggle` -> the new breakpoint, or `null` when removed. */
+  xdebugToggleBreakpoint(
+    directory: string,
+    file: string,
+    line: number,
+  ): Promise<{ breakpoint: XdebugBreakpoint | null }> {
+    return this.request<{ breakpoint: XdebugBreakpoint | null }>(
+      'POST',
+      this.xdebugPath('/breakpoints/toggle', directory),
+      { file, line },
+    );
+  }
+
+  xdebugUpdateBreakpoint(
+    directory: string,
+    id: string,
+    patch: { enabled?: boolean; condition?: string },
+  ): Promise<XdebugBreakpoint> {
+    return this.request<XdebugBreakpoint>(
+      'PATCH',
+      this.xdebugPath(`/breakpoints/${encodeURIComponent(id)}`, directory),
+      patch,
+    );
+  }
+
+  xdebugRemoveBreakpoint(directory: string, id: string): Promise<{ removed: boolean }> {
+    return this.request<{ removed: boolean }>(
+      'DELETE',
+      this.xdebugPath(`/breakpoints/${encodeURIComponent(id)}`, directory),
+    );
+  }
+
+  xdebugClearBreakpoints(directory: string): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>('DELETE', this.xdebugPath('/breakpoints', directory));
+  }
+
+  /** `POST /xdebug/sessions/clear` -> forget ended sessions. */
+  xdebugClearSessions(directory: string): Promise<XdebugStatus> {
+    return this.request<XdebugStatus>('POST', this.xdebugPath('/sessions/clear', directory));
+  }
+
+  xdebugStack(directory: string, session: string): Promise<XdebugFrame[]> {
+    return this.request<XdebugFrame[]>(
+      'GET',
+      this.xdebugPath(`/session/${encodeURIComponent(session)}/stack`, directory),
+    );
+  }
+
+  xdebugContexts(directory: string, session: string, depth: number): Promise<XdebugContextName[]> {
+    return this.request<XdebugContextName[]>(
+      'GET',
+      this.xdebugPath(`/session/${encodeURIComponent(session)}/contexts`, directory, `&depth=${depth}`),
+    );
+  }
+
+  xdebugVariables(
+    directory: string,
+    session: string,
+    depth: number,
+    context: number,
+  ): Promise<XdebugProperty[]> {
+    return this.request<XdebugProperty[]>(
+      'GET',
+      this.xdebugPath(
+        `/session/${encodeURIComponent(session)}/variables`,
+        directory,
+        `&depth=${depth}&context=${context}`,
+      ),
+    );
+  }
+
+  /** `GET .../property?name=` -> one property with its children (one page). */
+  xdebugProperty(
+    directory: string,
+    session: string,
+    name: string,
+    depth: number,
+    context: number,
+    page = 0,
+  ): Promise<XdebugProperty> {
+    return this.request<XdebugProperty>(
+      'GET',
+      this.xdebugPath(
+        `/session/${encodeURIComponent(session)}/property`,
+        directory,
+        `&name=${encodeURIComponent(name)}&depth=${depth}&context=${context}&page=${page}`,
+      ),
+    );
+  }
+
+  xdebugEval(directory: string, session: string, expression: string): Promise<XdebugEvalResponse> {
+    return this.request<XdebugEvalResponse>(
+      'POST',
+      this.xdebugPath(`/session/${encodeURIComponent(session)}/eval`, directory),
+      { expression },
+    );
+  }
+
+  /** Resume / step / stop / detach a session. */
+  xdebugAction(
+    directory: string,
+    session: string,
+    action: XdebugAction,
+  ): Promise<{ ok: boolean; session: XdebugSessionInfo }> {
+    return this.request<{ ok: boolean; session: XdebugSessionInfo }>(
+      'POST',
+      this.xdebugPath(`/session/${encodeURIComponent(session)}/${action}`, directory),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // PR1 host: session sharing
+  // ---------------------------------------------------------------------------
+
+  /**
+   * `POST /session/{id}/share` -> create an invite for that session.
+   * `ttlMinutes` 0/absent = no expiry; `requireApproval` makes every guest
+   * join wait for the host's decision.
+   */
+  createShare(
+    directory: string,
+    session: string,
+    opts?: CreateShareBody,
+  ): Promise<ShareInvite> {
+    const query = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+    return this.request<unknown>(
+      'POST',
+      `/session/${encodeURIComponent(session)}/share${query}`,
+      opts ?? {},
+    ).then((reply) => {
+      const parsed = parseShareInvite(reply);
+      if (parsed) {
+        return parsed;
+      }
+      // Some engines wrap the invite in `{ invite: {...} }`.
+      const wrapped = parseShareInvite((reply as Record<string, unknown> | null)?.['invite']);
+      if (wrapped) {
+        return wrapped;
+      }
+      throw new Error('engine returned no invite');
+    });
+  }
+
+  /**
+   * `GET /session/{id}/share` -> invites, guests and tunnel state of the
+   * session. Tolerates snake_case and a wrapped `{ share: {...} }` reply.
+   */
+  async listShare(directory: string, session: string): Promise<ShareStatusResponse> {
+    const query = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+    const reply = await this.request<unknown>(
+      'GET',
+      `/session/${encodeURIComponent(session)}/share${query}`,
+    );
+    return normalizeShareStatus(reply);
+  }
+
+  /** `DELETE /share/{invite}` -> revoke one invite. */
+  revokeInvite(directory: string, invite: string): Promise<void> {
+    return this.request<void>('DELETE', this.sharePath(`/share/${encodeURIComponent(invite)}`, directory));
+  }
+
+  /** `GET /share/{invite}/qr.svg` -> an authenticated URL for the QR `<img>`. */
+  shareQrUrl(directory: string, invite: string): string {
+    return this.authenticatedUrl(this.sharePath(`/share/${encodeURIComponent(invite)}/qr.svg`, directory));
+  }
+
+  /** `POST /share/join/{request}/decide` -> approve or reject a join request. */
+  decideJoin(
+    directory: string,
+    requestID: string,
+    decision: 'approve' | 'reject',
+    role?: string,
+  ): Promise<void> {
+    return this.request<void>(
+      'POST',
+      this.sharePath(`/share/join/${encodeURIComponent(requestID)}/decide`, directory),
+      { decision, ...(role ? { role } : {}) },
+    );
+  }
+
+  /** `DELETE /share/guest/{id}` -> kick a guest off the shared session. */
+  kickGuest(directory: string, guest: string): Promise<void> {
+    return this.request<void>('DELETE', this.sharePath(`/share/guest/${encodeURIComponent(guest)}`, directory));
+  }
+
+  /** `PATCH /share/guest/{id}` with `{ role }` -> change a guest's role. */
+  updateGuestRole(
+    directory: string,
+    guest: string,
+    role: string,
+  ): Promise<ShareGuest | null> {
+    return this.request<unknown>(
+      'PATCH',
+      this.sharePath(`/share/guest/${encodeURIComponent(guest)}`, directory),
+      { role },
+    ).then((reply) => parseShareGuest(reply));
+  }
+
+  /**
+   * `GET /share/probe` -> is sharing usable here (config on + tunnel binary)
+   * and which public URL the host would hand out.
+   */
+  async probeShare(directory: string): Promise<ShareProbeResponse> {
+    const reply = await this.request<unknown>(
+      'GET',
+      this.sharePath('/share/probe', directory),
+    );
+    const obj = (reply && typeof reply === 'object' ? reply : {}) as Record<string, unknown>;
+    const tunnel = (obj['tunnel'] && typeof obj['tunnel'] === 'object' ? obj['tunnel'] : {}) as Record<string, unknown>;
+    return {
+      enabled: obj['enabled'] === true,
+      tunnelState: parseTunnelState(obj['tunnelState'] ?? obj['tunnel_state'] ?? obj['state'] ?? tunnel['state']),
+      publicUrl:
+        typeof obj['publicUrl'] === 'string'
+          ? obj['publicUrl']
+          : typeof obj['public_url'] === 'string'
+            ? obj['public_url']
+            : typeof obj['url'] === 'string'
+              ? obj['url']
+              : undefined,
+      tunnelMessage:
+        typeof obj['tunnelMessage'] === 'string'
+          ? obj['tunnelMessage']
+          : typeof obj['message'] === 'string'
+            ? obj['message']
+            : typeof obj['error'] === 'string'
+              ? obj['error']
+              : undefined,
+    };
+  }
+
+  /** Add `?directory=` to a share route (the engine resolves the instance by it). */
+  private sharePath(path: string, directory: string): string {
+    if (!directory) {
+      return path;
+    }
+    const sep = path.includes('?') ? '&' : '?';
+    return `${path}${sep}directory=${encodeURIComponent(directory)}`;
+  }
+
+  /** Append the capability token to an engine URL the browser loads directly. */
+  private authenticatedUrl(path: string): string {
+    const conn = this.connection();
+    if (!conn) {
+      return path;
+    }
+    const token = getEngineToken();
+    const sep = path.includes('?') ? '&' : '?';
+    return `${conn.baseUrl}${path}${token ? `${sep}token=${encodeURIComponent(token)}` : ''}`;
+  }
+
+  // ---------------------------------------------------------------------------
   // helpers
   // ---------------------------------------------------------------------------
 
@@ -1891,4 +2202,48 @@ function normalizeTools(reply: ToolListResponse | ResolvedTool[] | null | undefi
       source: typeof obj['source'] === 'string' ? (obj['source'] as string) : undefined,
     };
   });
+}
+
+/**
+ * Tolerant `ShareStatusResponse` normaliser: accepts `{ invites, guests,
+ * tunnel: { state, url } }`, snake_case keys and a `{ share: {...} }` wrapper,
+ * so an engine/DTO casing mismatch cannot blank the share dialog.
+ */
+export function normalizeShareStatus(reply: unknown): ShareStatusResponse {
+  const outer = (reply && typeof reply === 'object' ? reply : {}) as Record<string, unknown>;
+  const inner =
+    outer['share'] && typeof outer['share'] === 'object'
+      ? (outer['share'] as Record<string, unknown>)
+      : outer;
+  const tunnel = (inner['tunnel'] && typeof inner['tunnel'] === 'object'
+    ? inner['tunnel']
+    : {}) as Record<string, unknown>;
+  const invitesRaw = Array.isArray(inner['invites']) ? inner['invites'] : [];
+  const guestsRaw = Array.isArray(inner['guests']) ? inner['guests'] : [];
+  const publicUrl =
+    typeof inner['publicUrl'] === 'string'
+      ? inner['publicUrl']
+      : typeof inner['public_url'] === 'string'
+        ? inner['public_url']
+        : typeof tunnel['url'] === 'string'
+          ? tunnel['url']
+          : undefined;
+  const message =
+    typeof tunnel['message'] === 'string'
+      ? tunnel['message']
+      : typeof tunnel['error'] === 'string'
+        ? tunnel['error']
+        : typeof inner['tunnelMessage'] === 'string'
+          ? inner['tunnelMessage']
+          : undefined;
+  return {
+    enabled: inner['enabled'] !== false,
+    tunnelState: parseTunnelState(
+      inner['tunnelState'] ?? inner['tunnel_state'] ?? tunnel['state'] ?? inner['state'],
+    ),
+    publicUrl,
+    tunnelMessage: message,
+    invites: invitesRaw.map(parseShareInvite).filter((i): i is ShareInvite => i !== null),
+    guests: guestsRaw.map(parseShareGuest).filter((g): g is ShareGuest => g !== null),
+  };
 }

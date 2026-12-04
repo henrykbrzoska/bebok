@@ -1,0 +1,48 @@
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-bottom: var(--space-12);
+  font-size: var(--fs-12);
+}
+
+.servers-label {
+  margin-top: var(--space-8);
+}
+
+.server {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control-sm);
+  padding: var(--space-10) var(--space-12);
+  margin: var(--space-8) 0;
+  background: var(--surface-1);
+}
+
+.server-head,
+.mapping {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-bottom: var(--space-8);
+}
+
+.server-head .name {
+  flex: 0 1 180px;
+  min-width: 0;
+}
+
+.server-head .host,
+.mapping input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.arrow {
+  flex: none;
+  color: var(--text-faint);
+}
+
+.tunnel {
+  padding-left: var(--space-14);
+  border-left: 2px solid var(--border);
+}

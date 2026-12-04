@@ -404,6 +404,10 @@ pub struct ResolvedConfig {
     /// WP-AUTOVERIFY (F8-1): `verify.frontend` = `auto` | `ask` | `off`,
     /// parsed by [`super::verify::FrontendVerify`].
     pub verify: Value,
+    /// Xdebug (DBGp) debugger: listener, path mappings, SSH tunnels; parsed
+    /// by [`crate::xdebug::XdebugConfig::from_value`]. Off by default.
+    #[serde(default)]
+    pub xdebug: Value,
     /// Client-only UI overrides (custom CSS, plain text).
     #[serde(default)]
     pub ui: UiConfig,
@@ -465,6 +469,7 @@ impl Default for ResolvedConfig {
             runtimes: Value::Object(serde_json::Map::new()),
             browser: Value::Object(serde_json::Map::new()),
             verify: Value::Object(serde_json::Map::new()),
+            xdebug: Value::Object(serde_json::Map::new()),
             ui: UiConfig::default(),
             fleet: FleetConfig::default(),
             tool_safety: Value::Object(serde_json::Map::new()),

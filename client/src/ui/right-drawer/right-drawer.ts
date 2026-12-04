@@ -35,6 +35,7 @@ import {
 
 import { RightDrawerPanelId } from '../../core/ui-prefs.store';
 import { I18nService } from '../../i18n/i18n.service';
+import { DebugPanel } from '../debug-panel/debug-panel';
 import { ShellStore } from '../shell/shell.store';
 import { AgentsPanel } from './panels/agents-panel';
 import { BatchPanel } from './panels/batch-panel';
@@ -66,6 +67,7 @@ const REVEAL_SETTLE_MS = 2000;
     BrowserPanel,
     BatchPanel,
     GitPanel,
+    DebugPanel,
   ],
   templateUrl: './right-drawer.html',
   styleUrl: './right-drawer.css',
@@ -91,7 +93,8 @@ export class RightDrawer {
       | 'drawer.preview'
       | 'drawer.browser'
       | 'drawer.batch'
-      | 'drawer.git';
+      | 'drawer.git'
+      | 'drawer.debug';
   }[] = [
     { id: 'session', labelKey: 'drawer.session' },
     { id: 'explorer', labelKey: 'drawer.explorer' },
@@ -102,6 +105,7 @@ export class RightDrawer {
     { id: 'browser', labelKey: 'drawer.browser' },
     { id: 'batch', labelKey: 'drawer.batch' },
     { id: 'git', labelKey: 'drawer.git' },
+    { id: 'debug', labelKey: 'drawer.debug' },
   ];
 
   /** True while a drag is in flight (highlight + no text selection). */

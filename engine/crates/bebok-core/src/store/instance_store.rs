@@ -106,6 +106,7 @@ impl InstanceStore {
         let bus = EventBus::default();
         install_browser_frame_sink(bus.clone());
         install_ssh_prompt_sink(bus.clone());
+        crate::xdebug::XdebugManager::global().set_bus(bus.clone());
         Self {
             data_dir,
             bus,
@@ -556,6 +557,9 @@ impl InstanceStore {
             // Built-in code-index tools: gated on code_index.enabled (and the
             // BEBOK_NO_INDEX kill-switch).
             sync_code_index_tools(&instance, &instance.config_snapshot());
+            // Xdebug debugger: hand the section to the manager and register
+            // the `xdebug_*` tools while `xdebug.enabled`.
+            sync_xdebug(&instance, &instance.config_snapshot());
             // In-process code-graph tools: gated on code_graph.enabled and on
             // `tool_config` (an explicitly disabled dynamic tool is never
             // registered at all).
@@ -668,6 +672,9 @@ impl InstanceStore {
 
         // Code index tools: register/unregister based on config toggle.
         sync_code_index_tools(&instance, &config);
+
+        // Xdebug: re-apply the section (restarts / stops the listener).
+        sync_xdebug(&instance, &config);
 
         // Code graph tools: register/unregister based on config toggle.
         if config.code_graph.enabled {
@@ -1049,6 +1056,23 @@ fn configure_browser(root: &Path, cfg: &config::ResolvedConfig) {
         root,
         bebok_tools::browser::BrowserSettings::from_config(&cfg.browser),
     );
+}
+
+/// Apply the `xdebug` section to the debugger manager and (un)register the
+/// `xdebug_*` agent tools with it.
+fn sync_xdebug(instance: &Instance, config: &crate::config::ResolvedConfig) {
+    let cfg = crate::xdebug::XdebugConfig::resolve(&instance.root, &config.xdebug);
+    let enabled = cfg.enabled;
+    crate::xdebug::XdebugManager::global().configure(&instance.root, cfg);
+    if enabled {
+        for tool in crate::agent::xdebug_tools::xdebug_tools() {
+            instance.tools.register_tool(tool);
+        }
+    } else {
+        for name in crate::agent::xdebug_tools::XDEBUG_TOOL_NAMES {
+            instance.tools.unregister_tool(name);
+        }
+    }
 }
 
 /// Register the built-in code-index tools while `code_index.enabled` (and no

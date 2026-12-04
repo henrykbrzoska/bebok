@@ -45,3 +45,7 @@ uuid.workspace = true
 chrono.workspace = true
 zip.workspace = true
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+
+# Tie the xdebug SSH tunnel to the engine's lifetime (PR_SET_PDEATHSIG).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
