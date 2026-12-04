@@ -30,6 +30,19 @@
 //! one of `answered` / `timeout` / `aborted`; `answers` only when answered).
 //! Answer with `POST /session/{id}/question/{requestID}` `{ answers }`.
 //!
+//! Xdebug (DBGp) debugger events (`sessionID` is empty; the debug session id
+//! is `properties.debugSessionId`, see `crate::xdebug`):
+//! `xdebug.listening` (`{ listening, port, bind, error? }`),
+//! `xdebug.session.started` (`{ debugSessionId, session }`),
+//! `xdebug.running` (`{ debugSessionId, command }`),
+//! `xdebug.break` (`{ debugSessionId, file, remoteFile, line, reason,
+//! exception, frames }`, `file` project-relative or null when unmapped),
+//! `xdebug.output` (`{ debugSessionId, stream, text }`),
+//! `xdebug.session.ended` (`{ debugSessionId }`),
+//! `xdebug.breakpoints.changed` (`{ breakpoints }`) and
+//! `xdebug.tunnel` (`{ server, target, remote_port, state, error? }`, `state`
+//! one of `starting` / `up` / `failed` / `closed`).
+//!
 //! `cli.turn.stopped` (`properties`: `{ changedFiles }`) is published by
 //! `POST /cli-hook/{session}/stop` when a managed-profile CLI turn (Claude Code)
 //! ends. `changedFiles` is the number of paths the change tracker holds for the

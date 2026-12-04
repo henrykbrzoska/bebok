@@ -270,6 +270,8 @@ impl Agent {
                 "code_graph_dependents".to_string(),
                 "code_graph_impact".to_string(),
                 "code_ast".to_string(),
+                "xdebug_status".to_string(),
+                "xdebug_inspect".to_string(),
                 "ask_user".to_string(),
             ],
             permissions: vec![
@@ -333,6 +335,8 @@ impl Agent {
                 "code_graph_dependents".to_string(),
                 "code_graph_impact".to_string(),
                 "code_ast".to_string(),
+                "xdebug_status".to_string(),
+                "xdebug_inspect".to_string(),
                 "ask_user".to_string(),
             ],
             permissions: vec![
@@ -396,6 +400,8 @@ impl Agent {
                 "code_graph_dependents".to_string(),
                 "code_graph_impact".to_string(),
                 "code_ast".to_string(),
+                "xdebug_status".to_string(),
+                "xdebug_inspect".to_string(),
                 "ask_user".to_string(),
             ],
             permissions: vec![

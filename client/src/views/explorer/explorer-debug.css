@@ -1,0 +1,75 @@
+/* --- Xdebug: breakpoints in the gutter + the bottom Debug dock ----------- */
+
+.line-gutter .bp-zone {
+  cursor: pointer;
+}
+.line-gutter .bp-zone:hover {
+  background-color: rgba(248, 81, 73, 0.12);
+}
+.line-gutter .bp {
+  position: relative;
+  color: #fff;
+  background-image: radial-gradient(circle at 9px 50%, #e5484d 0 5px, transparent 5.5px);
+}
+.line-gutter .bp-cond {
+  text-decoration: underline dotted;
+}
+.line-gutter .bp-off {
+  color: inherit;
+  background-image: radial-gradient(circle at 9px 50%, transparent 0 3.5px, #e5484d 3.6px 5px, transparent 5.5px);
+}
+.line-gutter .bp-exec {
+  position: relative;
+  color: #1f1300;
+  font-weight: 700;
+  background-color: #d29922;
+}
+.line-gutter .bp-exec::before {
+  content: '➜';
+  position: absolute;
+  left: 2px;
+}
+
+.debug-dock {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 120px;
+  border-top: 1px solid var(--border-strong);
+  background: var(--bg);
+}
+.debug-dock-handle {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: row-resize;
+  z-index: 2;
+}
+.debug-dock-handle:hover {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.debug-dock-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  padding: 2px var(--space-10);
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border);
+}
+.debug-dock-title {
+  font-size: var(--fs-label);
+  text-transform: uppercase;
+  letter-spacing: var(--label-tracking);
+  color: var(--text-faint);
+}
+.debug-dock-bar .spacer {
+  flex: 1 1 auto;
+}
+.debug-dock-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}

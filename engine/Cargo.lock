@@ -223,6 +223,7 @@ dependencies = [
  "futures",
  "globset",
  "ignore",
+ "libc",
  "notify",
  "regex",
  "reqwest 0.12.28",

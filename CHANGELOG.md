@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Debug PHP with Xdebug, the way PhpStorm does it. Turn it on in
+  Settings → General → Xdebug, press Listen and send a request with Xdebug
+  enabled. Click a line number in a PHP file in the Explorer to set a
+  breakpoint. When the script stops, the line is highlighted and the Debug
+  window at the bottom of the Explorer shows the call stack, variables you can
+  expand, watches, an Evaluate box and the script output. Resume and step with
+  the toolbar or with F9 / F8 / F7 / Shift+F8. Breakpoints can have conditions
+  and can be switched off without deleting them. Path mappings cover ddev and
+  Docker (`/var/www/html` → project). For a remote server, Bebok opens an SSH
+  tunnel while it listens. Agents can debug alongside you with the new
+  `xdebug_*` tools. The Debug window is also available as a panel in the chat
+  side drawer. See `docs/xdebug.md`.
+
 ## 1.15.0 — 2026-12-03
 
 ### Features

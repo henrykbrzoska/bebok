@@ -30,6 +30,7 @@ pub mod store;
 pub mod tool_config;
 pub mod tool_safety;
 pub mod util;
+pub mod xdebug;
 
 pub use agent::{Agent, AgentCatalog, AgentInfo};
 pub use error::CoreError;

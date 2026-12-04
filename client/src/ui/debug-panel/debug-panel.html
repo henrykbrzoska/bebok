@@ -1,0 +1,432 @@
+<div class="debug" data-testid="xdebug-panel">
+  <!-- Toolbar ------------------------------------------------------------ -->
+  <div class="toolbar">
+    <button
+      type="button"
+      class="listen"
+      data-testid="xdebug-listen"
+      [class.on]="store.listening()"
+      [disabled]="!store.enabled() || store.busy() === 'listen'"
+      (click)="toggleListen()"
+      [title]="store.listening() ? t('xdebug.stopListening') : t('xdebug.startListening')"
+      [attr.aria-pressed]="store.listening()"
+    >
+      <span class="dot" aria-hidden="true"></span>
+      {{ store.listening() ? t('xdebug.listening') : t('xdebug.listen') }}
+    </button>
+
+    @for (a of actions; track a.id) {
+      <button
+        type="button"
+        class="icon"
+        [attr.data-testid]="'xdebug-' + a.id"
+        [disabled]="!canStep()"
+        (click)="act(a.id)"
+        [title]="t(a.key) + ' (' + a.shortcut + ')'"
+        [attr.aria-label]="t(a.key)"
+      >
+        {{ a.icon }}
+      </button>
+    }
+    <button
+      type="button"
+      class="icon stop"
+      data-testid="xdebug-stop"
+      [disabled]="!canStop()"
+      (click)="act('stop')"
+      [title]="t('xdebug.stop')"
+      [attr.aria-label]="t('xdebug.stop')"
+    >
+      ■
+    </button>
+    <button
+      type="button"
+      class="icon"
+      data-testid="xdebug-detach"
+      [disabled]="!canStop()"
+      (click)="act('detach')"
+      [title]="t('xdebug.detach')"
+      [attr.aria-label]="t('xdebug.detach')"
+    >
+      ⏏
+    </button>
+
+    <span class="state" [attr.data-state]="session()?.state ?? 'idle'" data-testid="xdebug-state">
+      {{ t(stateLabel()) }}
+    </span>
+
+    @if (store.sessions().length > 1) {
+      <select
+        class="input select"
+        data-testid="xdebug-session-select"
+        [value]="session()?.id ?? ''"
+        (change)="selectSession($event)"
+        [attr.aria-label]="t('xdebug.sessions')"
+      >
+        @for (s of store.sessions(); track s.id) {
+          <option [value]="s.id">
+            {{ baseName(s.entry ?? s.file_uri) }} · {{ s.state }}{{ s.server ? ' · ' + s.server : '' }}
+          </option>
+        }
+      </select>
+    }
+    @if (hasEnded()) {
+      <button
+        type="button"
+        class="link"
+        data-testid="xdebug-clear-sessions"
+        (click)="store.clearEnded()"
+        [title]="t('xdebug.clearEnded')"
+      >
+        {{ t('xdebug.clearEnded') }}
+      </button>
+    }
+    <span class="spacer"></span>
+    @if (store.status(); as st) {
+      <span class="addr" [title]="t('xdebug.listenAddress')">{{ st.bind }}:{{ st.port }}</span>
+    }
+    <button
+      type="button"
+      class="icon"
+      data-testid="xdebug-settings"
+      (click)="openSettings()"
+      [title]="t('xdebug.settings')"
+      [attr.aria-label]="t('xdebug.settings')"
+    >
+      ⚙
+    </button>
+  </div>
+
+  @if (store.enabled()) {
+    <div class="line run-line">
+      <input
+        class="input"
+        type="text"
+        data-testid="xdebug-run-input"
+        [value]="runInput()"
+        (input)="runInput.set(valueOfInput($event))"
+        (keydown.enter)="$event.preventDefault(); runTarget()"
+        [placeholder]="defaultTarget() || t('xdebug.runPlaceholder')"
+        [title]="t('xdebug.runHint')"
+        [attr.aria-label]="t('xdebug.runPlaceholder')"
+      />
+      <button
+        type="button"
+        class="btn"
+        data-testid="xdebug-run"
+        [disabled]="store.busy() !== null || (!runInput().trim() && !defaultTarget())"
+        (click)="runTarget()"
+        [title]="t('xdebug.runHint')"
+      >
+        🐞 {{ t('xdebug.runStart') }}
+      </button>
+    </div>
+    @if (store.lastRun(); as r) {
+      <div class="run-result" data-testid="xdebug-last-run" [attr.data-state]="r.state" [title]="r.output ?? r.error ?? ''">
+        <span class="mono">{{ r.target }}</span>
+        <span class="run-state">{{ runSummary() }}</span>
+        @if (r.error) {
+          <span class="exception">{{ r.error }}</span>
+        }
+      </div>
+    }
+  }
+  @if (store.status() && !store.enabled()) {
+    <div class="note" data-testid="xdebug-disabled">
+      {{ t('xdebug.disabledHint') }}
+      <button type="button" class="link" data-testid="xdebug-enable-link" (click)="openSettings()">
+        {{ t('xdebug.settings') }}
+      </button>
+    </div>
+  }
+  @if (store.error()) {
+    <div class="error" data-testid="xdebug-error">{{ store.error() }}</div>
+  }
+  @if (session(); as s) {
+    @if (s.state === 'break') {
+      <div class="where" data-testid="xdebug-location">
+        @if (s.file) {
+          <button type="button" class="link mono" data-testid="xdebug-location-open" (click)="openLocation()">
+            {{ s.file }}:{{ s.line }}
+          </button>
+        } @else {
+          <span class="mono" [title]="t('xdebug.unmappedHint')">
+            {{ s.remote_file }}:{{ s.line }} · {{ t('xdebug.unmapped') }}
+          </span>
+        }
+        @if (s.exception) {
+          <span class="exception">{{ s.exception }}</span>
+        }
+      </div>
+    }
+  } @else if (store.listening()) {
+    <div class="note">{{ t('xdebug.waiting') }}</div>
+  }
+
+  <!-- Body --------------------------------------------------------------- -->
+  <div class="body">
+    <!-- Frames + breakpoints -->
+    <div class="col">
+      <section class="sec">
+        <div class="head"><span class="label">{{ t('xdebug.frames') }}</span></div>
+        @if (frames().length === 0) {
+          <div class="none">{{ paused() ? t('xdebug.loading') : t('xdebug.notPaused') }}</div>
+        } @else {
+          <ul class="rows">
+            @for (f of frames(); track f.level) {
+              <li>
+                <button
+                  type="button"
+                  class="row frame"
+                  data-testid="xdebug-frame"
+                  [class.current]="f.level === store.frameDepth()"
+                  (click)="selectFrame(f)"
+                  [title]="(f.file ?? f.remote_file) + ':' + f.line"
+                >
+                  <span class="fn">{{ f.where || '{main}' }}</span>
+                  <span class="loc" [class.unmapped]="!f.file">{{ frameLabel(f) }}</span>
+                </button>
+              </li>
+            }
+          </ul>
+        }
+      </section>
+
+      <section class="sec">
+        <div class="head">
+          <span class="label">{{ t('xdebug.breakpoints') }}</span>
+          <span class="count">{{ store.breakpoints().length }}</span>
+          <span class="spacer"></span>
+          @if (store.breakpoints().length > 0) {
+            <button
+              type="button"
+              class="link"
+              data-testid="xdebug-bp-clear"
+              (click)="store.clearBreakpoints()"
+            >
+              {{ t('xdebug.removeAll') }}
+            </button>
+          }
+        </div>
+        @if (store.breakpoints().length === 0) {
+          <div class="none">{{ t('xdebug.noBreakpoints') }}</div>
+        } @else {
+          <ul class="rows">
+            @for (bp of store.breakpoints(); track bp.id) {
+              <li class="row bp" data-testid="xdebug-bp-row" [class.disabled]="!bp.enabled">
+                <input
+                  type="checkbox"
+                  data-testid="xdebug-bp-enabled"
+                  [checked]="bp.enabled"
+                  (change)="store.setBreakpointEnabled(bp, checkedOf($event))"
+                  [attr.aria-label]="t('xdebug.bpEnabled')"
+                />
+                <button
+                  type="button"
+                  class="loc-btn"
+                  data-testid="xdebug-bp-open"
+                  (click)="openBreakpoint(bp)"
+                  [title]="bp.file + ':' + bp.line"
+                >
+                  {{ baseName(bp.file) }}:{{ bp.line }}
+                </button>
+                @if (editingCondition() === bp.id) {
+                  <input
+                    class="input cond"
+                    type="text"
+                    data-testid="xdebug-bp-condition-input"
+                    [value]="conditionDraft()"
+                    (input)="conditionDraft.set(valueOfInput($event))"
+                    (keydown.enter)="$event.preventDefault(); saveCondition(bp)"
+                    (keydown.escape)="editingCondition.set(null)"
+                    (blur)="saveCondition(bp)"
+                    [placeholder]="t('xdebug.conditionPlaceholder')"
+                    [attr.aria-label]="t('xdebug.condition')"
+                  />
+                } @else {
+                  <button
+                    type="button"
+                    class="cond-btn"
+                    data-testid="xdebug-bp-condition"
+                    (click)="editCondition(bp)"
+                    [title]="t('xdebug.condition')"
+                  >
+                    {{ bp.condition || t('xdebug.addCondition') }}
+                  </button>
+                }
+                <button
+                  type="button"
+                  class="icon"
+                  data-testid="xdebug-bp-remove"
+                  (click)="store.removeBreakpoint(bp)"
+                  [title]="t('xdebug.removeBreakpoint')"
+                  [attr.aria-label]="t('xdebug.removeBreakpoint')"
+                >
+                  ✕
+                </button>
+              </li>
+            }
+          </ul>
+        }
+      </section>
+    </div>
+
+    <!-- Variables -->
+    <div class="col">
+      <section class="sec grow">
+        <div class="head">
+          <span class="label">{{ t('xdebug.variables') }}</span>
+          <span class="spacer"></span>
+          @for (c of contexts(); track c.id) {
+            <button
+              type="button"
+              class="tab"
+              data-testid="xdebug-context"
+              [class.on]="c.id === contextId()"
+              (click)="selectContext(c.id)"
+            >
+              {{ c.name }}
+            </button>
+          }
+        </div>
+        @if (!paused()) {
+          <div class="none">{{ t('xdebug.notPaused') }}</div>
+        } @else if (varsError()) {
+          <div class="error">{{ varsError() }}</div>
+        } @else if (varsLoading() && variables().length === 0) {
+          <div class="none">{{ t('xdebug.loading') }}</div>
+        } @else if (variables().length === 0) {
+          <div class="none">{{ t('xdebug.noVariables') }}</div>
+        } @else {
+          <div class="tree" data-testid="xdebug-variables">
+            @for (v of variables(); track v.fullname + '#' + $index) {
+              <app-xdebug-var [prop]="v" [context]="contextId()" />
+            }
+          </div>
+        }
+      </section>
+    </div>
+
+    <!-- Watches + console + output + tunnels -->
+    <div class="col">
+      <section class="sec">
+        <div class="head"><span class="label">{{ t('xdebug.watches') }}</span></div>
+        <div class="line">
+          <input
+            class="input"
+            type="text"
+            data-testid="xdebug-watch-input"
+            [value]="watchInput()"
+            (input)="watchInput.set(valueOfInput($event))"
+            (keydown.enter)="$event.preventDefault(); addWatch()"
+            [placeholder]="t('xdebug.watchPlaceholder')"
+            [attr.aria-label]="t('xdebug.addWatch')"
+          />
+          <button
+            type="button"
+            class="btn"
+            data-testid="xdebug-watch-add"
+            [disabled]="!watchInput().trim()"
+            (click)="addWatch()"
+          >
+            ＋
+          </button>
+        </div>
+        @for (w of store.watches(); track w.expression) {
+          <div class="watch" data-testid="xdebug-watch-row">
+            @if (w.result) {
+              <app-xdebug-var class="grow" [prop]="w.result" />
+            } @else {
+              <span class="watch-expr">{{ w.expression }}</span>
+              <span class="watch-val" [class.err]="!!w.error">
+                {{ w.error ?? (paused() ? '…' : t('xdebug.notPaused')) }}
+              </span>
+            }
+            <button
+              type="button"
+              class="icon"
+              data-testid="xdebug-watch-remove"
+              (click)="store.removeWatch(w.expression)"
+              [title]="t('xdebug.removeWatch')"
+              [attr.aria-label]="t('xdebug.removeWatch')"
+            >
+              ✕
+            </button>
+          </div>
+        }
+      </section>
+
+      <section class="sec">
+        <div class="head"><span class="label">{{ t('xdebug.evaluate') }}</span></div>
+        <div class="line">
+          <input
+            class="input"
+            type="text"
+            data-testid="xdebug-eval-input"
+            [value]="evalInput()"
+            [disabled]="!paused()"
+            (input)="evalInput.set(valueOfInput($event))"
+            (keydown.enter)="$event.preventDefault(); evaluate()"
+            [placeholder]="t('xdebug.evalPlaceholder')"
+            [attr.aria-label]="t('xdebug.evaluate')"
+          />
+          <button
+            type="button"
+            class="btn"
+            data-testid="xdebug-eval-run"
+            [disabled]="!paused() || evalBusy() || !evalInput().trim()"
+            (click)="evaluate()"
+          >
+            {{ t('xdebug.evalRun') }}
+          </button>
+        </div>
+        @for (e of evalHistory(); track $index) {
+          <div class="eval" data-testid="xdebug-eval-result">
+            <div class="eval-expr mono">› {{ e.expression }}</div>
+            @if (e.result) {
+              <app-xdebug-var [prop]="e.result" />
+            } @else {
+              <div class="watch-val" [class.err]="!!e.error">{{ e.error ?? 'null' }}</div>
+            }
+          </div>
+        }
+      </section>
+
+      <section class="sec">
+        <div class="head"><span class="label">{{ t('xdebug.output') }}</span></div>
+        @if (store.sessionOutput()) {
+          <pre class="output" data-testid="xdebug-output">{{ store.sessionOutput() }}</pre>
+        } @else {
+          <div class="none">{{ t('xdebug.noOutput') }}</div>
+        }
+      </section>
+
+      @if (store.tunnels().length > 0 || (store.status()?.servers?.length ?? 0) > 0) {
+        <section class="sec">
+          <div class="head"><span class="label">{{ t('xdebug.servers') }}</span></div>
+          <ul class="rows">
+            @for (srv of store.status()?.servers ?? []; track srv.name) {
+              <li class="row" data-testid="xdebug-server-row" [title]="srv.host">
+                <span class="fn">{{ srv.name }}</span>
+                <span class="loc">{{ srv.host }}</span>
+                @if (srv.auto) {
+                  <span class="loc">{{ t('xdebug.autoServer') }}</span>
+                }
+              </li>
+            }
+            @for (tn of store.tunnels(); track tn.server) {
+              <li class="row" data-testid="xdebug-tunnel-row" [title]="tn.error ?? ''">
+                <span class="tunnel-dot" [attr.data-state]="tn.state" aria-hidden="true"></span>
+                <span class="fn">{{ tn.server }}</span>
+                <span class="loc">ssh {{ tn.target }} :{{ tn.remote_port }} · {{ tn.state }}</span>
+                @if (tn.error) {
+                  <span class="exception">{{ tn.error }}</span>
+                }
+              </li>
+            }
+          </ul>
+        </section>
+      }
+    </div>
+  </div>
+</div>

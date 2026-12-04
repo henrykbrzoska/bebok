@@ -43,6 +43,8 @@ import { ExplorerNavBarComponent } from './nav-bar';
 import { ShellStore } from '../../ui/shell/shell.store';
 import { EventsStore } from '../../core/events.store';
 import { ProjectsStore } from '../../core/projects.store';
+import { XdebugStore } from '../../core/xdebug.store';
+import { DebugPanel } from '../../ui/debug-panel/debug-panel';
 import { emptyChanges, hunksToLineChanges, type GitLineChanges } from './explorer-changes';
 import { ContextMenuDirective } from '../../ui/context-menu/context-menu.directive';
 import { ContextMenuService } from '../../ui/context-menu/context-menu.service';
@@ -128,6 +130,11 @@ interface DirState {
   expanded: boolean;
 }
 
+/** Files Xdebug can stop in (PHP sources and templates). */
+export function isXdebugPath(path: string | null): boolean {
+  return !!path && /\.(php\d?|phtml|inc|module|install|theme|profile|ctp)$/i.test(path);
+}
+
 @Component({
   selector: 'app-explorer',
   imports: [
@@ -140,9 +147,10 @@ interface DirState {
     ExplorerNavBarComponent,
     PreviewPanel,
     DiffViewComponent,
+    DebugPanel,
   ],
   templateUrl: './explorer.html',
-  styleUrl: './explorer.css',
+  styleUrls: ['./explorer.css', './explorer-debug.css'],
   // Ctrl/Cmd+F opens the find bar for the open file instead of the
   // browser's built-in search (the bar paints matches via `wrapMark`).
   host: {
@@ -169,6 +177,7 @@ export class ExplorerView implements OnInit {
   private readonly menus = inject(ContextMenuService);
   private readonly toasts = inject(ToastStore);
   readonly find = inject(FindStore);
+  readonly xdebug = inject(XdebugStore);
 
   readonly t = this.i18n.t.bind(this.i18n);
 
@@ -184,6 +193,20 @@ export class ExplorerView implements OnInit {
     this.menus.register(EXPLORER_PANE_PROVIDER);
     this.menus.register(EXPLORER_EDITOR_PROVIDER);
     this.menus.register(EXPLORER_TREE_PROVIDER);
+    // Xdebug: breakpoints and the paused line belong to the shown project.
+    effect(() => {
+      const dir = this.directory();
+      if (dir) {
+        untracked(() => this.xdebug.follow(dir));
+      }
+    });
+    // Open the Debug dock when a debug session starts or pauses.
+    effect(() => {
+      const s = this.xdebug.session();
+      if (s && s.state !== 'stopped') {
+        untracked(() => this.debugDockOpen.set(true));
+      }
+    });
     // While the preview column is open it follows the opened file (the
     // panel's own Pin still keeps a document in place).
     effect(() => {
@@ -541,6 +564,107 @@ export class ExplorerView implements OnInit {
     if (ch.removed.has(line)) return 'gutter-del';
     if (ch.modified.has(line)) return 'gutter-mod';
     return '';
+  }
+
+  // --- Xdebug gutter + dock ------------------------------------------------------
+
+  /** Debug dock (PhpStorm-style Debug window) at the bottom of the Explorer. */
+  readonly debugDockOpen = signal<boolean>(this.readDockPref());
+  readonly debugDockHeight = signal<number>(this.readDockHeight());
+  private dockDrag: { id: number; y: number; h: number } | null = null;
+
+  /** Breakpoints of the open file, by line. */
+  readonly fileBreakpoints = computed(() => this.xdebug.breakpointsFor(this.selectedPath()));
+  /** Line of the selected stack frame when it is in the open file. */
+  readonly execLine = computed<number | null>(() => {
+    const loc = this.xdebug.currentLocation();
+    return loc && loc.file && loc.file === this.selectedPath() ? loc.line : null;
+  });
+  /** Breakpoints apply to PHP sources while Xdebug is enabled for the project. */
+  readonly breakpointsOn = computed(
+    () => this.xdebug.enabled() && isXdebugPath(this.selectedPath()),
+  );
+
+  /** Extra gutter classes: breakpoint dot and the paused-line arrow. */
+  debugGutterClass(line: number): string {
+    let cls = '';
+    const bp = this.fileBreakpoints().get(line);
+    if (bp) {
+      cls += bp.enabled ? (bp.condition ? ' bp bp-cond' : ' bp') : ' bp bp-off';
+    }
+    if (this.execLine() === line) {
+      cls += ' bp-exec';
+    }
+    if (this.breakpointsOn()) {
+      cls += ' bp-zone';
+    }
+    return cls;
+  }
+
+  /** Gutter click: toggle a breakpoint (PHP + Xdebug), else the git hunk dialog. Alt+click always opens the hunk. */
+  onGutterClick(event: MouseEvent, line: number): void {
+    const path = this.selectedPath();
+    if (this.breakpointsOn() && path && !event.altKey) {
+      void this.xdebug.toggleBreakpoint(path, line);
+      return;
+    }
+    void this.openHunkDialog(line);
+  }
+
+  gutterTitle(line: number): string | null {
+    const bp = this.fileBreakpoints().get(line);
+    if (bp?.condition) {
+      return `${this.t('xdebug.condition')}: ${bp.condition}`;
+    }
+    return this.breakpointsOn() ? this.t('xdebug.gutterHint') : null;
+  }
+
+  toggleDebugDock(): void {
+    const next = !this.debugDockOpen();
+    this.debugDockOpen.set(next);
+    try {
+      localStorage.setItem('bebok.explorer.debugDock', next ? 'on' : 'off');
+    } catch { /* ignore */ }
+  }
+
+  private readDockPref(): boolean {
+    try {
+      return localStorage.getItem('bebok.explorer.debugDock') === 'on';
+    } catch {
+      return false;
+    }
+  }
+
+  private readDockHeight(): number {
+    try {
+      const v = Number(localStorage.getItem('bebok.explorer.debugDockHeight'));
+      return Number.isFinite(v) && v >= 120 ? Math.min(v, 900) : 280;
+    } catch {
+      return 280;
+    }
+  }
+
+  onDockResizeStart(event: PointerEvent): void {
+    event.preventDefault();
+    (event.target as HTMLElement).setPointerCapture(event.pointerId);
+    this.dockDrag = { id: event.pointerId, y: event.clientY, h: this.debugDockHeight() };
+  }
+
+  onDockResizeMove(event: PointerEvent): void {
+    const d = this.dockDrag;
+    if (!d || d.id !== event.pointerId) return;
+    const max = Math.max(160, window.innerHeight - 160);
+    this.debugDockHeight.set(Math.min(max, Math.max(120, d.h - (event.clientY - d.y))));
+  }
+
+  onDockResizeEnd(event: PointerEvent): void {
+    const d = this.dockDrag;
+    if (!d || d.id !== event.pointerId) return;
+    (event.target as HTMLElement).releasePointerCapture(event.pointerId);
+    this.dockDrag = null;
+    try {
+      localStorage.setItem('bebok.explorer.debugDockHeight', String(this.debugDockHeight()));
+    } catch { /* ignore */ }
   }
 
   /** Project id for the current directory (worktree dirs map to their root). */

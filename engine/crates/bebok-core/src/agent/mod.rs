@@ -55,6 +55,7 @@ pub mod task_tool;
 pub mod turn;
 pub mod verify_prompt;
 pub mod watchdog;
+pub mod xdebug_tools;
 
 #[cfg(test)]
 mod tests;

@@ -10,6 +10,15 @@ import { Injectable, computed, signal } from '@angular/core';
 import { authFetch, getEngineToken, onEngineUnauthorized } from './auth.interceptor';
 import {
   AbortResponse,
+  XdebugAction,
+  XdebugBreakpoint,
+  XdebugContextName,
+  XdebugEvalResponse,
+  XdebugFrame,
+  XdebugProperty,
+  XdebugRun,
+  XdebugSessionInfo,
+  XdebugStatus,
   AbortTaskResponse,
   AgentEntry,
   AgentInfo,
@@ -1782,6 +1791,159 @@ export class EngineClient {
     return this.request<{ cancelled: boolean }>(
       'POST',
       `/batch/${encodeURIComponent(id)}/cancel?directory=${encodeURIComponent(directory)}`,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Xdebug (DBGp) - see engine routes/xdebug.rs
+  // ---------------------------------------------------------------------------
+
+  private xdebugPath(path: string, directory: string, extra = ''): string {
+    return `/xdebug${path}?directory=${encodeURIComponent(directory)}${extra}`;
+  }
+
+  /** `GET /xdebug/status` -> listener, tunnels, sessions and breakpoints. */
+  xdebugStatus(directory: string): Promise<XdebugStatus> {
+    return this.request<XdebugStatus>('GET', this.xdebugPath('/status', directory));
+  }
+
+  /** `POST /xdebug/listen` `{ enabled }` -> status after the change. */
+  xdebugListen(directory: string, enabled: boolean): Promise<XdebugStatus> {
+    return this.request<XdebugStatus>('POST', this.xdebugPath('/listen', directory), { enabled });
+  }
+
+  /** `POST /xdebug/run` -> start a debugged request (`url`) or CLI `command` in the background. */
+  xdebugRun(
+    directory: string,
+    spec: { url?: string; command?: string; method?: string; body?: string },
+  ): Promise<XdebugRun> {
+    return this.request<XdebugRun>('POST', this.xdebugPath('/run', directory), spec);
+  }
+
+  xdebugBreakpoints(directory: string): Promise<XdebugBreakpoint[]> {
+    return this.request<XdebugBreakpoint[]>('GET', this.xdebugPath('/breakpoints', directory));
+  }
+
+  xdebugAddBreakpoint(
+    directory: string,
+    file: string,
+    line: number,
+    condition?: string,
+  ): Promise<XdebugBreakpoint> {
+    return this.request<XdebugBreakpoint>('POST', this.xdebugPath('/breakpoints', directory), {
+      file,
+      line,
+      condition: condition || undefined,
+    });
+  }
+
+  /** `POST /xdebug/breakpoints/toggle` -> the new breakpoint, or `null` when removed. */
+  xdebugToggleBreakpoint(
+    directory: string,
+    file: string,
+    line: number,
+  ): Promise<{ breakpoint: XdebugBreakpoint | null }> {
+    return this.request<{ breakpoint: XdebugBreakpoint | null }>(
+      'POST',
+      this.xdebugPath('/breakpoints/toggle', directory),
+      { file, line },
+    );
+  }
+
+  xdebugUpdateBreakpoint(
+    directory: string,
+    id: string,
+    patch: { enabled?: boolean; condition?: string },
+  ): Promise<XdebugBreakpoint> {
+    return this.request<XdebugBreakpoint>(
+      'PATCH',
+      this.xdebugPath(`/breakpoints/${encodeURIComponent(id)}`, directory),
+      patch,
+    );
+  }
+
+  xdebugRemoveBreakpoint(directory: string, id: string): Promise<{ removed: boolean }> {
+    return this.request<{ removed: boolean }>(
+      'DELETE',
+      this.xdebugPath(`/breakpoints/${encodeURIComponent(id)}`, directory),
+    );
+  }
+
+  xdebugClearBreakpoints(directory: string): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>('DELETE', this.xdebugPath('/breakpoints', directory));
+  }
+
+  /** `POST /xdebug/sessions/clear` -> forget ended sessions. */
+  xdebugClearSessions(directory: string): Promise<XdebugStatus> {
+    return this.request<XdebugStatus>('POST', this.xdebugPath('/sessions/clear', directory));
+  }
+
+  xdebugStack(directory: string, session: string): Promise<XdebugFrame[]> {
+    return this.request<XdebugFrame[]>(
+      'GET',
+      this.xdebugPath(`/session/${encodeURIComponent(session)}/stack`, directory),
+    );
+  }
+
+  xdebugContexts(directory: string, session: string, depth: number): Promise<XdebugContextName[]> {
+    return this.request<XdebugContextName[]>(
+      'GET',
+      this.xdebugPath(`/session/${encodeURIComponent(session)}/contexts`, directory, `&depth=${depth}`),
+    );
+  }
+
+  xdebugVariables(
+    directory: string,
+    session: string,
+    depth: number,
+    context: number,
+  ): Promise<XdebugProperty[]> {
+    return this.request<XdebugProperty[]>(
+      'GET',
+      this.xdebugPath(
+        `/session/${encodeURIComponent(session)}/variables`,
+        directory,
+        `&depth=${depth}&context=${context}`,
+      ),
+    );
+  }
+
+  /** `GET .../property?name=` -> one property with its children (one page). */
+  xdebugProperty(
+    directory: string,
+    session: string,
+    name: string,
+    depth: number,
+    context: number,
+    page = 0,
+  ): Promise<XdebugProperty> {
+    return this.request<XdebugProperty>(
+      'GET',
+      this.xdebugPath(
+        `/session/${encodeURIComponent(session)}/property`,
+        directory,
+        `&name=${encodeURIComponent(name)}&depth=${depth}&context=${context}&page=${page}`,
+      ),
+    );
+  }
+
+  xdebugEval(directory: string, session: string, expression: string): Promise<XdebugEvalResponse> {
+    return this.request<XdebugEvalResponse>(
+      'POST',
+      this.xdebugPath(`/session/${encodeURIComponent(session)}/eval`, directory),
+      { expression },
+    );
+  }
+
+  /** Resume / step / stop / detach a session. */
+  xdebugAction(
+    directory: string,
+    session: string,
+    action: XdebugAction,
+  ): Promise<{ ok: boolean; session: XdebugSessionInfo }> {
+    return this.request<{ ok: boolean; session: XdebugSessionInfo }>(
+      'POST',
+      this.xdebugPath(`/session/${encodeURIComponent(session)}/${action}`, directory),
     );
   }
 

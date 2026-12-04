@@ -41,6 +41,7 @@ pub mod session;
 pub mod ssh;
 pub mod stats;
 pub mod tools;
+pub mod xdebug;
 
 /// Build all API routes (same paths/methods as before; only module paths
 /// changed). The caller adds middleware/CORS/state (see `server.rs`).
@@ -271,6 +272,31 @@ pub fn build_api_router() -> Router<AppState> {
             patch(schedules::patch_schedule).delete(schedules::delete_schedule),
         )
         .route("/schedules/{id}/run", post(schedules::run_schedule))
+        // Xdebug (DBGp) debugger: listener, breakpoints, session control.
+        .route("/xdebug/status", get(xdebug::status))
+        .route("/xdebug/listen", post(xdebug::listen))
+        .route("/xdebug/run", post(xdebug::run))
+        .route(
+            "/xdebug/breakpoints",
+            get(xdebug::list_breakpoints)
+                .post(xdebug::add_breakpoint)
+                .delete(xdebug::clear_breakpoints),
+        )
+        .route(
+            "/xdebug/breakpoints/toggle",
+            post(xdebug::toggle_breakpoint),
+        )
+        .route(
+            "/xdebug/breakpoints/{id}",
+            patch(xdebug::patch_breakpoint).delete(xdebug::delete_breakpoint),
+        )
+        .route("/xdebug/sessions/clear", post(xdebug::clear_sessions))
+        .route("/xdebug/session/{id}/stack", get(xdebug::stack))
+        .route("/xdebug/session/{id}/contexts", get(xdebug::contexts))
+        .route("/xdebug/session/{id}/variables", get(xdebug::variables))
+        .route("/xdebug/session/{id}/property", get(xdebug::property))
+        .route("/xdebug/session/{id}/eval", post(xdebug::eval))
+        .route("/xdebug/session/{id}/{action}", post(xdebug::action))
         .route("/event", get(events::event_stream))
         .route(
             "/debug/log",

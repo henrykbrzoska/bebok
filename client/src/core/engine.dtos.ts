@@ -818,6 +818,8 @@ export interface ResolvedConfig {
   ssh?: {
     enabled?: boolean;
   };
+  /** Xdebug (DBGp) debugger: listener, path mappings, SSH tunnels (opt-in). */
+  xdebug?: XdebugConfigDto | boolean;
 }
 
 /** `verify` config section (WP-AUTOVERIFY / F8-1). */
@@ -1916,4 +1918,161 @@ export interface FileDiffResponse {
   hunks: FileDiffHunk[];
   added: number;
   removed: number;
+}
+
+// ---------------------------------------------------------------------------
+// Xdebug (DBGp) debugger - `/xdebug/*` routes and `xdebug.*` events
+// ---------------------------------------------------------------------------
+
+/** `xdebug.servers[].mappings[]`: server path -> project path. */
+export interface XdebugPathMapping {
+  /** Absolute path on the server (`/var/www/html`). */
+  remote: string;
+  /** Project-relative (or absolute) local path (`.`, `web`). */
+  local: string;
+}
+
+/** `xdebug.servers[].tunnel`: reverse SSH forward for a remote host. */
+export interface XdebugSshTunnel {
+  enabled: boolean;
+  /** `user@host` or a `~/.ssh/config` alias. */
+  target: string;
+  /** Port Xdebug connects to on the remote host. */
+  remote_port: number;
+  ssh_port?: number | null;
+  identity_file?: string | null;
+  extra_args?: string[];
+}
+
+export interface XdebugServerDto {
+  name: string;
+  /** Informational (site URL). */
+  host: string;
+  mappings: XdebugPathMapping[];
+  tunnel?: XdebugSshTunnel | null;
+  /** The server's `xdebug.trigger_value` (sent as the trigger cookie). */
+  trigger_value?: string;
+}
+
+/** The project's `xdebug` config section. */
+export interface XdebugConfigDto {
+  enabled?: boolean;
+  port?: number;
+  bind?: string;
+  break_at_first_line?: boolean;
+  idekey?: string;
+  max_children?: number;
+  max_data?: number;
+  max_depth?: number;
+  servers?: XdebugServerDto[];
+}
+
+export type XdebugSessionState = 'starting' | 'running' | 'break' | 'stopping' | 'stopped';
+
+export interface XdebugSessionInfo {
+  id: string;
+  idekey: string;
+  language: string;
+  file_uri: string;
+  entry?: string;
+  server?: string;
+  peer: string;
+  state: XdebugSessionState;
+  /** Paused location, project-relative (absent when it does not map). */
+  file?: string;
+  remote_file?: string;
+  line?: number;
+  reason?: string;
+  exception?: string;
+  started_at: number;
+}
+
+export interface XdebugBreakpoint {
+  id: string;
+  /** Project-relative path. */
+  file: string;
+  line: number;
+  condition?: string;
+  enabled: boolean;
+}
+
+export interface XdebugFrame {
+  level: number;
+  where: string;
+  file?: string;
+  remote_file: string;
+  line: number;
+}
+
+export interface XdebugContextName {
+  id: number;
+  name: string;
+}
+
+export interface XdebugProperty {
+  name: string;
+  fullname: string;
+  type: string;
+  classname?: string;
+  facet?: string;
+  value?: string;
+  size?: number;
+  has_children: boolean;
+  numchildren: number;
+  page?: number;
+  pagesize?: number;
+  children?: XdebugProperty[];
+}
+
+export interface XdebugTunnelStatus {
+  server: string;
+  target: string;
+  remote_port: number;
+  /** `starting` | `up` | `failed` | `closed`. */
+  state: string;
+  error?: string;
+}
+
+/** `GET /xdebug/status`. */
+export interface XdebugStatus {
+  enabled: boolean;
+  listening: boolean;
+  port: number;
+  bind: string;
+  breakAtFirstLine: boolean;
+  servers: {
+    name: string;
+    host: string;
+    mappings: XdebugPathMapping[];
+    tunnel: string | null;
+    /** Implicit server (ddev detected), not stored in the config. */
+    auto?: boolean;
+  }[];
+  /** Last request / command started by Bebok (`POST /xdebug/run`). */
+  lastRun?: XdebugRun | null;
+  tunnels: XdebugTunnelStatus[];
+  sessions: XdebugSessionInfo[];
+  breakpoints: XdebugBreakpoint[];
+}
+
+export type XdebugAction = 'run' | 'step_into' | 'step_over' | 'step_out' | 'stop' | 'detach';
+
+export interface XdebugEvalResponse {
+  ok: boolean;
+  result?: XdebugProperty | null;
+  error?: string;
+}
+
+/** A debugged request / CLI command Bebok started (`xdebug.run` event). */
+export interface XdebugRun {
+  id: string;
+  kind: 'http' | 'command';
+  target: string;
+  state: 'running' | 'done' | 'failed';
+  startedAt: number;
+  status?: number;
+  exitCode?: number | null;
+  ms?: number;
+  error?: string;
+  output?: string;
 }
