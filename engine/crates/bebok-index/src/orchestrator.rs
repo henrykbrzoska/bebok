@@ -44,6 +44,9 @@ pub const MAX_TANTIVY_DOCS: usize = 20_000;
 pub const MAX_CONTENT_BYTES: usize = 256 * 1024;
 /// First retry delay after another writer held the index lock.
 const LOCK_RETRY_MIN: Duration = Duration::from_secs(5);
+/// First retry delay after a failed build (often transient on Windows: an
+/// antivirus or the search indexer briefly holding a freshly written file).
+const FAILED_RETRY_MIN: Duration = Duration::from_secs(1);
 /// Retry delay cap.
 const LOCK_RETRY_MAX: Duration = Duration::from_secs(120);
 
@@ -266,8 +269,15 @@ impl BuildJob {
                 self.set_status(status_dto(state, *files));
             }
             Outcome::Failed(e) => {
-                tracing::warn!(error = %e, "code index build failed");
-                self.set_status(status_dto(CODE_INDEX_DISABLED, current.files));
+                tracing::warn!(error = %e, "code index build failed; retrying later");
+                // The last commit stays readable: a ready index stays ready
+                // while the worker retries.
+                let state = if current.status == CODE_INDEX_READY {
+                    CODE_INDEX_READY
+                } else {
+                    CODE_INDEX_DISABLED
+                };
+                self.set_status(status_dto(state, current.files));
             }
         }
         outcome
@@ -321,7 +331,12 @@ async fn worker_loop(mut rx: mpsc::Receiver<Command>, job: BuildJob, enabled: bo
                     .map(|d| (d * 2).min(LOCK_RETRY_MAX))
                     .unwrap_or(LOCK_RETRY_MIN),
             ),
-            _ => None,
+            Outcome::Failed(_) => Some(
+                retry_in
+                    .map(|d| (d * 2).min(LOCK_RETRY_MAX))
+                    .unwrap_or(FAILED_RETRY_MIN),
+            ),
+            Outcome::Done(_) => None,
         };
     }
 }
@@ -446,7 +461,19 @@ fn write_meta(path: &Path, meta: &HashMap<String, IndexedFile>) -> Result<(), In
     // Write-then-rename so a crash never leaves a truncated meta.json.
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, json).map_err(|e| IndexError::Other(e.to_string()))?;
-    std::fs::rename(&tmp, path).map_err(|e| IndexError::Other(e.to_string()))
+    // On Windows the rename fails with "access denied" while another process
+    // (antivirus, search indexer) briefly holds `meta.json`; retry a little.
+    let mut attempt = 0u64;
+    loop {
+        match std::fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(_) if attempt < 10 => {
+                attempt += 1;
+                std::thread::sleep(Duration::from_millis(20 * attempt));
+            }
+            Err(e) => return Err(IndexError::Other(e.to_string())),
+        }
+    }
 }
 
 /// Read up to [`MAX_CONTENT_BYTES`] as lossy UTF-8; binary files become
