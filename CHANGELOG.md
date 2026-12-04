@@ -22,6 +22,7 @@
   or set `OPENAI_API_KEY`. Codex runs read-only by default; with "allow
   write" it may edit files inside the project only. Image attachments are not
   passed to Codex yet.
+
 ### Fixes
 
 - The code index no longer stops working after a single failed update
