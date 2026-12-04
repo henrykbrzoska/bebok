@@ -92,7 +92,8 @@ yet and nothing is released.
 ### CLI agents
 - Any agentic CLI can be a provider: pick a `kind: "cli"` entry
   (`claude-cli/sonnet`) and the turn — or a delegated sub-agent — is driven by
-  that CLI instead of an HTTP API. Claude Code ships as the first backend.
+  that CLI instead of an HTTP API. Backends: Claude Code, Grok Build and
+  OpenAI Codex CLI.
 - Settings > Providers detects installed CLI agents (binary path, version,
   one-click "Add as provider"), shows their capabilities and has a "Test"
   button that runs the CLI and prints its output.

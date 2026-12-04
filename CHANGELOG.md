@@ -16,6 +16,12 @@
   tunnel while it listens. Agents can debug alongside you with the new
   `xdebug_*` tools. The Debug window is also available as a panel in the chat
   side drawer. See `docs/xdebug.md`.
+- OpenAI Codex CLI can now be a provider, next to Claude Code and Grok. If
+  `codex` is installed, Settings → Providers → CLI agents finds it; press
+  "Add as provider" and pick `codex-cli/<model>`. Sign in with `codex login`
+  or set `OPENAI_API_KEY`. Codex runs read-only by default; with "allow
+  write" it may edit files inside the project only. Image attachments are not
+  passed to Codex yet.
 
 ## 1.15.0 — 2026-12-03
 

@@ -173,7 +173,14 @@ impl CliSpec {
         // flags would defeat the profile's rules. Refused outright, not
         // filtered, so the user learns why the turn did not run.
         if let Some(bad) = args.iter().find(|arg| {
-            arg.contains("bypassPermissions") || arg.as_str() == "--dangerously-skip-permissions"
+            arg.contains("bypassPermissions")
+                || arg.contains("danger-full-access")
+                || matches!(
+                    arg.as_str(),
+                    "--dangerously-skip-permissions"
+                        | "--dangerously-bypass-approvals-and-sandbox"
+                        | "--yolo"
+                )
         }) {
             return Err(CliError::Config(format!(
                 "extra.args may not contain \"{bad}\": permission bypass is never allowed for a CLI provider"
@@ -348,6 +355,10 @@ mod tests {
         for bad in [
             json!({ "backend": "c", "args": ["--dangerously-skip-permissions"] }),
             json!({ "backend": "c", "args": ["--permission-mode", "bypassPermissions"] }),
+            json!({ "backend": "codex", "args": ["--dangerously-bypass-approvals-and-sandbox"] }),
+            json!({ "backend": "codex", "args": ["--yolo"] }),
+            json!({ "backend": "codex", "args": ["--sandbox", "danger-full-access"] }),
+            json!({ "backend": "codex", "args": ["--sandbox=danger-full-access"] }),
         ] {
             let err = CliSpec::from_extra(&extra(bad.clone())).unwrap_err();
             assert!(matches!(err, CliError::Config(_)), "{bad}: {err:?}");
