@@ -1100,6 +1100,8 @@ export interface FsCompleteItem {
   detail?: string;
   path?: string;
   line?: number;
+  /** Definition line (signature) for symbols. */
+  snippet?: string;
   /** `local` | `file` | `project` | `keyword`. */
   source: 'local' | 'file' | 'project' | 'keyword';
 }

@@ -1,13 +1,20 @@
 import type { FsCompleteItem } from '../../core/engine.dtos';
 import {
-  filterCompletions,
+  fuzzyMatch,
   isPhpPath,
+  labelSegments,
+  memberTriggerAt,
   popupPlacement,
   prefixAt,
+  rankCompletions,
   utf8Offset,
 } from './explorer-complete';
 
-const item = (label: string): FsCompleteItem => ({ label, kind: 'variable', source: 'local' });
+const item = (label: string, source: FsCompleteItem['source'] = 'local'): FsCompleteItem => ({
+  label,
+  kind: 'variable',
+  source,
+});
 
 describe('explorer-complete helpers', () => {
   it('prefixAt returns the identifier ending at the caret', () => {
@@ -34,11 +41,47 @@ describe('explorer-complete helpers', () => {
     expect(isPhpPath(null)).toBeFalse();
   });
 
-  it('filterCompletions keeps server order and ignores $ and case', () => {
+  it('rankCompletions matches fuzzily and ignores $ and case', () => {
     const items = [item('$userName'), item('count'), item('userId')];
-    expect(filterCompletions(items, 'us').map((i) => i.label)).toEqual(['$userName', 'userId']);
-    expect(filterCompletions(items, '$US').map((i) => i.label)).toEqual(['$userName', 'userId']);
-    expect(filterCompletions(items, 'zz')).toEqual([]);
+    expect(rankCompletions(items, 'us').map((i) => i.label)).toEqual(['userId', '$userName']);
+    expect(rankCompletions(items, '$US').map((i) => i.label)).toEqual(['userId', '$userName']);
+    expect(rankCompletions(items, 'uN').map((i) => i.label)).toEqual(['$userName', 'count']);
+    expect(rankCompletions(items, 'zz')).toEqual([]);
+  });
+
+  it('rankCompletions puts word-boundary hits first, then the closer source', () => {
+    const items = [item('plugin', 'project'), item('getUser', 'project'), item('gu', 'keyword'), item('gu', 'file')];
+    const ranked = rankCompletions(items, 'gu');
+    expect(ranked.map((i) => [i.label, i.source])).toEqual([
+      ['gu', 'file'],
+      ['gu', 'keyword'],
+      ['getUser', 'project'],
+    ]);
+  });
+
+  it('fuzzyMatch reports matched indices in the original label', () => {
+    expect(fuzzyMatch('gu', 'getUser')?.indices).toEqual([0, 3]);
+    expect(fuzzyMatch('un', '$userName')?.indices).toEqual([1, 5]);
+    expect(fuzzyMatch('ug', 'getUser')).toBeNull();
+    expect(fuzzyMatch('', 'x')).toEqual({ score: 0, indices: [] });
+  });
+
+  it('labelSegments groups matched runs', () => {
+    expect(labelSegments('getUser', [0, 3, 4])).toEqual([
+      { text: 'g', hit: true },
+      { text: 'et', hit: false },
+      { text: 'Us', hit: true },
+      { text: 'er', hit: false },
+    ]);
+  });
+
+  it('memberTriggerAt recognises ., -> and :: but not numbers', () => {
+    expect(memberTriggerAt('self.', 5)).toBe('.');
+    expect(memberTriggerAt('$this->', 7)).toBe('->');
+    expect(memberTriggerAt('Foo::', 5)).toBe('::');
+    expect(memberTriggerAt('x = 1.', 6)).toBeNull();
+    expect(memberTriggerAt('0..', 3)).toBeNull();
+    expect(memberTriggerAt('a ', 2)).toBeNull();
   });
 
   it('popupPlacement goes below the caret when there is room', () => {

@@ -62,16 +62,20 @@ import { lineOf, offsetOf, supportsGoto, symbolAt } from './explorer-editor';
 import { parseFileDiff, reverseApply, unifiedDiff } from './explorer-git';
 import {
   caretBox,
-  filterCompletions,
   isPhpPath,
+  kindGlyph,
+  labelSegments,
+  memberTriggerAt,
   popupPlacement,
   prefixAt,
+  rankCompletions,
   utf8Offset,
   type CaretBox,
+  type RankedCompleteItem,
 } from './explorer-complete';
 
 /** Idle time after the last keystroke before asking the engine for suggestions. */
-const COMPLETE_DEBOUNCE_MS = 150;
+const COMPLETE_DEBOUNCE_MS = 120;
 /** Items moved per PgUp / PgDn. */
 const COMPLETE_PAGE = 8;
 /** Two Shift taps within this window open "Go to" on the All tab. */
@@ -370,7 +374,14 @@ export class ExplorerView implements OnInit {
   readonly gotoChoices = signal<FsDefinitionHit[] | null>(null);
   readonly gotoSymbol = signal('');
   /** Completion popup: ranked suggestions for the caret, empty when closed. */
-  readonly completeItems = signal<FsCompleteItem[]>([]);
+  readonly completeItems = signal<RankedCompleteItem[]>([]);
+  /** Item under the selection, for the detail panel next to the list. */
+  readonly completeActive = computed(() => this.completeItems()[this.completeIndex()] ?? null);
+  /** Last engine answer; the open list is re-ranked from it while typing
+   *  (so Backspace widens it again, as in Lapce). */
+  private completeSource: FsCompleteItem[] = [];
+  readonly kindGlyph = kindGlyph;
+  readonly labelSegments = labelSegments;
   readonly completeIndex = signal(0);
   /** Popup position inside `.code-editor` (top or bottom, plus left). */
   readonly completePos = signal<{ left: number; top?: number; bottom?: number } | null>(null);
@@ -2235,12 +2246,27 @@ export class ExplorerView implements OnInit {
   private handleCompleteKey(event: KeyboardEvent, area: HTMLTextAreaElement): boolean {
     const n = this.completeItems().length;
     const move = (delta: number) => {
-      const next = (this.completeIndex() + delta + n) % n;
+      const cur = this.completeIndex();
+      // Wrap only on single steps; pages stop at the ends.
+      const next =
+        Math.abs(delta) === 1 ? (cur + delta + n) % n : Math.max(0, Math.min(n - 1, cur + delta));
       this.completeIndex.set(next);
       event.preventDefault();
+      this.scrollActiveCompletion();
       return true;
     };
+    if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+      if (event.code === 'KeyN') return move(1);
+      if (event.code === 'KeyP') return move(-1);
+    }
     switch (event.key) {
+      case 'ArrowLeft':
+      case 'ArrowRight':
+      case 'Home':
+      case 'End':
+        // The caret leaves the word: close, but let the key move the caret.
+        this.closeCompletion();
+        return false;
       case 'ArrowDown':
         return move(1);
       case 'ArrowUp':
@@ -2278,16 +2304,19 @@ export class ExplorerView implements OnInit {
       return;
     }
     const php = isPhpPath(this.selectedPath());
-    const prefix = prefixAt(area.value, area.selectionStart ?? 0, php);
-    if (!prefix || area.selectionStart !== area.selectionEnd) {
+    const caret = area.selectionStart ?? 0;
+    const prefix = prefixAt(area.value, caret, php);
+    const trigger = memberTriggerAt(area.value, caret - prefix.length);
+    if ((!prefix && !trigger) || area.selectionStart !== area.selectionEnd) {
       this.closeCompletion();
       return;
     }
-    if (this.completeItems().length > 0) {
-      const kept = filterCompletions(this.completeItems(), prefix);
-      this.completeItems.set(kept);
+    if (this.completePos() && this.completeSource.length > 0) {
+      // Narrow (or widen) the open list at once; the engine answer follows.
+      const ranked = rankCompletions(this.completeSource, prefix);
+      this.completeItems.set(ranked);
       this.completeIndex.set(0);
-      if (kept.length === 0) {
+      if (ranked.length === 0) {
         this.completePos.set(null);
       }
     }
@@ -2320,15 +2349,22 @@ export class ExplorerView implements OnInit {
       if (seq !== this.completeSeq || area.value !== text) {
         return; // superseded, closed, or the buffer changed meanwhile
       }
-      if (res.items.length === 0) {
+      const prefix = prefixAt(text, offset, isPhpPath(path));
+      const ranked = rankCompletions(res.items, prefix);
+      if (ranked.length === 0) {
         this.closeCompletion();
         return;
       }
-      const caret: CaretBox = caretBox(area, offset);
+      // Anchor at the start of the word, so the list does not slide while typing.
+      const caret: CaretBox = caretBox(area, offset - prefix.length);
       const box = { width: area.clientWidth, height: area.clientHeight };
-      this.completeItems.set(res.items);
-      this.completeIndex.set(0);
-      this.completePos.set(popupPlacement(caret, box));
+      const keep = this.completeActive()?.label;
+      this.completeSource = res.items;
+      this.completeItems.set(ranked);
+      const kept = keep ? ranked.findIndex((i) => i.label === keep) : -1;
+      this.completeIndex.set(kept > 0 && this.completePos() ? kept : 0);
+      this.completePos.set(popupPlacement(caret, box, 520, 260));
+      this.scrollActiveCompletion();
     } catch {
       // Suggestions are best-effort: a failed request just shows nothing.
       this.closeCompletion();
@@ -2342,11 +2378,14 @@ export class ExplorerView implements OnInit {
     }
     const caret = area.selectionStart ?? 0;
     const prefix = prefixAt(area.value, caret, isPhpPath(this.selectedPath()));
+    // `$obj->prop`, not `$obj->$prop` (PHP property labels carry the `$`).
+    const label =
+      memberTriggerAt(area.value, caret - prefix.length) === '->' ? item.label.replace(/^\$/, '') : item.label;
     this.closeCompletion();
     area.setSelectionRange(caret - prefix.length, caret);
     this.completeAccepting = true;
     try {
-      this.insertText(area, item.label);
+      this.insertText(area, label);
     } finally {
       this.completeAccepting = false;
     }
@@ -2367,7 +2406,17 @@ export class ExplorerView implements OnInit {
     if (this.completeItems().length > 0) {
       this.completeItems.set([]);
     }
+    this.completeSource = [];
     this.completePos.set(null);
+  }
+
+  /** Keep the selected row visible after keyboard navigation. */
+  private scrollActiveCompletion(): void {
+    requestAnimationFrame(() => {
+      document
+        .querySelector<HTMLElement>('[data-testid="explorer-complete"] .complete-item.active')
+        ?.scrollIntoView({ block: 'nearest' });
+    });
   }
 
   /** Suggestions only for files the engine can parse. */

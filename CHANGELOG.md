@@ -4,6 +4,13 @@
 
 ### Features
 
+- Autocomplete in the Explorer editor now works like in Lapce: suggestions
+  match fuzzily (`gtUsr` finds `getUser`), the matched letters are shown in
+  bold, each item has a coloured kind icon, and a panel next to the list
+  shows the signature and file of the selected item. Typing `.`, `->` or `::`
+  opens member suggestions right away. Backspace widens the list again
+  instead of closing it, Ctrl+N / Ctrl+P move the selection, and moving the
+  caret out of the word closes the popup.
 - Debug PHP with Xdebug, the way PhpStorm does it. Turn it on in
   Settings → General → Xdebug, press Listen and send a request with Xdebug
   enabled. Click a line number in a PHP file in the Explorer to set a

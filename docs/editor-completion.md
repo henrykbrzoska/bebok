@@ -1,7 +1,7 @@
 # Explorer editor — autocomplete without AI (handoff)
 
-> Status: **Steps 1–3 implemented, not compiled or tested yet; member
-> completion (Step 4) still planned.** Engine: `agent/symbol_index.rs`,
+> Status: **Steps 1–3 implemented and tested; Lapce-style ranking and a
+> syntactic Step 4 (members after `.` / `->` / `::`, no type inference) done.** Engine: `agent/symbol_index.rs`,
 > `agent/complete.rs`, `POST /fs/complete`. Client: `explorer-complete.ts`
 > (pure helpers + spec), popup in `explorer.ts|html|css`,
 > `engine-client.service.ts::fsComplete`, DTOs in `engine.dtos.ts`.
@@ -100,6 +100,22 @@ method in `engine-client.service.ts`. Rust unit tests per language
 - `Type::` / `Class::`: associated/static methods and constants.
 - No type inference: `$user->` does not know `$user` is `User`; fall back
   to generic project members (methods/fields ranked by prefix).
+
+### Lapce-style behaviour (implemented)
+
+- Fuzzy subsequence matching with the same weights in the engine
+  (`complete.rs::fuzzy_score`) and the client
+  (`explorer-complete.ts::fuzzyMatch`): start of label +10, word boundary
+  (`_`, camelCase, digit) +8, consecutive run +6, gaps cost, exact match
+  +20. Ties: source (local > file > project > keyword), then length.
+- The client keeps the last engine answer and re-ranks it on every
+  keystroke (Backspace widens the list), then refreshes after 120 ms.
+- Matched characters are bold; coloured kind badge; a side panel shows the
+  definition line (`snippet`) and `path:line` of the selected item.
+- `.` / `->` / `::` open the popup with an empty prefix; locals and
+  keywords are dropped, `.` / `->` keep only functions / fields / constants.
+- Keys: ↑/↓, Ctrl+N/Ctrl+P, PgUp/PgDn, Enter/Tab, Esc; ←/→/Home/End close.
+- Not done: snippets with placeholders, type-aware members (needs an LSP).
 
 ## Suggested session order
 
