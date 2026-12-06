@@ -725,61 +725,127 @@
   color: var(--text);
 }
 
-/* Completion popup over the code editor (Step 3 of docs/editor-completion.md). */
-.complete-popup {
+/* Completion popup over the code editor (docs/editor-completion.md), laid
+   out like Lapce: coloured kind badge, fuzzy hits in bold, signature panel. */
+.complete-box {
   position: absolute;
   z-index: 5;
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  max-width: 520px;
+  pointer-events: none;
+}
+
+.complete-popup,
+.complete-doc {
+  pointer-events: auto;
   box-sizing: border-box;
-  width: 320px;
-  max-height: 240px;
-  margin: 0;
-  padding: 4px 0;
-  overflow: auto;
-  list-style: none;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--bg-elevated, var(--bg));
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.complete-popup {
+  min-width: 220px;
+  max-width: 300px;
+  max-height: 260px;
+  margin: 0;
+  padding: 3px 0;
+  overflow: auto;
+  list-style: none;
   font-family: var(--font-mono);
   font-size: 12px;
 }
 
 .complete-item {
   display: flex;
-  gap: 8px;
-  align-items: baseline;
-  padding: 3px 10px;
+  gap: 6px;
+  align-items: center;
+  padding: 2px 8px 2px 4px;
   white-space: nowrap;
   cursor: pointer;
+  line-height: 18px;
 }
 
-.complete-item:hover,
+.complete-item:hover {
+  background: rgba(120, 160, 255, 0.12);
+}
+
 .complete-item.active {
-  background: rgba(120, 160, 255, 0.2);
+  background: rgba(120, 160, 255, 0.28);
 }
 
 .complete-kind {
-  width: 72px;
+  --kind: #9aa0a6;
   flex: 0 0 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text-faint);
-  font-size: 11px;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--kind);
+  background: color-mix(in srgb, var(--kind) 18%, transparent);
 }
 
+.complete-kind[data-kind='function'] { --kind: #c586c0; }
+.complete-kind[data-kind='class'],
+.complete-kind[data-kind='enum'],
+.complete-kind[data-kind='interface'],
+.complete-kind[data-kind='type'] { --kind: #ee9d28; }
+.complete-kind[data-kind='variable'],
+.complete-kind[data-kind='parameter'] { --kind: #75beff; }
+.complete-kind[data-kind='property'],
+.complete-kind[data-kind='constant'] { --kind: #4fc1ff; }
+.complete-kind[data-kind='module'] { --kind: #b5cea8; }
+.complete-kind[data-kind='keyword'] { --kind: #9aa0a6; }
+
 .complete-label {
+  flex: 1 1 auto;
+  min-width: 0;
   color: var(--code-text-strong);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.complete-hit {
+  color: #4fa3ff;
+  font-weight: 700;
+}
+
 .complete-detail {
-  margin-left: auto;
-  max-width: 45%;
+  flex: 0 1 auto;
+  max-width: 40%;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-faint);
   font-size: 11px;
+}
+
+.complete-doc {
+  width: 216px;
+  max-height: 200px;
+  overflow: auto;
+  padding: 6px 8px;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+
+.complete-doc-sig {
+  margin: 0 0 4px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--code-text-strong);
+}
+
+.complete-doc-loc {
+  word-break: break-all;
 }
 
 /* Git gutter: blue bar left of the line number for uncommitted changes.

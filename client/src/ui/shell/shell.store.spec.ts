@@ -82,6 +82,7 @@ describe('ShellStore', () => {
       browser: false,
       batch: false,
       git: false,
+      debug: false,
     });
     store.toggleRightDrawerPanel('terminal');
     expect(store.rightDrawerPanels().terminal).toBeTrue();

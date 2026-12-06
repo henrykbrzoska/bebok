@@ -9,11 +9,15 @@
 //! 3. `project` — indexed definitions of the other project files;
 //! 4. `keyword` — static per-language keyword list.
 //!
-//! Items are filtered by the identifier prefix before the caret, deduplicated
-//! by label (the best source wins) and capped by `limit`.
+//! Items are matched fuzzily against the identifier before the caret (Lapce
+//! style: `gtUsr` finds `getUser`, see [`fuzzy_score`]), ranked by score, then
+//! source, then length, deduplicated by label (the best source wins) and
+//! capped by `limit`. After `.`, `->` or `::` ([`member_trigger`]) locals and
+//! keywords are dropped and an empty prefix lists the candidates at once.
 //!
 //! Purely syntactic: the scope is the nearest enclosing function (block
-//! scoping is ignored), there is no type inference and no member completion.
+//! scoping is ignored) and there is no type inference, so member completion
+//! offers functions / fields of the file and the project, not of the type.
 //! `offset` is a UTF-8 byte offset into `text`.
 
 use std::collections::HashSet;
@@ -55,8 +59,123 @@ pub struct CompleteItem {
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
+    /// Definition line (signature) for symbols, shown in the detail panel.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snippet: Option<String>,
     /// `local` | `file` | `project` | `keyword`.
     pub source: &'static str,
+}
+
+impl CompleteItem {
+    fn plain(label: String, kind: &str, source: &'static str) -> Self {
+        Self {
+            label,
+            kind: kind.to_string(),
+            detail: None,
+            path: None,
+            line: None,
+            snippet: None,
+            source,
+        }
+    }
+}
+
+/// Rank of a source when two items score the same (best first).
+fn source_rank(source: &str) -> u8 {
+    match source {
+        "local" => 0,
+        "file" => 1,
+        "project" => 2,
+        _ => 3,
+    }
+}
+
+/// Member access operator that ends right before `start` (`.`, `->`, `::`).
+pub fn member_trigger(text: &str, start: usize) -> Option<&'static str> {
+    let head = text.get(..start)?;
+    if head.ends_with("->") {
+        Some("->")
+    } else if head.ends_with("::") {
+        Some("::")
+    } else if head.ends_with('.') && !head.ends_with("..") {
+        // `1.` is a number literal, not a member access.
+        let before = head[..head.len() - 1].chars().next_back();
+        before
+            .filter(|c| c.is_alphanumeric() || matches!(c, '_' | ')' | ']' | '$'))
+            .filter(|_| {
+                let word: String = head[..head.len() - 1]
+                    .chars()
+                    .rev()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                word.is_empty() || !word.chars().all(|c| c.is_ascii_digit())
+            })
+            .map(|_| ".")
+    } else {
+        None
+    }
+}
+
+fn is_boundary(prev: char, cur: char) -> bool {
+    !prev.is_alphanumeric()
+        || (prev.is_lowercase() && cur.is_uppercase())
+        || (prev.is_alphabetic() && cur.is_numeric())
+}
+
+/// Fuzzy score of `query` (already lowercase, no `$`) against `label`, in the
+/// spirit of Lapce / fzf: every query char must appear in order; matches at
+/// the start, on word boundaries (`snake_case`, `camelCase`) and in runs
+/// score more, gaps cost. `None` when `query` is not a subsequence.
+pub fn fuzzy_score(query: &[char], label: &str) -> Option<i32> {
+    let chars: Vec<char> = label.trim_start_matches('$').chars().collect();
+    let (n, m) = (query.len(), chars.len());
+    if n == 0 {
+        return Some(0);
+    }
+    if n > m {
+        return None;
+    }
+    let lower: Vec<char> = chars
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    let bonus = |j: usize| -> i32 {
+        if j == 0 {
+            10
+        } else if is_boundary(chars[j - 1], chars[j]) {
+            8
+        } else {
+            0
+        }
+    };
+    let mut prev: Vec<Option<i32>> = vec![None; m];
+    for (j, slot) in prev.iter_mut().enumerate() {
+        if lower[j] == query[0] {
+            *slot = Some(16 + bonus(j) - (j as i32).min(5));
+        }
+    }
+    for &q in &query[1..] {
+        let mut cur: Vec<Option<i32>> = vec![None; m];
+        for j in 1..m {
+            if lower[j] != q {
+                continue;
+            }
+            let mut best: Option<i32> = None;
+            for (k, slot) in prev.iter().enumerate().take(j) {
+                let Some(base) = *slot else { continue };
+                let step = if k + 1 == j {
+                    16 + bonus(j).max(6)
+                } else {
+                    16 + bonus(j) - 2 - ((j - k - 1) as i32).min(8)
+                };
+                best = Some(best.map_or(base + step, |b| b.max(base + step)));
+            }
+            cur[j] = best;
+        }
+        prev = cur;
+    }
+    let best = prev.into_iter().flatten().max()?;
+    Some(if n == m { best + 20 } else { best })
 }
 
 #[derive(Debug, Serialize)]
@@ -95,62 +214,72 @@ pub fn complete(root: &Path, index: &SymbolIndex, req: &CompleteRequest) -> Comp
     let php = lang == Some(Lang::Php);
     let prefix = prefix_at(text, offset, php);
     let key = prefix.trim_start_matches('$').to_lowercase();
+    let query: Vec<char> = key.chars().collect();
+    let member = member_trigger(text, offset - prefix.len());
+    // After `.` / `->` only members make sense; `::` also reaches nested
+    // types, enum variants and modules.
+    let member_ok = |kind: &str| match member {
+        None | Some("::") => true,
+        Some(_) => matches!(kind, "function" | "property" | "constant" | "symbol"),
+    };
 
     let mut cands: Vec<CompleteItem> = Vec::new();
     if let Some(lang) = lang {
-        for (name, kind) in visible_locals(lang, text, offset) {
-            cands.push(CompleteItem {
-                label: if php { format!("${name}") } else { name },
-                kind: kind.to_string(),
-                detail: None,
-                path: None,
-                line: None,
-                source: "local",
-            });
+        if member.is_none() {
+            for (name, kind) in visible_locals(lang, text, offset) {
+                let label = if php { format!("${name}") } else { name };
+                cands.push(CompleteItem::plain(label, kind, "local"));
+            }
         }
         for h in goto_definition::symbols_in_file(&rel, text) {
             cands.push(symbol_item(&h, "file"));
         }
     }
     index.refresh(root);
-    for h in index.starts_with(&key, Some(&rel), limit * 4) {
-        cands.push(symbol_item(&h, "project"));
+    let project = if query.is_empty() {
+        index.starts_with("", Some(&rel), limit * 4)
+    } else {
+        index.fuzzy(&key, limit * 8)
+    };
+    for h in project.iter().filter(|h| h.path != rel) {
+        cands.push(symbol_item(h, "project"));
     }
-    if let Some(lang) = lang {
+    if let (Some(lang), None) = (lang, member) {
         for kw in keywords(lang) {
-            cands.push(CompleteItem {
-                label: (*kw).to_string(),
-                kind: "keyword".to_string(),
-                detail: None,
-                path: None,
-                line: None,
-                source: "keyword",
-            });
+            cands.push(CompleteItem::plain((*kw).to_string(), "keyword", "keyword"));
         }
     }
 
-    cands.retain(|c| {
-        c.label
-            .trim_start_matches('$')
-            .to_lowercase()
-            .starts_with(&key)
+    let mut scored: Vec<(i32, CompleteItem)> = cands
+        .into_iter()
+        .filter(|c| member_ok(&c.kind))
+        .filter_map(|c| fuzzy_score(&query, &c.label).map(|s| (s, c)))
+        .collect();
+    scored.sort_by(|(sa, a), (sb, b)| {
+        sb.cmp(sa)
+            .then(source_rank(a.source).cmp(&source_rank(b.source)))
+            .then(a.label.len().cmp(&b.label.len()))
+            .then_with(|| a.label.cmp(&b.label))
     });
     let mut seen: HashSet<String> = HashSet::new();
-    cands.retain(|c| seen.insert(c.label.clone()));
-    cands.truncate(limit);
-    CompleteResponse {
-        prefix,
-        items: cands,
-    }
+    let items: Vec<CompleteItem> = scored
+        .into_iter()
+        .map(|(_, c)| c)
+        .filter(|c| seen.insert(c.label.clone()))
+        .take(limit)
+        .collect();
+    CompleteResponse { prefix, items }
 }
 
 fn symbol_item(h: &SymbolHit, source: &'static str) -> CompleteItem {
+    let snippet = h.snippet.trim();
     CompleteItem {
         label: h.name.clone(),
         kind: symbol_kind(&h.kind).to_string(),
         detail: Some(h.kind.clone()),
         path: Some(h.path.clone()),
         line: Some(h.line),
+        snippet: (!snippet.is_empty()).then(|| snippet.to_string()),
         source,
     }
 }
@@ -497,6 +626,74 @@ mod tests {
     fn declarations_after_the_caret_are_not_visible() {
         let src = "fn main() {\n    XX\n    let after = 1;\n}\n";
         assert!(locals(Lang::Rust, src, "XX").is_empty());
+    }
+
+    fn score(q: &str, label: &str) -> Option<i32> {
+        fuzzy_score(&q.chars().collect::<Vec<_>>(), label)
+    }
+
+    #[test]
+    fn fuzzy_prefers_prefix_boundaries_and_runs() {
+        assert!(score("gu", "getUser").is_some());
+        assert!(score("ug", "getUser").is_none());
+        assert!(score("user", "user").unwrap() > score("user", "userName").unwrap());
+        assert!(score("usr", "user_service_ref").unwrap() < score("usr", "usr").unwrap());
+        assert!(score("gu", "getUser").unwrap() > score("gu", "gnu").unwrap());
+        assert!(score("fi", "find").unwrap() > score("fi", "unfit").unwrap());
+        assert_eq!(score("", "anything"), Some(0));
+        assert!(score("us", "$user").is_some());
+    }
+
+    #[test]
+    fn member_trigger_recognises_access_operators() {
+        assert_eq!(member_trigger("self.", 5), Some("."));
+        assert_eq!(member_trigger("$this->", 7), Some("->"));
+        assert_eq!(member_trigger("Foo::", 5), Some("::"));
+        assert_eq!(member_trigger("x = 1.", 6), None);
+        assert_eq!(member_trigger("0..", 3), None);
+        assert_eq!(member_trigger("foo ", 4), None);
+    }
+
+    #[test]
+    fn complete_ranks_fuzzy_and_offers_members_after_dot() {
+        let root = std::env::temp_dir().join(format!("bebok-complete-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let idx = SymbolIndex::new();
+        let text =
+            "fn get_user_name() {}\nfn gun() {}\nfn main() {\n    let gadget = 1;\n    gun\n}\n";
+        let at = text.find("    gun\n").unwrap() + "    gun".len();
+        let req = CompleteRequest {
+            path: "a.rs".into(),
+            text: text.into(),
+            offset: at,
+            limit: None,
+        };
+        let labels: Vec<String> = complete(&root, &idx, &req)
+            .items
+            .into_iter()
+            .map(|i| i.label)
+            .collect();
+        assert_eq!(labels.first().map(String::as_str), Some("gun"));
+        assert!(labels.contains(&"get_user_name".to_string()));
+        assert!(!labels.contains(&"gadget".to_string()));
+
+        let text =
+            "struct S { field: i32 }\nfn helper() {}\nfn main() {\n    let s = 1;\n    s.\n}\n";
+        let at = text.find("s.\n").unwrap() + 2;
+        let req = CompleteRequest {
+            path: "b.rs".into(),
+            text: text.into(),
+            offset: at,
+            limit: None,
+        };
+        let items = complete(&root, &idx, &req).items;
+        assert!(
+            items
+                .iter()
+                .all(|i| i.source != "keyword" && i.source != "local")
+        );
+        assert!(items.iter().any(|i| i.label == "helper"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

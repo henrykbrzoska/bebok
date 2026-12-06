@@ -280,6 +280,7 @@ describe('right drawer default state (F2-15)', () => {
       browser: false,
       batch: false,
       git: false,
+      debug: false,
     });
   });
 });

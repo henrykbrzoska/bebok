@@ -424,33 +424,47 @@
               <div class="minimap-viewport" [style.top.px]="minimapViewportTop()" [style.height.px]="minimapViewportHeight()"></div>
             </div>
             @if (completePos(); as pos) {
-              <ul
-                class="complete-popup"
-                role="listbox"
-                data-testid="explorer-complete"
-                [attr.aria-label]="t('explorer.completeLabel')"
+              <div
+                class="complete-box"
                 [style.left.px]="pos.left"
                 [style.top.px]="pos.top ?? null"
                 [style.bottom.px]="pos.bottom ?? null"
               >
-                @for (item of completeItems(); track $index; let i = $index) {
-                  <li
-                    role="option"
-                    class="complete-item"
-                    data-testid="explorer-complete-item"
-                    [class.active]="i === completeIndex()"
-                    [attr.aria-selected]="i === completeIndex()"
-                    [title]="item.detail ?? item.kind"
-                    (mousedown)="onCompletePick($event, i, editorArea)"
-                  >
-                    <span class="complete-kind">{{ item.kind }}</span>
-                    <span class="complete-label">{{ item.label }}</span>
-                    @if (item.path) {
-                      <span class="complete-detail">{{ item.path }}:{{ item.line }}</span>
-                    }
-                  </li>
+                <ul
+                  class="complete-popup"
+                  role="listbox"
+                  data-testid="explorer-complete"
+                  [attr.aria-label]="t('explorer.completeLabel')"
+                >
+                  @for (item of completeItems(); track $index; let i = $index) {
+                    <li
+                      role="option"
+                      class="complete-item"
+                      data-testid="explorer-complete-item"
+                      [class.active]="i === completeIndex()"
+                      [attr.aria-selected]="i === completeIndex()"
+                      [title]="item.detail ?? item.kind"
+                      (mousedown)="onCompletePick($event, i, editorArea)"
+                    >
+                      <span class="complete-kind" [attr.data-kind]="item.kind" [title]="item.kind">{{ kindGlyph(item.kind) }}</span>
+                      <span class="complete-label">@for (seg of labelSegments(item.label, item.hits); track $index) {@if (seg.hit) {<b class="complete-hit">{{ seg.text }}</b>} @else {{{ seg.text }}}}</span>
+                      <span class="complete-detail">{{ item.source === 'local' || item.source === 'keyword' ? item.kind : item.detail }}</span>
+                    </li>
+                  }
+                </ul>
+                @if (completeActive(); as active) {
+                  @if (active.snippet || active.path) {
+                    <div class="complete-doc" data-testid="explorer-complete-doc">
+                      @if (active.snippet) {
+                        <pre class="complete-doc-sig">{{ active.snippet }}</pre>
+                      }
+                      @if (active.path) {
+                        <div class="complete-doc-loc">{{ active.path }}:{{ active.line }}</div>
+                      }
+                    </div>
+                  }
                 }
-              </ul>
+              </div>
             }
           </div>
         } @else if (isImageSelection()) {
