@@ -52,11 +52,37 @@
           </div>
           @if (isExpanded(call.id)) {
             <details open>
-              <summary>{{ t('debug.requestJson') }}</summary>
+              <summary>
+                <span class="json-head">
+                  <span>{{ t('debug.requestJson') }}</span>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    [attr.data-testid]="'copy-debug-request-' + call.id"
+                    [class.copied]="copied() === 'request-' + call.id"
+                    [title]="copied() === 'request-' + call.id ? t('chat.copied') : t('ctx.copyRequestJson')"
+                    [attr.aria-label]="copied() === 'request-' + call.id ? t('chat.copied') : t('ctx.copyRequestJson')"
+                    (click)="copy('request-' + call.id, jsonText(call.request)); $event.stopPropagation()"
+                  >{{ copied() === 'request-' + call.id ? '✓' : '⧉' }}</button>
+                </span>
+              </summary>
               <pre><code>{{ jsonText(call.request) }}</code></pre>
             </details>
             <details open>
-              <summary>{{ t('debug.responseJson') }}</summary>
+              <summary>
+                <span class="json-head">
+                  <span>{{ t('debug.responseJson') }}</span>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    [attr.data-testid]="'copy-debug-response-' + call.id"
+                    [class.copied]="copied() === 'response-' + call.id"
+                    [title]="copied() === 'response-' + call.id ? t('chat.copied') : t('ctx.copyResponseJson')"
+                    [attr.aria-label]="copied() === 'response-' + call.id ? t('chat.copied') : t('ctx.copyResponseJson')"
+                    (click)="copy('response-' + call.id, jsonText(call.response)); $event.stopPropagation()"
+                  >{{ copied() === 'response-' + call.id ? '✓' : '⧉' }}</button>
+                </span>
+              </summary>
               <pre><code>{{ jsonText(call.response) }}</code></pre>
             </details>
           }

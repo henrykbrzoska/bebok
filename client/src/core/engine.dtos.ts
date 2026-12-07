@@ -992,6 +992,27 @@ export interface CliProbeResult {
   features: CliProbeFeatures | null;
 }
 
+/** One precondition of `POST /cli/backends/{id}/deploy`. */
+export interface CliDeployCheck {
+  /** Stable id: `binary`, `bebok-tools` or `mcp-server`. */
+  name: string;
+  ok: boolean;
+  /** Reason or evidence, in English like the probe's stderr. */
+  detail: string;
+}
+
+/**
+ * `POST /cli/backends/{id}/deploy?directory=` result: whether the next turn can
+ * mount Bebok's tools. `repaired` is true only when the engine changed something.
+ */
+export interface CliDeployResult {
+  id: string;
+  ok: boolean;
+  checks: CliDeployCheck[];
+  repaired: boolean;
+  message: string;
+}
+
 /** One file of a managed CLI profile (`GET /cli/profile/{provider}`). */
 export interface CliProfileFile {
   /** Path relative to the profile directory. */
@@ -1202,6 +1223,23 @@ export interface FsFileResponse {
   binary?: boolean;
   /** MIME type detected from the file extension (only when `binary: true`). */
   media_type?: string;
+}
+
+/** `GET /fs/extract` - plain text extracted from a document (PDF, DOCX, …). */
+export interface FsExtractResponse {
+  path: string;
+  /** Sniffed kind label: `PDF`, `DOCX`, `XLSX`, `PPTX`, `ODT`, `RTF`, `EPUB`. */
+  kind: string;
+  media_type: string;
+  title: string | null;
+  /** Number of units (pages, slides, sheets, chapters or sections). */
+  units: number;
+  /** Name of one unit: `page`, `slide`, `sheet`, `chapter`, `section`. */
+  unit_name: string;
+  /** `false` for a scanned document without a text layer. */
+  has_text: boolean;
+  text: string;
+  warnings: string[];
 }
 
 export interface ModelsResponse {

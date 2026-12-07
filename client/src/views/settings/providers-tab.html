@@ -431,6 +431,39 @@
             </div>
           }
 
+          @if (deploying() === backend.id) {
+            <p class="small faint cli-probe" [attr.data-testid]="'cli-deploy-pending-' + backend.id">
+              <span class="spinner" aria-hidden="true"></span>{{ t('settings.cliDeploying') }}
+            </p>
+          }
+
+          @if (deployResult(backend.id); as deploy) {
+            <div class="cli-probe" [attr.data-testid]="'cli-deploy-result-' + backend.id">
+              <div
+                class="small"
+                [class.ok-text]="deploy.ok"
+                [class.err-text]="!deploy.ok"
+                [attr.data-testid]="'cli-deploy-status-' + backend.id"
+              >
+                {{ deploy.ok ? t('settings.cliDeployReady') : t('settings.cliDeployNotReady') }}
+                @if (deploy.repaired) {
+                  <span class="faint" [attr.data-testid]="'cli-deploy-repaired-' + backend.id">
+                    · {{ t('settings.cliDeployRepaired') }}
+                  </span>
+                }
+              </div>
+              @for (check of deploy.checks; track check.name) {
+                <div
+                  class="small mono"
+                  [class.err-text]="!check.ok"
+                  [attr.data-testid]="'cli-deploy-check-' + backend.id + '-' + check.name"
+                >
+                  {{ check.name }}: {{ check.detail }}
+                </div>
+              }
+            </div>
+          }
+
           <p class="small faint cli-env">
             {{ t('settings.cliEnvOverride', { env: backend.envOverride }) }}
           </p>

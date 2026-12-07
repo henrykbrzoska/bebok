@@ -27,6 +27,7 @@ import {
   ChangeEntry,
   ChangesResponse,
   CliBackend,
+  CliDeployResult,
   CliProbeResult,
   CliProfilePreview,
   CompactPreviewResponse,
@@ -53,6 +54,7 @@ import {
   FsResolveResult,
   FsSymbolsResponse,
   FsFileResponse,
+  FsExtractResponse,
   FsTreeResponse,
   GitBranchesResponse,
   GitCloneResponse,
@@ -989,6 +991,20 @@ export class EngineClient {
     );
   }
 
+  /**
+   * `GET /fs/extract?directory=&path=[&pages=]` -> plain text extracted from a
+   * document (kind sniffed from the payload). Errors: 413 too large, 415 not a
+   * document, 400 bad path / pages, 422 encrypted / corrupt / unsupported.
+   */
+  fsExtract(directory: string, path: string, pages?: string): Promise<FsExtractResponse> {
+    return this.request<FsExtractResponse>(
+      'GET',
+      `/fs/extract?directory=${encodeURIComponent(directory)}&path=${encodeURIComponent(path)}${
+        pages ? `&pages=${encodeURIComponent(pages)}` : ''
+      }`,
+    );
+  }
+
   fsFileWrite(
     directory: string,
     path: string,
@@ -1153,6 +1169,19 @@ export class EngineClient {
     return this.request<CliProbeResult>(
       'POST',
       `/cli/backends/${encodeURIComponent(id)}/probe`,
+    );
+  }
+
+  /**
+   * `POST /cli/backends/{id}/deploy?directory=` -> whether the next turn can
+   * mount Bebok's tools (binary, flags/version, and the `bebok-server mcp`
+   * handshake). Read-only with respect to the CLI's own config; "not ready" is a
+   * 200 with `ok: false`.
+   */
+  deployCliBackend(id: string, directory: string): Promise<CliDeployResult> {
+    return this.request<CliDeployResult>(
+      'POST',
+      `/cli/backends/${encodeURIComponent(id)}/deploy?directory=${encodeURIComponent(directory)}`,
     );
   }
 

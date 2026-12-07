@@ -77,7 +77,7 @@ pub use delegation_policy::{
     subagent_note,
 };
 pub use exec::{ToolOutcome, fail_tool};
-pub use files::{AgentFileInput, validate_files};
+pub use files::{AgentFileInput, validate_files, validate_files_async};
 pub use fleet_tool::FleetTool;
 pub use gate::{GateCtx, ask_for_permission, fire_permission_hook, resolve_permission};
 pub use images::{

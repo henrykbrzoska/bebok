@@ -152,6 +152,14 @@ impl TurnScratch {
             }
         };
         let path = dir.join(name);
+        // `name` may be a relative path (`plugin/.mcp.json`): its parents are
+        // created inside this turn's fresh directory, never outside it.
+        if let Some(parent) = path.parent()
+            && parent != dir
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| CliError::Scratch(format!("{}: {e}", parent.display())))?;
+        }
         std::fs::write(&path, contents)
             .map_err(|e| CliError::Scratch(format!("{}: {e}", path.display())))?;
         Ok(path)
@@ -335,6 +343,18 @@ impl From<CliError> for bebok_llm::LlmError {
     }
 }
 
+/// Verdict of [`CliBackend::bebok_tools_readiness`]. The payload is the
+/// human-readable reason, shown verbatim by the deploy check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolReadiness {
+    /// The backend never mounts Bebok's tools; nothing to deploy.
+    NotSupported,
+    /// The binary can mount them on the next managed-profile turn.
+    Ready(String),
+    /// The binary cannot mount them; the reason says what to upgrade or why.
+    Missing(String),
+}
+
 /// The trait every CLI backend implements. Implementing it plus one registry
 /// line is the whole cost of adding a CLI.
 pub trait CliBackend: Send + Sync {
@@ -406,6 +426,12 @@ pub trait CliBackend: Send + Sync {
     /// transcript every turn, never a tail that the CLI would read as a whole.
     fn resume_flag_available(&self, _probe: &CliProbe) -> bool {
         self.capabilities().resume
+    }
+    /// Whether the installed binary can mount Bebok's tools on a managed-profile
+    /// turn, judged from what it reports. Backs the deploy check; the default is
+    /// for backends that never mount Bebok's tools.
+    fn bebok_tools_readiness(&self, _probe: &CliProbe) -> ToolReadiness {
+        ToolReadiness::NotSupported
     }
     /// Bytes to write to the child's stdin, or `None` to leave stdin closed
     /// (the prompt then travels on the command line). When `Some`, the runner

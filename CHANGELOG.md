@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- Grok CLI provider (`grok-cli`) no longer burns a turn on its native
+  `spawn_subagent` tool. Spawning a subagent needs an interactive approval,
+  so every headless attempt ended with "User cancelled the execution".
+  The engine now passes `--no-subagents`, so the model answers directly
+  instead of trying.
+- Grok CLI provider (`grok-cli`) no longer fails with "Claude Code reported
+  an error (error_during_execution)". Two causes: the engine scrubbed
+  `XAI_API_KEY` / `GROK_API_KEY` from the CLI child's environment, so `grok`
+  ran unauthenticated, and the real cause ("Not signed in…") was hidden
+  because Grok reports failures in an `errors` array that the error message
+  ignored. Both are fixed — the keys are forwarded like the Claude ones, and
+  the `errors` text is now shown.
+- Claude Code and other agentic CLI providers no longer invent a
+  `spawn_subagent` tool. The orchestrator and hub presets described the
+  `task` / `fleet` tools, which a CLI session never has, so the model
+  hallucinated a replacement. For CLI sessions those delegation paragraphs
+  are now removed and replaced with a note that the work is done solo.
+- Claude Code sessions now reach the project through Bebok's own tools.
+  When Bebok's tools are mounted, Claude Code's built-in Read, Grep, Glob
+  and LS are withheld, and the system prompt tells the model to use the
+  `mcp__bebok__*` tools for files, search and shell. Previously the model
+  could still fall back to its own file tools and skip Bebok's engine.
+- Grok CLI provider (`grok-cli`) sessions now reach the project through
+  Bebok's own tools too. On `grok` 1.0.104 or newer, each turn loads a
+  temporary plugin that mounts Bebok's tools (read-only unless the provider
+  may write). Grok's built-in `read_file`, `grep` and `list_dir` are
+  withheld, and the system prompt tells the model to use the
+  `bebok_turn__*` tools. Profile mode `user` is unchanged.
+- Claude Code and Grok CLI providers now check that Bebok's tools can reach
+  the next turn. "Add as provider" and "Test" on the CLI agents card run the
+  check and show each requirement: the binary, the flags (Claude Code needs
+  `--mcp-config` and `--settings`) or the version (Grok needs 1.0.104 or newer),
+  and whether `bebok-server mcp` answers the MCP handshake. Nothing is written to
+  the CLI's own configuration; a failing check says what to update.
+- Opening a PDF, Word, Excel, PowerPoint, ODT, EPUB or RTF file in the Explorer
+  shows its text, read-only, page by page. A scan with no text layer says so
+  instead of showing an empty editor. The same extraction is what the agent
+  reads when you attach one of those files.
+- The Debug view can copy the request and response JSON of a call.
+
 ## 1.16.2 — 2026-12-07
 
 ### Fixes

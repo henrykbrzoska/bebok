@@ -14,6 +14,7 @@ pub mod chmod;
 pub mod cp;
 pub mod diff;
 pub mod dirname;
+pub mod doc_extract;
 pub mod docker;
 pub mod du;
 pub mod edit_file;

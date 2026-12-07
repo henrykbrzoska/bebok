@@ -129,6 +129,7 @@ pub fn build_api_router() -> Router<AppState> {
         // the "Test" button bypasses the listing cache.
         .route("/cli/backends", get(cli::list_cli_backends))
         .route("/cli/backends/{id}/probe", post(cli::probe_cli_backend))
+        .route("/cli/backends/{id}/deploy", post(cli::deploy_cli_backend))
         // Read-only preview of the managed profile a CLI provider would write.
         .route("/cli/profile/{provider}", get(cli::get_cli_profile))
         // CLI hook bridge (`bebok-server cli-hook <event>`): authenticated by
@@ -143,6 +144,7 @@ pub fn build_api_router() -> Router<AppState> {
                 .put(fs::fs_file_write)
                 .post(fs::fs_file_create),
         )
+        .route("/fs/extract", get(fs::fs_extract))
         .route("/fs/dir", post(fs::fs_dir_create))
         .route("/fs/path", delete(fs::fs_path_delete))
         .route("/fs/rename", post(fs::fs_rename))

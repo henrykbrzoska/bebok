@@ -26,7 +26,14 @@ import { ActivatedRoute } from '@angular/router';
 import { map } from 'rxjs';
 
 import { EngineClient } from '../../core/engine-client.service';
-import { FsCompleteItem, FsDefinitionHit, FsEntry, FileDiffHunk, GitLogEntry } from '../../core/engine.dtos';
+import {
+  FsCompleteItem,
+  FsDefinitionHit,
+  FsEntry,
+  FsExtractResponse,
+  FileDiffHunk,
+  GitLogEntry,
+} from '../../core/engine.dtos';
 import { ToastStore } from '../../ui/toast/toast.store';
 import { ExplorerSelectionStore } from '../../core/explorer-selection.store';
 import { ProjectSessionsStore } from '../../ui/shell/project-sessions.store';
@@ -139,6 +146,20 @@ interface DirState {
 /** Files Xdebug can stop in (PHP sources and templates). */
 export function isXdebugPath(path: string | null): boolean {
   return !!path && /\.(php\d?|phtml|inc|module|install|theme|profile|ctp)$/i.test(path);
+}
+
+/**
+ * Documents shown as engine-extracted text (`GET /fs/extract`) instead of the
+ * raw bytes. PDF is deliberately absent: its Explorer behaviour is unchanged.
+ * The engine sniffs the payload, the extension only picks the code path.
+ */
+export function isExtractedDocPath(path: string | null): boolean {
+  return !!path && /\.(docx|xlsx|pptx|odt|rtf|epub)$/i.test(path);
+}
+
+/** Strip the `engine GET /fs/extract?… -> 422: ` prefix, keeping status + engine message. */
+export function extractErrorMessage(message: string): string {
+  return message.replace(/^engine \S+ \S+ -> /, '').trim();
 }
 
 @Component({
@@ -463,6 +484,8 @@ export class ExplorerView implements OnInit {
     this.navHistory.length = 0;
     this.imageData.set(null);
     this.imageMime.set(null);
+    this.docPreview.set(null);
+    this.docError.set(null);
     this.error.set(null);
     this.cancelInline();
     this.pendingDelete.set(null);
@@ -499,6 +522,11 @@ export class ExplorerView implements OnInit {
   readonly imageData = signal<string | null>(null);
   readonly imageMime = signal<string | null>(null);
   readonly isImageSelection = computed(() => this.imageData() !== null);
+
+  /** Document preview (DOCX, XLSX, PPTX, ODT, RTF, EPUB): engine-extracted text. */
+  readonly docPreview = signal<FsExtractResponse | null>(null);
+  readonly docError = signal<string | null>(null);
+  readonly isDocSelection = computed(() => isExtractedDocPath(this.selectedPath()));
   readonly imageUrl = computed(() => {
     const data = this.imageData();
     const mime = this.imageMime();
@@ -961,9 +989,12 @@ export class ExplorerView implements OnInit {
     this.mdPreview.set(false);
     this.gotoChoices.set(null);
     this.error.set(null);
+    this.docPreview.set(null);
+    this.docError.set(null);
     const kept = this.buffers.get(node.path);
     this.buffers.delete(node.path);
-    if (kept && kept.draft !== kept.saved && !isImagePath(node.path)) {
+    const isDoc = isExtractedDocPath(node.path);
+    if (kept && kept.draft !== kept.saved && !isImagePath(node.path) && !isDoc) {
       // Unsaved edits from an earlier visit: bring them back without re-reading disk.
       this.fileContent.set(kept.saved);
       this.draftContent.set(kept.draft);
@@ -976,6 +1007,27 @@ export class ExplorerView implements OnInit {
     this.editing.set(false);
     this.dirty.set(false);
     this.fileLoading.set(true);
+    if (isDoc) {
+      // Read-only extracted text; the editor never opens on the raw bytes.
+      this.fileContent.set('');
+      this.draftContent.set('');
+      this.imageData.set(null);
+      this.imageMime.set(null);
+      try {
+        const res = await this.engine.fsExtract(dir, node.path);
+        if (this.selectedPath() === node.path) {
+          this.docPreview.set(res);
+        }
+        this.rememberRecent(node.path);
+      } catch (err) {
+        if (this.selectedPath() === node.path) {
+          this.docError.set(extractErrorMessage(this.describe(err)));
+        }
+      } finally {
+        this.fileLoading.set(false);
+      }
+      return;
+    }
     try {
       if (isImagePath(node.path)) {
         const res = await this.engine.fsFileBinary(dir, node.path);
@@ -1586,7 +1638,8 @@ export class ExplorerView implements OnInit {
 
   /** Bring the editor up (it is the default view) and focus it. */
   startEdit(): void {
-    if (this.isImageSelection()) {
+    // Extracted document text is read-only: saving it would clobber the file.
+    if (this.isImageSelection() || this.isDocSelection()) {
       return;
     }
     if (!this.editing()) {
@@ -1783,6 +1836,8 @@ export class ExplorerView implements OnInit {
     this.gotoChoices.set(null);
     this.imageData.set(null);
     this.imageMime.set(null);
+    this.docPreview.set(null);
+    this.docError.set(null);
   }
 
   /** Follow a rename/move in the tree for open tabs, buffers and the active file. */
@@ -2699,7 +2754,13 @@ export class ExplorerView implements OnInit {
     if (!mod || event.key.toLowerCase() !== 'f') {
       return;
     }
-    if (!this.selectedPath() || this.fileLoading() || this.isImageSelection()) {
+    if (
+      !this.selectedPath() ||
+      this.fileLoading() ||
+      this.isImageSelection() ||
+      this.isDocSelection()
+    ) {
+      // Document text is a plain <pre>: the browser's own find works there.
       return;
     }
     if (this.htmlPreview() !== null || this.mdPreview()) {

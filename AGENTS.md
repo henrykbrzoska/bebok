@@ -177,7 +177,11 @@ turn per session (`try_begin_turn` → 409 when busy). Lifecycle: fork, compact
 (internal fork with parent), truncate (in place), export, delete (refused while
 running; reports `is_worktree`). Data root: `dirs::data_dir()/bebok`
 (`%APPDATA%\bebok`, `~/.local/share/bebok`, `~/Library/Application Support/bebok`):
-`instances/<hash>/`, `sessions/<id>/session.json` + `msg-NNNNNN.json` + `changes/`.
+`instances/<hash>/`, `bebok.db` tables `sessions` + `messages` (`message_json`,
+`text_extract` full-text via `messages_fts`) + `changes/`. (`session.json` +
+`msg-NNNNNN.json` files are legacy: one-shot import only via
+`persist::import_sessions_once` / `load_live_sessions`; inspect live sessions
+with `sqlite3 <data>/bebok.db`, not by listing files.)
 
 **Config** (`bebok-core/src/config/`): stored only in `bebok.db` (`config_kv`, one
 row per scope + top-level key; every change logged in `config_history`) — there are

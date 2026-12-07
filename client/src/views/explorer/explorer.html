@@ -293,7 +293,9 @@
           </div>
         }
         @if (fileLoading()) {
-          <div class="placeholder">{{ t('explorer.loading') }}</div>
+          <div class="placeholder">
+            {{ isDocSelection() ? t('explorer.docExtracting') : t('explorer.loading') }}
+          </div>
         } @else if (htmlPreview() !== null) {
           <div class="html-preview-wrap">
             <app-html-preview
@@ -388,6 +390,27 @@
               <pre class="file-body file-content"><code class="hljs" [innerHTML]="highlightedFileContent().html"></code></pre>
             </div>
           }
+        } @else if (isDocSelection()) {
+          <div class="doc-preview" data-testid="explorer-doc-preview">
+            @if (docError(); as err) {
+              <div class="doc-error" role="alert" data-testid="explorer-doc-error">
+                {{ t('explorer.docExtractFailed', { error: err }) }}
+              </div>
+            } @else if (docPreview(); as doc) {
+              <div class="doc-head">
+                <span class="doc-kind">{{ doc.kind }}</span>
+                @if (doc.title) {
+                  <span class="doc-title" [title]="doc.title">{{ doc.title }}</span>
+                }
+                <span class="doc-units">{{ t('explorer.docUnits', { n: doc.units, unit: doc.unit_name }) }}</span>
+                <span class="doc-note">{{ t('explorer.docExtractedNote') }}</span>
+              </div>
+              @if (!doc.has_text) {
+                <div class="doc-notext" data-testid="explorer-doc-notext">{{ t('explorer.docNoText') }}</div>
+              }
+              <pre class="doc-text" data-testid="explorer-doc-text" tabindex="0">{{ doc.text }}</pre>
+            }
+          </div>
         } @else if (editing() && !mdPreview()) {
           @if (find.open()) {
             <app-find-bar scope="explorer" [text]="draftContent()" [container]="findContainer()" />

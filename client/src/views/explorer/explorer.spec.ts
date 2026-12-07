@@ -14,7 +14,7 @@ import { EngineClient } from '../../core/engine-client.service';
 import { ExplorerSelectionStore } from '../../core/explorer-selection.store';
 import { preloadLanguage } from '../../ui/code-highlight/code-highlight';
 import { ShellStore } from '../../ui/shell/shell.store';
-import { ExplorerView } from './explorer';
+import { ExplorerView, extractErrorMessage, isExtractedDocPath } from './explorer';
 
 describe('ExplorerView "Open in preview" (F6-11)', () => {
   let fixture: ComponentFixture<ExplorerView>;
@@ -477,5 +477,121 @@ describe('ExplorerView completion requests', () => {
     });
     await done;
     expect(view.completeItems().map((i) => i.label)).toEqual(['getUser']);
+  });
+});
+
+/**
+ * Document preview: DOCX/XLSX/PPTX/ODT/RTF/EPUB open as engine-extracted,
+ * read-only text (`GET /fs/extract`); PDF keeps the plain `/fs/file` path.
+ */
+describe('ExplorerView document preview', () => {
+  let fixture: ComponentFixture<ExplorerView>;
+  let view: ExplorerView;
+  let fsFile: jasmine.Spy;
+  let fsExtract: jasmine.Spy;
+
+  beforeEach(() => {
+    localStorage.clear();
+    TestBed.resetTestingModule();
+    fsFile = jasmine.createSpy('fsFile').and.resolveTo({ path: 'x', content: 'raw' });
+    fsExtract = jasmine.createSpy('fsExtract').and.resolveTo({
+      path: 'docs/a.docx',
+      kind: 'DOCX',
+      media_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      title: 'Report',
+      units: 1,
+      unit_name: 'section',
+      has_text: true,
+      text: 'Hello document',
+      warnings: [],
+    });
+    TestBed.configureTestingModule({
+      imports: [ExplorerView],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideRouter([]),
+        {
+          provide: EngineClient,
+          useValue: {
+            connected: () => true,
+            fsFile,
+            fsExtract,
+            fsTree: () => Promise.resolve({ entries: [] }),
+            readLastDirectory: () => null,
+          },
+        },
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: {
+              firstChild: null,
+              data: {},
+              paramMap: convertToParamMap({}),
+              queryParamMap: convertToParamMap({ directory: '/proj' }),
+            },
+            queryParamMap: of(convertToParamMap({})),
+          },
+        },
+      ],
+    });
+    fixture = TestBed.createComponent(ExplorerView);
+    view = fixture.componentInstance;
+  });
+
+  const node = (path: string) => ({ name: '', path, is_dir: false, depth: 0, expanded: false });
+
+  it('matches office/ebook extensions but not PDF', () => {
+    for (const p of ['a.docx', 'b.XLSX', 'c.pptx', 'd.odt', 'e.rtf', 'f.epub']) {
+      expect(isExtractedDocPath(p)).withContext(p).toBeTrue();
+    }
+    expect(isExtractedDocPath('a.pdf')).toBeFalse();
+    expect(isExtractedDocPath('a.ts')).toBeFalse();
+    expect(isExtractedDocPath(null)).toBeFalse();
+  });
+
+  it('keeps the status and engine message of a failed request', () => {
+    expect(
+      extractErrorMessage('engine GET /fs/extract?directory=%2Fp&path=a.docx -> 422: document is password-protected'),
+    ).toBe('422: document is password-protected');
+  });
+
+  it('opens a .docx as read-only extracted text', async () => {
+    await view.ngOnInit();
+    await view.openFile(node('docs/a.docx'));
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(fsExtract).toHaveBeenCalledWith('/proj', 'docs/a.docx');
+    expect(fsFile).not.toHaveBeenCalled();
+    expect(view.editing()).toBeFalse();
+    const el: HTMLElement = fixture.nativeElement;
+    const box = el.querySelector('[data-testid="explorer-doc-preview"]');
+    expect(box).not.toBeNull();
+    expect(box?.querySelector('[data-testid="explorer-doc-text"]')?.textContent).toContain('Hello document');
+    expect(box?.textContent).toContain('Report');
+    // The editor must not open on a document (saving would clobber it).
+    view.startEdit();
+    expect(view.editing()).toBeFalse();
+  });
+
+  it('shows the engine error instead of the editor', async () => {
+    fsExtract.and.rejectWith(new Error('engine GET /fs/extract?x -> 422: document is corrupt or unreadable: zip'));
+    await view.ngOnInit();
+    await view.openFile(node('b.xlsx'));
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(view.docError()).toBe('422: document is corrupt or unreadable: zip');
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.querySelector('[data-testid="explorer-doc-error"]')?.textContent).toContain('document is corrupt');
+  });
+
+  it('leaves PDF on the existing /fs/file path', async () => {
+    await view.ngOnInit();
+    await view.openFile(node('a.pdf'));
+
+    expect(fsFile).toHaveBeenCalledWith('/proj', 'a.pdf');
+    expect(fsExtract).not.toHaveBeenCalled();
+    expect(view.docPreview()).toBeNull();
   });
 });

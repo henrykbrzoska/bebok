@@ -716,7 +716,11 @@ fn is_secret(key: &str) -> bool {
 fn is_cli_credential(key: &str) -> bool {
     matches!(
         key.to_ascii_uppercase().as_str(),
-        "ANTHROPIC_API_KEY" | "ANTHROPIC_AUTH_TOKEN" | "CLAUDE_CODE_OAUTH_TOKEN"
+        "ANTHROPIC_API_KEY"
+            | "ANTHROPIC_AUTH_TOKEN"
+            | "CLAUDE_CODE_OAUTH_TOKEN"
+            | "XAI_API_KEY"
+            | "GROK_API_KEY"
     )
 }
 
@@ -886,6 +890,8 @@ mod tests {
         // cannot authenticate.
         assert!(is_cli_credential("ANTHROPIC_API_KEY"));
         assert!(is_cli_credential("CLAUDE_CODE_OAUTH_TOKEN"));
+        assert!(is_cli_credential("XAI_API_KEY"));
+        assert!(is_cli_credential("GROK_API_KEY"));
         assert!(!is_cli_credential("ZAI_API_KEY"));
     }
 

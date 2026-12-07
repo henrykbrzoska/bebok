@@ -203,6 +203,83 @@ hallucinate), work the subtasks yourself in a sensible order instead, and say
 in one line that delegation tools were unavailable so you proceeded solo.
 "#;
 
+/// Sentence that replaces the delegation paragraphs for CLI transports, where
+/// `task` / `fleet` / `task_*` are never advertised (`request.rs` withholds them
+/// when `delegation_owner` is false) and the preset text must not describe them.
+pub const CLI_SOLO_NOTE: &str = "You work alone in this CLI session: delegation tools (task/fleet) are not available; do the work directly with your own tools.";
+
+/// Section headers that open a delegation paragraph in the orchestrator / hub presets.
+const DELEGATION_HEADERS: &[&str] = &[
+    "Delegation:",
+    "Parallel fleet:",
+    "Fleet rules:",
+    "Naming:",
+    "Supervision:",
+    "Parity guard:",
+];
+
+/// Backticked tool / policy references that only make sense with delegation on.
+const DELEGATION_MARKERS: &[&str] = &[
+    "`task`",
+    "`task_",
+    "`fleet`",
+    "`Fleet:`",
+    "`tasks`",
+    "`mcp__bebok__task",
+    "`mcp__bebok__fleet",
+];
+
+/// Exact phrasing inside the hub / orchestrator presets that would dangle once
+/// their delegation paragraph is removed, rewritten before paragraph filtering.
+const CLI_PHRASE_REWRITES: &[(&str, &str)] = &[
+    (
+        " When the user asks for\ncoding work in a project, delegate to the `code` preset via a `task` call.",
+        "",
+    ),
+    (
+        "decide: ignore, reply in place, or spawn `code`/`plan`/`debug` subtask.",
+        "decide: ignore or reply in place.",
+    ),
+    (
+        "delegate work in a sensible order",
+        "work through the steps in a sensible order",
+    ),
+];
+
+/// Removes delegation instructions from a preset prompt for CLI transports.
+///
+/// Paragraphs (split on blank lines) that open with a delegation section header
+/// or mention a delegation tool / `Fleet:` line are dropped; when anything was
+/// dropped, [`CLI_SOLO_NOTE`] is appended once. Prompts without delegation text
+/// are returned unchanged, and the function is idempotent.
+pub fn strip_delegation_for_cli(prompt: &str) -> String {
+    let mut text = prompt.to_string();
+    for (from, to) in CLI_PHRASE_REWRITES {
+        text = text.replace(from, to);
+    }
+
+    let mut kept: Vec<&str> = Vec::new();
+    let mut dropped = false;
+    for paragraph in text.split("\n\n") {
+        let head = paragraph.trim_start();
+        let is_delegation = DELEGATION_HEADERS.iter().any(|h| head.starts_with(h))
+            || DELEGATION_MARKERS.iter().any(|m| paragraph.contains(m));
+        if is_delegation {
+            dropped = true;
+        } else {
+            kept.push(paragraph);
+        }
+    }
+    if !dropped {
+        return prompt.to_string();
+    }
+    let mut out = kept.join("\n\n").trim_end().to_string();
+    out.push_str("\n\n");
+    out.push_str(CLI_SOLO_NOTE);
+    out.push('\n');
+    out
+}
+
 /// An agent preset: pure configuration (name, prompt, tool whitelist, model).
 #[derive(Debug, Clone)]
 pub struct Agent {
@@ -585,6 +662,56 @@ mod tests {
             plan.tools.contains(&"fetch".to_string()),
             "plan preset must whitelist fetch"
         );
+    }
+
+    fn assert_solo_cli_prompt(name: &str, prompt: &str) {
+        assert!(
+            !prompt.contains("Spawn work ONLY through"),
+            "{name}: delegation wording leaked: {prompt}"
+        );
+        for token in ["`task`", "`fleet`", "`task_", "`Fleet:`", "`mcp__bebok__task"] {
+            assert!(
+                !prompt.contains(token),
+                "{name}: {token} leaked into CLI prompt: {prompt}"
+            );
+        }
+        assert!(
+            prompt.contains(CLI_SOLO_NOTE),
+            "{name}: solo sentence missing: {prompt}"
+        );
+    }
+
+    #[test]
+    fn strip_delegation_removes_orchestrator_tools() {
+        let stripped = strip_delegation_for_cli(ORCHESTRATOR_PROMPT);
+        assert_solo_cli_prompt("orchestrator", &stripped);
+        assert!(stripped.starts_with("You are Bebok in \"orchestrator\" mode."));
+        assert!(stripped.contains("Plan first"));
+    }
+
+    #[test]
+    fn strip_delegation_removes_hub_tools() {
+        let stripped = strip_delegation_for_cli(HUB_PROMPT);
+        assert_solo_cli_prompt("hub", &stripped);
+        assert!(stripped.starts_with("You are Bebok in \"hub\" mode"));
+        assert!(stripped.contains("Search strategy:"));
+        assert!(stripped.contains("Multi-project scope:"));
+    }
+
+    #[test]
+    fn strip_delegation_is_idempotent_and_keeps_plain_prompts() {
+        for prompt in [ORCHESTRATOR_PROMPT, HUB_PROMPT] {
+            let once = strip_delegation_for_cli(prompt);
+            assert_eq!(strip_delegation_for_cli(&once), once);
+        }
+        let code = Agent::code().prompt;
+        assert_eq!(strip_delegation_for_cli(&code), code);
+    }
+
+    #[test]
+    fn strip_delegation_rewrites_mcp_qualified_names() {
+        let qualified = ORCHESTRATOR_PROMPT.replace("`task`", "`mcp__bebok__task`");
+        assert_solo_cli_prompt("qualified", &strip_delegation_for_cli(&qualified));
     }
 
     #[test]

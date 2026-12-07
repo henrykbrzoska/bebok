@@ -29,8 +29,8 @@ use serde::Serialize;
 use tokio::process::Command;
 
 use bebok_cli_agents::{
-    CliBackend, CliCapabilities, CliFeatures, CliProbe, CliSpec, ProfilePreview, all_backends,
-    backend_for, discover_binary, preview_profile, probe_features,
+    CliBackend, CliCapabilities, CliFeatures, CliProbe, CliSpec, DeployReport, ProfilePreview,
+    all_backends, backend_for, deploy_report, discover_binary, preview_profile, probe_features,
 };
 use bebok_llm::ProviderKind;
 
@@ -137,6 +137,49 @@ fn features_dto(features: &CliFeatures) -> CliFeaturesDto {
     }
 }
 
+/// `POST /cli/backends/{id}/deploy?directory=` payload.
+///
+/// `checks` are the preconditions for Bebok's tools on the next turn; `ok` is
+/// true when all of them passed. `repaired` is true only when the engine
+/// changed something to get there (never today: nothing is installed globally).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliDeployDto {
+    pub id: String,
+    pub ok: bool,
+    pub checks: Vec<CliDeployCheckDto>,
+    pub repaired: bool,
+    /// One-line summary; the client shows `checks` itself.
+    pub message: String,
+}
+
+/// One named precondition of [`CliDeployDto`].
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliDeployCheckDto {
+    pub name: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+fn deploy_dto(id: &str, report: &DeployReport) -> CliDeployDto {
+    CliDeployDto {
+        id: id.to_string(),
+        ok: report.ok(),
+        checks: report
+            .checks
+            .iter()
+            .map(|c| CliDeployCheckDto {
+                name: c.name.to_string(),
+                ok: c.ok,
+                detail: c.detail.clone(),
+            })
+            .collect(),
+        repaired: report.repaired,
+        message: report.message(),
+    }
+}
+
 /// Raw result of one bounded subprocess run.
 struct ProbeOutput {
     code: Option<i32>,
@@ -206,6 +249,39 @@ pub async fn probe_cli_backend(
     // the point of a manual probe), so drop it and let the next read rebuild.
     invalidate_cache();
     Ok(Json(dto))
+}
+
+/// `POST /cli/backends/{id}/deploy?directory=` -> [`CliDeployDto`].
+///
+/// "Deploy" for a CLI backend means verifying that its next turn can mount
+/// Bebok's tools, and repairing only what is repairable. Nothing is written to
+/// the user's CLI configuration (`~/.claude*`, `~/.grok`): Claude and Grok get
+/// Bebok's tools per turn from files Bebok generates itself. The check reads
+/// the binary's `--help` / `--version` and runs the same `bebok-server mcp`
+/// command the turn embeds, to confirm it answers the MCP handshake.
+///
+/// Like the probe, a missing binary or a failed check is a `200` with
+/// `ok: false`; only an unknown backend or directory is an API error.
+pub async fn deploy_cli_backend(
+    State(state): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<DirectoryQuery>,
+) -> Result<Json<CliDeployDto>, ApiError> {
+    let backend = backend_for(&id)
+        .ok_or_else(|| ApiError::not_found(format!("unknown CLI backend '{id}'")))?;
+    let instance = state
+        .store
+        .get_or_create_instance(&q.directory)
+        .await
+        .map_err(|e| ApiError::from_core(&e))?;
+
+    let binary = discover_binary(backend.as_ref());
+    let probe = match binary.as_deref() {
+        Some(path) => CliProbe::from_features(probe_features(path).await),
+        None => CliProbe::default(),
+    };
+    let report = deploy_report(backend.as_ref(), binary.as_deref(), &probe, &instance.root).await;
+    Ok(Json(deploy_dto(backend.id(), &report)))
 }
 
 /// `GET /cli/profile/{provider}?directory=` -> the managed profile the provider
@@ -543,6 +619,26 @@ mod tests {
             serde_json::to_value(&killed).unwrap()["code"],
             serde_json::Value::Null
         );
+    }
+
+    #[test]
+    fn deploy_payload_serialises_camel_case_and_mirrors_the_report() {
+        let report = DeployReport {
+            checks: vec![bebok_cli_agents::DeployCheck {
+                name: "bebok-tools",
+                ok: false,
+                detail: "too old".into(),
+            }],
+            repaired: false,
+        };
+        let json = serde_json::to_value(deploy_dto("grok", &report)).expect("serialisable");
+        assert_eq!(json["id"], "grok");
+        assert_eq!(json["ok"], false);
+        assert_eq!(json["repaired"], false);
+        assert_eq!(json["message"], "bebok-tools check failed: too old");
+        assert_eq!(json["checks"][0]["name"], "bebok-tools");
+        assert_eq!(json["checks"][0]["ok"], false);
+        assert_eq!(json["checks"][0]["detail"], "too old");
     }
 
     #[test]

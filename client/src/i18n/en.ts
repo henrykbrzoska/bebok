@@ -1159,6 +1159,10 @@ export const en = {
   'settings.cliProfileEnv': 'Environment',
   'settings.cliProbeVersion': 'Version',
   'settings.cliProbeFlags': 'Flags',
+  'settings.cliDeploying': 'Checking Bebok tools…',
+  'settings.cliDeployReady': 'Bebok tools ready',
+  'settings.cliDeployNotReady': 'Bebok tools not ready',
+  'settings.cliDeployRepaired': 'repaired',
   'question.title': 'Question from the assistant',
   'question.submit': 'Submit',
   'question.skip': 'Skip',
@@ -1524,5 +1528,10 @@ export const en = {
   "settings.shareError": "Could not save sharing settings: {msg}",
   "settings.shareStatusUnknown": "Status unknown",
   "settings.shareStatusDisabled": "Sharing disabled for this project",
+  "explorer.docExtracting": "Extracting text…",
+  "explorer.docExtractedNote": "Extracted text (read-only)",
+  "explorer.docExtractFailed": "Could not extract text: {error}",
+  "explorer.docNoText": "No text layer — probably a scanned document. OCR is not supported.",
+  "explorer.docUnits": "{n} × {unit}",
 };
 export type MessageKey = keyof typeof en;

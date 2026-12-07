@@ -47,6 +47,9 @@ sha2 = "0.10"
 tar = "0.4"
 thiserror = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+lopdf = { version = "0.48", default-features = false }
+calamine = { version = "0.40", default-features = false }
+quick-xml = "0.42"
 blake3 = "1"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"

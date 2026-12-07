@@ -14,7 +14,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { EngineClient } from '../../core/engine-client.service';
-import { CliBackend, ConfigResponse } from '../../core/engine.dtos';
+import { CliBackend, CliDeployResult, CliProbeResult, ConfigResponse } from '../../core/engine.dtos';
 import { ProviderCatalog } from './provider-catalog';
 import { ProvidersTab } from './providers-tab';
 import { SettingsStore } from './settings.store';
@@ -70,6 +70,33 @@ function cliBackend(overrides: Partial<CliBackend>): CliBackend {
   };
 }
 
+function deployResult(overrides: Partial<CliDeployResult>): CliDeployResult {
+  return {
+    id: 'claude',
+    ok: true,
+    checks: [
+      { name: 'binary', ok: true, detail: '/usr/local/bin/claude' },
+      { name: 'bebok-tools', ok: true, detail: '--mcp-config and --settings listed' },
+      { name: 'mcp-server', ok: true, detail: 'answered initialize and listed 40 tools' },
+    ],
+    repaired: false,
+    message: 'Bebok tools can be mounted on the next turn',
+    ...overrides,
+  };
+}
+
+function probeResult(overrides: Partial<CliProbeResult>): CliProbeResult {
+  return {
+    id: 'claude',
+    ok: true,
+    code: 0,
+    stdout: '2.0.1 (Claude Code)',
+    stderr: '',
+    features: { version: '2.0.1', flags: ['--mcp-config', '--settings'] },
+    ...overrides,
+  };
+}
+
 describe('ProvidersTab', () => {
   let fixture: ComponentFixture<ProvidersTab>;
   let component: ProvidersTab;
@@ -94,6 +121,9 @@ describe('ProvidersTab', () => {
         cliBackend({ id: 'other', label: 'Other CLI', available: false, binary: null, version: null }),
       ]),
     );
+
+    spyOn(engine, 'probeCliBackend').and.returnValue(Promise.resolve(probeResult({})));
+    spyOn(engine, 'deployCliBackend').and.returnValue(Promise.resolve(deployResult({})));
 
     // The catalog is fetched over HTTP; the static built-in list is enough here.
     const catalog = TestBed.inject(ProviderCatalog);
@@ -228,5 +258,61 @@ describe('ProvidersTab', () => {
     fixture.detectChanges();
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('input[data-testid="provider-api-key"]')).toBeNull();
+  });
+
+  it('"Add as provider" runs the deploy check for the project and shows the verdict', async () => {
+    await fixture.whenStable();
+    component.store.removeProvider('claude-cli');
+    await component.addCliProvider(component.backends()[0]);
+    fixture.detectChanges();
+
+    expect(engine.deployCliBackend).toHaveBeenCalledWith('claude', 'C:/tmp/project');
+    const host = fixture.nativeElement as HTMLElement;
+    const status = host.querySelector('[data-testid="cli-deploy-status-claude"]');
+    expect(status?.textContent).toContain(component.t('settings.cliDeployReady'));
+    expect(host.querySelector('[data-testid="cli-deploy-check-claude-mcp-server"]')).not.toBeNull();
+  });
+
+  it('"Test" probes the backend, then shows a failed deploy check with its reason', async () => {
+    (engine.deployCliBackend as jasmine.Spy).and.returnValue(
+      Promise.resolve(
+        deployResult({
+          ok: false,
+          checks: [
+            { name: 'binary', ok: true, detail: '/usr/local/bin/claude' },
+            { name: 'bebok-tools', ok: false, detail: 'grok 1.0.103 is older than 1.0.104' },
+          ],
+        }),
+      ),
+    );
+
+    await component.probeBackend(component.backends()[0]);
+    fixture.detectChanges();
+
+    expect(engine.probeCliBackend).toHaveBeenCalledWith('claude');
+    expect(engine.deployCliBackend).toHaveBeenCalledWith('claude', 'C:/tmp/project');
+    const host = fixture.nativeElement as HTMLElement;
+    const status = host.querySelector('[data-testid="cli-deploy-status-claude"]');
+    expect(status?.textContent).toContain(component.t('settings.cliDeployNotReady'));
+    const check = host.querySelector('[data-testid="cli-deploy-check-claude-bebok-tools"]');
+    expect(check?.textContent).toContain('grok 1.0.103 is older than 1.0.104');
+    expect(host.querySelector('[data-testid="cli-deploy-repaired-claude"]')).toBeNull();
+  });
+
+  it('"Test" says so when the deploy check repaired something', async () => {
+    (engine.deployCliBackend as jasmine.Spy).and.returnValue(
+      Promise.resolve(deployResult({ repaired: true })),
+    );
+    await component.probeBackend(component.backends()[0]);
+    fixture.detectChanges();
+
+    const host = fixture.nativeElement as HTMLElement;
+    expect(host.querySelector('[data-testid="cli-deploy-repaired-claude"]')).not.toBeNull();
+  });
+
+  it('skips the deploy check without a project directory', async () => {
+    component.store.directory.set(null);
+    await component.deployBackend(component.backends()[0]);
+    expect(engine.deployCliBackend).not.toHaveBeenCalled();
   });
 });

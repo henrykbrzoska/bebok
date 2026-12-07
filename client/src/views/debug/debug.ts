@@ -16,7 +16,7 @@
  * the Authorization header and is never read or rendered here.
  */
 
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import { EngineClient } from '../../core/engine-client.service';
@@ -33,6 +33,9 @@ import {
 } from './debug.menus';
 
 const MAX_JSON_CHARS = 111150000;
+
+/** How long a copy button shows the "✓" confirmation glyph. */
+const COPY_FEEDBACK_MS = 1500;
 
 export type LogTone = 'danger' | 'success' | 'accent' | 'muted';
 
@@ -72,12 +75,22 @@ export class DebugView implements OnInit, OnDestroy {
   readonly diagnosticOff = signal(false);
   /** Ids of LLM calls whose JSON panel is expanded. */
   readonly expanded = signal<Set<number>>(new Set());
+  /** Which JSON copy button just fired ("✓" glyph until the timer resets it). */
+  readonly copied = signal<string | null>(null);
 
   private timer?: number;
+  private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
+  private destroyed = false;
 
   constructor() {
     this.menus.register(DEBUG_ROW_PROVIDER);
     this.menus.register(DEBUG_CALL_PROVIDER);
+    inject(DestroyRef).onDestroy(() => {
+      this.destroyed = true;
+      if (this.copyResetTimer !== null) {
+        clearTimeout(this.copyResetTimer);
+      }
+    });
   }
 
   /** Payload for the `debug.row` provider (log rows). */
@@ -149,6 +162,10 @@ export class DebugView implements OnInit, OnDestroy {
     if (this.timer !== undefined) {
       window.clearInterval(this.timer);
     }
+    this.destroyed = true;
+    if (this.copyResetTimer !== null) {
+      clearTimeout(this.copyResetTimer);
+    }
   }
 
   async refresh(): Promise<void> {
@@ -210,6 +227,22 @@ export class DebugView implements OnInit, OnDestroy {
       next.add(id);
     }
     this.expanded.set(next);
+  }
+
+  /** Copy `text` (the raw JSON string) and flash the confirmation glyph. */
+  async copy(key: string, text: string): Promise<void> {
+    const ok = await this.menus.copyText(text);
+    if (!ok || this.destroyed) {
+      return;
+    }
+    this.copied.set(key);
+    if (this.copyResetTimer !== null) {
+      clearTimeout(this.copyResetTimer);
+    }
+    this.copyResetTimer = setTimeout(() => {
+      this.copyResetTimer = null;
+      this.copied.set(null);
+    }, COPY_FEEDBACK_MS);
   }
 
   /** Pretty JSON, truncated client-side to avoid DOM blowup on huge payloads. */
