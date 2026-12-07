@@ -42,6 +42,8 @@ import { ModelSelect } from '../../ui/model-select/model-select';
 import { PermissionPopup } from '../../ui/permission-popup/permission-popup';
 import { QuestionDialog, type AnsweredQuestion } from '../../ui/question-dialog/question-dialog';
 import { QuestionRecord } from '../../ui/question-dialog/question-record';
+import { ShareDialog } from '../../ui/share-dialog/share-dialog';
+import { ShareJoinPopup } from '../../ui/share-join-popup/share-join-popup';
 import { SshPromptPopup } from '../../ui/ssh-prompt/ssh-prompt';
 import { TaskProgressLine } from '../../ui/task-progress-line/task-progress-line';
 import { ToastHost } from '../../ui/toast/toast-host';
@@ -70,6 +72,29 @@ const TEXT_FILE_TYPES = new Set([
   'application/x-yaml', 'application/yaml', 'application/x-sh',
 ]);
 const TEXT_FILE_EXTENSIONS = /\.(txt|md|markdown|json|jsonc|csv|tsv|log|ya?ml|toml|xml|html?|css|scss|js|jsx|ts|tsx|py|rs|go|java|c|cc|cpp|h|hpp|cs|sh|bash|zsh|ps1|sql|ini|conf|env|gitignore)$/i;
+/**
+ * Documents sent as bytes and converted to text by the engine. Decided by
+ * extension: browsers report '' or odd MIME types for these, and the engine
+ * sniffs the payload anyway (the declared type is advisory).
+ */
+const DOCUMENT_MEDIA_TYPES: Readonly<Record<string, string>> = {
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  odt: 'application/vnd.oasis.opendocument.text',
+  rtf: 'application/rtf',
+  epub: 'application/epub+zip',
+};
+
+/** Media type to send for a document attachment, or null when `name` is not one. */
+function documentMediaType(name: string): string | null {
+  const dot = name.lastIndexOf('.');
+  if (dot < 0) {
+    return null;
+  }
+  return DOCUMENT_MEDIA_TYPES[name.slice(dot + 1).toLowerCase()] ?? null;
+}
 const ACCEPTED_IMAGE_TYPES = new Set([
   'image/png',
   'image/jpeg',
@@ -225,6 +250,8 @@ function persistDrafts(drafts: Record<string, string>): void {
     QuestionDialog,
     QuestionRecord,
     SshPromptPopup,
+    ShareDialog,
+    ShareJoinPopup,
     MessageRowComponent,
     ToolRunRowComponent,
     TaskProgressLine,
@@ -258,8 +285,13 @@ export class ChatView implements OnInit, OnDestroy {
    */
   readonly sessionID = signal<string>('');
 
+  /** PR1 host: is the "Share session" dialog open? */
+  readonly shareOpen = signal(false);
+
   readonly meta = signal<SessionMeta | null>(null);
   private readonly directory = signal<string | null>(null);
+  /** Public view of the working directory (templates cannot read private fields). */
+  readonly workingDirectory = computed(() => this.directory() ?? '');
   readonly messages = signal<Message[]>([]);
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
@@ -1423,6 +1455,21 @@ export class ChatView implements OnInit, OnDestroy {
    * a fresh forked session and open it. Compaction is fork-based, so the
    * caller navigates to the new id rather than expecting an in-place change.
    */
+  /**
+   * PR1 host: open the sharing dialog for the open session (`ShareStore` loads
+   * the invites/guests/tunnel on demand, so nothing is fetched until here).
+   */
+  openShare(): void {
+    if (!this.sessionID()) {
+      return;
+    }
+    this.shareOpen.set(true);
+  }
+
+  closeShare(): void {
+    this.shareOpen.set(false);
+  }
+
   async compactNow(): Promise<void> {
     if (!this.canCompact()) {
       return;
@@ -1736,10 +1783,11 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /** Validate and stage image or UTF-8 text-file attachments. */
+  /** Validate and stage image, document (PDF, DOCX, ...) or UTF-8 text-file attachments. */
   async addFiles(files: File[]): Promise<void> {
     for (const file of files) {
-      const mime = (file.type || '').toLowerCase() || 'application/octet-stream';
+      const docType = documentMediaType(file.name);
+      const mime = docType ?? ((file.type || '').toLowerCase() || 'application/octet-stream');
       if (file.size === 0) {
         // Zero-byte File with a name usually means an unsupported drop shape
         // (e.g. a dropped folder entry); skip silently instead of an error.
@@ -1748,8 +1796,8 @@ export class ChatView implements OnInit, OnDestroy {
         }
         continue;
       }
-      const isImage = mime.startsWith('image/') || ACCEPTED_IMAGE_TYPES.has(mime);
-      if (!isImage && !TEXT_FILE_TYPES.has(mime) && !TEXT_FILE_EXTENSIONS.test(file.name)) {
+      const isImage = !docType && (mime.startsWith('image/') || ACCEPTED_IMAGE_TYPES.has(mime));
+      if (!isImage && !docType && !TEXT_FILE_TYPES.has(mime) && !TEXT_FILE_EXTENSIONS.test(file.name)) {
         // MIME allow-list by prefix: many editors report text/*, extension-less
         // files (LICENSE, Dockerfile) still pass via the text/* prefix.
         if (!mime.startsWith('text/')) {
@@ -1783,13 +1831,17 @@ export class ChatView implements OnInit, OnDestroy {
           size = prepared.size;
         } else {
           fileData = await readAsDataUrl(file);
-          try {
-            const comma = fileData.indexOf(',');
-            const bytes = Uint8Array.from(atob(fileData.slice(comma + 1)), (c) => c.charCodeAt(0));
-            new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-          } catch {
-            this.attachError.set(this.t('chat.invalidTextFile').replace('{name}', file.name));
-            continue;
+          // Documents are binary: the engine extracts their text, so only
+          // plain-text files must decode as UTF-8 here.
+          if (!docType) {
+            try {
+              const comma = fileData.indexOf(',');
+              const bytes = Uint8Array.from(atob(fileData.slice(comma + 1)), (c) => c.charCodeAt(0));
+              new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            } catch {
+              this.attachError.set(this.t('chat.invalidTextFile').replace('{name}', file.name));
+              continue;
+            }
           }
           dataUrl = fileData;
           size = file.size;

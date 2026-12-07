@@ -59,3 +59,36 @@
   color: var(--warning);
 }
 
+
+/* PR1 host: session sharing card (invites / guests / tunnel). */
+
+.share-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  font-size: var(--fs-12-5);
+  color: var(--text);
+  cursor: pointer;
+  margin-bottom: var(--space-12);
+}
+
+.share-path {
+  max-width: 420px;
+}
+
+.share-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-10);
+  margin-top: var(--space-8);
+}
+
+.share-status code {
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.share-status .btn:first-of-type {
+  margin-left: auto;
+}

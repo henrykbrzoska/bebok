@@ -25,6 +25,7 @@ pub mod plugin_registry;
 pub mod provider;
 pub mod scheduler;
 pub mod session;
+pub mod share;
 pub mod stats;
 pub mod store;
 pub mod tool_config;
@@ -42,6 +43,10 @@ pub use permission::{
     PermissionEngine, ResolveOutcome, Rule, Verdict,
 };
 pub use provider::build_provider;
+/// Session sharing (guest invites + ngrok tunnel; PR1).
+pub use share::{
+    Guest, Invite, Role, ShareError, ShareManager, ShareRegistry, TunnelState, TunnelStatus,
+};
 pub use store::{Instance, InstanceStore, SessionState};
 pub use tool_safety::{SafetyCategory, SafetyOverrides, ToolSafetyEntry};
 

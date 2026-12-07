@@ -14,7 +14,7 @@ use bebok_llm::{ProviderSpec, Thinking};
 
 use super::model::{
     AstSearchConfig, CodeGraphConfig, CodeIndexConfig, DelegationConfig, FleetConfig,
-    ResolvedConfig, SshConfig, UiConfig,
+    ResolvedConfig, ShareConfig, SshConfig, UiConfig,
 };
 
 /// Load and resolve configuration for a project directory from the config
@@ -191,6 +191,12 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
     if let Some(ssh) = v.get("ssh") {
         apply_ssh(&mut cfg.ssh, ssh);
     }
+    // Session sharing: `enabled` + `ngrok_authtoken` are global-only (the
+    // tunnel binary is a machine-wide setting); the remaining keys may be
+    // overridden per project.
+    if let Some(share) = v.get("share") {
+        apply_share(&mut cfg.share, share, layer);
+    }
     // Sampling overrides merge per key (project wins per key): global
     // fields (`{ "temperature": 0.5 }`) and per-agent sections
     // (`{ "code": { "temperature": 0.2 } }`) alike.
@@ -302,6 +308,39 @@ pub fn apply_ssh(cfg: &mut SshConfig, v: &Value) {
     };
     if let Some(enabled) = enabled {
         cfg.enabled = enabled;
+    }
+}
+
+/// Apply one layer's `share` section on top of the current value.
+/// `enabled` and `ngrok_authtoken` are honoured only for [`Layer::Global`];
+/// `default_ttl_minutes` clamps to `5..=1440`, `max_guests` to `1..=16`;
+/// `guest_tools` accepts an array of strings (replaces when present).
+pub fn apply_share(cfg: &mut ShareConfig, v: &Value, layer: Layer) {
+    let global = layer == Layer::Global;
+    if global {
+        if let Some(enabled) = v.get("enabled").and_then(|x| x.as_bool()) {
+            cfg.enabled = enabled;
+        }
+        if let Some(tok) = v.get("ngrok_authtoken").and_then(|x| x.as_str()) {
+            cfg.ngrok_authtoken = tok.to_string();
+        }
+        if v.get("cloudflared_path").is_some() {
+            tracing::warn!(
+                "share.cloudflared_path is deprecated and ignored (tunnel backend is ngrok now)"
+            );
+        }
+    }
+    if let Some(n) = v.get("default_ttl_minutes").and_then(|x| x.as_u64()) {
+        cfg.default_ttl_minutes = (n as u32).clamp(5, 1440);
+    }
+    if let Some(n) = v.get("max_guests").and_then(|x| x.as_u64()) {
+        cfg.max_guests = (n as u32).clamp(1, 16);
+    }
+    if let Some(tools) = v.get("guest_tools").and_then(|x| x.as_array()) {
+        cfg.guest_tools = tools
+            .iter()
+            .filter_map(|t| t.as_str().map(str::to_string))
+            .collect();
     }
 }
 

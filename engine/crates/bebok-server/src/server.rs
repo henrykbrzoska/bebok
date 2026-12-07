@@ -160,6 +160,39 @@ pub async fn serve(bind: BindSpec) -> anyhow::Result<()> {
     let actual = listener.local_addr()?;
     tracing::info!("bebok engine listening on http://{actual}");
 
+    // Session sharing (PR1): guest listener on 127.0.0.1:0, no
+    // capability-token layer (guest tokens ride in the URL/body). The
+    // Cloudflare quick tunnel forwards to this port. Started always (cheap:
+    // one loopback socket); sharing itself is gated on `share.enabled`.
+    let share_listener =
+        tokio::net::TcpListener::bind(std::net::SocketAddr::new(bind.host, 0)).await?;
+    let share_addr = share_listener.local_addr()?;
+    bebok_core::ShareManager::global().set_listener_addr(share_addr);
+    tracing::info!("share guest listener on http://{share_addr}");
+    let share_app = crate::share_server::build_share_router(state.clone());
+    let share_srv = axum::serve(
+        share_listener,
+        share_app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    });
+    let share_handle = tokio::spawn(async move {
+        if let Err(e) = share_srv.await {
+            tracing::warn!("share listener exited: {e:#}");
+        }
+    });
+
+    // Session sharing: every 30 s drop expired invites and stop the tunnel
+    // when no active invite remains.
+    tokio::spawn(async {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
+        loop {
+            tick.tick().await;
+            bebok_core::ShareManager::global().stop_if_empty().await;
+        }
+    });
+
     // CLI hooks (`bebok-server cli-hook <event>`) are a child process of a CLI
     // provider and need a URL to call back to; the desktop sidecar binds a
     // random port, so this is only knowable here.
@@ -200,6 +233,10 @@ pub async fn serve(bind: BindSpec) -> anyhow::Result<()> {
         let _ = tokio::signal::ctrl_c().await;
     })
     .await?;
+
+    // Session sharing: stop the tunnel and drop the listener task with us.
+    bebok_core::ShareManager::global().stop_if_empty().await;
+    share_handle.abort();
 
     // F9-14: no background process (dev server, watcher) outlives the engine.
     let killed = bebok_tools::processes::ProcessRegistry::global()

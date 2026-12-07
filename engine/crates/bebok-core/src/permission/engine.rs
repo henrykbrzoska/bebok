@@ -250,14 +250,27 @@ impl PermissionEngine {
         args: &Value,
         read_only: bool,
     ) -> Evaluation {
-        let call = call_string(tool, args);
         if self.yolo.load(Ordering::Relaxed) && !self.root_is_global.load(Ordering::Relaxed) {
             return Evaluation {
                 verdict: Verdict::Allow,
                 suggested_rule: tool_rule(tool),
-                pattern: call,
+                pattern: call_string(tool, args),
             };
         }
+        self.evaluate_ignoring_yolo(agent, tool, args, read_only)
+    }
+
+    /// [`Self::evaluate`] without the YOLO short-circuit: rules and defaults
+    /// only. Session-sharing guests use it, since the host's YOLO is a trust
+    /// decision about the host's own agent, not about a guest.
+    pub fn evaluate_ignoring_yolo(
+        &self,
+        agent: Option<&CompiledLayer>,
+        tool: &str,
+        args: &Value,
+        read_only: bool,
+    ) -> Evaluation {
+        let call = call_string(tool, args);
         if let Some(layer) = agent
             && let Some((pattern, action)) = layer.first_match(&call)
         {

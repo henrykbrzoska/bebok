@@ -144,7 +144,8 @@ pub async fn prompt_turn(
     let image_parts = validate_images(body.images)?;
     let mut attachment_parts = image_parts.clone();
     attachment_parts.extend(
-        bebok_core::agent::validate_files(&body.files)
+        bebok_core::agent::validate_files_async(body.files)
+            .await
             .map_err(|e| ApiError::bad_request(e.to_string()))?,
     );
     let session = state.store.open_session(id).await.map_err(ApiError::from)?;
@@ -488,6 +489,14 @@ fn assemble_prompt(
         }
     );
     let is_cli = transport.is_cli();
+
+    // CLI transports never get `task` / `fleet` / `task_*` (request.rs withholds
+    // them), so the preset's delegation paragraphs must go before anything else
+    // touches the text: qualify_tool_refs would otherwise rename `task` to
+    // `mcp__bebok__task` and the strip would no longer recognise it.
+    if is_cli {
+        agent.prompt = bebok_core::agent::preset::strip_delegation_for_cli(&agent.prompt);
+    }
 
     // The preset names Bebok's tools bare (`read_file`, `grep`, ...); inside a
     // CLI they exist only as `mcp__bebok__*`. Rewrite before anything else is

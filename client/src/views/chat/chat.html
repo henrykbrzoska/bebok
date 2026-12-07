@@ -64,6 +64,15 @@
     >{{ compacting() ? t('chat.compacting') : t('chat.compact') }}</button>
 
     <button
+      class="tb-share"
+      type="button"
+      data-testid="share-open"
+      (click)="openShare()"
+      [disabled]="!sessionID()"
+      [title]="t('share.openTitle')"
+    >{{ t('share.open') }}</button>
+
+    <button
       class="tb-abort"
       type="button"
       data-testid="abort-turn"
@@ -105,6 +114,7 @@
                     [sessionModel]="effectiveModel().id"
                     [rollbackEnabled]="true"
                     (rollback)="rollbackTo($event)"
+                    (share)="openShare()"
                   />
                 } @else {
                   <app-tool-run-row
@@ -224,7 +234,7 @@
         <input
           #filePicker
           type="file"
-          accept="image/*,.txt,.md,.markdown,.json,.jsonc,.csv,.tsv,.log,.yaml,.yml,.toml,.xml,.html,.htm,.css,.scss,.js,.jsx,.ts,.tsx,.py,.rs,.go,.java,.c,.cc,.cpp,.h,.hpp,.cs,.sh,.bash,.zsh,.ps1,.sql,.ini,.conf,.env"
+          accept="image/*,.txt,.md,.markdown,.json,.jsonc,.csv,.tsv,.log,.yaml,.yml,.toml,.xml,.html,.htm,.css,.scss,.js,.jsx,.ts,.tsx,.py,.rs,.go,.java,.c,.cc,.cpp,.h,.hpp,.cs,.sh,.bash,.zsh,.ps1,.sql,.ini,.conf,.env,.pdf,.docx,.xlsx,.pptx,.odt,.rtf,.epub"
           multiple
           hidden
           (change)="onFilesPicked($event)"
@@ -355,5 +365,13 @@
       </footer>
     </div>
   </div>
+  @if (shareOpen() && sessionID()) {
+    <app-share-dialog
+      [directory]="workingDirectory()"
+      [sessionID]="sessionID()"
+      (closed)="closeShare()"
+    />
+  }
+  <app-share-join-popup />
   <app-toast-host />
 </div>

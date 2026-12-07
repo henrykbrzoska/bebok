@@ -8,8 +8,12 @@ license.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 chromiumoxide = "=0.9.1"
+calamine.workspace = true
 flate2.workspace = true
 futures.workspace = true
+lopdf.workspace = true
+quick-xml.workspace = true
+zip.workspace = true
 glob.workspace = true
 ignore.workspace = true
 thiserror.workspace = true

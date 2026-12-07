@@ -1,7 +1,7 @@
 //! Explorer routes: `GET /fs/tree`, `GET/PUT/POST /fs/file`, `POST /fs/dir`,
 //! `DELETE /fs/path`, `POST /fs/rename`, `GET /fs/definition`, `GET /fs/search`,
 //! `POST /fs/complete`, `GET/PUT /fs/workspace`, `POST /fs/resolve`,
-//! `POST /fs/reveal`.
+//! `POST /fs/reveal`, `GET /fs/extract`.
 
 use axum::Json;
 use axum::extract::{Query, State};
@@ -131,6 +131,111 @@ fn read_binary(
 fn is_likely_binary_error(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
     lower.contains("utf-8") || lower.contains("utf8") || lower.contains("invalid")
+}
+
+/// `GET /fs/extract?directory=&path=&pages=` query.
+#[derive(Deserialize)]
+pub struct FsExtractQuery {
+    pub directory: String,
+    pub path: String,
+    /// Optional unit window (`3`, `3-7`, `3-`, `-7`); empty = whole document.
+    #[serde(default)]
+    pub pages: Option<String>,
+}
+
+/// Plain-text error response with a status `ApiError` has no variant for
+/// (413 / 415 / 422); same trailing-newline body convention.
+fn status_text(status: axum::http::StatusCode, msg: impl Into<String>) -> axum::response::Response {
+    let mut body = msg.into();
+    body.push('\n');
+    (status, body).into_response()
+}
+
+/// Map a document-extraction failure to its HTTP status.
+fn doc_error_response(e: bebok_tools::doc_extract::DocError) -> axum::response::Response {
+    use axum::http::StatusCode;
+    use bebok_tools::doc_extract::DocError;
+    let status = match &e {
+        DocError::BadRange(_) => StatusCode::BAD_REQUEST,
+        DocError::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+        DocError::Encrypted | DocError::Corrupt(_) | DocError::Unsupported => {
+            StatusCode::UNPROCESSABLE_ENTITY
+        }
+    };
+    status_text(status, e.to_string())
+}
+
+/// `GET /fs/extract?directory=&path=&pages=` -> plain text extracted from a
+/// document (PDF, DOCX, XLSX, PPTX, ODT, RTF, EPUB) for the Explorer preview.
+/// The kind is sniffed from the payload, never from the extension.
+/// Status: 413 file / content too large, 415 not a supported document,
+/// 400 bad path or `pages`, 422 encrypted / corrupt / unsupported content.
+pub async fn fs_extract(
+    State(state): State<AppState>,
+    Query(q): Query<FsExtractQuery>,
+) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    use axum::http::StatusCode;
+    use bebok_tools::doc_extract::{MAX_INPUT_BYTES, PageWindow, cache, sniff};
+
+    let instance = state
+        .store
+        .get_or_create_instance(&q.directory)
+        .await
+        .map_err(|e| err_response(&e))?;
+    let rel = q.path.as_str();
+    bebok_core::explorer::validate_rel(&instance.root, rel)
+        .map_err(|e| ApiError::bad_request(e).into_response())?;
+    let abs = bebok_tools::resolve_in_root(&instance.root, rel)
+        .map_err(|e| ApiError::bad_request(e).into_response())?;
+    let window = PageWindow::parse(q.pages.as_deref().unwrap_or(""))
+        .map_err(|e| ApiError::bad_request(e.to_string()).into_response())?;
+
+    let meta = tokio::fs::metadata(&abs)
+        .await
+        .map_err(|e| ApiError::bad_request(format!("failed to stat {rel}: {e}")).into_response())?;
+    if !meta.is_file() {
+        return Err(ApiError::bad_request(format!("not a file: {rel}")).into_response());
+    }
+    if meta.len() > MAX_INPUT_BYTES as u64 {
+        return Err(status_text(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "document is too large: {} bytes (max {} MB)",
+                meta.len(),
+                MAX_INPUT_BYTES / 1024 / 1024
+            ),
+        ));
+    }
+    let bytes = tokio::fs::read(&abs)
+        .await
+        .map_err(|e| ApiError::bad_request(format!("failed to read {rel}: {e}")).into_response())?;
+    let Some(kind) = sniff(&bytes) else {
+        return Err(status_text(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            format!("not a supported document: {rel}"),
+        ));
+    };
+
+    let joined = tokio::task::spawn_blocking(move || {
+        let extracted = cache::load(kind, &bytes)?;
+        let text = extracted.render(&window)?;
+        Ok::<_, bebok_tools::doc_extract::DocError>((extracted, text))
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("extraction task failed: {e}")).into_response())?;
+    let (extracted, text) = joined.map_err(doc_error_response)?;
+
+    Ok(Json(serde_json::json!({
+        "path": rel,
+        "kind": kind.label(),
+        "media_type": kind.media_type(),
+        "title": extracted.title,
+        "units": extracted.units.len(),
+        "unit_name": kind.unit_name(),
+        "has_text": extracted.has_text(),
+        "text": text,
+        "warnings": extracted.warnings,
+    })))
 }
 
 /// `PUT /fs/file?directory=&path=` -> save file content (explorer edit mode).

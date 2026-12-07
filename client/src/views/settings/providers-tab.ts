@@ -14,7 +14,13 @@ import { FormsModule } from '@angular/forms';
 
 import { I18nService } from '../../i18n/i18n.service';
 import { EngineClient } from '../../core/engine-client.service';
-import { CliBackend, CliProbeResult, CliProfilePreview, ProviderKind } from '../../core/engine.dtos';
+import {
+  CliBackend,
+  CliDeployResult,
+  CliProbeResult,
+  CliProfilePreview,
+  ProviderKind,
+} from '../../core/engine.dtos';
 import { ProviderCatalog, ProviderDraft, ProviderExtraField } from './provider-catalog';
 import { SettingsStore } from './settings.store';
 
@@ -53,6 +59,10 @@ export class ProvidersTab {
   readonly probing = signal<string | null>(null);
   /** Last probe result per backend id (`POST /cli/backends/{id}/probe`). */
   readonly probeResults = signal<Record<string, CliProbeResult>>({});
+  /** Backend id whose deploy check is in flight. */
+  readonly deploying = signal<string | null>(null);
+  /** Last deploy check per backend id (`POST /cli/backends/{id}/deploy`). */
+  readonly deployResults = signal<Record<string, CliDeployResult>>({});
 
   constructor() {
     // The card is the entry point for CLI providers, so it loads with the tab
@@ -238,9 +248,10 @@ export class ProvidersTab {
   }
 
   /**
-   * Probe one backend (`--version`). "Not installed" answers 200 with
-   * `ok: false`, so the result - not an exception - carries the explanation
-   * and is rendered inline under the row.
+   * Test one backend: probe it (`--version`, `--help`), then run the deploy
+   * check (can the next turn mount Bebok's tools?). "Not installed" answers 200
+   * with `ok: false`, so the results - not exceptions - carry the explanation
+   * and are rendered inline under the row.
    */
   async probeBackend(backend: CliBackend): Promise<void> {
     if (this.probing() !== null) {
@@ -251,6 +262,7 @@ export class ProvidersTab {
     try {
       const result = await this.engine.probeCliBackend(backend.id);
       this.probeResults.update((r) => ({ ...r, [backend.id]: result }));
+      await this.deployBackend(backend);
     } catch (err) {
       this.cliError.set(this.store.describe(err));
     } finally {
@@ -258,8 +270,34 @@ export class ProvidersTab {
     }
   }
 
+  /**
+   * Run the deploy check for one backend against the current project. Nothing
+   * is written to the CLI's own config; the engine only verifies (and repairs,
+   * if it ever has to) what the next turn needs. Skipped without a project
+   * directory, because the check runs the MCP server for that project.
+   */
+  async deployBackend(backend: CliBackend): Promise<void> {
+    const dir = this.store.directory();
+    if (!dir) {
+      return;
+    }
+    this.deploying.set(backend.id);
+    try {
+      const result = await this.engine.deployCliBackend(backend.id, dir);
+      this.deployResults.update((r) => ({ ...r, [backend.id]: result }));
+    } catch (err) {
+      this.cliError.set(this.store.describe(err));
+    } finally {
+      this.deploying.set(null);
+    }
+  }
+
   probeResult(id: string): CliProbeResult | null {
     return this.probeResults()[id] ?? null;
+  }
+
+  deployResult(id: string): CliDeployResult | null {
+    return this.deployResults()[id] ?? null;
   }
 
   /** Profile modes offered for `extra.profile` (values match `ProfileMode` in the engine). */
@@ -374,6 +412,9 @@ export class ProvidersTab {
     }
     this.store.selectedProvider.set(name);
     await this.store.saveProviders();
+    // Saving the provider is not enough on its own: confirm the next turn can
+    // actually mount Bebok's tools, and show the verdict on the card.
+    await this.deployBackend(backend);
   }
 
   // --- CLI provider `extra` fields -----------------------------------------

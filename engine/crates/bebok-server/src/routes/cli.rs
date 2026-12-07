@@ -29,8 +29,8 @@ use serde::Serialize;
 use tokio::process::Command;
 
 use bebok_cli_agents::{
-    CliBackend, CliCapabilities, CliFeatures, CliProbe, CliSpec, ProfilePreview, all_backends,
-    backend_for, discover_binary, preview_profile, probe_features,
+    CliBackend, CliCapabilities, CliFeatures, CliProbe, CliSpec, DeployReport, ProfilePreview,
+    all_backends, backend_for, deploy_report, discover_binary, preview_profile, probe_features,
 };
 use bebok_llm::ProviderKind;
 
@@ -137,6 +137,49 @@ fn features_dto(features: &CliFeatures) -> CliFeaturesDto {
     }
 }
 
+/// `POST /cli/backends/{id}/deploy?directory=` payload.
+///
+/// `checks` are the preconditions for Bebok's tools on the next turn; `ok` is
+/// true when all of them passed. `repaired` is true only when the engine
+/// changed something to get there (never today: nothing is installed globally).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliDeployDto {
+    pub id: String,
+    pub ok: bool,
+    pub checks: Vec<CliDeployCheckDto>,
+    pub repaired: bool,
+    /// One-line summary; the client shows `checks` itself.
+    pub message: String,
+}
+
+/// One named precondition of [`CliDeployDto`].
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CliDeployCheckDto {
+    pub name: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+fn deploy_dto(id: &str, report: &DeployReport) -> CliDeployDto {
+    CliDeployDto {
+        id: id.to_string(),
+        ok: report.ok(),
+        checks: report
+            .checks
+            .iter()
+            .map(|c| CliDeployCheckDto {
+                name: c.name.to_string(),
+                ok: c.ok,
+                detail: c.detail.clone(),
+            })
+            .collect(),
+        repaired: report.repaired,
+        message: report.message(),
+    }
+}
+
 /// Raw result of one bounded subprocess run.
 struct ProbeOutput {
     code: Option<i32>,
@@ -206,6 +249,39 @@ pub async fn probe_cli_backend(
     // the point of a manual probe), so drop it and let the next read rebuild.
     invalidate_cache();
     Ok(Json(dto))
+}
+
+/// `POST /cli/backends/{id}/deploy?directory=` -> [`CliDeployDto`].
+///
+/// "Deploy" for a CLI backend means verifying that its next turn can mount
+/// Bebok's tools, and repairing only what is repairable. Nothing is written to
+/// the user's CLI configuration (`~/.claude*`, `~/.grok`): Claude and Grok get
+/// Bebok's tools per turn from files Bebok generates itself. The check reads
+/// the binary's `--help` / `--version` and runs the same `bebok-server mcp`
+/// command the turn embeds, to confirm it answers the MCP handshake.
+///
+/// Like the probe, a missing binary or a failed check is a `200` with
+/// `ok: false`; only an unknown backend or directory is an API error.
+pub async fn deploy_cli_backend(
+    State(state): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<DirectoryQuery>,
+) -> Result<Json<CliDeployDto>, ApiError> {
+    let backend = backend_for(&id)
+        .ok_or_else(|| ApiError::not_found(format!("unknown CLI backend '{id}'")))?;
+    let instance = state
+        .store
+        .get_or_create_instance(&q.directory)
+        .await
+        .map_err(|e| ApiError::from_core(&e))?;
+
+    let binary = discover_binary(backend.as_ref());
+    let probe = match binary.as_deref() {
+        Some(path) => CliProbe::from_features(probe_features(path).await),
+        None => CliProbe::default(),
+    };
+    let report = deploy_report(backend.as_ref(), binary.as_deref(), &probe, &instance.root).await;
+    Ok(Json(deploy_dto(backend.id(), &report)))
 }
 
 /// `GET /cli/profile/{provider}?directory=` -> the managed profile the provider
@@ -479,5 +555,133 @@ mod tests {
         assert!(!missing.available);
         assert!(missing.binary.is_none());
         assert!(missing.version.is_none());
+    }
+
+    /// The client reads camelCase; `CliCapabilities` itself serialises
+    /// snake_case, which is why the local DTO exists.
+    #[test]
+    fn dto_serialises_camel_case() {
+        let row = describe(&StubBackend, Some(PathBuf::from("/opt/bin/stub")), None);
+        let json = serde_json::to_value(&row).expect("serialisable");
+
+        assert!(json.get("defaultModels").is_some(), "{json}");
+        assert!(json.get("envOverride").is_some(), "{json}");
+        assert!(json.get("default_models").is_none(), "{json}");
+        assert!(json.get("env_override").is_none(), "{json}");
+
+        let caps = json["capabilities"]
+            .as_object()
+            .expect("capabilities object");
+        for key in [
+            "streaming",
+            "resume",
+            "systemPrompt",
+            "toolEvents",
+            "usage",
+            "images",
+            "mcp",
+        ] {
+            assert!(caps.contains_key(key), "{key} missing from {json}");
+        }
+        assert!(!caps.contains_key("system_prompt"), "{json}");
+        assert!(!caps.contains_key("tool_events"), "{json}");
+        assert_eq!(json["binary"], "/opt/bin/stub");
+    }
+
+    #[test]
+    fn probe_payload_serialises_camel_case_and_reports_ok_from_the_code() {
+        let dto = CliProbeDto {
+            id: "stub".into(),
+            ok: true,
+            code: Some(0),
+            stdout: "Stub CLI 1.0\n".into(),
+            stderr: String::new(),
+            features: Some(CliFeaturesDto {
+                version: Some("1.0".into()),
+                flags: vec!["--settings".into()],
+            }),
+        };
+        let json = serde_json::to_value(&dto).expect("serialisable");
+        for key in ["id", "ok", "code", "stdout", "stderr", "features"] {
+            assert!(json.get(key).is_some(), "{key} missing from {json}");
+        }
+        assert_eq!(json["ok"], true);
+        assert_eq!(dto.ok, dto.code == Some(0));
+
+        // No exit code (timeout / signal) is never "ok".
+        let killed = CliProbeDto {
+            ok: false,
+            code: None,
+            ..dto
+        };
+        assert!(!killed.ok);
+        assert_eq!(
+            serde_json::to_value(&killed).unwrap()["code"],
+            serde_json::Value::Null
+        );
+    }
+
+    #[test]
+    fn deploy_payload_serialises_camel_case_and_mirrors_the_report() {
+        let report = DeployReport {
+            checks: vec![bebok_cli_agents::DeployCheck {
+                name: "bebok-tools",
+                ok: false,
+                detail: "too old".into(),
+            }],
+            repaired: false,
+        };
+        let json = serde_json::to_value(deploy_dto("grok", &report)).expect("serialisable");
+        assert_eq!(json["id"], "grok");
+        assert_eq!(json["ok"], false);
+        assert_eq!(json["repaired"], false);
+        assert_eq!(json["message"], "bebok-tools check failed: too old");
+        assert_eq!(json["checks"][0]["name"], "bebok-tools");
+        assert_eq!(json["checks"][0]["ok"], false);
+        assert_eq!(json["checks"][0]["detail"], "too old");
+    }
+
+    #[test]
+    fn missing_binary_probe_is_a_200_shaped_body_with_the_env_hint() {
+        let dto = missing_binary_probe(&StubBackend);
+        assert_eq!(dto.id, "stub");
+        assert!(!dto.ok);
+        assert!(dto.code.is_none());
+        assert!(dto.stdout.is_empty());
+        assert!(dto.stderr.contains("BEBOK_STUB_BIN"), "{}", dto.stderr);
+        assert!(dto.stderr.contains("stub"), "{}", dto.stderr);
+    }
+
+    #[test]
+    fn truncate_is_character_safe_and_marks_the_cut() {
+        assert_eq!(truncate("short", 120), "short");
+        assert_eq!(truncate("", 10), "");
+        // Exactly at the cap: no ellipsis.
+        assert_eq!(truncate("abcd", 4), "abcd");
+        assert_eq!(truncate("abcdef", 4), "abcd…");
+        // Multi-byte input must not panic or split a character.
+        let long = "ęgłąźć".repeat(10);
+        let cut = truncate(&long, 4);
+        assert_eq!(cut, "ęgłą…");
+        assert_eq!(cut.chars().count(), 5);
+    }
+
+    #[test]
+    fn first_version_line_skips_blanks_and_trims() {
+        assert_eq!(
+            first_version_line("\n   \n  2.1.318 (Claude Code)  \nsecond\n").as_deref(),
+            Some("2.1.318 (Claude Code)")
+        );
+        assert_eq!(first_version_line(""), None);
+        assert_eq!(first_version_line("\n\n"), None);
+
+        let chatty = format!("  {}  ", "x".repeat(VERSION_CAP + 50));
+        let line = first_version_line(&chatty).expect("some line");
+        assert_eq!(
+            line.chars().count(),
+            VERSION_CAP + 1,
+            "capped plus ellipsis"
+        );
+        assert!(line.ends_with('…'));
     }
 }

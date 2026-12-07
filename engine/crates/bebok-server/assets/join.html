@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bebok shared session</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 560px; margin: 4rem auto; padding: 0 1rem; }
+  input, button { font-size: 1rem; padding: .5rem; }
+  #log { white-space: pre-wrap; background: #f4f4f4; padding: 1rem; min-height: 8rem; }
+</style>
+</head>
+<body>
+<h1>Bebok shared session</h1>
+<p id="invite">Invite: <code>{{INVITE}}</code></p>
+<label>Nickname: <input id="nick" maxlength="40" placeholder="guest"></label>
+<button id="join">Join</button>
+<pre id="log"></pre>
+<p><a id="app" href="#">Open in Bebok app</a></p>
+<script>
+const INVITE = "{{INVITE}}";
+document.getElementById("app").href = "bebok://join/" + INVITE;
+document.getElementById("log").textContent = "bebok-join:" + INVITE;
+document.getElementById("join").onclick = async () => {
+  const nick = document.getElementById("nick").value || "guest";
+  const r = await fetch("/s/api/join", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ invite: INVITE, nick })
+  });
+  document.getElementById("log").textContent = await r.text();
+};
+</script>
+</body>
+</html>

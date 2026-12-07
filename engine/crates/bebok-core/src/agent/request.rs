@@ -290,7 +290,14 @@ impl<'a> RequestBuilder<'a> {
 
         // `ask_user` guidance: appended only when the tool survived the filter
         // above, so the prompt never describes a tool the request lacks.
-        let mut system = self.agent.prompt.clone();
+        // CLI safety net: assemble_prompt already strips the preset for CLI
+        // turns; this covers any caller that builds a request without it.
+        // Idempotent, and a no-op for prompts without delegation text.
+        let mut system = if is_cli {
+            super::preset::strip_delegation_for_cli(&self.agent.prompt)
+        } else {
+            self.agent.prompt.clone()
+        };
         let has_question_tool = tool_defs
             .iter()
             .any(|t| t.name == super::question_tool::QUESTION_TOOL);

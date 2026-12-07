@@ -1,0 +1,200 @@
+<div class="share-backdrop" (click)="close()">
+  <div
+    class="share"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="share-title"
+    data-testid="share-dialog"
+    (click)="$event.stopPropagation()"
+    (keydown)="onKeydown($event)"
+  >
+    <div class="share-head">
+      <span class="dot" aria-hidden="true"></span>
+      <h3 class="share-title" id="share-title">{{ t('share.title') }}</h3>
+      <span class="tunnel" [attr.data-state]="store.tunnelState()" data-testid="share-tunnel-state">
+        {{ tunnelLabel() }}
+      </span>
+      <button
+        type="button"
+        class="share-close"
+        #closeBtn
+        (click)="close()"
+        [title]="t('share.close')"
+        [attr.aria-label]="t('share.close')"
+        data-testid="share-close"
+      >✕</button>
+    </div>
+
+    <p class="share-warning" role="alert" data-testid="share-public-warning">
+      {{ t('share.publicWarning') }}
+    </p>
+
+    @if (!store.enabled()) {
+      <p class="share-disabled" data-testid="share-disabled">{{ t('share.disabled') }}</p>
+    } @else {
+      <div class="share-create">
+        <label class="field">
+          <span class="field-label">{{ t('share.ttl') }}</span>
+          <select
+            class="field-select"
+            [ngModel]="ttl()"
+            (ngModelChange)="ttl.set(+$event)"
+            data-testid="share-ttl"
+          >
+            @for (minutes of ttlOptions; track minutes) {
+              <option [value]="minutes">{{ ttlLabel(minutes) }}</option>
+            }
+          </select>
+        </label>
+        <label class="check">
+          <input
+            type="checkbox"
+            [ngModel]="requireApproval()"
+            (ngModelChange)="requireApproval.set($event)"
+            data-testid="share-require-approval"
+          />
+          <span>{{ t('share.requireApproval') }}</span>
+        </label>
+        <span class="check-hint">{{ t('share.requireApprovalHint') }}</span>
+        <button
+          type="button"
+          class="primary"
+          (click)="create()"
+          [disabled]="store.busy()"
+          data-testid="share-create"
+        >{{ store.busy() ? t('share.creating') : t('share.create') }}</button>
+      </div>
+    }
+
+    @if (store.error()) {
+      <p class="share-error" data-testid="share-error">{{ t('share.error', { msg: store.error() ?? '' }) }}</p>
+    }
+
+    @if (store.loading() && store.invites().length === 0) {
+      <p class="small faint">{{ t('share.loading') }}</p>
+    }
+
+    @if (currentInvite(); as invite) {
+      <div class="invite" data-testid="share-current-invite">
+        <div class="qr">
+          <img
+            [src]="qrUrl(invite.invite)"
+            [alt]="t('share.qrAlt')"
+            width="164"
+            height="164"
+            data-testid="share-qr"
+          />
+        </div>
+        <div class="invite-body">
+          <div class="row">
+            <span class="row-label">{{ t('share.link') }}</span>
+            <code class="row-value" data-testid="share-link">{{ linkOf(invite) || '—' }}</code>
+            <button
+              type="button"
+              class="ghost"
+              (click)="copy('link', linkOf(invite))"
+              [disabled]="!linkOf(invite)"
+              data-testid="share-copy-link"
+            >{{ copiedValue('link', linkOf(invite)) ? t('share.copied') : t('share.copy') }}</button>
+          </div>
+          <div class="row">
+            <span class="row-label">{{ t('share.code') }}</span>
+            <code class="row-value code" data-testid="share-code">{{ invite.code || '—' }}</code>
+            <button
+              type="button"
+              class="ghost"
+              (click)="copy('code', invite.code || '')"
+              [disabled]="!invite.code"
+              data-testid="share-copy-code"
+            >{{ copiedValue('code', invite.code || '') ? t('share.copied') : t('share.copy') }}</button>
+          </div>
+          <div class="row">
+            <span class="row-label">{{ t('share.expiry') }}</span>
+            <span class="row-value muted">{{ expiryLabel(invite) }}</span>
+            <span class="spacer"></span>
+            <button
+              type="button"
+              class="danger"
+              (click)="revoke(invite.invite)"
+              [disabled]="store.busy()"
+              data-testid="share-revoke"
+            >{{ t('share.revoke') }}</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <div class="section">
+      <h4 class="section-title">{{ t('share.invites') }}</h4>
+      @if (store.invites().length === 0) {
+        <p class="small faint" data-testid="share-no-invites">{{ t('share.noInvites') }}</p>
+      } @else {
+        <ul class="invite-list">
+          @for (invite of store.invites(); track invite.invite) {
+            <li
+              class="invite-row"
+              [class.active]="currentInvite()?.invite === invite.invite"
+              [attr.data-testid]="'share-invite-' + invite.invite"
+            >
+              <button type="button" class="link" (click)="selectedInvite.set(invite.invite)">
+                <code>{{ invite.code || invite.invite }}</code>
+              </button>
+              <span class="small faint">{{ expiryLabel(invite) }}</span>
+              @if (invite.requireApproval) {
+                <span class="badge">{{ t('share.approvalRequired') }}</span>
+              }
+              <span class="spacer"></span>
+              <button
+                type="button"
+                class="danger ghost"
+                (click)="revoke(invite.invite)"
+                [disabled]="store.busy()"
+                [attr.data-testid]="'share-revoke-' + invite.invite"
+              >{{ t('share.revoke') }}</button>
+            </li>
+          }
+        </ul>
+      }
+    </div>
+
+    <div class="section">
+      <h4 class="section-title">{{ t('share.guests') }}</h4>
+      @if (store.guests().length === 0) {
+        <p class="small faint" data-testid="share-no-guests">{{ t('share.noGuests') }}</p>
+      } @else {
+        <ul class="guest-list">
+          @for (guest of store.guests(); track guest.id) {
+            <li class="guest-row" [attr.data-testid]="'share-guest-' + guest.id">
+              <span class="guest-name">{{ guest.name || guest.id }}</span>
+              <select
+                class="field-select role"
+                [ngModel]="guest.role"
+                (ngModelChange)="setRole(guest.id, $event)"
+                [disabled]="store.busy()"
+                [attr.aria-label]="t('share.role')"
+                [attr.data-testid]="'share-guest-role-' + guest.id"
+              >
+                @for (role of roles; track role) {
+                  <option [value]="role">{{ roleLabel(role) }}</option>
+                }
+              </select>
+              <button
+                type="button"
+                class="danger ghost"
+                (click)="kick(guest.id)"
+                [disabled]="store.busy()"
+                [attr.data-testid]="'share-guest-kick-' + guest.id"
+              >{{ t('share.kick') }}</button>
+            </li>
+          }
+        </ul>
+      }
+    </div>
+
+    <div class="share-actions">
+      <button type="button" class="ghost" (click)="close()" data-testid="share-done">
+        {{ t('share.done') }}
+      </button>
+    </div>
+  </div>
+</div>

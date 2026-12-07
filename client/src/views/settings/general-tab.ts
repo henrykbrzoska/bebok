@@ -15,7 +15,12 @@
 import { Component, OnDestroy, effect, inject, signal, computed } from '@angular/core';
 import { Router } from '@angular/router';
 
-import { DeclaredPlugin, IndexStatusResponse, RegistryPlugin } from '../../core/engine.dtos';
+import {
+  DeclaredPlugin,
+  IndexStatusResponse,
+  RegistryPlugin,
+  ShareProbeResponse,
+} from '../../core/engine.dtos';
 import { EngineClient } from '../../core/engine-client.service';
 import { MessageKey } from '../../i18n';
 import { I18nService } from '../../i18n/i18n.service';
@@ -79,6 +84,14 @@ export class GeneralTab implements OnDestroy {
    */
   private consecutiveFailures = 0;
 
+  /** PR1 host: `share.enabled` + `share.path` drafts of the Share card. */
+  readonly shareEnabled = signal(false);
+  readonly sharePath = signal('');
+  readonly shareSaving = signal(false);
+  /** Last `GET /share/probe` reply (null = not probed yet). */
+  readonly shareProbe = signal<ShareProbeResponse | null>(null);
+  readonly shareProbing = signal(false);
+
   /** Registry entries merged with declared state (registry drives the list). */
   readonly rows = computed<PluginRow[]>(() => {
     const declared = this.declaredPlugins();
@@ -115,11 +128,19 @@ export class GeneralTab implements OnDestroy {
       },
       { allowSignalWrites: true },
     );
+    // PR1 host: mirror the project's `share` config into the drafts whenever
+    // the Settings tab (re)loads the config.
+    effect(() => {
+      const share = this.store.config()?.config?.share;
+      this.shareEnabled.set(share?.enabled === true);
+      this.sharePath.set(share?.path ?? '');
+    });
   }
 
   ngOnInit(): void {
     void this.refreshPlugins();
     void this.refreshIndexStatus();
+    void this.probeShare();
     // Poll while the tab is open so `indexing` flips to `ready` without
     // manual refresh (same on-init + background pattern as the plugin list).
     this.indexPoll = setInterval(() => {
@@ -131,6 +152,99 @@ export class GeneralTab implements OnDestroy {
     if (this.indexPoll !== null) {
       clearInterval(this.indexPoll);
       this.indexPoll = null;
+    }
+  }
+
+  /** Persist the Share card (`share.enabled` + `share.path`) as a delta. */
+  async saveShare(): Promise<void> {
+    const dir = this.store.directory();
+    if (!dir || this.shareSaving()) {
+      return;
+    }
+    this.shareSaving.set(true);
+    try {
+      await this.engine.putConfig(dir, {
+        share: { enabled: this.shareEnabled(), path: this.sharePath().trim() },
+      });
+      this.toasts.show(this.t('settings.shareSaved'), { kind: 'success' });
+      await this.store.reload();
+      await this.probeShare();
+    } catch (err) {
+      console.error('share config save failed', err);
+      this.toasts.show(this.t('settings.shareError', { msg: describeError(err) }), {
+        kind: 'danger',
+      });
+    } finally {
+      this.shareSaving.set(false);
+    }
+  }
+
+  /** Toggle `share.enabled` and save it immediately (like the code cards). */
+  async toggleShare(enabled: boolean): Promise<void> {
+    this.shareEnabled.set(enabled);
+    await this.saveShare();
+  }
+
+  /** Ask the engine whether sharing is usable here (and over which URL). */
+  async probeShare(): Promise<void> {
+    const dir = this.store.directory();
+    if (!dir || this.shareProbing()) {
+      return;
+    }
+    this.shareProbing.set(true);
+    try {
+      await this.engine.connect();
+      this.shareProbe.set(await this.engine.probeShare(dir));
+    } catch (err) {
+      // A probe is advisory: an older engine has no route, so keep the card
+      // usable and show "unknown" rather than an error banner.
+      console.error('share probe failed', err);
+      this.shareProbe.set(null);
+    } finally {
+      this.shareProbing.set(false);
+    }
+  }
+
+  /** Localised tunnel/availability status of the Share card. */
+  shareStatusText(): string {
+    const probe = this.shareProbe();
+    if (!probe) {
+      return this.t('settings.shareStatusUnknown');
+    }
+    if (!probe.enabled) {
+      return this.t('settings.shareStatusDisabled');
+    }
+    switch (probe.tunnelState) {
+      case 'connected':
+        return this.t('share.tunnelConnected');
+      case 'starting':
+        return this.t('share.tunnelStarting');
+      case 'error':
+        return probe.tunnelMessage ?? this.t('share.tunnelError');
+      case 'unavailable':
+        return probe.tunnelMessage ?? this.t('share.tunnelUnavailable');
+      case 'off':
+        return this.t('share.tunnelOff');
+      default:
+        return this.t('settings.shareStatusUnknown');
+    }
+  }
+
+  /** Dot tone of the Share card. */
+  shareStatusTone(): string {
+    const probe = this.shareProbe();
+    if (!probe || !probe.enabled) {
+      return 'idle';
+    }
+    switch (probe.tunnelState) {
+      case 'connected':
+        return 'ok';
+      case 'starting':
+        return 'warn';
+      case 'error':
+        return 'err';
+      default:
+        return 'idle';
     }
   }
 

@@ -332,6 +332,8 @@ export class MessageRowComponent {
   readonly message = input.required<Message>();
   readonly rollbackEnabled = input(false);
   readonly rollback = output<string>();
+  /** PR1 host: "Share session" picked from the message context menu. */
+  readonly share = output<void>();
   readonly rowId = input('');
   /** Task name/ID → childSessionID map for clickable sub-agent links. */
   readonly taskLinks = input<Map<string, string>>(new Map());
@@ -387,6 +389,7 @@ export class MessageRowComponent {
     actions: {
       copyText: () => void this.menus.copyText(this.plainText()),
       rollback: () => this.rollback.emit(this.message().id),
+      shareSession: () => this.share.emit(),
     },
   }));
 

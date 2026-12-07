@@ -47,11 +47,15 @@ sha2 = "0.10"
 tar = "0.4"
 thiserror = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+lopdf = { version = "0.48", default-features = false }
+calamine = { version = "0.40", default-features = false }
+quick-xml = "0.42"
 blake3 = "1"
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 tree-sitter = "0.25"

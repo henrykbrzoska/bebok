@@ -14,13 +14,20 @@
 //!
 //! Limitations versus the Claude backend: no managed profile / permission
 //! hooks (Grok has its own `.grok/config.toml`), and no image input.
+//!
+//! Bebok's tools: Grok has no per-turn `--mcp-config`, but the top-level
+//! command accepts `--plugin-dir` (hidden from `--help`; verified on 1.0.104).
+//! A managed-profile turn writes a one-off plugin into its scratch dir whose
+//! `.mcp.json` mounts `bebok-server mcp` as [`BEBOK_TURN_SERVER`], pre-grants
+//! that server's tools and withholds Grok's own read / search tools.
 
 use crate::backend::{
     CliBackend, CliCapabilities, CliError, CliEvent, CliProbe, CliRequest, CliStreamState,
-    TurnScratch,
+    ToolReadiness, TurnScratch,
 };
-use crate::backends::claude::ClaudeBackend;
+use crate::backends::claude::{ClaudeBackend, bebok_mcp_server};
 use crate::spec::CliSpec;
+use serde_json::json;
 
 /// Bytes of system prompt allowed on the command line (`--rules`).
 const ARGV_TEXT_BUDGET: usize = if cfg!(windows) { 6_000 } else { 100_000 };
@@ -38,6 +45,85 @@ const MCP_META_TOOLS: &str = "search_tool,use_tool";
 /// prompt, so a tool that is not allowed is simply cancelled. `always-approve`
 /// (`bypassPermissions`) is never used.
 const WRITE_ALLOW: [&str; 3] = ["Bash", "Edit", "Write"];
+
+/// Name of the per-turn MCP server that carries Bebok's tools; Grok exposes
+/// them as `bebok_turn__<tool>`. Deliberately not `bebok`: Grok also imports
+/// the user's own MCP servers from `~/.claude.json`, and a user-level `bebok`
+/// server (rooted elsewhere, not read-only) shadows a plugin server of the
+/// same name.
+const BEBOK_TURN_SERVER: &str = "bebok_turn";
+
+/// `--allow` rule granting every tool of [`BEBOK_TURN_SERVER`] and nothing
+/// else: a headless run cancels any MCP call that is not pre-granted.
+const BEBOK_TURN_ALLOW: &str = "mcp__bebok_turn__*";
+
+/// Grok's own read and search tools (`grok` user guide: getting started and
+/// headless "Tool Filtering"). Withheld when Bebok's tools are mounted, so the
+/// model reaches the project through [`BEBOK_TURN_SERVER`].
+const NATIVE_READ_TOOLS: &str = "read_file,grep,list_dir";
+
+/// First `grok` release on which the top-level `--plugin-dir` was verified.
+/// The flag is hidden from `--help`, so the version stands in for the probe;
+/// an older binary rejects an unknown flag and the whole turn would fail.
+const PLUGIN_DIR_SINCE: (u64, u64, u64) = (1, 0, 104);
+
+/// Appended to `--rules` when Bebok's tools are mounted. Same intent as the
+/// Claude backend's `BEBOK_TOOLS_PREFERENCE` (`claude.rs`), worded for Grok's
+/// tool names and its `search_tool` / `use_tool` dispatch.
+const BEBOK_TOOLS_PREFERENCE: &str = "Project files, search and shell: use the `bebok_turn` MCP tools \
+    (`bebok_turn__read_file`, `bebok_turn__grep`, `bebok_turn__glob`, `bebok_turn__list_dir`, \
+    `bebok_turn__bash`, `bebok_turn__code_index_search`, ...) instead of any built-in read, search \
+    or list tool. Find them with `search_tool` and call them with `use_tool`. Tools of any other \
+    MCP server (including one named `bebok`) are not approved in this run and will be cancelled.";
+
+/// `major.minor.patch` from a version line such as
+/// `grok 1.0.104 (c886b8920efa) [stable]`.
+fn parse_semver(line: &str) -> Option<(u64, u64, u64)> {
+    line.split_whitespace().find_map(|token| {
+        let mut parts = token.trim_start_matches('v').split('.');
+        let major = parts.next()?.parse().ok()?;
+        let minor = parts.next()?.parse().ok()?;
+        let patch = parts.next()?.parse().ok()?;
+        Some((major, minor, patch))
+    })
+}
+
+/// Whether this turn mounts Bebok's tools: the profile gates them (see
+/// [`CliSpec::bebok_mcp_active`]; `user` mode never gets them) and the binary
+/// is new enough to accept `--plugin-dir`.
+fn bebok_mcp_mounted(spec: &CliSpec, probe: &CliProbe) -> bool {
+    spec.bebok_mcp_active()
+        && probe
+            .features()
+            .version
+            .as_deref()
+            .and_then(parse_semver)
+            .is_some_and(|v| v >= PLUGIN_DIR_SINCE)
+}
+
+/// Write the per-turn plugin into `scratch` and return its directory: an
+/// `.mcp.json` mounting this engine's `mcp` mode at the project (read-only
+/// unless the turn may write) and a minimal `.claude-plugin/plugin.json`.
+fn write_bebok_plugin(
+    scratch: &mut TurnScratch,
+    req: &CliRequest,
+) -> Result<std::path::PathBuf, CliError> {
+    // Grok reads plugin MCP servers only under an `mcpServers` key; the flat
+    // `{ "<server>": {...} }` shape is silently ignored (1.0.104).
+    let mcp = json!({
+        "mcpServers": { BEBOK_TURN_SERVER: bebok_mcp_server(&req.cwd, req.write) }
+    });
+    let manifest = json!({
+        "name": "bebok-turn",
+        "description": "Bebok engine tools for this turn",
+    });
+    let mcp_path = scratch.write_file("plugin/.mcp.json", &mcp.to_string())?;
+    scratch.write_file("plugin/.claude-plugin/plugin.json", &manifest.to_string())?;
+    mcp_path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .ok_or_else(|| CliError::Scratch("plugin dir has no parent".to_string()))
+}
 
 pub struct GrokBackend;
 
@@ -83,6 +169,28 @@ impl CliBackend for GrokBackend {
         probe.has("--resume")
     }
 
+    /// `--plugin-dir` is hidden from `--help`, so the version is the only
+    /// signal: at least [`PLUGIN_DIR_SINCE`] or the turn would fail on an
+    /// unknown flag.
+    fn bebok_tools_readiness(&self, probe: &CliProbe) -> ToolReadiness {
+        let version = probe.features().version.as_deref();
+        let Some(found) = version.and_then(parse_semver) else {
+            return ToolReadiness::Missing(
+                "grok --version did not report a version, so --plugin-dir cannot be \
+                 confirmed; Bebok tools need grok 1.0.104 or newer"
+                    .to_string(),
+            );
+        };
+        let (major, minor, patch) = found;
+        if found < PLUGIN_DIR_SINCE {
+            return ToolReadiness::Missing(format!(
+                "grok {major}.{minor}.{patch} is older than 1.0.104, the first release \
+                 that accepts --plugin-dir; upgrade grok to 1.0.104 or newer"
+            ));
+        }
+        ToolReadiness::Ready(format!("grok {major}.{minor}.{patch} accepts --plugin-dir"))
+    }
+
     fn build_command(
         &self,
         spec: &CliSpec,
@@ -104,6 +212,16 @@ impl CliBackend for GrokBackend {
             args.push("--include-partial-messages".to_string());
         }
 
+        // Grok's native subagent tool (`task` / `spawn_subagent`) cannot run
+        // headless: spawning needs an interactive approval, so the call is
+        // always cancelled ("User cancelled the execution") after burning a
+        // turn. Bebok turns never delegate through the CLI anyway (sub-agents
+        // receive no delegation tools), so disable spawning entirely and let
+        // the model answer directly instead of trying.
+        if probe.has("--no-subagents") {
+            args.push("--no-subagents".to_string());
+        }
+
         if let Some(model) = req
             .model
             .as_deref()
@@ -114,12 +232,24 @@ impl CliBackend for GrokBackend {
             args.push(model.to_string());
         }
 
-        if let Some(system) = req
+        let bebok_mcp = bebok_mcp_mounted(spec, probe);
+        if bebok_mcp {
+            let plugin = write_bebok_plugin(scratch, req)?;
+            args.push("--plugin-dir".to_string());
+            args.push(plugin.to_string_lossy().into_owned());
+        }
+
+        let base_system = req
             .system
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
+            .filter(|s| !s.is_empty());
+        let system = match (base_system, bebok_mcp) {
+            (Some(text), true) => Some(format!("{text}\n\n{BEBOK_TOOLS_PREFERENCE}")),
+            (None, true) => Some(BEBOK_TOOLS_PREFERENCE.to_string()),
+            (text, false) => text.map(str::to_string),
+        };
+        if let Some(system) = system {
             if system.len() > ARGV_TEXT_BUDGET {
                 return Err(CliError::Config(format!(
                     "{} bytes of system prompt do not fit on the command line (limit {ARGV_TEXT_BUDGET})",
@@ -127,7 +257,7 @@ impl CliBackend for GrokBackend {
                 )));
             }
             args.push("--rules".to_string());
-            args.push(system.to_string());
+            args.push(system);
         }
 
         if let Some(turns) = req.max_turns {
@@ -150,6 +280,13 @@ impl CliBackend for GrokBackend {
         // user opted in with `allow_write`, and never `bypassPermissions` /
         // `--always-approve`. A headless `plan` run refuses every edit, and the
         // mutating tools are removed on top of it.
+        //
+        // With Bebok's tools mounted, `search_tool` / `use_tool` stay (they
+        // are how Grok reaches any MCP tool) and only [`BEBOK_TURN_SERVER`] is
+        // pre-granted, so a user-level server's calls are still cancelled.
+        // Grok's own read / search tools are withheld instead. A read-only
+        // turn mounts the server with `--read-only`.
+        let mut denied: Vec<&str> = Vec::new();
         if req.write {
             args.push("--permission-mode".to_string());
             args.push("acceptEdits".to_string());
@@ -160,13 +297,17 @@ impl CliBackend for GrokBackend {
         } else {
             args.push("--permission-mode".to_string());
             args.push("plan".to_string());
-            args.push("--disallowed-tools".to_string());
-            args.push(format!("{MUTATING_TOOLS},{MCP_META_TOOLS}"));
+            denied.push(MUTATING_TOOLS);
         }
-        if req.write {
-            args.push("--disallowed-tools".to_string());
-            args.push(MCP_META_TOOLS.to_string());
+        if bebok_mcp {
+            args.push("--allow".to_string());
+            args.push(BEBOK_TURN_ALLOW.to_string());
+            denied.push(NATIVE_READ_TOOLS);
+        } else {
+            denied.push(MCP_META_TOOLS);
         }
+        args.push("--disallowed-tools".to_string());
+        args.push(denied.join(","));
 
         args.extend(spec.args.iter().cloned());
         Ok(("grok".to_string(), args))
@@ -240,7 +381,7 @@ mod tests {
     fn read_only_is_plan_mode_without_mutating_tools() {
         let a = args(
             false,
-            "  -r, --resume [<ID>]\n      --include-partial-messages\n",
+            "  -r, --resume [<ID>]\n      --include-partial-messages\n      --no-subagents\n",
         );
         assert!(a.windows(2).any(|w| w == ["--permission-mode", "plan"]));
         assert!(
@@ -254,11 +395,13 @@ mod tests {
         assert!(a.windows(2).any(|w| w == ["--resume", "sess-1"]));
         assert!(a.windows(2).any(|w| w == ["--rules", "be terse"]));
         assert!(a.contains(&"--include-partial-messages".to_string()));
+        // Native subagent spawning is disabled: headless runs always cancel it.
+        assert!(a.contains(&"--no-subagents".to_string()));
     }
 
     #[test]
     fn write_mode_accepts_edits_and_never_bypasses() {
-        let a = args(true, "");
+        let a = args(true, "      --no-subagents\n");
         assert!(
             a.windows(2)
                 .any(|w| w == ["--permission-mode", "acceptEdits"])
@@ -271,6 +414,123 @@ mod tests {
         // No `--resume` / partial messages when the binary does not advertise them.
         assert!(!a.contains(&"--resume".to_string()));
         assert!(!a.contains(&"--include-partial-messages".to_string()));
+        // ...but subagent spawning is still disabled.
+        assert!(a.contains(&"--no-subagents".to_string()));
+    }
+
+    /// A probe that reports `version` (the help text lists no `--plugin-dir`:
+    /// the flag is hidden on real binaries too).
+    fn versioned(version: &str) -> CliProbe {
+        CliProbe::from_features(crate::probe::CliFeatures::from_outputs(
+            Some(version),
+            "      --no-subagents\n",
+        ))
+    }
+
+    fn args_with(spec: &CliSpec, write: bool, probe: &CliProbe) -> (Vec<String>, TurnScratch) {
+        let mut scratch = TurnScratch::default();
+        let a = GrokBackend
+            .build_command(spec, &request(write), probe, &mut scratch)
+            .unwrap()
+            .1;
+        (a, scratch)
+    }
+
+    fn value_of<'a>(a: &'a [String], flag: &str) -> Vec<&'a str> {
+        a.windows(2)
+            .filter(|w| w[0] == flag)
+            .map(|w| w[1].as_str())
+            .collect()
+    }
+
+    #[test]
+    fn version_parsing_gates_the_plugin_dir() {
+        assert_eq!(
+            parse_semver("grok 1.0.104 (c886b8920efa) [stable]"),
+            Some((1, 0, 104))
+        );
+        assert_eq!(parse_semver("grok"), None);
+        let spec = spec();
+        assert!(bebok_mcp_mounted(&spec, &versioned("grok 1.0.104 (x)")));
+        assert!(bebok_mcp_mounted(&spec, &versioned("grok 1.1.0")));
+        assert!(!bebok_mcp_mounted(&spec, &versioned("grok 1.0.89 (x)")));
+        // No version answer: the flag may not exist, so it is not emitted.
+        assert!(!bebok_mcp_mounted(&spec, &CliProbe::new(String::new())));
+    }
+
+    #[test]
+    fn mounted_bebok_tools_add_a_plugin_dir_and_the_preference() {
+        let probe = versioned("grok 1.0.104 (c886b8920efa) [stable]");
+        let (a, _scratch) = args_with(&spec(), false, &probe);
+
+        let dirs = value_of(&a, "--plugin-dir");
+        assert_eq!(dirs.len(), 1);
+        let dir = std::path::Path::new(dirs[0]);
+        let mcp: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(".mcp.json")).unwrap()).unwrap();
+        let server = &mcp["mcpServers"][BEBOK_TURN_SERVER];
+        let server_args: Vec<&str> = server["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert_eq!(server_args, ["mcp", "--project", "/tmp", "--read-only"]);
+        let manifest: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join(".claude-plugin/plugin.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(manifest["name"], "bebok-turn");
+
+        let rules = value_of(&a, "--rules");
+        assert_eq!(rules.len(), 1);
+        assert!(rules[0].starts_with("be terse\n\nProject files"));
+        assert!(rules[0].contains("bebok_turn__read_file"));
+
+        // Only the per-turn server is pre-granted; MCP dispatch stays, the
+        // native read tools go, and read-only still removes mutating tools.
+        assert!(value_of(&a, "--allow").contains(&BEBOK_TURN_ALLOW));
+        let denied = value_of(&a, "--disallowed-tools");
+        assert_eq!(denied, [format!("{MUTATING_TOOLS},{NATIVE_READ_TOOLS}")]);
+        assert!(!denied[0].contains("use_tool"));
+        assert!(a.windows(2).any(|w| w == ["--permission-mode", "plan"]));
+
+        // A write turn mounts a writable server and keeps its edit grants.
+        let (w, _scratch) = args_with(&spec(), true, &probe);
+        let dir = value_of(&w, "--plugin-dir")[0].to_string();
+        let mcp = std::fs::read_to_string(std::path::Path::new(&dir).join(".mcp.json")).unwrap();
+        assert!(!mcp.contains("--read-only"));
+        assert!(value_of(&w, "--allow").contains(&"Bash"));
+        assert!(value_of(&w, "--allow").contains(&BEBOK_TURN_ALLOW));
+        assert_eq!(value_of(&w, "--disallowed-tools"), [NATIVE_READ_TOOLS]);
+    }
+
+    #[test]
+    fn unmounted_turns_get_no_plugin_or_preference() {
+        let probe = versioned("grok 1.0.104 (c886b8920efa) [stable]");
+        let user = CliSpec {
+            profile: crate::spec::ProfileMode::User,
+            ..spec()
+        };
+        let off = CliSpec {
+            bebok_tools: false,
+            ..spec()
+        };
+        for (spec, probe) in [
+            (&user, &probe),
+            (&off, &probe),
+            // Too old for `--plugin-dir`.
+            (&spec(), &versioned("grok 1.0.89")),
+        ] {
+            let (a, _scratch) = args_with(spec, false, probe);
+            assert!(!a.contains(&"--plugin-dir".to_string()));
+            assert_eq!(value_of(&a, "--rules"), ["be terse"]);
+            assert!(!a.iter().any(|x| x.contains("bebok_turn")));
+            assert_eq!(
+                value_of(&a, "--disallowed-tools"),
+                [format!("{MUTATING_TOOLS},{MCP_META_TOOLS}")]
+            );
+        }
     }
 
     #[test]

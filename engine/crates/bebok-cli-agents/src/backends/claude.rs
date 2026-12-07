@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::backend::{
     CliBackend, CliCapabilities, CliError, CliEvent, CliProbe, CliRequest, CliStreamState,
-    PromptBlock, TurnScratch,
+    PromptBlock, ToolReadiness, TurnScratch,
 };
 use crate::profile::{
     ProfileFile, ProfileInput, ProfileWriter, RenderedProfile, deep_merge, read_project_layer,
@@ -39,6 +39,45 @@ const ARGV_TEXT_BUDGET: usize = if cfg!(windows) { 6_000 } else { 100_000 };
 /// CLI and have changed between releases, while an explicit tool denial is
 /// enforced by its tool dispatcher.
 const MUTATING_TOOLS: [&str; 3] = ["Edit", "Write", "Bash"];
+
+/// The CLI's own read and search tools. Withheld when Bebok's `mcp__bebok__*`
+/// tools are mounted (`read_file`, `grep`, `glob`, `list_dir` replace them),
+/// so the model cannot quietly read the project around Bebok's engine.
+const NATIVE_READ_TOOLS: [&str; 4] = ["Read", "Grep", "Glob", "LS"];
+
+/// Whether this turn mounts Bebok's tools: the profile gates them (see
+/// [`CliSpec::bebok_mcp_active`]) and the binary can read the `mcp.json` that
+/// carries them. Both the argv and the managed-profile paths use this one check.
+fn bebok_mcp_mounted(spec: &CliSpec, probe: &CliProbe) -> bool {
+    spec.bebok_mcp_active() && probe.has("--mcp-config")
+}
+
+/// The system prompt for one turn: the request's text and the project's
+/// `system.append.md`, plus [`BEBOK_TOOLS_PREFERENCE`] when Bebok's tools are
+/// mounted.
+fn turn_system(
+    req_system: Option<&str>,
+    project_append: Option<&str>,
+    mounted: bool,
+) -> Option<String> {
+    let base = system_text(req_system, project_append);
+    if !mounted {
+        return base;
+    }
+    Some(match base {
+        Some(text) => format!("{text}\n\n{BEBOK_TOOLS_PREFERENCE}"),
+        None => BEBOK_TOOLS_PREFERENCE.to_string(),
+    })
+}
+
+/// Appended to the system prompt when Bebok's tools are mounted. Core already
+/// renames the preset's tool mentions to `mcp__bebok__*`; this line states the
+/// preference outright, since the CLI's own tools are otherwise still offered.
+pub(crate) const BEBOK_TOOLS_PREFERENCE: &str = "Project files, search and shell: use the `bebok` MCP tools \
+    (`mcp__bebok__read_file`, `mcp__bebok__grep`, `mcp__bebok__glob`, `mcp__bebok__list_dir`, \
+    `mcp__bebok__bash`, `mcp__bebok__code_index_search`, ...) instead of any built-in Read, Grep, \
+    Glob or LS tool. If a `mcp__bebok__` tool is listed as deferred, load its schema first \
+    (ToolSearch with `select:<name>`) before calling it.";
 
 /// Pre-granted tool list for a write-enabled turn (`extra.allow_write`).
 ///
@@ -111,6 +150,37 @@ impl CliBackend for ClaudeBackend {
         probe.has("--resume")
     }
 
+    /// Claude mounts Bebok's tools per turn (`--mcp-config`) inside a managed
+    /// profile (`--settings`). Nothing is installed globally, so both flags
+    /// must be listed by this binary's `--help`.
+    fn bebok_tools_readiness(&self, probe: &CliProbe) -> ToolReadiness {
+        let help_answered = !probe.features().help.is_empty();
+        let missing = |flag: &str| {
+            let why = if help_answered {
+                "its --help does not list it"
+            } else {
+                "its --help did not answer"
+            };
+            ToolReadiness::Missing(format!(
+                "claude does not advertise {flag} ({why}); Bebok tools need Claude Code with {flag}, so update Claude Code"
+            ))
+        };
+        if !probe.has("--mcp-config") {
+            return missing("--mcp-config");
+        }
+        if !probe.has("--settings") {
+            return missing("--settings");
+        }
+        let strict = if probe.has("--strict-mcp-config") {
+            "listed"
+        } else {
+            "missing (the user's own MCP servers would load next to Bebok's)"
+        };
+        ToolReadiness::Ready(format!(
+            "--mcp-config and --settings listed; --strict-mcp-config {strict}"
+        ))
+    }
+
     /// Build `claude <flags>`, with the prompt on stdin or, as a fallback, on
     /// the command line.
     ///
@@ -168,7 +238,8 @@ impl CliBackend for ClaudeBackend {
         // A managed profile hands the system prompt over as a file of its own
         // (see `render`); in that case this function emits nothing for it.
         let project_append = read_project_layer(&req.cwd, self.id(), "system.append.md")?;
-        let system = system_text(req.system.as_deref(), project_append.as_deref());
+        let bebok_mcp = bebok_mcp_mounted(spec, probe);
+        let system = turn_system(req.system.as_deref(), project_append.as_deref(), bebok_mcp);
         let profile_owns_system = system_file_flag(spec, probe)?.is_some();
         if self.capabilities().system_prompt
             && !profile_owns_system
@@ -225,7 +296,6 @@ impl CliBackend for ClaudeBackend {
         // are pre-granted the same way: under `-p` an unlisted MCP tool is
         // denied outright. Each call is still gated by Bebok's `PreToolUse`
         // hook, and a read-only turn mounts the server with `--read-only`.
-        let bebok_mcp = spec.bebok_mcp_active() && probe.has("--mcp-config");
         if req.write {
             args.push("--permission-mode".to_string());
             args.push("acceptEdits".to_string());
@@ -243,6 +313,17 @@ impl CliBackend for ClaudeBackend {
             }
             args.push("--disallowedTools".to_string());
             args.extend(MUTATING_TOOLS.iter().map(|t| (*t).to_string()));
+            if bebok_mcp {
+                args.extend(NATIVE_READ_TOOLS.iter().map(|t| (*t).to_string()));
+            }
+        }
+        // With Bebok's tools mounted, the CLI's own read/search tools are
+        // withheld so the model reaches the project through `mcp__bebok__*`,
+        // which runs through Bebok's engine and permission hook. Edit / Write /
+        // Bash keep their write-mode grant: Bebok's tools do not replace them.
+        if req.write && bebok_mcp {
+            args.push("--disallowedTools".to_string());
+            args.extend(NATIVE_READ_TOOLS.iter().map(|t| (*t).to_string()));
         }
 
         // User flags last, so they can override our defaults (their own
@@ -807,7 +888,7 @@ const BEBOK_MCP_ALLOW: &str = "mcp__bebok";
 /// The `mcp.json` entry that mounts Bebok's own tools: this binary in
 /// `mcp` mode, rooted at the project. A read-only turn gets a read-only server,
 /// so the mutating tools are not even listed.
-fn bebok_mcp_server(project: &Path, write: bool) -> Value {
+pub(crate) fn bebok_mcp_server(project: &Path, write: bool) -> Value {
     // Same reasoning as `hook_settings`: run *this* engine binary.
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
@@ -958,9 +1039,10 @@ impl ProfileWriter for ClaudeBackend {
         }
 
         if let Some(flag) = system_file_flag(spec, probe)?
-            && let Some(text) = system_text(
+            && let Some(text) = turn_system(
                 req.system.as_deref(),
                 read_project_layer(project, self.id(), "system.append.md")?.as_deref(),
+                bebok_mcp_mounted(spec, probe),
             )
         {
             out.files.push(ProfileFile {
@@ -1018,8 +1100,29 @@ fn run_failure(value: &Value) -> Option<String> {
     Some(
         match non_empty(value.get("result").and_then(Value::as_str)) {
             Some(text) => text.to_string(),
-            None if subtype.is_empty() => "Claude Code reported an error".to_string(),
-            None => format!("Claude Code reported an error ({subtype})"),
+            None => {
+                // Grok reports failures in an `errors` array with an empty
+                // `result` (e.g. "Not signed in..."), so surface those first.
+                let errors = value
+                    .get("errors")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                match errors {
+                    Some(text) => text,
+                    None if subtype.is_empty() => "Claude Code reported an error".to_string(),
+                    None => format!("Claude Code reported an error ({subtype})"),
+                }
+            }
         },
     )
 }
@@ -1559,6 +1662,11 @@ mod tests {
                 r#"{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key"}"#,
                 "Invalid API key",
             ),
+            // Grok reports failures in `errors` with an empty `result`.
+            (
+                r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Not signed in. To authenticate without a browser, run:\n  grok login --device-code"]}"#,
+                "Not signed in",
+            ),
         ];
         for (line, expected) in cases {
             let mut st = CliStreamState::default();
@@ -1723,6 +1831,91 @@ mod tests {
                 .iter()
                 .all(|a| a != "mcp__bebok")
         );
+    }
+
+    #[test]
+    fn mounted_bebok_tools_withhold_the_native_read_tools() {
+        let probe = probe_with(&["--mcp-config"]);
+        let spec = CliSpec {
+            bebok_tools: true,
+            ..spec_with(&[])
+        };
+
+        let read_only = args_with(&spec, &request(), &probe);
+        let denied = position(&read_only, "--disallowedTools");
+        assert_eq!(
+            &read_only[denied + 1..denied + 8],
+            ["Edit", "Write", "Bash", "Read", "Grep", "Glob", "LS"]
+        );
+
+        // Write mode keeps Edit / Write / Bash granted and still withholds
+        // the native read and search tools.
+        let write = CliRequest {
+            write: true,
+            ..request()
+        };
+        let writable = args_with(&spec, &write, &probe);
+        let allowed = position(&writable, "--allowedTools");
+        let denied = position(&writable, "--disallowedTools");
+        assert!(writable[allowed..denied].iter().any(|a| a == "Bash"));
+        assert!(writable[allowed..denied].iter().any(|a| a == "Edit"));
+        assert_eq!(
+            &writable[denied + 1..denied + 5],
+            ["Read", "Grep", "Glob", "LS"]
+        );
+
+        // Without mounted Bebok tools, the native tools stay as they were.
+        let off = args_with(&spec_with(&[]), &request(), &probe);
+        assert!(off.iter().all(|a| a != "Read" && a != "Grep"));
+        let user = CliSpec {
+            profile: ProfileMode::User,
+            ..spec.clone()
+        };
+        assert!(
+            args_with(&user, &request(), &probe)
+                .iter()
+                .all(|a| a != "Grep")
+        );
+        // A binary without --mcp-config cannot mount them either.
+        let no_mcp = args_with(&spec, &request(), &probe_with(&[]));
+        assert!(no_mcp.iter().all(|a| a != "Grep"));
+    }
+
+    #[test]
+    fn mounted_bebok_tools_add_the_tool_preference_to_the_system_prompt() {
+        assert_eq!(turn_system(None, None, false), None);
+        assert_eq!(
+            turn_system(Some("turn"), None, false).as_deref(),
+            Some("turn")
+        );
+        assert_eq!(
+            turn_system(None, None, true).as_deref(),
+            Some(BEBOK_TOOLS_PREFERENCE)
+        );
+        let mounted = turn_system(Some("turn"), Some("project"), true).unwrap();
+        assert!(mounted.starts_with("turn\n\nproject\n\nProject files"));
+        assert!(mounted.contains("mcp__bebok__read_file"));
+        assert!(mounted.contains("ToolSearch"));
+    }
+
+    #[test]
+    fn managed_profile_system_file_carries_the_preference_only_when_mounted() {
+        let probe = probe_with(&PROFILE_FLAGS);
+        let req = CliRequest {
+            system: Some("be terse".to_string()),
+            ..request()
+        };
+        let on = CliSpec {
+            bebok_tools: true,
+            ..spec_with(&[])
+        };
+        let rendered = render_with(&on, &req, &probe).expect("renders");
+        let system = file_of(&rendered, "system.md");
+        assert!(system.starts_with("be terse"));
+        assert!(system.contains(BEBOK_TOOLS_PREFERENCE));
+
+        let off = render_with(&spec_with(&[]), &req, &probe).expect("renders");
+        assert!(!file_of(&off, "system.md").contains("mcp__bebok__"));
     }
 
     #[test]

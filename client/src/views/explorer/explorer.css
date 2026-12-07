@@ -1048,3 +1048,83 @@
   background: var(--surface-1);
   min-width: 150px;
 }
+
+/* --- Document preview (DOCX/XLSX/PPTX/ODT/RTF/EPUB extracted text) ----- */
+
+.doc-preview {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.doc-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  padding: 6px var(--space-10);
+  font-size: var(--fs-11);
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-1);
+  min-width: 0;
+}
+
+.doc-kind {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.doc-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.doc-units {
+  flex: none;
+}
+
+.doc-note {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-faint);
+}
+
+.doc-notext {
+  flex: none;
+  padding: 6px var(--space-10);
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.doc-error {
+  margin: var(--space-12);
+  padding: 8px var(--space-10);
+  font-size: var(--fs-12);
+  color: var(--danger);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-control-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.doc-text {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+  padding: 16px 22px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-12-5);
+  line-height: 1.6;
+  color: var(--code-text-strong);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

@@ -104,4 +104,49 @@ describe('DebugView (F2-20/F2-21)', () => {
 
     expect(fixture.componentInstance.maxCharsLabel()).toContain('10 000');
   });
+
+  it('renders copy buttons for request/response JSON with data-testids', async () => {
+    spyOn(engine, 'debugLog').and.returnValue(
+      Promise.resolve({
+        entries: [],
+        maxChars: 10000,
+        calls: [
+          {
+            id: 7,
+            ts: 1700000000000,
+            model: 'test-model',
+            request: { hello: 'world' },
+            response: { ok: true },
+          },
+        ],
+      }),
+    );
+
+    await fixture.componentInstance.refresh();
+    fixture.componentInstance.expanded.set(new Set([7]));
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const reqBtn = el.querySelector(
+      '[data-testid="copy-debug-request-7"]',
+    ) as HTMLButtonElement | null;
+    const resBtn = el.querySelector(
+      '[data-testid="copy-debug-response-7"]',
+    ) as HTMLButtonElement | null;
+    expect(reqBtn).withContext('request copy button').not.toBeNull();
+    expect(resBtn).withContext('response copy button').not.toBeNull();
+    expect(reqBtn!.getAttribute('aria-label')).toBe('Copy request JSON');
+    expect(resBtn!.getAttribute('aria-label')).toBe('Copy response JSON');
+
+    const menus = TestBed.inject(
+      (await import('../../ui/context-menu/context-menu.service')).ContextMenuService,
+    );
+    spyOn(menus, 'copyText').and.resolveTo(true);
+    reqBtn!.click();
+    await fixture.whenStable();
+    expect(menus.copyText).toHaveBeenCalledWith(
+      fixture.componentInstance.jsonText({ hello: 'world' }),
+    );
+  });
 });

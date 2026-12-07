@@ -1,0 +1,354 @@
+/* PR1 host: session sharing dialog. Modal backdrop + card, same language as
+   the permission / question prompts (warning accent, panel surface). */
+
+.share-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 8vh var(--space-16) var(--space-16);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+}
+
+.share {
+  width: min(720px, 100%);
+  max-height: 84vh;
+  overflow: auto;
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  padding: var(--space-14) var(--space-16);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.share-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warning);
+  flex: none;
+}
+
+.share-title {
+  margin: 0;
+  font-size: var(--fs-13-5);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.tunnel {
+  font-size: var(--fs-11);
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-faint);
+}
+
+.tunnel[data-state='connected'] {
+  color: var(--success);
+  border-color: var(--success);
+}
+
+.tunnel[data-state='starting'] {
+  color: var(--warning);
+  border-color: var(--warning);
+}
+
+.tunnel[data-state='error'],
+.tunnel[data-state='unavailable'] {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.share-close {
+  margin-left: auto;
+  background: transparent;
+  border: 0;
+  color: var(--text-faint);
+  font-size: var(--fs-14);
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.share-close:hover {
+  color: var(--text);
+}
+
+.share-warning {
+  margin: 0;
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--warning);
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  border-radius: var(--radius-control-sm);
+  padding: 8px 10px;
+}
+
+.share-disabled,
+.share-error {
+  margin: 0;
+  font-size: var(--fs-12-5);
+  color: var(--danger);
+}
+
+.share-create {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-10);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control-sm);
+  padding: var(--space-10) var(--space-12);
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+}
+
+.field-label {
+  font-size: var(--fs-11);
+  text-transform: uppercase;
+  letter-spacing: var(--label-tracking);
+  color: var(--text-faint);
+}
+
+.field-select {
+  font: inherit;
+  font-size: var(--fs-12-5);
+  padding: 4px 8px;
+  border-radius: var(--radius-control-sm);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  font-size: var(--fs-12-5);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.check-hint {
+  font-size: var(--fs-11-5);
+  color: var(--text-faint);
+  flex-basis: 100%;
+}
+
+.share-create .primary {
+  margin-left: auto;
+}
+
+.invite {
+  display: flex;
+  gap: var(--space-14);
+  align-items: flex-start;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-2);
+  padding: var(--space-12);
+}
+
+.qr {
+  flex: none;
+  background: #fff;
+  border-radius: var(--radius-control-sm);
+  padding: 6px;
+  line-height: 0;
+}
+
+.qr img {
+  display: block;
+  width: 152px;
+  height: 152px;
+}
+
+.invite-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+}
+
+.row-label {
+  width: 74px;
+  flex: none;
+  font-size: var(--fs-11);
+  text-transform: uppercase;
+  letter-spacing: var(--label-tracking);
+  color: var(--text-faint);
+}
+
+.row-value {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-value.code {
+  letter-spacing: 2px;
+  font-size: var(--fs-13);
+}
+
+.row-value.muted {
+  color: var(--text-faint);
+  font-family: inherit;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.section-title {
+  margin: 0;
+  font-size: var(--fs-11);
+  text-transform: uppercase;
+  letter-spacing: var(--label-tracking);
+  color: var(--text-faint);
+}
+
+.invite-list,
+.guest-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.invite-row,
+.guest-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control-sm);
+  padding: 6px 10px;
+  background: var(--surface-2);
+}
+
+.invite-row.active {
+  border-color: var(--accent, var(--border-strong));
+}
+
+.guest-name {
+  font-size: var(--fs-12-5);
+  color: var(--text);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: var(--text);
+  font: inherit;
+}
+
+.link code {
+  font-family: var(--font-mono);
+  letter-spacing: 1px;
+}
+
+.badge {
+  font-size: var(--fs-10-5, 10.5px);
+  color: var(--text-faint);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 6px;
+}
+
+.share-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+button {
+  font-size: var(--fs-12-5);
+  padding: 5px 14px;
+  border-radius: var(--radius-control-sm);
+  cursor: pointer;
+}
+
+button.primary {
+  background: var(--success);
+  border: 1px solid var(--success);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+button.ghost {
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  color: var(--text-muted);
+}
+
+button.ghost:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--text-muted);
+}
+
+button.danger {
+  background: transparent;
+  border: 1px solid var(--danger);
+  color: var(--danger);
+}
+
+button.danger:hover:not(:disabled) {
+  background: rgba(226, 100, 95, 0.12);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.role {
+  min-width: 110px;
+}
+
+@media (max-width: 620px) {
+  .invite {
+    flex-direction: column;
+  }
+}
