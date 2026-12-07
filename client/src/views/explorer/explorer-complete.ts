@@ -1,6 +1,5 @@
 /**
- * Pure helpers for the Explorer editor's completion popup (Step 3 of
- * `docs/editor-completion.md`): identifier prefix at the caret, member
+ * Pure helpers for the Explorer editor's completion popup: identifier prefix at the caret, member
  * triggers, byte offset for `POST /fs/complete`, Lapce-style fuzzy ranking
  * between requests, popup placement and caret measurement in the
  * transparent `<textarea>`.

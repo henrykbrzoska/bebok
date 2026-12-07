@@ -181,8 +181,7 @@ yet and nothing is released.
   `gzip`, `realpath`, `basename`, `dirname`, `sha256sum`, `base64`.
 - Right-click context menus (chat, Explorer, terminal, debug log, settings):
   one DOM overlay shared by the web and Tauri builds, per-view providers
-  (`client/src/views/*/[view].menus.ts`) — see
-  [docs/context-menu.md](docs/context-menu.md).
+  (`client/src/views/*/[view].menus.ts`).
 
 ## Supported providers
 

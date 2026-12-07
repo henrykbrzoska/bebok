@@ -6,7 +6,6 @@
 > "Save / Discard on navigation away" guard. Remaining: binary guard +
 > external open (§2), agent integration (§3),
 > navigation/search/breadcrumbs/icons (§4), multi-root/worktrees (§5).
-> Next: editor autocomplete — see [`editor-completion.md`](./editor-completion.md).
 
 Status: the Explorer is a read-only browser with preview and edit.
 Tree rows and the pane header already have context menus
