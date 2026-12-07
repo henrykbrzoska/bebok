@@ -43,8 +43,11 @@ const MCP_META_TOOLS: &str = "search_tool,use_tool";
 
 /// Rules pre-granted on a write-enabled turn. Headless runs cannot answer a
 /// prompt, so a tool that is not allowed is simply cancelled. `always-approve`
-/// (`bypassPermissions`) is never used.
-const WRITE_ALLOW: [&str; 3] = ["Bash", "Edit", "Write"];
+/// (`bypassPermissions`) is never used. Names are Grok's own
+/// (`run_terminal_command`, not Claude's `Bash`): pre-granting a foreign name
+/// grants nothing, and every shell call is then cancelled as
+/// "User cancelled the execution".
+const WRITE_ALLOW: [&str; 3] = ["run_terminal_command", "search_replace", "write"];
 
 /// Name of the per-turn MCP server that carries Bebok's tools; Grok exposes
 /// them as `bebok_turn__<tool>`. Deliberately not `bebok`: Grok also imports
@@ -297,11 +300,23 @@ impl CliBackend for GrokBackend {
         } else {
             args.push("--permission-mode".to_string());
             args.push("plan".to_string());
+        }
+        // Grok's own mutating tools (terminal, search & replace, write) are
+        // denied on a read-only turn and whenever Bebok's tools are mounted
+        // (then the shell must go through `bebok_turn__bash`, which a
+        // headless run would otherwise cancel for lack of an approver).
+        // Exactly once: the branches above share this rule.
+        if !req.write || bebok_mcp {
             denied.push(MUTATING_TOOLS);
         }
         if bebok_mcp {
             args.push("--allow".to_string());
             args.push(BEBOK_TURN_ALLOW.to_string());
+            // With Bebok's tools mounted the shell must go through
+            // `bebok_turn__bash`: Grok's own read / search tools are withheld
+            // so the model cannot pick a native tool (`MUTATING_TOOLS` are
+            // denied once in the branch above). `search_tool` / `use_tool`
+            // stay: they are the MCP dispatch.
             denied.push(NATIVE_READ_TOOLS);
         } else {
             denied.push(MCP_META_TOOLS);
@@ -406,7 +421,10 @@ mod tests {
             a.windows(2)
                 .any(|w| w == ["--permission-mode", "acceptEdits"])
         );
-        assert!(a.windows(2).any(|w| w == ["--allow", "Bash"]));
+        assert!(
+            a.windows(2)
+                .any(|w| w == ["--allow", "run_terminal_command"])
+        );
         assert!(
             !a.iter()
                 .any(|x| x.contains("bypass") || x == "--always-approve")
@@ -488,7 +506,9 @@ mod tests {
         assert!(rules[0].contains("bebok_turn__read_file"));
 
         // Only the per-turn server is pre-granted; MCP dispatch stays, the
-        // native read tools go, and read-only still removes mutating tools.
+        // native read tools go, and Grok's own mutating tools (including
+        // `run_terminal_command`) are denied so the shell goes through
+        // `bebok_turn__bash`. A read-only `plan` run denies them anyway.
         assert!(value_of(&a, "--allow").contains(&BEBOK_TURN_ALLOW));
         let denied = value_of(&a, "--disallowed-tools");
         assert_eq!(denied, [format!("{MUTATING_TOOLS},{NATIVE_READ_TOOLS}")]);
@@ -500,9 +520,12 @@ mod tests {
         let dir = value_of(&w, "--plugin-dir")[0].to_string();
         let mcp = std::fs::read_to_string(std::path::Path::new(&dir).join(".mcp.json")).unwrap();
         assert!(!mcp.contains("--read-only"));
-        assert!(value_of(&w, "--allow").contains(&"Bash"));
+        assert!(value_of(&w, "--allow").contains(&"run_terminal_command"));
         assert!(value_of(&w, "--allow").contains(&BEBOK_TURN_ALLOW));
-        assert_eq!(value_of(&w, "--disallowed-tools"), [NATIVE_READ_TOOLS]);
+        assert_eq!(
+            value_of(&w, "--disallowed-tools"),
+            [format!("{MUTATING_TOOLS},{NATIVE_READ_TOOLS}")]
+        );
     }
 
     #[test]
