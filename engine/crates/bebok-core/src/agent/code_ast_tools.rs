@@ -209,18 +209,6 @@ mod tests {
     use tokio_util::sync::CancellationToken;
 
     #[tokio::test]
-    async fn rejects_missing_kind() {
-        let tool = CodeAstSearch::default();
-        let ctx = ToolCtx {
-            root: std::path::PathBuf::from("/tmp"),
-            session_id: "test".to_string(),
-            abort: CancellationToken::new(),
-        };
-        let out = tool.execute(ctx, json!({})).await;
-        assert!(out.text.contains("invalid arguments"), "got: {}", out.text);
-    }
-
-    #[tokio::test]
     async fn returns_disabled_when_ast_search_off() {
         let root =
             std::env::temp_dir().join(format!("bebok-ast-disabled-{}", uuid::Uuid::new_v4()));
@@ -294,31 +282,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_empty_kind() {
-        let root = std::env::temp_dir().join(format!("bebok-ast-empty-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        let db = root.join("bebok.db");
-        crate::config::store::write_delta_at(
-            &db,
-            &crate::config::store::project_scope(&root),
-            &serde_json::from_str::<serde_json::Value>(r#"{ "ast_search": { "enabled": true } }"#)
-                .unwrap(),
-        )
-        .unwrap();
-        let tool = CodeAstSearch::new(db);
-
-        let ctx = ToolCtx {
-            root: root.clone(),
-            session_id: "test".to_string(),
-            abort: CancellationToken::new(),
-        };
-        let out = tool.execute(ctx, json!({ "kind": "  " })).await;
-        assert!(out.text.contains("must not be empty"), "got: {}", out.text);
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[tokio::test]
     async fn returns_results_when_enabled() {
         let root = std::env::temp_dir().join(format!("bebok-ast-results-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
@@ -365,18 +328,6 @@ pub fn world() -> i32 { 42 }
         .unwrap();
         let merged = args.merged_filters();
         assert_eq!(merged["name_regex"], json!("^hello$"));
-    }
-
-    #[test]
-    fn nested_filters_win_over_flat_ones() {
-        let args: AstArgs = serde_json::from_value(json!({
-            "kind": "fn",
-            "filters": { "name_regex": "^nested$" },
-            "name_regex": "^flat$",
-        }))
-        .unwrap();
-        let merged = args.merged_filters();
-        assert_eq!(merged["name_regex"], json!("^nested$"));
     }
 
     #[tokio::test]

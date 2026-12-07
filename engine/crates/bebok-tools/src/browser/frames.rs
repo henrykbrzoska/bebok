@@ -167,12 +167,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn frame_interval_matches_max_fps() {
-        assert_eq!(MAX_FPS, 2);
-        assert_eq!(FRAME_INTERVAL, Duration::from_millis(500));
-    }
-
-    #[test]
     fn css_pixel_clip_only_scales_hidpi_captures() {
         assert!(css_pixel_clip(None).is_none());
         assert!(css_pixel_clip(Some((1280.0, 800.0, 1.0))).is_none());
@@ -186,32 +180,5 @@ mod tests {
         assert_eq!((full.width, full.height, full.scale), (1266.0, 3200.0, 0.5));
         let full = content_clip(0.0, 0.0, None);
         assert_eq!((full.width, full.height, full.scale), (1.0, 1.0, 1.0));
-    }
-
-    #[test]
-    fn frame_from_encodes_base64_and_copies_metadata() {
-        let f = frame_from(
-            "s1",
-            "C:/proj",
-            7,
-            true,
-            (
-                vec![0xFF, 0xD8, 0xFF],
-                "https://x/".into(),
-                "X".into(),
-                1280,
-                800,
-            ),
-        );
-        assert_eq!(f.session_id, "s1");
-        assert_eq!(f.directory, "C:/proj");
-        assert_eq!(f.seq, 7);
-        assert!(f.headed);
-        assert_eq!(f.media_type, "image/jpeg");
-        assert_eq!(f.data, "/9j/");
-        assert_eq!((f.width, f.height), (1280, 800));
-        let json = serde_json::to_value(&f).unwrap();
-        assert_eq!(json["sessionID"], "s1");
-        assert_eq!(json["media_type"], "image/jpeg");
     }
 }

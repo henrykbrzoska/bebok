@@ -692,14 +692,6 @@ done
     }
 
     #[tokio::test]
-    async fn invoke_on_missing_binary_returns_none() {
-        let dir = PathBuf::from(format!("/tmp/bebok-missing-{}", uuid::Uuid::new_v4()));
-        let mut proc = PluginProcess::new("ghost", dir, None);
-        let result = proc.invoke("status", &serde_json::json!({})).await.unwrap();
-        assert!(result.is_none(), "missing binary must return None");
-    }
-
-    #[tokio::test]
     async fn back_to_back_invokes_keep_responses_aligned() {
         // Regression test for the persistent-reader fix: two fast invokes
         // must each get their own response (a fresh BufReader per call

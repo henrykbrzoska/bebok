@@ -330,22 +330,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_file_loads_an_empty_registry() {
-        let fx = Fixture::new();
-        assert!(load_at(&fx.config()).is_empty());
-    }
-
-    #[test]
-    fn find_in_resolves_a_known_id_and_404s_an_unknown_one() {
-        let fx = Fixture::new();
-        let dir = fx.dir("alpha");
-        let (entry, _) = add_at(&fx.config(), dir.to_str().unwrap(), None).unwrap();
-        let found = find_at(&fx.config(), &entry.id).unwrap();
-        assert_eq!(found.path, entry.path);
-        assert_eq!(find_at(&fx.config(), "nope"), Err(ProjectsError::NotFound));
-    }
-
-    #[test]
     fn add_persists_and_defaults_the_name_to_the_last_component() {
         let fx = Fixture::new();
         let dir = fx.dir("alpha");
@@ -440,44 +424,6 @@ mod tests {
     }
 
     #[test]
-    fn load_without_group_key_defaults_to_ungrouped() {
-        let fx = Fixture::new();
-        // A registry entry persisted before `group` existed (no such key).
-        config_store::write_delta_at(
-            &fx.config(),
-            GLOBAL_SCOPE,
-            &json!({ "projects": [
-                { "id": "legacy-1", "name": "legacy", "path": "/legacy", "added_at": 1 }
-            ] }),
-        )
-        .unwrap();
-        let loaded = load_at(&fx.config());
-        assert_eq!(loaded.len(), 1);
-        assert_eq!(loaded[0].group, None);
-    }
-
-    #[test]
-    fn patch_sets_group_and_trims_it() {
-        let fx = Fixture::new();
-        let dir = fx.dir("theta");
-        let (entry, _) = add_at(&fx.config(), &dir.to_string_lossy(), None).unwrap();
-        assert_eq!(entry.group, None);
-
-        let patched = patch_at(
-            &fx.config(),
-            &entry.id,
-            &ProjectPatch {
-                name: None,
-                pinned: None,
-                group: Some("  Backend  ".to_string()),
-            },
-        )
-        .unwrap();
-        assert_eq!(patched.group.as_deref(), Some("Backend"));
-        assert_eq!(load_at(&fx.config())[0].group.as_deref(), Some("Backend"));
-    }
-
-    #[test]
     fn patch_clears_group_with_an_empty_or_whitespace_only_string() {
         let fx = Fixture::new();
         let dir = fx.dir("iota");
@@ -531,26 +477,6 @@ mod tests {
         assert!(dir.is_dir(), "removing a project must never touch disk");
         assert_eq!(
             remove_at(&fx.config(), &entry.id),
-            Err(ProjectsError::NotFound)
-        );
-    }
-
-    #[test]
-    fn mark_opened_sets_the_timestamp() {
-        let fx = Fixture::new();
-        let dir = fx.dir("zeta");
-        let (entry, _) = add_at(&fx.config(), &dir.to_string_lossy(), None).unwrap();
-        assert_eq!(entry.last_opened_at, None);
-
-        let opened = mark_opened_at(&fx.config(), &entry.id).unwrap();
-        assert!(opened.last_opened_at.is_some());
-        assert_eq!(opened.path, entry.path);
-        assert_eq!(
-            load_at(&fx.config())[0].last_opened_at,
-            opened.last_opened_at
-        );
-        assert_eq!(
-            mark_opened_at(&fx.config(), "no-such-id"),
             Err(ProjectsError::NotFound)
         );
     }

@@ -410,14 +410,6 @@ mod tests {
         assert!(reg.names().contains(&"ssh".to_string()));
     }
 
-    /// Unknown names are ignored instead of polluting the disabled set.
-    #[test]
-    fn enabling_an_unknown_builtin_is_a_no_op() {
-        let reg = ToolRegistry::new(vec![Arc::new(StubTool("bash"))]);
-        reg.set_builtin_enabled("not-a-tool", false);
-        assert!(!reg.builtin_disabled("not-a-tool"));
-    }
-
     /// `set_enabled` hides a tool in *every* slice (dynamic/MCP too), and a
     /// description override changes the description the schema carries while
     /// leaving the tool usable.

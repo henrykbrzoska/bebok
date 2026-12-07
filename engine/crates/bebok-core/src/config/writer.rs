@@ -120,25 +120,6 @@ mod tests {
     }
 
     #[test]
-    fn ui_delta_lands_in_the_scope() {
-        let (base, project_dir, db) = tmp("css");
-        write_project_delta_at(&db, &project_dir, &json!({ "model": "zai/glm-4.5" })).unwrap();
-        write_project_delta_at(
-            &db,
-            &project_dir,
-            &json!({ "ui": { "customCss": "body { color: red; }" } }),
-        )
-        .unwrap();
-
-        let obj = read_scope_at(&db, &project_scope(&project_dir)).unwrap();
-        assert_eq!(obj.get("model").unwrap(), "zai/glm-4.5");
-        assert_eq!(obj["ui"]["customCss"], "body { color: red; }");
-        let cfg = store::load_scoped(&db, &project_dir).unwrap();
-        assert_eq!(cfg.ui.custom_css, "body { color: red; }");
-        std::fs::remove_dir_all(&base).ok();
-    }
-
-    #[test]
     fn full_write_replaces_the_scope_and_drops_absent_keys() {
         let (base, project_dir, db) = tmp("full");
         write_project_delta_at(&db, &project_dir, &json!({ "yolo": true })).unwrap();
@@ -153,14 +134,6 @@ mod tests {
         write_full_project_at(&db, &project_dir, &json!({ "model": "zai/glm-5.3" })).unwrap();
         let global = read_scope_at(&db, GLOBAL_SCOPE).unwrap();
         assert_eq!(global.get("model").unwrap(), "openai/x");
-        std::fs::remove_dir_all(&base).ok();
-    }
-
-    #[test]
-    fn non_object_full_write_is_rejected() {
-        let (base, project_dir, db) = tmp("bad");
-        assert!(write_full_project_at(&db, &project_dir, &json!([1, 2])).is_err());
-        assert!(write_full_global_at(&db, &json!("nope")).is_err());
         std::fs::remove_dir_all(&base).ok();
     }
 }

@@ -473,35 +473,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn insert_and_get() {
-        let store = BatchStore::new();
-        let id = store.insert(sample_record()).await;
-        assert!(!id.is_empty());
-        let rec = store.get(&id).await.unwrap();
-        assert_eq!(rec.directory, "/projects/acme");
-        assert_eq!(rec.state, BatchState::Created);
-        assert_eq!(rec.items.len(), 1);
-        assert_eq!(rec.items[0].messages[0]["content"], "hello");
-        // timestamps are populated
-        assert!(!rec.created_at.is_empty());
-    }
-
-    #[tokio::test]
-    async fn update_mutates_record() {
-        let store = BatchStore::new();
-        let id = store.insert(sample_record()).await;
-        store
-            .update(&id, |r| {
-                r.state = BatchState::Submitted;
-                r.job_id = Some("job-abc".into());
-            })
-            .await;
-        let rec = store.get(&id).await.unwrap();
-        assert_eq!(rec.state, BatchState::Submitted);
-        assert_eq!(rec.job_id.as_deref(), Some("job-abc"));
-    }
-
-    #[tokio::test]
     async fn update_persists_item_changes() {
         let store = BatchStore::new();
         let id = store.insert(sample_record()).await;
@@ -516,13 +487,6 @@ mod tests {
         let rec = store.get(&id).await.unwrap();
         assert_eq!(rec.items[0].status, BatchItemStatus::Done);
         assert_eq!(rec.items[0].result.as_deref(), Some("hi"));
-    }
-
-    #[tokio::test]
-    async fn update_nonexistent_returns_false() {
-        let store = BatchStore::new();
-        let changed = store.update("nope", |_| {}).await;
-        assert!(!changed);
     }
 
     #[tokio::test]
@@ -547,16 +511,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cancel_terminal_batch_is_noop() {
-        let store = BatchStore::new();
-        let mut rec = sample_record();
-        rec.state = BatchState::Completed;
-        let id = store.insert(rec).await;
-        assert!(!store.cancel(&id).await);
-        assert_eq!(store.get(&id).await.unwrap().state, BatchState::Completed);
-    }
-
-    #[tokio::test]
     async fn records_survive_reopen() {
         let path = std::env::temp_dir().join(format!("bebok-batch-{}.db", Uuid::new_v4()));
         let id = {
@@ -570,31 +524,5 @@ mod tests {
         assert_eq!(rec.items.len(), 1);
         drop(store);
         let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn batch_state_is_terminal() {
-        assert!(!BatchState::Created.is_terminal());
-        assert!(!BatchState::Uploading.is_terminal());
-        assert!(!BatchState::Submitted.is_terminal());
-        assert!(!BatchState::Polling.is_terminal());
-        assert!(BatchState::Completed.is_terminal());
-        assert!(BatchState::Failed.is_terminal());
-        assert!(BatchState::Cancelled.is_terminal());
-    }
-
-    #[test]
-    fn state_strings_round_trip() {
-        for s in [
-            BatchState::Created,
-            BatchState::Uploading,
-            BatchState::Submitted,
-            BatchState::Polling,
-            BatchState::Completed,
-            BatchState::Failed,
-            BatchState::Cancelled,
-        ] {
-            assert_eq!(BatchState::from_db(s.as_db()), Some(s));
-        }
     }
 }

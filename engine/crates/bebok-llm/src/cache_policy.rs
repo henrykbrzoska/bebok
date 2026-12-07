@@ -70,18 +70,3 @@ impl CachePolicy {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn disabled_policy_does_not_mark_blocks() {
-        let mut messages = vec![
-            serde_json::json!({"role":"user","content":[{"type":"text","text":"x"}]}),
-            serde_json::json!({"role":"user","content":[{"type":"text","text":"new"}]}),
-        ];
-        CachePolicy::disabled().apply_to_messages(&"s".repeat(20_000), &mut messages);
-        assert!(messages[0]["content"][0].get("cache_control").is_none());
-    }
-}

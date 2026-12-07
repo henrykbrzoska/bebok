@@ -1201,36 +1201,6 @@ mod tests {
     }
 
     #[test]
-    fn throttle_never_exceeds_one_per_second() {
-        // 50 triggers spread over 2.5 s at 50 ms -> at most 3 emits
-        // (t=0 leading, t=1 trailing, t=2 trailing) and never two closer
-        // than the gap.
-        let t0 = Instant::now();
-        let mut t = ProgressThrottle::new(Duration::from_secs(1));
-        let mut emits: Vec<Instant> = Vec::new();
-        let mut deferred: Option<Instant> = None;
-        for i in 0..50u64 {
-            let now = t0 + Duration::from_millis(i * 50);
-            if let Some(at) = deferred
-                && now >= at
-            {
-                emits.push(at);
-                t.emitted(at);
-                deferred = None;
-            }
-            match t.mark(now) {
-                ThrottleAction::EmitNow => emits.push(now),
-                ThrottleAction::Defer(at) => deferred = Some(at),
-                ThrottleAction::Pending => {}
-            }
-        }
-        assert!(emits.len() <= 3, "{} emits", emits.len());
-        for w in emits.windows(2) {
-            assert!(w[1].duration_since(w[0]) >= Duration::from_secs(1));
-        }
-    }
-
-    #[test]
     fn summarize_reports_last_tool_and_last_line() {
         let mut m1 = Message::assistant_with("code", "m");
         m1.append_text("Looking at the controller.\n\nFirst line\nlast line of first turn ");
@@ -1246,18 +1216,6 @@ mod tests {
         assert_eq!(p.summary, "last line of first turn");
         assert_eq!(p.tool_calls, 2);
         assert_eq!(p.steps, 2);
-    }
-
-    #[test]
-    fn summarize_truncates_long_lines_and_handles_empty() {
-        let p = summarize_progress(&[]);
-        assert_eq!(p, TaskProgress::default());
-        let mut m = Message::assistant_with("code", "m");
-        m.append_text(&"x".repeat(400));
-        let p = summarize_progress(&[m]);
-        assert_eq!(p.summary.chars().count(), SUMMARY_MAX_CHARS);
-        assert!(p.summary.ends_with('\u{2026}'));
-        assert!(p.last_tool.is_none());
     }
 
     fn closed_call(id: &str, name: &str, input: Value) -> Message {

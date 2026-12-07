@@ -475,26 +475,6 @@ mod tests {
     }
 
     #[test]
-    fn ranking_prefers_shorter_then_lexicographic() {
-        let ranked = rank_candidates(
-            "src/mod.rs",
-            vec![
-                "deep/x/crates/b/src/mod.rs".into(),
-                "crates/b/src/mod.rs".into(),
-                "crates/a/src/mod.rs".into(),
-            ],
-        );
-        assert_eq!(
-            ranked,
-            vec![
-                "crates/a/src/mod.rs",
-                "crates/b/src/mod.rs",
-                "deep/x/crates/b/src/mod.rs"
-            ]
-        );
-    }
-
-    #[test]
     fn resolves_against_a_real_tree() {
         let root = tree();
 

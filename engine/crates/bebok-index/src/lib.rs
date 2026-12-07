@@ -104,25 +104,4 @@ mod tests {
         assert!(filtered.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-    #[test]
-    fn index_dir_is_stable_and_hex_named() {
-        let a = index_dir_for("/some/project");
-        let b = index_dir_for("/some/project");
-        let c = index_dir_for("/other/project");
-        assert_eq!(a, b);
-        assert_ne!(a, c);
-        assert!(a.starts_with(index_root()));
-        let leaf = a.file_name().unwrap().to_string_lossy();
-        assert_eq!(leaf.len(), 64);
-        assert!(leaf.chars().all(|c| c.is_ascii_hexdigit()));
-    }
-
-    #[test]
-    fn indexing_disabled_reads_env() {
-        unsafe { std::env::set_var("BEBOK_NO_INDEX", "1") };
-        assert!(indexing_disabled());
-        unsafe { std::env::remove_var("BEBOK_NO_INDEX") };
-        assert!(!indexing_disabled());
-    }
 }

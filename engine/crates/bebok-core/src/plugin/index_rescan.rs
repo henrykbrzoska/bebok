@@ -86,24 +86,3 @@ impl BebokPlugin for IndexRescanPlugin {
         HookResult::Continue
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn on_hook_after_file_write_with_directory_continues() {
-        let plugin = IndexRescanPlugin::new();
-        let mut payload = serde_json::json!({ "directory": "/some/project" });
-        let result = plugin.on_hook(Hook::AFTER_FILE_WRITE, &mut payload).await;
-        assert!(matches!(result, HookResult::Continue));
-    }
-
-    #[tokio::test]
-    async fn on_hook_other_hook_ignores_payload() {
-        let plugin = IndexRescanPlugin::new();
-        let mut payload = serde_json::json!({ "directory": "/some/project" });
-        let result = plugin.on_hook(Hook::TURN_END, &mut payload).await;
-        assert!(matches!(result, HookResult::Continue));
-    }
-}

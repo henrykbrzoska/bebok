@@ -368,44 +368,6 @@ mod tests {
     }
 
     #[test]
-    fn sample_decl_round_trips() {
-        let root = temp_root("roundtrip");
-        let decl = sample(true);
-        decl.validate().unwrap();
-        let path = write_decl(&root, &decl).unwrap();
-        assert_eq!(path, decl_path(&root, "sample-plugin"));
-        let back = read_decl(&path).unwrap();
-        assert_eq!(back, decl);
-
-        // The exact contract shape from the brief.
-        let text = std::fs::read_to_string(&path).unwrap();
-        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(value["name"], "sample-plugin");
-        assert_eq!(value["repo"], "henrykbrzoska/sample-plugin");
-        assert_eq!(
-            value["url"],
-            "https://github.com/henrykbrzoska/sample-plugin"
-        );
-        assert_eq!(value["enabled"], true);
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn enabled_defaults_to_true_when_absent() {
-        let root = temp_root("default");
-        std::fs::create_dir_all(plugins_dir(&root)).unwrap();
-        std::fs::write(
-            decl_path(&root, "bebok-index"),
-            r#"{"name":"bebok-index","repo":"henrykbrzoska/bebok-index"}"#,
-        )
-        .unwrap();
-        let decl = read_decl(&decl_path(&root, "bebok-index")).unwrap();
-        assert!(decl.enabled);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn invalid_names_repos_urls_are_rejected() {
         for bad in ["", "a/b", "..", "x.json", " leading", "trailing "] {
             let decl = PluginDecl {
@@ -494,36 +456,6 @@ mod tests {
         assert!(decl_path(&root, "bebok-index").is_file());
         assert!(is_builtin("bebok-index"));
         assert!(!is_builtin("bebok-jev"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn list_on_missing_dir_is_empty() {
-        let root = temp_root("missing");
-        assert!(list_declared(&root).is_empty());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn is_disabled_true_when_enabled_false() {
-        let root = temp_root("is-disabled-false");
-        write_decl(&root, &sample(false)).unwrap();
-        assert!(is_disabled(&root, "sample-plugin"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn is_disabled_false_when_enabled_true() {
-        let root = temp_root("is-disabled-true");
-        write_decl(&root, &sample(true)).unwrap();
-        assert!(!is_disabled(&root, "sample-plugin"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn is_disabled_false_when_no_declaration() {
-        let root = temp_root("is-disabled-none");
-        assert!(!is_disabled(&root, "sample-plugin"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

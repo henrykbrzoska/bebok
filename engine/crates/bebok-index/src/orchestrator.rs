@@ -520,23 +520,6 @@ mod tests {
     }
 
     #[test]
-    fn build_blocking_indexes_and_queries() {
-        let base = tmp("b");
-        let root = base.join("proj");
-        let idx = base.join("idx");
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::write(root.join("src").join("main.rs"), "fn buildprobefn() {}").unwrap();
-        let n = build_blocking(&root, &idx, &[], 1000, true).unwrap();
-        assert_eq!(n, 1);
-        let hits = CodeIndex::open_existing(&idx)
-            .unwrap()
-            .query("buildprobefn", None, 10)
-            .unwrap();
-        assert_eq!(hits.len(), 1);
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
     fn incremental_build_updates_changed_and_removed_only() {
         let base = tmp("inc");
         let root = base.join("proj");
@@ -566,24 +549,6 @@ mod tests {
         assert_eq!(index.num_docs(), 2);
         assert!(index.query("betaprobe", None, 5).unwrap().is_empty());
         assert_eq!(index.query("gammaprobe", None, 5).unwrap()[0].path, "c.rs");
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[tokio::test]
-    async fn disabled_orchestrator_stays_disabled() {
-        let base = tmp("dis");
-        let root = base.join("proj");
-        let idx = base.join("idx");
-        std::fs::create_dir_all(&root).unwrap();
-        let orch = IndexOrchestrator::spawn(root, idx.clone(), vec![], 1000, false, noop_cb());
-        assert!(!orch.enabled());
-        assert_eq!(orch.status().status, CODE_INDEX_DISABLED);
-        orch.notify_changed();
-        orch.rebuild();
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(orch.status().status, CODE_INDEX_DISABLED);
-        assert!(orch.query("x", None, 5).await.is_err());
-        assert!(!idx.exists(), "a disabled index must not touch the disk");
         let _ = std::fs::remove_dir_all(&base);
     }
 

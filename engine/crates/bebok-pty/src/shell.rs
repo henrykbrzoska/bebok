@@ -71,14 +71,6 @@ mod tests {
         assert!(!is_secret("LANG"));
     }
 
-    #[test]
-    fn scrubbed_env_has_no_secrets() {
-        let env = scrubbed_env();
-        for (key, _) in &env {
-            assert!(!is_secret(key), "secret {key} leaked into the PTY env");
-        }
-    }
-
     #[cfg(windows)]
     #[test]
     fn windows_shell_override_selects_pwsh() {

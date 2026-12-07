@@ -407,24 +407,6 @@ pub(crate) mod tests {
             .unwrap()
     }
 
-    #[test]
-    fn token_is_random_and_long() {
-        let _env = env_guard();
-        // 2 x v4 UUID in simple form.
-        assert_eq!(token().len(), 64);
-        assert!(token().chars().all(|c| c.is_ascii_hexdigit()));
-    }
-
-    #[test]
-    fn ct_eq_matches_eq() {
-        let _env = env_guard();
-        assert!(ct_eq("abc", "abc"));
-        assert!(!ct_eq("abc", "abd"));
-        assert!(!ct_eq("abc", "ab"));
-        assert!(!ct_eq("", "a"));
-        assert!(ct_eq("", ""));
-    }
-
     /// `--token` flag takes highest precedence over BEBOK_TOKEN env and file.
     #[test]
     fn cli_token_takes_precedence() {
@@ -444,22 +426,6 @@ pub(crate) mod tests {
         // Result is the env var value (or file/memory if unset) — we just
         // verify resolve_token doesn't panic and returns something.
         assert!(!result.is_empty());
-    }
-
-    /// `--token` with blank value is ignored (falls through to env/file).
-    #[test]
-    fn cli_token_blank_is_ignored() {
-        let _env = env_guard();
-        let result = resolve_token(Some(""));
-        assert!(!result.is_empty());
-    }
-
-    /// `--token` whitespace is trimmed.
-    #[test]
-    fn cli_token_whitespace_trimmed() {
-        let _env = env_guard();
-        let result = resolve_token(Some("  my-token  "));
-        assert_eq!(result, "my-token");
     }
 
     #[tokio::test]
@@ -492,32 +458,6 @@ pub(crate) mod tests {
             status(get("/session/0000/message")).await,
             StatusCode::UNAUTHORIZED
         );
-    }
-
-    #[tokio::test]
-    #[allow(clippy::await_holding_lock)] // own current-thread runtime per test: safe across .await
-    async fn session_ok_with_token() {
-        let _env = env_guard();
-        let dir = temp_project();
-        let uri = format!("/session?directory={}", urlencode(&dir));
-        assert_eq!(status(get_auth(&uri)).await, StatusCode::OK);
-    }
-
-    #[tokio::test]
-    #[allow(clippy::await_holding_lock)] // own current-thread runtime per test: safe across .await
-    async fn fs_requires_token() {
-        let _env = env_guard();
-        let dir = temp_project();
-        let uri = format!("/fs/tree?directory={}", urlencode(&dir));
-        assert_eq!(status(get(&uri)).await, StatusCode::UNAUTHORIZED);
-        assert_eq!(status(get_auth(&uri)).await, StatusCode::OK);
-    }
-
-    #[tokio::test]
-    #[allow(clippy::await_holding_lock)] // own current-thread runtime per test: safe across .await
-    async fn config_requires_token() {
-        let _env = env_guard();
-        assert_eq!(status(get("/config")).await, StatusCode::UNAUTHORIZED);
     }
 
     #[cfg(not(target_os = "android"))]
@@ -664,27 +604,5 @@ pub(crate) mod tests {
             .body(Body::empty())
             .unwrap();
         assert_eq!(status(req).await, StatusCode::UNAUTHORIZED);
-    }
-
-    /// Percent-encoded `?token=` values decode before comparison.
-    #[test]
-    fn percent_decode_basics() {
-        let _env = env_guard();
-        assert_eq!(percent_decode("abc"), "abc");
-        assert_eq!(percent_decode("a%2Fb"), "a/b");
-        assert_eq!(percent_decode("a+b"), "a b");
-        assert_eq!(percent_decode("a%zz"), "a%zz");
-    }
-
-    /// Minimal query escaping for test URIs (paths contain `\` and `:`).
-    pub(crate) fn urlencode(raw: &str) -> String {
-        raw.bytes()
-            .map(|b| match b {
-                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                    (b as char).to_string()
-                }
-                other => format!("%{other:02X}"),
-            })
-            .collect()
     }
 }

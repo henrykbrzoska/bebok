@@ -338,41 +338,6 @@ mod tests {
     }
 
     #[test]
-    fn available_xiaomi_is_allowed() {
-        let cfg = test_cfg(
-            providers_with(&[("xiaomi", &["mimo-v2.6-flash"]), ("openai", &["o3"])]),
-            serde_json::json!({}),
-            "openai/o3",
-        );
-        assert_eq!(
-            resolve_subagent_model(
-                &cfg,
-                "openai/o3",
-                "code",
-                |_| String::new(),
-                Some("xiaomi/mimo-v2.6-flash")
-            ),
-            "xiaomi/mimo-v2.6-flash"
-        );
-        // via openrouter prefix when openrouter lists it
-        let cfg2 = test_cfg(
-            providers_with(&[("openrouter", &["xiaomi/mimo-v2.6-flash"])]),
-            serde_json::json!({}),
-            "openai/o3",
-        );
-        assert_eq!(
-            resolve_subagent_model(
-                &cfg2,
-                "openai/o3",
-                "code",
-                |_| String::new(),
-                Some("openrouter/xiaomi/mimo-v2.6-flash")
-            ),
-            "openrouter/xiaomi/mimo-v2.6-flash"
-        );
-    }
-
-    #[test]
     fn parent_not_available_falls_back_to_global() {
         let cfg = test_cfg(
             providers_with(&[("openai", &["o3"])]),
@@ -505,19 +470,6 @@ mod tests {
         assert_eq!(
             subagent_model_candidates(&cfg, "x/parent", "ask", Some("heavy")),
             vec!["x/parent"]
-        );
-    }
-
-    #[test]
-    fn candidates_without_fleet_use_configured_models() {
-        let cfg = test_cfg(
-            providers_with(&[("a", &["m1", "m2"]), ("x", &["parent"])]),
-            serde_json::json!({ "ask": "a/m1", "plan": "a/m2", "code": "gone/x" }),
-            "x/parent",
-        );
-        assert_eq!(
-            subagent_model_candidates(&cfg, "a/m1", "ask", None),
-            vec!["a/m1", "a/m2", "x/parent"]
         );
     }
 

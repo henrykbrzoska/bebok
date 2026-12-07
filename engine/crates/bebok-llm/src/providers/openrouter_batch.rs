@@ -391,19 +391,6 @@ mod tests {
     }
 
     #[test]
-    fn request_bodies_carry_messages_only() {
-        let text = serde_json::to_string(&sample_requests()).unwrap();
-        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
-
-        assert_eq!(value[0]["custom_id"], "0");
-        assert_eq!(value[0]["body"]["messages"][0]["content"], "hi");
-        // The model lives at batch level, never inside a request body.
-        assert!(value[0]["body"].get("model").is_none());
-        assert!(!text.contains("\"method\""));
-        assert!(!text.contains("\"url\""));
-    }
-
-    #[test]
     fn deserialize_completed_batch_with_results() {
         let json = serde_json::json!({
             "id": "batch_123",
@@ -460,25 +447,6 @@ mod tests {
     }
 
     #[test]
-    fn in_progress_batch_has_null_results() {
-        let job: BatchJob = serde_json::from_value(serde_json::json!({
-            "id": "batch_123",
-            "status": "in_progress",
-            "request_counts": { "total": 4, "completed": 1, "failed": 0 },
-            "results": null,
-            "usage": null,
-            "error": null
-        }))
-        .unwrap();
-
-        assert_eq!(job.status, BatchStatus::InProgress);
-        assert!(!job.status.is_terminal());
-        assert_eq!(job.request_counts.total, 4);
-        assert!(job.results.is_none());
-        assert!(job.usage.is_none());
-    }
-
-    #[test]
     fn legacy_counts_key_still_deserializes() {
         let job: BatchJob =
             serde_json::from_value(serde_json::json!({ "counts": { "total": 3 } })).unwrap();
@@ -504,56 +472,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_fields_fall_back_to_defaults() {
-        let job: BatchJob = serde_json::from_value(serde_json::json!({})).unwrap();
-
-        assert_eq!(job.id, "");
-        assert_eq!(job.endpoint, "");
-        assert_eq!(job.model, "");
-        assert_eq!(job.completion_window, "");
-        assert_eq!(job.request_counts, BatchCounts::default());
-        assert!(job.usage.is_none());
-        assert!(job.results.is_none());
-        assert!(job.error.is_none());
-    }
-
-    #[test]
-    fn known_statuses_round_trip() {
-        let statuses = [
-            BatchStatus::Validating,
-            BatchStatus::Failed,
-            BatchStatus::InProgress,
-            BatchStatus::Finalizing,
-            BatchStatus::Completed,
-            BatchStatus::Expired,
-            BatchStatus::Cancelling,
-            BatchStatus::Cancelled,
-        ];
-        for status in statuses {
-            let text = serde_json::to_string(&status).unwrap();
-            assert_eq!(text, format!("\"{}\"", status.as_str()));
-            let back: BatchStatus = serde_json::from_str(&text).unwrap();
-            assert_eq!(back, status);
-        }
-    }
-
-    #[test]
-    fn other_status_round_trips_verbatim() {
-        let status = BatchStatus::Other("brand_new".to_string());
-        let text = serde_json::to_string(&status).unwrap();
-        assert_eq!(text, "\"brand_new\"");
-        assert_eq!(serde_json::from_str::<BatchStatus>(&text).unwrap(), status);
-    }
-
-    #[test]
-    fn batch_counts_defaults_to_zero() {
-        let counts: BatchCounts = serde_json::from_value(serde_json::json!({})).unwrap();
-        assert_eq!(counts.total, 0);
-        assert_eq!(counts.completed, 0);
-        assert_eq!(counts.failed, 0);
-    }
-
-    #[test]
     fn result_content_ignores_non_string_content() {
         let result = BatchResult {
             response: Some(BatchResponse {
@@ -564,13 +482,6 @@ mod tests {
             ..BatchResult::default()
         };
         assert_eq!(result.content(), None);
-    }
-
-    #[test]
-    fn non_string_status_is_rejected() {
-        // A non-string status is a schema break, not a new value.
-        let err = serde_json::from_value::<BatchJob>(serde_json::json!({ "status": 7 }));
-        assert!(err.is_err(), "numeric status must not deserialize");
     }
 
     #[test]

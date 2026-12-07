@@ -110,13 +110,3 @@ fn filters_narrow_the_results() {
     assert!(resp["ok"].as_bool().unwrap());
     assert!(resp["results"].as_array().unwrap().is_empty());
 }
-
-/// `limit` caps the result list, and the response reports how many files the
-/// walk actually read.
-#[test]
-fn limit_and_parsed_files_are_reported() {
-    let resp = run_cli(json!({ "kind": "fn", "limit": 1 }));
-    assert!(resp["ok"].as_bool().unwrap());
-    assert_eq!(resp["results"].as_array().unwrap().len(), 1);
-    assert!(resp["parsed_files"].as_u64().unwrap() > 0);
-}

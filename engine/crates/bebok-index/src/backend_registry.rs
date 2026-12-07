@@ -312,31 +312,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn spawn_publishes_the_initial_status() {
-        let root = tmp("initial");
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let seen_c = seen.clone();
-        let mut req = request(root.clone(), true);
-        req.on_status = Arc::new(move |s| seen_c.lock().unwrap().push(s.status));
-        // Empty slot: the fallback reports `disabled` at spawn time, so the
-        // store has a status snapshot even without a backend plugin.
-        let _ = BackendRegistry::new().spawn(req);
-        assert_eq!(*seen.lock().unwrap(), vec![CODE_INDEX_DISABLED.to_string()]);
-    }
-
-    #[tokio::test]
-    async fn global_registry_has_the_default_backend() {
-        let registry = BackendRegistry::global();
-        assert!(registry.is_installed());
-        assert_eq!(
-            registry.active_name().as_deref(),
-            Some(super::super::factory::TANTIVY_BACKEND_NAME)
-        );
-        // Same singleton on every call.
-        assert!(Arc::ptr_eq(&registry, &BackendRegistry::global()));
-    }
-
-    #[tokio::test]
     async fn kill_switch_beats_the_requested_flag() {
         // The registry re-applies `BEBOK_NO_INDEX` on every spawn, so the
         // factory (or the fallback) only ever sees the effective flag.

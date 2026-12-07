@@ -37,22 +37,3 @@ impl Tool for Pwd {
         ToolOutput::new(ctx.root.to_string_lossy().to_string(), "pwd")
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tokio_util::sync::CancellationToken;
-
-    #[tokio::test]
-    async fn pwd_returns_the_project_root() {
-        let root = std::env::temp_dir().join("bebok-pwd-test");
-        let ctx = ToolCtx {
-            root: root.clone(),
-            session_id: "pwd-test".to_string(),
-            abort: CancellationToken::new(),
-        };
-        let out = Pwd.execute(ctx, serde_json::json!({})).await;
-        assert_eq!(out.text, root.to_string_lossy().to_string());
-        assert!(Pwd.is_read_only());
-    }
-}

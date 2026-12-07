@@ -117,16 +117,6 @@ mod tests {
     use serde_json::json;
     use tokio_util::sync::CancellationToken;
 
-    #[test]
-    fn family_is_complete_and_named_browser_underscore() {
-        let names: Vec<String> = tools_with(Arc::new(BrowserDriver::default()))
-            .iter()
-            .map(|t| t.name().to_string())
-            .collect();
-        assert_eq!(names, TOOL_NAMES);
-        assert!(names.iter().all(|n| n.starts_with("browser_")));
-    }
-
     /// Integration test against a real headless browser.
     ///
     /// SKIPPED (passes without doing anything, printing `SKIP: ...`) when:

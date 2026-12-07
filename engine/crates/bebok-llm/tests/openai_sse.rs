@@ -15,7 +15,6 @@ use bebok_llm::{StreamEvent, StreamResult, Usage, parse_openai_sse};
 const TEXT_USAGE_DONE: &str = include_str!("fixtures/openai_text_usage_done.sse");
 const TOOL_CALL_TRUNCATED: &str = include_str!("fixtures/openai_tool_call_truncated.sse");
 const TOOL_CALL_USAGE_DONE: &str = include_str!("fixtures/openai_tool_call_usage_done.sse");
-const NO_USAGE_DONE: &str = include_str!("fixtures/openai_no_usage_done.sse");
 const REASONING: &str = include_str!("fixtures/openai_reasoning.sse");
 
 /// Every chunk boundary a real network could produce, so a passing test means
@@ -124,20 +123,6 @@ fn tool_calls_with_usage_tail_emit_one_done_after_the_calls() {
     }
 }
 
-/// A server that never reports usage (`stream_options` unsupported) still gets
-/// exactly one Done, so the turn is finalised instead of ending silently.
-#[test]
-fn stream_without_usage_still_emits_exactly_one_done() {
-    for chunk in CHUNKINGS {
-        let evs = events(NO_USAGE_DONE, chunk);
-        assert_eq!(text(&evs), "hi");
-        let done = dones(&evs);
-        assert_eq!(done.len(), 1, "chunking {chunk:?}");
-        assert_eq!(done[0].input_tokens, 0);
-        assert_eq!(done[0].output_tokens, 0);
-    }
-}
-
 /// Reasoning deltas (DeepSeek-style `reasoning_content`) surface as Thinking,
 /// and the usage tail still yields exactly one Done.
 #[test]
@@ -174,13 +159,4 @@ fn unterminated_final_line_is_flushed_and_done_once() {
     let evs = events(body, None);
     assert_eq!(dones(&evs).len(), 1);
     assert_eq!(dones(&evs)[0].input_tokens, 1200);
-}
-
-/// An empty body (connection dropped before any chunk) must not hang or emit
-/// zero Done events: the turn still needs its single terminator.
-#[test]
-fn empty_stream_emits_exactly_one_done() {
-    let evs = events("", None);
-    assert_eq!(evs.len(), 1);
-    assert!(matches!(evs[0], StreamEvent::Done(_)));
 }

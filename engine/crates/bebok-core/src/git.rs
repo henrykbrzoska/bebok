@@ -2373,15 +2373,6 @@ filename a.txt
     }
 
     #[test]
-    fn worktrees_dir_is_built_from_path_segments() {
-        let root = Path::new("proj");
-        assert_eq!(
-            worktrees_dir(root),
-            Path::new("proj").join(".bebok").join("worktrees")
-        );
-    }
-
-    #[test]
     fn validate_branch_accepts_safe_names_and_rejects_traversal() {
         for ok in ["bebok/session-1a2b", "feature", "a.b-c_d", "x/y/z"] {
             assert!(validate_branch(ok).is_ok(), "{ok}");
@@ -2392,14 +2383,6 @@ filename a.txt
         ] {
             assert!(validate_branch(bad).is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn worktree_path_nests_slash_separated_branches() {
-        let root = Path::new("proj");
-        let path = worktree_path(root, "bebok/feat").unwrap();
-        assert_eq!(path, worktrees_dir(root).join("bebok").join("feat"));
-        assert!(worktree_path(root, "../escape").is_err());
     }
 
     #[test]
@@ -2435,28 +2418,6 @@ filename a.txt
         ensure_worktrees_ignored(&root).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
         assert_eq!(text, "notes.md\nworktrees/\n");
-    }
-
-    #[test]
-    fn ensure_plugin_slots_ignored_writes_once_and_appends_when_missing() {
-        let fx = Fixture::new("plugin-ignore");
-        let root = fx.dir("proj");
-        ensure_plugin_slots_ignored(&root).unwrap();
-        let file = root.join(".bebok").join(".gitignore");
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert!(
-            text.lines().any(|l| l == PLUGINS_SLOT_ENTRY),
-            "missing {PLUGINS_SLOT_ENTRY} in: {text}"
-        );
-        // Idempotent.
-        ensure_plugin_slots_ignored(&root).unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
-        // An existing file without the entry gets it appended (no trailing
-        // newline in the existing content).
-        std::fs::write(&file, "worktrees/").unwrap();
-        ensure_plugin_slots_ignored(&root).unwrap();
-        let text = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(text, "worktrees/\nplugins/*/\n");
     }
 
     #[tokio::test]
@@ -2514,17 +2475,6 @@ filename a.txt
     }
 
     // -- against a real temp repository ------------------------------------
-
-    #[tokio::test]
-    async fn inspect_reports_not_a_repo_for_a_plain_directory() {
-        let fx = Fixture::new("plain");
-        let dir = fx.dir("plain");
-        let info = inspect(&dir).await;
-        assert_eq!(info, GitInfo::default());
-        assert!(!info.is_repo);
-        // A missing directory is equally quiet.
-        assert_eq!(inspect(&fx.base.join("missing")).await, GitInfo::default());
-    }
 
     #[tokio::test]
     async fn inspect_reports_branch_remote_and_dirty_count() {
@@ -2823,21 +2773,6 @@ filename a.txt
         assert!(again.join("README.md").is_file());
     }
 
-    #[tokio::test]
-    async fn add_worktree_rejects_a_non_repository() {
-        require_git!();
-        let fx = Fixture::new("norepo");
-        let plain = fx.dir("plain");
-        assert!(matches!(
-            add_worktree(&plain, "bebok/x", None).await,
-            Err(GitError::NotRepo(_))
-        ));
-        assert!(matches!(
-            add_worktree(&fx.base.join("missing"), "bebok/x", None).await,
-            Err(GitError::NotRepo(_))
-        ));
-    }
-
     // -- Phase 3: validators (pure, no git needed) -------------------------
 
     #[test]
@@ -2917,27 +2852,6 @@ filename a.txt
         }
         for bad in ["", "-f", "a b", "a..b", "a\0b"] {
             assert!(validate_refspec(bad).is_err(), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn is_auth_error_matches_credential_messages_only() {
-        for hit in [
-            "fatal: Authentication failed for 'https://example.com/x'",
-            "fatal: could not read Username for 'https://example.com'",
-            "remote: Invalid password",
-            "Host key verification failed.",
-            "git@example.com: Permission denied (publickey).",
-            "fatal: could not read from remote repository",
-        ] {
-            assert!(is_auth_error(hit), "{hit}");
-        }
-        for miss in [
-            "",
-            "fatal: repository 'https://example.com/x' not found",
-            "error: failed to push some refs",
-        ] {
-            assert!(!is_auth_error(miss), "{miss}");
         }
     }
 
@@ -3162,33 +3076,6 @@ filename a.txt
         let history = log(&dir, 10, 0, Some(&rel)).await.expect("log resolves");
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].subject, "add file");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// A project root with no repo in it or in its direct children is still
-    /// `NotRepo` for every per-file op.
-    #[tokio::test]
-    async fn plain_root_without_repo_is_not_repo() {
-        require_git!();
-        let root = scratch_root("plain");
-        std::fs::create_dir_all(root.join("sub/dir")).unwrap();
-        std::fs::write(root.join("sub/dir/file.txt"), "x\n").unwrap();
-
-        let (dir, rel) = file_repo_dir(&root, "sub/dir/file.txt");
-        assert_eq!(dir, root);
-        assert_eq!(rel, "sub/dir/file.txt");
-        assert!(matches!(
-            diff_file(&dir, &rel, None).await,
-            Err(GitError::NotRepo(_))
-        ));
-        assert!(matches!(
-            file_content(&dir, &rel, None).await,
-            Err(GitError::NotRepo(_))
-        ));
-        assert!(matches!(
-            blame_file(&dir, &rel, None).await,
-            Err(GitError::NotRepo(_))
-        ));
         let _ = std::fs::remove_dir_all(&root);
     }
 

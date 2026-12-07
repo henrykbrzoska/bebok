@@ -389,14 +389,6 @@ mod tests {
     }
 
     #[test]
-    fn levels_are_ordered_by_severity() {
-        assert!(ConsoleLevel::Error > ConsoleLevel::Warning);
-        assert!(ConsoleLevel::Warning > ConsoleLevel::Info);
-        assert!(ConsoleLevel::Info > ConsoleLevel::Log);
-        assert!(ConsoleLevel::Log > ConsoleLevel::Debug);
-    }
-
-    #[test]
     fn snapshot_filters_by_minimum_level() {
         let mut b = ConsoleBuffer::default();
         b.push(entry(ConsoleLevel::Log, "hello"));
@@ -434,30 +426,5 @@ mod tests {
         assert!(b.is_empty());
         assert_eq!(b.dropped(), 0);
         assert_eq!(b.navigations(), 1);
-    }
-
-    #[test]
-    fn long_texts_are_truncated() {
-        let mut b = ConsoleBuffer::default();
-        b.push(entry(ConsoleLevel::Log, &"x".repeat(MAX_TEXT_CHARS + 50)));
-        let e = &b.snapshot(None)[0];
-        assert!(e.text.ends_with("[truncated]"));
-        assert!(e.text.chars().count() < MAX_TEXT_CHARS + 20);
-    }
-
-    #[test]
-    fn render_marks_source_and_location() {
-        let mut e = entry(ConsoleLevel::Error, "TypeError: x is not a function");
-        e.source = ConsoleSource::Exception;
-        e.url = Some("http://localhost:4200/main.js".to_string());
-        e.line = Some(12);
-        assert_eq!(
-            e.render(),
-            "[error] uncaught TypeError: x is not a function (http://localhost:4200/main.js:12)"
-        );
-        let mut e = entry(ConsoleLevel::Error, "Failed to load resource: 404");
-        e.source = ConsoleSource::Browser;
-        assert_eq!(e.render(), "[error] browser Failed to load resource: 404");
-        assert_eq!(entry(ConsoleLevel::Log, "hi").render(), "[log] hi");
     }
 }

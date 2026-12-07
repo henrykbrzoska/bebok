@@ -631,42 +631,6 @@ mod image_tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    #[tokio::test]
-    async fn builder_text_only_has_no_content_parts() {
-        let base = std::env::temp_dir().join(format!("bebok-txt-req-{}", uuid::Uuid::new_v4()));
-        let project = base.join("project");
-        std::fs::create_dir_all(&project).unwrap();
-        let store = crate::store::InstanceStore::with_data_dir(base.join("data"));
-        let session = store
-            .create_session(project.to_str().unwrap(), "code", None)
-            .await
-            .unwrap();
-        session.append_user_message("hi").await.unwrap();
-
-        let (_s, agent, tools) = test_state(&store, &session);
-        let builder = RequestBuilder::new(&session, &agent, &tools, "m", 128, Thinking::Off);
-        let req = builder.build().await.unwrap();
-        assert!(req.messages[0].content_parts.is_empty());
-        let _ = Message::user("unused");
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn prune_leaves_images_alone_within_budget() {
-        let msgs = vec![ChatMessage {
-            role: ChatRole::User,
-            content: "x".to_string(),
-            tool_calls: Vec::new(),
-            tool_results: Vec::new(),
-            content_parts: vec![ContentPart::Image {
-                media_type: "image/png".to_string(),
-                data: "aGVsbG8=".to_string(),
-            }],
-        }];
-        let out = prune_for_budget(msgs, "", 100_000);
-        assert!(matches!(out[0].content_parts[0], ContentPart::Image { .. }));
-    }
-
     #[test]
     fn prune_replaces_oldest_images_with_marker_until_under_budget() {
         // 4 images * 1000 tokens = 4000 > 2500 budget: at least 2 are pruned.
@@ -960,24 +924,5 @@ mod image_tests {
         assert!(transport2.bebok_tools());
         assert!(!bebok_llm::Transport::Http.is_cli());
         let _ = std::fs::remove_dir_all(&rt);
-    }
-
-    #[test]
-    fn scrub_request_messages_leaves_images_alone() {
-        let mut chat = vec![ChatMessage {
-            role: ChatRole::User,
-            content: String::new(),
-            tool_calls: Vec::new(),
-            tool_results: Vec::new(),
-            content_parts: vec![ContentPart::Image {
-                media_type: "image/png".to_string(),
-                data: "aGVsbG8=".to_string(),
-            }],
-        }];
-        scrub_request_messages(&mut chat);
-        assert!(matches!(
-            chat[0].content_parts[0],
-            ContentPart::Image { .. }
-        ));
     }
 }

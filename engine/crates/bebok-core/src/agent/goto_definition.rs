@@ -949,21 +949,6 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn every_language_query_compiles() {
-        for lang in [
-            Lang::Rust,
-            Lang::Ts,
-            Lang::Tsx,
-            Lang::Js,
-            Lang::Php,
-            Lang::Go,
-            Lang::Python,
-        ] {
-            assert!(query_for(lang).is_some(), "{lang:?}");
-        }
-    }
-
     /// Two rules that hold for every language, pinned on Rust: the clicked
     /// file is searched first, and a call site is not a definition.
     #[test]

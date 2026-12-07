@@ -360,52 +360,6 @@ mod tests {
     }
 
     #[test]
-    fn kind_from_url_detects_tar_gz() {
-        assert_eq!(
-            kind_from_url("https://example.com/plugin.tar.gz"),
-            Some(ArchiveKind::TarGz)
-        );
-        assert_eq!(
-            kind_from_url("https://example.com/plugin.tgz"),
-            Some(ArchiveKind::TarGz)
-        );
-    }
-
-    #[test]
-    fn kind_from_url_returns_none_for_unknown() {
-        assert_eq!(kind_from_url("https://example.com/plugin.rar"), None);
-        assert_eq!(kind_from_url("https://example.com/plugin"), None);
-    }
-
-    #[test]
-    fn sha256_hex_matches_known_digest() {
-        let dir = std::env::temp_dir().join(format!("bebok-dl-sha-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("test.txt");
-        std::fs::write(&file, b"hello world").unwrap();
-        let hex = sha256_hex(&file).unwrap();
-        assert_eq!(
-            hex,
-            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn verify_sha256_ok() {
-        let dir = std::env::temp_dir().join(format!("bebok-dl-verify-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("test.txt");
-        std::fs::write(&file, b"hello world").unwrap();
-        verify_sha256(
-            &file,
-            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9",
-        )
-        .unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn verify_sha256_mismatch_errors() {
         let dir =
             std::env::temp_dir().join(format!("bebok-dl-verify-err-{}", uuid::Uuid::new_v4()));

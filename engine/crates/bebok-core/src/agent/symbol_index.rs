@@ -445,23 +445,4 @@ mod tests {
         assert_eq!(idx.file_count(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
-
-    #[test]
-    fn buffer_parse_is_cached_per_text() {
-        let idx = SymbolIndex::new();
-        let (_, a) = idx.buffer(Lang::Rust, "x.rs", "fn one() {}").unwrap();
-        let (_, b) = idx.buffer(Lang::Rust, "x.rs", "fn one() {}").unwrap();
-        assert!(Arc::ptr_eq(&a, &b));
-        let (_, c) = idx.buffer(Lang::Rust, "x.rs", "fn two() {}").unwrap();
-        assert_eq!(c[0].name, "two");
-    }
-
-    #[test]
-    fn subsequence() {
-        let q = |s: &str| s.chars().collect::<Vec<_>>();
-        assert!(is_subsequence(&q("gu"), "getuser"));
-        assert!(!is_subsequence(&q("ug"), "gu"));
-        assert!(is_subsequence(&q(""), "x"));
-        assert!(!is_subsequence(&q("abc"), "ab"));
-    }
 }

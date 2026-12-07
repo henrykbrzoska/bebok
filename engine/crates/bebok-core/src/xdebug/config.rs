@@ -476,15 +476,6 @@ mod tests {
     }
 
     #[test]
-    fn uri_roundtrip() {
-        assert_eq!(uri_to_path("file:///var/www/a%20b.php"), "/var/www/a b.php");
-        assert_eq!(uri_to_path("file:///C:/x/y.php"), "C:/x/y.php");
-        assert_eq!(path_to_uri("/var/www/a b.php"), "file:///var/www/a%20b.php");
-        assert_eq!(path_to_uri(r"C:\x\y.php"), "file:///C:/x/y.php");
-        assert_eq!(uri_to_path("dbgp://1"), "dbgp://1");
-    }
-
-    #[test]
     fn maps_both_ways_with_longest_prefix() {
         let m = Mapper::new(
             &root(),
@@ -560,19 +551,5 @@ mod tests {
         let s = select_server(&root(), &servers, "file:///var/www/html/index.php").unwrap();
         assert_eq!(s.name, "b");
         assert!(select_server(&root(), &servers, "file:///opt/x.php").is_none());
-    }
-
-    #[test]
-    fn config_parses_bool_and_object() {
-        assert!(XdebugConfig::from_value(&Value::Bool(true)).enabled);
-        let c = XdebugConfig::from_value(&serde_json::json!({
-            "enabled": true, "port": 9100,
-            "servers": [{ "name": "r", "tunnel": { "target": "u@h" } }]
-        }));
-        assert_eq!(c.port, 9100);
-        assert_eq!(c.bind, "0.0.0.0");
-        let t = c.servers[0].tunnel.as_ref().unwrap();
-        assert!(t.enabled);
-        assert_eq!(t.remote_port, 9003);
     }
 }

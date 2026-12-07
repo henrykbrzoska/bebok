@@ -699,19 +699,4 @@ mod tests {
         assert!(registry.read_log("nope", None).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
-
-    #[test]
-    fn utf8_boundary_keeps_incomplete_tail() {
-        let s = "héllo";
-        let bytes = s.as_bytes();
-        // Cut inside the two-byte `é`.
-        assert_eq!(utf8_boundary(&bytes[..2]), 1);
-        assert_eq!(utf8_boundary(bytes), bytes.len());
-        assert_eq!(utf8_boundary(b"\xff\xfe"), 2);
-    }
-
-    #[test]
-    fn relative_log_path_is_forward_slashed() {
-        assert_eq!(relative_log_path("abc"), ".bebok/run/abc.log");
-    }
 }

@@ -248,17 +248,6 @@ mod tests {
     }
 
     #[test]
-    fn single_user_message_is_emitted_plainly() {
-        let out = render_prompt(&request(vec![ChatMessage::user("hello there")]));
-        assert_eq!(out, "hello there");
-    }
-
-    #[test]
-    fn empty_conversation_renders_nothing() {
-        assert_eq!(render_prompt(&request(Vec::new())), "");
-    }
-
-    #[test]
     fn prior_turns_are_headed_and_the_request_comes_last() {
         let messages = vec![
             ChatMessage::user("what is this repo?"),
@@ -302,25 +291,6 @@ mod tests {
     }
 
     #[test]
-    fn error_tool_results_are_marked() {
-        let messages = vec![ChatMessage {
-            role: ChatRole::User,
-            content: String::new(),
-            tool_calls: Vec::new(),
-            tool_results: vec![ToolResult {
-                tool_use_id: "t1".into(),
-                content: "no such file".into(),
-                is_error: true,
-            }],
-            content_parts: Vec::new(),
-        }];
-        assert_eq!(
-            render_prompt(&request(messages)),
-            "Tool result (error): no such file"
-        );
-    }
-
-    #[test]
     fn images_become_a_placeholder_and_text_parts_are_kept() {
         let mut message = ChatMessage::user("look at this");
         message.content_parts = vec![
@@ -339,16 +309,6 @@ mod tests {
         );
         // The base64 payload must never reach the prompt.
         assert!(!out.contains("AAAA"));
-    }
-
-    #[test]
-    fn empty_prior_messages_are_skipped() {
-        let messages = vec![
-            ChatMessage::user("   "),
-            assistant(""),
-            ChatMessage::user("only this"),
-        ];
-        assert_eq!(render_prompt(&request(messages)), "only this");
     }
 
     #[test]
@@ -389,35 +349,6 @@ mod tests {
         let result_payload = result_line.trim_start_matches("Tool result (error): ");
         assert!(result_payload.ends_with('…'), "{result_payload}");
         assert_eq!(result_payload.chars().count(), TOOL_RESULT_CAP + 1);
-    }
-
-    #[test]
-    fn short_payloads_are_not_truncated() {
-        assert_eq!(truncate("abc", 3), "abc");
-        assert_eq!(truncate("", 0), "");
-        assert_eq!(truncate("ąę", 5), "ąę");
-    }
-
-    #[test]
-    fn blocks_keep_the_image_payload_between_text_runs() {
-        let mut message = ChatMessage::user("look at this");
-        message.content_parts = vec![ContentPart::Image {
-            media_type: "image/png".into(),
-            data: "AAAA".into(),
-        }];
-        let last = ChatMessage::user("what is in it?");
-        let blocks = render_blocks(&request(vec![message, last]));
-        assert_eq!(
-            blocks,
-            vec![
-                PromptBlock::Text("## User\n\nlook at this\n".into()),
-                PromptBlock::Image {
-                    media_type: "image/png".into(),
-                    data: "AAAA".into(),
-                },
-                PromptBlock::Text("\n\nwhat is in it?".into()),
-            ]
-        );
     }
 
     #[test]

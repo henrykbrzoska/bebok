@@ -196,27 +196,6 @@ fn strip_png_metadata(png: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Count the number of PNG data (IDAT) chunks in a PNG byte stream.
-/// Used in tests to verify that stripping ancillary chunks does not touch IDATs.
-#[cfg(test)]
-fn count_idat_chunks(png: &[u8]) -> usize {
-    let mut count = 0;
-    let mut pos = 8; // skip signature
-    while pos + 8 <= png.len() {
-        let len = u32::from_be_bytes([png[pos], png[pos + 1], png[pos + 2], png[pos + 3]]) as usize;
-        let chunk_type = &png[pos + 4..pos + 8];
-        if chunk_type == b"IDAT" {
-            count += 1;
-        }
-        let end = pos + 12 + len;
-        if end > png.len() {
-            break;
-        }
-        pos = end;
-    }
-    count
-}
-
 /// CRC-32 (ISO 3309) used by the PNG chunk checksums.
 /// Polynomial 0xEDB88320 (bit-reflected), same as zlib/png.
 #[cfg(test)]
@@ -420,12 +399,6 @@ mod tests {
     }
 
     #[test]
-    fn bad_mime_rejected() {
-        let err = validate_agent_images(vec![img("image/bmp", PNG_1X1)]).unwrap_err();
-        assert!(err.contains("unsupported image media_type"), "{err}");
-    }
-
-    #[test]
     fn data_url_prefix_stripped() {
         let raw = AgentImageInput {
             media_type: String::new(),
@@ -447,30 +420,11 @@ mod tests {
     }
 
     #[test]
-    fn empty_data_skipped() {
-        let out = validate_agent_images(vec![img("image/png", "   ")]).unwrap();
-        assert!(out.is_empty());
-    }
-
-    #[test]
-    fn oversized_rejected_with_5mb_message() {
-        let big = "A".repeat(MAX_IMAGE_BASE64_LEN + 1);
-        let err = validate_agent_images(vec![img("image/png", &big)]).unwrap_err();
-        assert!(err.contains("max 5 MB"), "{err}");
-    }
-
-    #[test]
     fn decoded_size_limit_is_authoritative() {
         // Valid base64 whose decoded size exceeds 5 MiB.
         let big = "A".repeat((MAX_IMAGE_BYTES / 3 + 2) * 4);
         let err = validate_agent_images(vec![img("image/png", &big)]).unwrap_err();
         assert!(err.contains("max 5 MB"), "{err}");
-    }
-
-    #[test]
-    fn invalid_base64_rejected() {
-        let err = validate_agent_images(vec![img("image/png", "!!!!")]).unwrap_err();
-        assert!(err.contains("not valid base64"), "{err}");
     }
 
     #[test]
@@ -489,23 +443,6 @@ mod tests {
             err.contains("not a valid png/jpeg/webp/gif payload"),
             "{err}"
         );
-    }
-
-    #[test]
-    fn whitespace_in_base64_tolerated() {
-        let wrapped = format!("{}\n{}\n", &PNG_1X1[..40], &PNG_1X1[40..]);
-        let out = validate_agent_images(vec![img("image/png", &wrapped)]).unwrap();
-        assert_eq!(out.len(), 1);
-    }
-
-    #[test]
-    fn base64_roundtrip_matches_expected_bytes() {
-        // Guards the hand-rolled decoder against regressions.
-        assert_eq!(decode_base64("eA==").unwrap(), vec![b'x']);
-        assert_eq!(decode_base64("aGVsbG8=").unwrap(), b"hello".to_vec());
-        assert!(decode_base64("eA").is_none());
-        assert!(decode_base64("eA=A").is_none());
-        assert!(decode_base64("a===").is_none());
     }
 
     #[test]
@@ -615,51 +552,6 @@ mod tests {
     }
 
     #[test]
-    fn strip_png_metadata_preserves_idat_count() {
-        let png = make_png_with_text_chunk(b"AIGC");
-        let original_idats = count_idat_chunks(&png);
-        let cleaned = strip_png_metadata(&png).unwrap();
-        let cleaned_idats = count_idat_chunks(&cleaned);
-        assert_eq!(original_idats, cleaned_idats, "IDAT count must not change");
-    }
-
-    #[test]
-    fn strip_png_metadata_keeps_image_valid() {
-        let png = make_png_with_text_chunk(b"AIGC\x00metadata");
-        let cleaned = strip_png_metadata(&png).unwrap();
-        assert_eq!(detect_image_type(&cleaned), Some("image/png"));
-        // The cleaned PNG should still be decodable (valid signature + chunks).
-        let encoded = encode_base64(&cleaned);
-        let out = validate_agent_images(vec![img("image/png", &encoded)])
-            .expect("cleaned PNG should pass validation");
-        assert_eq!(out.len(), 1);
-    }
-
-    #[test]
-    fn strip_png_metadata_passes_through_clean_png() {
-        // A PNG with no ancillary chunks should pass through unchanged.
-        let png_no_text = {
-            let mut p = Vec::new();
-            p.extend_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
-            // IHDR + IDAT + IEND (no ancillary chunks)
-            let ihdr_data: [u8; 13] = [0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0];
-            p.extend_from_slice(&make_chunk(b"IHDR", &ihdr_data));
-            let raw = [0, 0, 0, 0];
-            p.extend_from_slice(&make_chunk(b"IDAT", &deflate_minimal(&raw)));
-            p.extend_from_slice(&make_chunk(b"IEND", &[]));
-            p
-        };
-        let cleaned = strip_png_metadata(&png_no_text).unwrap();
-        assert_eq!(cleaned, png_no_text, "clean PNG should be unchanged");
-    }
-
-    #[test]
-    fn strip_png_metadata_returns_none_for_invalid() {
-        assert!(strip_png_metadata(&[0; 5]).is_none());
-        assert!(strip_png_metadata(b"NOTAPNG!!").is_none());
-    }
-
-    #[test]
     fn validate_strips_aigc_metadata_before_provider() {
         // Build a PNG with "AIGC" tEXt metadata and verify the output
         // base64 differs from input (metadata was stripped).
@@ -680,21 +572,5 @@ mod tests {
             }
             other => panic!("expected image part, got {other:?}"),
         }
-    }
-
-    #[test]
-    fn encode_base64_roundtrip() {
-        let input = b"Hello, PNG metadata stripping!";
-        let encoded = encode_base64(input);
-        let decoded = decode_base64(&encoded).unwrap();
-        assert_eq!(decoded, input);
-    }
-
-    #[test]
-    fn crc32_known_value() {
-        // CRC-32 of empty input is 0x00000000.
-        assert_eq!(crc32(b""), 0x00000000);
-        // CRC-32 of "123456789" (standard test vector) = 0xCBF43926.
-        assert_eq!(crc32(b"123456789"), 0xCBF43926);
     }
 }

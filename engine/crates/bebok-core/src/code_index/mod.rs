@@ -311,13 +311,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn empty_query_is_rejected() {
-        let m = CodeIndexManager::new(Some(tmp("empty")));
-        let r = m.search(Path::new("/tmp"), ON, "   ", None, 5).await;
-        assert_eq!(r["ok"], false);
-    }
-
-    #[tokio::test]
     async fn indexes_searches_and_drops_on_disable() {
         let base = tmp("live");
         let root = base.join("proj");

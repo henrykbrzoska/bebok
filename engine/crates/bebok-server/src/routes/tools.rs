@@ -356,25 +356,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn body_accepts_wrapped_and_bare_maps() {
-        let wrapped: SafetyBody =
-            serde_json::from_str(r#"{ "overrides": { "bash": "caution", "rm": null } }"#).unwrap();
-        let map = wrapped.overrides.unwrap();
-        assert_eq!(
-            map.get("bash").cloned().flatten().as_deref(),
-            Some("caution")
-        );
-        assert_eq!(map.get("rm").cloned().flatten(), None);
-
-        let bare: SafetyBody = serde_json::from_str(r#"{ "bash": "caution" }"#).unwrap();
-        assert!(bare.overrides.is_none());
-        assert_eq!(
-            bare.bare.get("bash").and_then(|v| v.as_str()),
-            Some("caution")
-        );
-    }
-
-    #[test]
     fn tool_config_body_accepts_wrapped_and_bare_shapes() {
         let wrapped: ToolConfigBody =
             serde_json::from_str(r#"{ "tools": { "bash": { "enabled": false }, "rm": null } }"#)

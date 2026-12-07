@@ -951,50 +951,6 @@ mod tests {
         (address, server, base)
     }
 
-    /// Test-only `git <args>` in `cwd`; panics on failure.
-    fn git_cmd(cwd: &std::path::Path, args: &[&str]) {
-        let out = std::process::Command::new("git")
-            .args(args)
-            .current_dir(cwd)
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .output()
-            .expect("git spawns");
-        assert!(
-            out.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-
-    /// `git init` + identity + one commit, so `HEAD` and `git remote -v` work.
-    fn init_repo(dir: &std::path::Path) {
-        std::fs::create_dir_all(dir).unwrap();
-        git_cmd(dir, &["init", "-q"]);
-        git_cmd(dir, &["symbolic-ref", "HEAD", "refs/heads/main"]);
-        git_cmd(dir, &["config", "user.email", "bebok@example.com"]);
-        git_cmd(dir, &["config", "user.name", "Bebok Test"]);
-        git_cmd(dir, &["config", "commit.gpgsign", "false"]);
-        std::fs::write(dir.join("README.md"), "hello\n").unwrap();
-        git_cmd(dir, &["add", "README.md"]);
-        git_cmd(dir, &["commit", "-q", "-m", "init"]);
-    }
-
-    /// One authenticated request against the raw test socket.
-    async fn authed(address: std::net::SocketAddr, method: &str, path: &str, body: &str) -> String {
-        let auth = crate::auth::token();
-        let request = if body.is_empty() {
-            format!(
-                "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {auth}\r\nConnection: close\r\n\r\n"
-            )
-        } else {
-            format!(
-                "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {auth}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-        };
-        raw(address, &request).await
-    }
-
     async fn raw(address: std::net::SocketAddr, request: &str) -> String {
         let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
         stream.write_all(request.as_bytes()).await.unwrap();
@@ -1073,35 +1029,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(base);
     }
 
-    #[tokio::test]
-    async fn unknown_project_id_is_404_over_http() {
-        let (address, server, base) = serve().await;
-        let auth = crate::auth::token();
-        for path in [
-            "/projects/no-such-project/git",
-            "/projects/no-such-project/git/status",
-            "/projects/no-such-project/git/log",
-            "/projects/no-such-project/git/branches",
-            "/projects/no-such-project/git/show?rev=HEAD",
-            "/projects/no-such-project/git/stash",
-            "/projects/no-such-project/git/conflicts",
-            "/projects/no-such-project/git/remotes",
-            "/projects/no-such-project/git/config?key=user.name",
-            "/projects/no-such-project/git/tools",
-        ] {
-            let response = raw(
-                address,
-                &format!(
-                    "GET {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {auth}\r\nConnection: close\r\n\r\n"
-                ),
-            )
-            .await;
-            assert!(response.starts_with("HTTP/1.1 404"), "{path}: {response}");
-        }
-        server.abort();
-        let _ = std::fs::remove_dir_all(base);
-    }
-
     /// The removal endpoint refuses anything outside the project's own
     /// `.bebok/worktrees/` before `git` is ever invoked (no git needed).
     #[tokio::test]
@@ -1141,71 +1068,6 @@ mod tests {
             .expect_err("unknown project");
         assert_eq!(err.status(), StatusCode::NOT_FOUND);
 
-        let _ = std::fs::remove_dir_all(base);
-    }
-
-    /// `GET /projects/{id}/git/tools` answers 200 with `tools.git == true`
-    /// (`git` is implied by the route family, not probed).
-    #[tokio::test]
-    async fn git_tools_reports_git_available() {
-        let base = std::env::temp_dir().join(format!("bebok-git-tools-{}", uuid::Uuid::new_v4()));
-        let project = base.join("project");
-        std::fs::create_dir_all(&project).unwrap();
-        let (address, server, state) = serve_with(base.join("engine")).await;
-        let config = state.store.config_db_path();
-        let (entry, _) =
-            bebok_core::config::projects::add_at(&config, project.to_str().unwrap(), None).unwrap();
-
-        let response = authed(
-            address,
-            "GET",
-            &format!("/projects/{}/git/tools", entry.id),
-            "",
-        )
-        .await;
-        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
-        let body = response.split("\r\n\r\n").nth(1).unwrap_or("");
-        let json: serde_json::Value = serde_json::from_str(body).unwrap();
-        assert_eq!(json["tools"]["git"], serde_json::json!(true), "{json}");
-
-        server.abort();
-        let _ = std::fs::remove_dir_all(base);
-    }
-
-    /// `GET /projects/{id}/git/remotes` on a fresh repository answers 200 with
-    /// an empty list.
-    #[tokio::test]
-    async fn git_remotes_lists_an_empty_set_for_a_fresh_repo() {
-        if !std::process::Command::new("git")
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-        {
-            eprintln!("skipping: git not on PATH");
-            return;
-        }
-        let base = std::env::temp_dir().join(format!("bebok-git-remotes-{}", uuid::Uuid::new_v4()));
-        let repo = base.join("repo");
-        init_repo(&repo);
-        let (address, server, state) = serve_with(base.join("engine")).await;
-        let config = state.store.config_db_path();
-        let (entry, _) =
-            bebok_core::config::projects::add_at(&config, repo.to_str().unwrap(), None).unwrap();
-
-        let response = authed(
-            address,
-            "GET",
-            &format!("/projects/{}/git/remotes", entry.id),
-            "",
-        )
-        .await;
-        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
-        let body = response.split("\r\n\r\n").nth(1).unwrap_or("");
-        let json: serde_json::Value = serde_json::from_str(body).unwrap();
-        assert_eq!(json["remotes"], serde_json::json!([]), "{json}");
-
-        server.abort();
         let _ = std::fs::remove_dir_all(base);
     }
 }

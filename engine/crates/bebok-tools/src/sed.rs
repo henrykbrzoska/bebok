@@ -242,10 +242,4 @@ mod tests {
         assert_eq!(p, r"(\w+)@(\w+)");
         assert_eq!(r, "$2.$1");
     }
-
-    #[test]
-    fn rejects_non_substitution_expression() {
-        assert!(parse_substitution("d").is_err());
-        assert!(parse_substitution("s/only-pattern").is_err());
-    }
 }

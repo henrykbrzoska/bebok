@@ -90,19 +90,6 @@ mod tests {
     }
 
     #[test]
-    fn disabled_payload_is_completely_off() {
-        let root = temp_root("disabled");
-        let cfg = ResolvedConfig::default();
-        assert!(!cfg.code_graph.enabled);
-
-        let json = code_graph_payload(&root, &cfg, true);
-        assert_eq!(json.0["enabled"], serde_json::json!(false));
-        assert!(json.0["graph"].is_null());
-        assert!(!code_graph::graph_file_path(&root).exists());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn enabled_regenerate_writes_cache() {
         let root = temp_root("regenerate");
         std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();

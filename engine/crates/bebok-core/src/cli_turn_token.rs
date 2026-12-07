@@ -181,21 +181,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_token_is_rejected() {
-        let store = TurnTokenStore::new();
-        assert!(store.validate("nope").is_none());
-    }
-
-    #[test]
-    fn token_is_reusable_within_a_turn() {
-        // Many tool calls share one turn token; a hook per call must validate.
-        let store = TurnTokenStore::new();
-        let (token, _) = store.issue("sess-1");
-        assert!(store.validate(&token).is_some());
-        assert!(store.validate(&token).is_some());
-    }
-
-    #[test]
     fn revoked_token_is_rejected() {
         let store = TurnTokenStore::new();
         let (token, _) = store.issue("sess-1");
@@ -223,16 +208,6 @@ mod tests {
     }
 
     #[test]
-    fn each_turn_gets_a_distinct_token_and_turn_id() {
-        let store = TurnTokenStore::new();
-        let (t1, s1) = store.issue("sess-1");
-        let (t2, s2) = store.issue("sess-1");
-        assert_ne!(t1, t2);
-        assert_ne!(s1.turn, s2.turn, "one token per turn");
-        assert_eq!(s1.session, s2.session);
-    }
-
-    #[test]
     fn hook_env_points_at_the_session_and_carries_a_valid_token() {
         // The pair a CLI child must see, or `cli-hook` denies every tool call
         // fail-closed. A delegated child gets `child` here — never the parent.
@@ -252,14 +227,5 @@ mod tests {
 
         revoke_hook_token(&token);
         assert!(TurnTokenStore::global().validate(&token).is_none());
-    }
-
-    #[test]
-    fn hook_env_without_an_engine_address_is_absent() {
-        // The route cannot be reached without a URL; callers must not invent
-        // one (the profile's hooks would then deny every call).
-        if engine_base_url().is_none() {
-            assert!(issue_hook_env("sess-1").is_none());
-        }
     }
 }

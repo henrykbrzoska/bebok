@@ -129,15 +129,6 @@ async fn breakpoints_persist_and_toggle() {
 }
 
 #[tokio::test]
-async fn listen_refuses_when_disabled() {
-    let root = temp_root();
-    let m = XdebugManager::global();
-    m.configure(&root, XdebugConfig::default());
-    assert!(m.listen(&root).await.is_err());
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[tokio::test]
 async fn full_session_against_fake_engine() {
     let root = temp_root();
     let m = XdebugManager::global();

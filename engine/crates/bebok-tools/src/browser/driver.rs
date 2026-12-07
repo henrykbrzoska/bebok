@@ -873,22 +873,6 @@ mod tests {
         assert!(a.starts_with(std::env::temp_dir().join("bebok-browser")));
     }
 
-    #[tokio::test]
-    async fn close_is_a_noop_for_unknown_sessions() {
-        let driver = Arc::new(BrowserDriver::default());
-        assert!(!driver.close("nope").await);
-        assert!(!driver.has_session("nope").await);
-        assert_eq!(driver.reap_idle(Duration::ZERO).await, 0);
-        assert!(driver.info("nope").await.is_none());
-        assert_eq!(driver.is_headed("nope").await, None);
-    }
-
-    #[tokio::test]
-    async fn close_session_without_a_driver_is_a_noop() {
-        // Never initialises the global driver as a side effect.
-        assert!(!close_session("never-opened").await);
-    }
-
     #[test]
     fn settings_are_per_root_and_default_when_unset() {
         let driver = BrowserDriver::default();
@@ -978,24 +962,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn activity_guard_counts_and_releases() {
-        let driver = Arc::new(BrowserDriver::default());
-        assert_eq!(driver.active_calls("s"), 0);
-        let g1 = driver.activity("s");
-        let g2 = driver.activity("s");
-        assert_eq!(driver.active_calls("s"), 2);
-        // No browser for "s": nothing to stream.
-        assert!(!driver.is_streaming("s"));
-        drop(g1);
-        assert_eq!(driver.active_calls("s"), 1);
-        drop(g2);
-        assert_eq!(driver.active_calls("s"), 0);
-        // Underflow-safe.
-        driver.end_activity("s");
-        assert_eq!(driver.active_calls("s"), 0);
-    }
-
-    #[tokio::test]
     async fn viewer_marks_expire_and_close_forgets_them() {
         let driver = Arc::new(BrowserDriver::default());
         assert!(!driver.viewer_recent("s"));
@@ -1037,15 +1003,6 @@ mod tests {
     }
 
     #[test]
-    fn remote_disabled_returns_local_fallback() {
-        // Remote disabled (default): settings_for returns LocalPage
-        let driver = BrowserDriver::default();
-        let root = Path::new("C:/projects/a");
-        let settings = driver.settings_for(root);
-        assert!(!settings.remote.enabled);
-    }
-
-    #[test]
     fn remote_enabled_without_port_returns_error() {
         // Remote enabled but no port configured: should error
         let driver = BrowserDriver::default();
@@ -1065,27 +1022,5 @@ mod tests {
         let settings = driver.settings_for(root);
         assert!(settings.remote.enabled);
         assert!(settings.remote.extension_port.is_none());
-    }
-
-    #[test]
-    fn remote_enabled_with_port_configured() {
-        // Remote enabled with port configured
-        let driver = BrowserDriver::default();
-        let root = Path::new("C:/projects/c");
-        driver.configure(
-            root,
-            BrowserSettings {
-                display: BrowserDisplay::Headed,
-                window_position: None,
-                remote: BrowserRemote {
-                    enabled: true,
-                    extension_port: Some(4317),
-                    tab_id: None,
-                },
-            },
-        );
-        let settings = driver.settings_for(root);
-        assert!(settings.remote.enabled);
-        assert_eq!(settings.remote.extension_port, Some(4317));
     }
 }

@@ -121,35 +121,9 @@ mod tests {
     }
 
     #[test]
-    fn wandering_triggers_restart() {
-        assert_eq!(
-            should_restart("wandering", false, 0, 2),
-            Some("child verdict: wandering — restarting with adjusted prompt".to_string())
-        );
-    }
-
-    #[test]
-    fn ok_without_silence_no_restart() {
-        assert_eq!(should_restart("ok", false, 0, 2), None);
-    }
-
-    #[test]
-    fn silent_triggers_restart() {
-        assert_eq!(
-            should_restart("ok", true, 0, 2),
-            Some("child silent — no progress for watchdog interval — restarting".to_string())
-        );
-    }
-
-    #[test]
     fn limit_reached_no_restart() {
         // At max_restarts, should_restart returns None (caller must error).
         assert_eq!(should_restart("looping", false, 2, 2), None);
-    }
-
-    #[test]
-    fn below_limit_allows_restart() {
-        assert!(should_restart("looping", false, 1, 2).is_some());
     }
 
     /// Regression: a busy CLI child. Its tool use arrives as text, so

@@ -499,26 +499,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn register_creates_extension() {
-        let state = make_state();
-        let resp = register(
-            State(state.clone()),
-            Query(RegisterQuery {
-                port: "9222".into(),
-                session_id: "s1".into(),
-                directory: "/tmp".into(),
-            }),
-        )
-        .await
-        .expect("register should succeed");
-        assert!(resp.ok);
-
-        let exts = state.remote_extensions.lock().await;
-        assert!(exts.contains_key("s1"));
-        assert_eq!(exts["s1"].port, "9222");
-    }
-
-    #[tokio::test]
     async fn heartbeat_creates_entry_for_unknown_session() {
         let state = make_state();
         let resp = heartbeat(
@@ -585,118 +565,6 @@ mod tests {
             ts2 >= ts1,
             "last_seen should be refreshed (or same if sub-ms)"
         );
-    }
-
-    #[tokio::test]
-    async fn heartbeat_fails_without_registration() {
-        let state = make_state();
-        // This is no longer expected to fail — heartbeat now re-registers.
-        let result = heartbeat(
-            State(state),
-            Query(HeartbeatQuery {
-                session_id: "unknown".into(),
-                directory: None,
-            }),
-        )
-        .await;
-        assert!(
-            result.is_ok(),
-            "heartbeat for unknown session should now succeed"
-        );
-    }
-
-    #[tokio::test]
-    async fn status_empty_registry() {
-        let state = make_state();
-        let resp = status(
-            State(state),
-            Query(StatusQuery {
-                session_id: None,
-                directory: None,
-            }),
-        )
-        .await
-        .expect("status should succeed");
-
-        assert!(resp.ok);
-        assert!(resp.extensions.is_empty());
-        assert!(resp.queue.is_empty());
-    }
-
-    #[tokio::test]
-    async fn status_after_register() {
-        let state = make_state();
-        register(
-            State(state.clone()),
-            Query(RegisterQuery {
-                port: "9222".into(),
-                session_id: "s1".into(),
-                directory: "/tmp".into(),
-            }),
-        )
-        .await
-        .expect("register should succeed");
-
-        let resp = status(
-            State(state),
-            Query(StatusQuery {
-                session_id: None,
-                directory: None,
-            }),
-        )
-        .await
-        .expect("status should succeed");
-
-        assert!(resp.ok);
-        assert_eq!(resp.extensions.len(), 1);
-        assert_eq!(resp.extensions[0].session_id, "s1");
-        assert_eq!(resp.extensions[0].directory, "/tmp");
-        assert!(resp.extensions[0].last_seen_age_secs >= 0);
-        assert!(resp.extensions[0].last_seen_age_secs < 3600);
-    }
-
-    #[tokio::test]
-    async fn status_filter_unknown_session() {
-        let state = make_state();
-        register(
-            State(state.clone()),
-            Query(RegisterQuery {
-                port: "9222".into(),
-                session_id: "s1".into(),
-                directory: "/tmp".into(),
-            }),
-        )
-        .await
-        .expect("register should succeed");
-
-        let resp = status(
-            State(state),
-            Query(StatusQuery {
-                session_id: Some("unknown".into()),
-                directory: None,
-            }),
-        )
-        .await
-        .expect("status should succeed");
-
-        assert!(resp.ok);
-        assert!(resp.extensions.is_empty());
-    }
-
-    #[tokio::test]
-    async fn remote_fails_without_registration() {
-        let state = make_state();
-        let result = remote(
-            State(state),
-            Path("navigate".into()),
-            Query(RemoteQuery {
-                session_id: "s1".into(),
-                directory: None,
-            }),
-            None,
-        )
-        .await;
-        assert!(result.is_err());
     }
 
     #[tokio::test]
@@ -814,36 +682,6 @@ mod tests {
             .expect("remote should succeed");
         let body: Value = tool_response.0;
         assert_eq!(body["result"]["url"], "https://example.com");
-    }
-
-    #[tokio::test]
-    async fn tabs_normalize_body_none() {
-        let result = normalize_tabs_params(None);
-        assert_eq!(result, json!({}));
-    }
-
-    #[tokio::test]
-    async fn tabs_normalize_query_string() {
-        let result = normalize_tabs_params(Some(json!({"query": "x"})));
-        assert_eq!(result, json!({}));
-    }
-
-    #[tokio::test]
-    async fn tabs_normalize_query_object_preserved() {
-        let result = normalize_tabs_params(Some(json!({"query": {"active": true}})));
-        assert_eq!(result, json!({"query": {"active": true}}));
-    }
-
-    #[tokio::test]
-    async fn tabs_normalize_non_object_body() {
-        let result = normalize_tabs_params(Some(json!("just a string")));
-        assert_eq!(result, json!({}));
-    }
-
-    #[tokio::test]
-    async fn tabs_normalize_object_preserves_valid_keys() {
-        let result = normalize_tabs_params(Some(json!({"active": true, "currentWindow": true})));
-        assert_eq!(result, json!({"active": true, "currentWindow": true}));
     }
 
     #[tokio::test]

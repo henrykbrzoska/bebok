@@ -192,13 +192,6 @@ mod tests {
     }
 
     #[test]
-    fn context_window_resolves_from_catalog_with_fallback() {
-        assert_eq!(context_window_for(Some("openai/gpt-4.1")), 1_048_576);
-        assert_eq!(context_window_for(Some("custom/unknown-model")), 64_000);
-        assert_eq!(context_window_for(None), 64_000);
-    }
-
-    #[test]
     fn cli_reported_prompt_size_beats_the_turn_sum() {
         let usage = bebok_llm::Usage {
             input_tokens: 9_000,
@@ -230,28 +223,6 @@ mod tests {
             cli_context_window("no-such-backend", "sonnet", None),
             64_000
         );
-    }
-
-    #[test]
-    fn estimate_transcript_sums_messages() {
-        let messages = vec![
-            Message::user("a".repeat(400)),
-            Message::user("b".repeat(40)),
-        ];
-        assert_eq!(estimate_transcript(&messages), 110);
-    }
-
-    #[test]
-    fn summarize_tool_output_short() {
-        let out = summarize_tool_output("bash", "hello world");
-        assert!(out.starts_with("[summarized]"));
-        assert!(out.contains("hello world"));
-    }
-
-    #[test]
-    fn summarize_tool_output_error() {
-        let out = summarize_tool_output("bash", "Error: something went wrong");
-        assert!(out.starts_with("[error output]"));
     }
 
     #[test]

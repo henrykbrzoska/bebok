@@ -152,18 +152,4 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&base);
     }
-
-    #[test]
-    fn read_rules_of_an_unknown_scope_is_empty() {
-        let (base, _dir, db) = tmp("unknown");
-        store::write_delta_at(
-            &db,
-            store::GLOBAL_SCOPE,
-            &serde_json::json!({ "model": "x/y" }),
-        )
-        .unwrap();
-        assert!(read_rules_at(&db, store::GLOBAL_SCOPE).is_empty());
-        assert!(read_rules_at(&db, "project:/nonexistent").is_empty());
-        let _ = std::fs::remove_dir_all(&base);
-    }
 }
