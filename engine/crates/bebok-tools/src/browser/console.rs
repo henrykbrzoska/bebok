@@ -317,7 +317,22 @@ pub async fn attach(page: &Page, buffer: SharedConsole) -> Result<JoinHandle<()>
         .map_err(|e| format!("navigation listener: {e}"))?;
     Ok(tokio::spawn(async move {
         loop {
+            // `biased` + navigation first: the four streams are separate
+            // channels, and an unbiased select picks a ready branch at
+            // random. A `data:`/fast page queues `frameNavigated` and its own
+            // console/exception events together; handling those entries
+            // first and the navigation after would clear them. CDP order puts
+            // the navigation first, so polling it first keeps that order.
             tokio::select! {
+                biased;
+                ev = navigations.next() => match ev {
+                    Some(ev) => {
+                        if ev.frame.parent_id.is_none() {
+                            buffer.lock().unwrap().clear();
+                        }
+                    }
+                    None => break,
+                },
                 ev = console.next() => match ev {
                     Some(ev) => {
                         if let Some(entry) = console_entry(&ev) {
@@ -332,14 +347,6 @@ pub async fn attach(page: &Page, buffer: SharedConsole) -> Result<JoinHandle<()>
                 },
                 ev = logs.next() => match ev {
                     Some(ev) => buffer.lock().unwrap().push(log_entry(&ev)),
-                    None => break,
-                },
-                ev = navigations.next() => match ev {
-                    Some(ev) => {
-                        if ev.frame.parent_id.is_none() {
-                            buffer.lock().unwrap().clear();
-                        }
-                    }
                     None => break,
                 },
             }
