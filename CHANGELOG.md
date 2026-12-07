@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Features
+
+- Share a session with a link and a QR code. From the session menu, create an
+  invite (15 minutes up to no expiry). Anyone with the link can follow the
+  conversation and send prompts until you revoke it. You can require your
+  approval for each guest. Turn sharing on in Settings → General → Session
+  sharing. The link is public — do not share a session that holds secrets.
+
 ### Fixes
 
 - Grok CLI provider (`grok-cli`) no longer burns a turn on its native
