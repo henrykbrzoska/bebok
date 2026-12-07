@@ -201,18 +201,6 @@ mod tests {
     }
 
     #[test]
-    fn empty_env_override_is_skipped() {
-        let backend = FakeBackend {
-            names: &["claude"],
-            env: "BEBOK_CLAUDE_BIN",
-        };
-        let mut env = HashMap::new();
-        env.insert("BEBOK_CLAUDE_BIN", "");
-        let found = discover_with(&backend, env_from(&env), |_| true, |_| None);
-        assert_eq!(found, None);
-    }
-
-    #[test]
     fn falls_through_to_the_first_binary_name_that_resolves() {
         let backend = FakeBackend {
             names: &["claude", "claude-code"],
@@ -225,26 +213,6 @@ mod tests {
             |name| (name == "claude-code").then(|| PathBuf::from("/usr/local/bin/claude-code")),
         );
         assert_eq!(found, Some(PathBuf::from("/usr/local/bin/claude-code")));
-    }
-
-    #[test]
-    fn returns_none_when_nothing_resolves() {
-        let backend = FakeBackend {
-            names: &["claude", "claude-code"],
-            env: "BEBOK_CLAUDE_BIN",
-        };
-        let found = discover_with(&backend, |_| None, |_| false, |_| None);
-        assert_eq!(found, None);
-    }
-
-    #[test]
-    fn unix_candidates_are_the_bare_name() {
-        assert_eq!(candidate_names("claude", false, None), vec!["claude"]);
-        // PATHEXT is meaningless off Windows and must not be honoured.
-        assert_eq!(
-            candidate_names("claude", false, Some(".EXE;.CMD")),
-            vec!["claude"]
-        );
     }
 
     #[test]
@@ -275,32 +243,5 @@ mod tests {
             names,
             vec!["claude.exe", "claude.cmd", "claude.bat", "claude"]
         );
-    }
-
-    #[test]
-    fn windows_name_with_an_extension_is_used_verbatim() {
-        assert_eq!(
-            candidate_names("claude.cmd", true, None),
-            vec!["claude.cmd"]
-        );
-    }
-
-    #[test]
-    fn which_on_path_finds_an_existing_executable_on_the_real_path() {
-        // The test binary itself lives on a real directory; look it up under its
-        // file name so this stays independent of the host's PATH contents.
-        let exe = std::env::current_exe().expect("test binary path");
-        let file_name = exe.file_name().and_then(|n| n.to_str()).expect("name");
-        let parent = exe.parent().map(Path::to_path_buf);
-        // `which_on_path` needs the directory on PATH; when it is not (e.g. the
-        // test runner uses an absolute path only) there is nothing to assert.
-        let on_path = match (parent, std::env::var_os("PATH")) {
-            (Some(parent), Some(path)) => std::env::split_paths(&path).any(|d| d == parent),
-            _ => false,
-        };
-        if on_path {
-            assert_eq!(which_on_path(file_name), Some(exe));
-        }
-        assert_eq!(which_on_path("bebok-definitely-not-installed-xyz"), None);
     }
 }

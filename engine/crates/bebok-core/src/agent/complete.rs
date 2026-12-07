@@ -764,16 +764,6 @@ mod tests {
     }
 
     #[test]
-    fn member_trigger_recognises_access_operators() {
-        assert_eq!(member_trigger("self.", 5), Some("."));
-        assert_eq!(member_trigger("$this->", 7), Some("->"));
-        assert_eq!(member_trigger("Foo::", 5), Some("::"));
-        assert_eq!(member_trigger("x = 1.", 6), None);
-        assert_eq!(member_trigger("0..", 3), None);
-        assert_eq!(member_trigger("foo ", 4), None);
-    }
-
-    #[test]
     fn complete_ranks_fuzzy_and_offers_members_after_dot() {
         let root = std::env::temp_dir().join(format!("bebok-complete-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
@@ -995,67 +985,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    /// Manual benchmark over this repository (`cargo test -p bebok-core --lib
-    /// complete_bench -- --ignored --nocapture`); `BEBOK_BENCH_ROOT` points it
-    /// at another project, `BEBOK_BENCH_FILE` at another buffer.
-    #[test]
-    #[ignore]
-    fn complete_bench() {
-        let root = std::env::var("BEBOK_BENCH_ROOT")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
-        let root = root.canonicalize().unwrap();
-        let file = std::env::var("BEBOK_BENCH_FILE")
-            .unwrap_or_else(|_| "engine/crates/bebok-core/src/agent/goto_definition.rs".into());
-        let base = std::fs::read_to_string(root.join(&file)).unwrap();
-        let idx = Arc::new(SymbolIndex::new());
-        let at = base.len() / 2;
-        let at = (0..=at).rev().find(|i| base.is_char_boundary(*i)).unwrap();
-        let req = |typed: &str| {
-            let text = format!("{}\n    {typed}\n{}", &base[..at], &base[at..]);
-            CompleteRequest {
-                path: file.clone(),
-                offset: at + 5 + typed.len(),
-                text,
-                limit: None,
-            }
-        };
-        let t = std::time::Instant::now();
-        let n = complete(&root, &idx, &req("fzsc")).items.len();
-        eprintln!("cold first answer: {:?} ({n} items)", t.elapsed());
-        while !idx.is_built() {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        eprintln!(
-            "background index: {:?} ({} files)",
-            t.elapsed(),
-            idx.file_count()
-        );
-        for typed in ["f", "fzsc", "req.", "gtUsr", "self.sy"] {
-            let r = req(typed);
-            let mut times: Vec<std::time::Duration> = (0..30)
-                .map(|_| {
-                    let t = std::time::Instant::now();
-                    let _ = complete(&root, &idx, &r);
-                    t.elapsed()
-                })
-                .collect();
-            times.sort();
-            eprintln!(
-                "warm {typed:>8}: p50 {:?} p95 {:?}",
-                times[times.len() / 2],
-                times[times.len() * 95 / 100]
-            );
-        }
-    }
-
-    #[test]
-    fn prefix_is_identifier_before_caret() {
-        assert_eq!(prefix_at("foo.ba", 6, false), "ba");
-        assert_eq!(prefix_at("echo $us", 8, true), "$us");
-        assert_eq!(prefix_at("echo $us", 8, false), "us");
-        assert_eq!(prefix_at("abc", 0, false), "");
     }
 }

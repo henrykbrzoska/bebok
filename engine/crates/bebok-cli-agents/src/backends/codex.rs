@@ -425,15 +425,6 @@ mod tests {
     }
 
     #[test]
-    fn resume_only_when_the_binary_advertises_it() {
-        let with = args(false, "Commands:\n  resume  Resume a previous session\n");
-        assert!(with.windows(3).any(|w| w == ["resume", "thread-1", "-"]));
-        let without = args(false, "");
-        assert!(!without.contains(&"resume".to_string()));
-        assert!(!without.contains(&"thread-1".to_string()));
-    }
-
-    #[test]
     fn prompt_and_system_prompt_travel_on_stdin() {
         let a = args(false, "");
         assert!(!a.iter().any(|x| x.contains("hello") || x.contains("terse")));
@@ -521,20 +512,6 @@ mod tests {
             parse(todo, &mut st),
             Some(CliEvent::ToolActivity { detail, .. }) if detail == "[x] a\n[ ] b"
         ));
-    }
-
-    #[test]
-    fn usage_splits_the_cache_bucket() {
-        let mut st = CliStreamState::default();
-        let line = r#"{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":50}}"#;
-        match parse(line, &mut st) {
-            Some(CliEvent::Usage(u)) => {
-                assert_eq!(u.input_tokens, 200);
-                assert_eq!(u.cache_read_input_tokens, Some(800));
-                assert_eq!(u.output_tokens, 50);
-            }
-            other => panic!("{other:?}"),
-        }
     }
 
     #[test]

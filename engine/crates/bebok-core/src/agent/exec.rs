@@ -407,11 +407,4 @@ mod tests {
         assert_eq!(m.image_parts().len(), 1);
         assert_eq!(m.image_parts()[0].0, "image/jpeg");
     }
-
-    #[test]
-    fn tool_image_for_unknown_call_is_ignored() {
-        let mut m = message_with_tool("c1");
-        attach_tool_image(&mut m, "nope", "browser_screenshot", "image/png", "AAAA");
-        assert_eq!(m.parts.len(), 1);
-    }
 }

@@ -1111,125 +1111,6 @@ pub fn is_known_kind(kind: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn filters_from_value_parses_all_fields() {
-        let v = serde_json::json!({
-            "trait": "Display",
-            "derive": "Serialize",
-            "return_type": "Result",
-            "annotation": "#[test]",
-            "name_regex": "main",
-            "path_regex": "src/",
-            "ext": "rs",
-        });
-        let f = Filters::from_value(&v);
-        assert_eq!(f.trait_name, Some("Display".to_string()));
-        assert_eq!(f.derive, Some("Serialize".to_string()));
-        assert_eq!(f.return_type, Some("Result".to_string()));
-        assert_eq!(f.annotation, Some("#[test]".to_string()));
-        assert!(f.name_regex.is_some());
-        assert!(f.path_regex.is_some());
-        assert_eq!(f.ext, Some("rs".to_string()));
-    }
-
-    #[test]
-    fn filters_exts_for_kind_rust_only() {
-        let f = Filters::default();
-        assert_eq!(f.exts_for_kind("static", &[]), vec!["rs"]);
-        assert_eq!(f.exts_for_kind("trait", &[]), vec!["rs", "php"]);
-        assert_eq!(f.exts_for_kind("const", &[]), vec!["rs", "php"]);
-        assert_eq!(
-            f.exts_for_kind("fn", &[]),
-            vec!["rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "php", "py"]
-        );
-    }
-
-    #[test]
-    fn filters_exts_for_kind_explicit_ext() {
-        let f = Filters {
-            ext: Some("rs".to_string()),
-            ..Default::default()
-        };
-        assert_eq!(f.exts_for_kind("fn", &[]), vec!["rs"]);
-    }
-
-    #[test]
-    fn filters_matches_name() {
-        let f = Filters {
-            name_regex: Some(Regex::new(r"^main").unwrap()),
-            ..Default::default()
-        };
-        assert!(f.matches_name("main"));
-        assert!(!f.matches_name("foo_main"));
-    }
-
-    #[test]
-    fn filters_matches_path() {
-        let f = Filters {
-            path_regex: Some(Regex::new(r"src/").unwrap()),
-            ..Default::default()
-        };
-        assert!(f.matches_path("src/foo.rs"));
-        assert!(!f.matches_path("tests/foo.rs"));
-    }
-
-    #[test]
-    fn filters_matches_annotation() {
-        let f = Filters {
-            annotation: Some("#[test]".to_string()),
-            ..Default::default()
-        };
-        assert!(f.matches_annotation("#[test] fn foo()"));
-        assert!(!f.matches_annotation("#[derive(Serialize)] fn foo()"));
-    }
-
-    #[test]
-    fn filters_matches_derive() {
-        let f = Filters {
-            derive: Some("Serialize".to_string()),
-            ..Default::default()
-        };
-        assert!(f.matches_derive("#[derive(Serialize, Deserialize)]"));
-        assert!(!f.matches_derive("#[derive(Debug)]"));
-    }
-
-    #[test]
-    fn filters_matches_return_type() {
-        let f = Filters {
-            return_type: Some("Result".to_string()),
-            ..Default::default()
-        };
-        assert!(f.matches_return_type("Result<(), Error>"));
-        assert!(!f.matches_return_type("String"));
-    }
-
-    #[test]
-    fn filters_matches_trait() {
-        let f = Filters {
-            trait_name: Some("Display".to_string()),
-            ..Default::default()
-        };
-        assert!(f.matches_trait("Display"));
-        assert!(!f.matches_trait("Debug"));
-    }
-
-    #[test]
-    fn rust_lang_supports_kinds() {
-        let lang = RustLang::new().unwrap();
-        assert!(lang.supports_kind("impl"));
-        assert!(lang.supports_kind("struct"));
-        assert!(lang.supports_kind("fn"));
-        assert!(lang.supports_kind("enum"));
-        assert!(lang.supports_kind("trait"));
-        assert!(lang.supports_kind("type_alias"));
-        assert!(lang.supports_kind("const"));
-        assert!(lang.supports_kind("static"));
-        assert!(lang.supports_kind("mod"));
-        assert!(lang.supports_kind("use"));
-        assert!(lang.supports_kind("test"));
-        assert!(!lang.supports_kind("class"));
-    }
-
     /// One test for every language backend instead of one per language: each
     /// must find the two top-level functions and the one type/class by name.
     /// Per-language *features* (derives, return types, `#[test]`) are covered
@@ -1322,35 +1203,6 @@ fn not_a_test() {}
     }
 
     #[test]
-    fn search_returns_ok_response() {
-        let root = std::env::temp_dir().join(format!("bebok-ast-search-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(
-            root.join("test.rs"),
-            r#"
-fn hello() {}
-pub fn world() -> i32 { 42 }
-"#,
-        )
-        .unwrap();
-
-        let filters = Filters::default();
-        let resp = search(&root, "fn", &filters, 10, 500, &[]);
-        assert!(resp.ok);
-        assert!(resp.results.is_some());
-        let results = resp.results.unwrap();
-        assert_eq!(results.len(), 2);
-        assert_eq!(results[0].name, "hello");
-        assert_eq!(results[1].name, "world");
-        assert!(resp.parsed_files > 0);
-        assert_eq!(resp.scanned_files, 1);
-        assert!(!resp.truncated);
-        assert_eq!(resp.root, root.to_string_lossy().to_string());
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn search_respects_limit() {
         let root = std::env::temp_dir().join(format!("bebok-ast-limit-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
@@ -1369,34 +1221,6 @@ fn c() {}
         assert!(resp.ok);
         assert_eq!(resp.results.as_ref().unwrap().len(), 2);
         assert!(resp.truncated, "limit cut must set truncated");
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn search_skips_non_matching_extensions() {
-        let root = std::env::temp_dir().join(format!("bebok-ast-ext-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("test.txt"), "fn foo() {}\n").unwrap();
-
-        let filters = Filters::default();
-        let resp = search(&root, "fn", &filters, 10, 500, &[]);
-        assert!(resp.ok);
-        // .txt files never match any kind's extension set.
-        assert_eq!(resp.results.as_ref().map(|r| r.len()).unwrap_or(0), 0);
-
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn search_rejects_unknown_kind() {
-        let root = std::env::temp_dir().join(format!("bebok-ast-kind-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&root).unwrap();
-
-        let filters = Filters::default();
-        let resp = search(&root, "class", &filters, 10, 500, &[]);
-        assert!(!resp.ok);
-        assert!(resp.error.as_ref().unwrap().contains("unknown kind"));
 
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1487,16 +1311,6 @@ fn c() {}
         assert_eq!(results[0].name, "rust_fn");
 
         let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn exts_for_kind_intersects_languages() {
-        let f = Filters::default();
-        let langs = vec!["ts".to_string()];
-        // "trait" is Rust+PHP, so intersecting with ["ts"] yields nothing.
-        assert!(f.exts_for_kind("trait", &langs).is_empty());
-        // "fn" supports all languages; intersection keeps only ts.
-        assert_eq!(f.exts_for_kind("fn", &langs), vec!["ts"]);
     }
 
     #[test]

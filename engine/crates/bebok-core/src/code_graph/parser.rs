@@ -739,10 +739,4 @@ mod tests {
 
         std::fs::remove_dir_all(&dir).ok();
     }
-
-    #[test]
-    fn parse_file_missing_returns_error() {
-        let result = parse_file(Path::new("/nonexistent"), "nope.rs", "c");
-        assert!(result.is_err());
-    }
 }

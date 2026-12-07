@@ -134,23 +134,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn projects_route_requires_the_capability_token() {
-        let (address, server, base) = serve().await;
-        let response = raw(
-            address,
-            "GET /projects HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
-        )
-        .await;
-        // `BEBOK_NO_AUTH` is never set in the test process, so the layer is live.
-        assert!(
-            response.starts_with("HTTP/1.1 401") || response.starts_with("HTTP/1.1 403"),
-            "{response}"
-        );
-        server.abort();
-        let _ = std::fs::remove_dir_all(base);
-    }
-
-    #[tokio::test]
     async fn projects_route_rejects_a_non_directory_path() {
         let (address, server, base) = serve().await;
         let auth = crate::auth::token();

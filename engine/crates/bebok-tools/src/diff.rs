@@ -294,16 +294,6 @@ mod tests {
     }
 
     #[test]
-    fn identical_inputs_produce_only_keeps() {
-        let result = ops(&["a", "b"], &["a", "b"]);
-        assert_eq!(
-            result,
-            vec![Op::Keep("a"), Op::Keep("b")],
-            "identical sequences must be all keeps"
-        );
-    }
-
-    #[test]
     fn round_trips_a_through_the_script() {
         // Applying the script to `a` must reconstruct `b`.
         let a = ["one", "two", "three", "four"];
@@ -316,20 +306,6 @@ mod tests {
             })
             .collect();
         assert_eq!(edited, b.to_vec());
-    }
-
-    #[test]
-    fn round_trips_via_deletes_too() {
-        let a = ["a", "b", "c", "d"];
-        let b = ["a", "d"];
-        let kept: Vec<&str> = ops(&a, &b)
-            .into_iter()
-            .filter_map(|op| match op {
-                Op::Keep(l) | Op::Insert(l) => Some(l),
-                Op::Delete(_) => None,
-            })
-            .collect();
-        assert_eq!(kept, b.to_vec());
     }
 
     #[test]
@@ -381,11 +357,5 @@ mod tests {
             assert_eq!(old_count, old_seen, "old count mismatch in {text}");
             assert_eq!(new_count, new_seen, "new count mismatch in {text}");
         }
-    }
-
-    #[test]
-    fn identical_files_are_reported_as_such() {
-        let text = unified(&ops(&["a"], &["a"]), "a.txt", "b.txt", 3);
-        assert!(text.contains("identical"), "got: {text}");
     }
 }

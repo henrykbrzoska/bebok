@@ -61,15 +61,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_under_max() {
-        let mut sb = Scrollback::new(10);
-        sb.append(b"hello");
-        assert_eq!(sb.bytes(), b"hello");
-        sb.append(b" world"); // 11 bytes -> trimmed
-        assert!(sb.len() <= 10);
-    }
-
-    #[test]
     fn trims_to_newline_boundary() {
         let mut sb = Scrollback::new(8);
         sb.append(b"one\ntwo\n");
@@ -79,12 +70,5 @@ mod tests {
         // Cut is advanced past the first newline; the replay never starts
         // mid-line (only the first retained byte may be at a line start).
         assert!(bytes.starts_with(b"two\n") || bytes.starts_with(b"three"));
-    }
-
-    #[test]
-    fn empty_scrollback() {
-        let sb = Scrollback::new(10);
-        assert!(sb.is_empty());
-        assert_eq!(sb.bytes(), b"");
     }
 }

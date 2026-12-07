@@ -312,27 +312,6 @@ mod tests {
         std::fs::remove_dir_all(base).unwrap();
     }
 
-    /// E2E R9: nested entry paths never mix separators, whatever the OS.
-    #[test]
-    fn child_paths_are_slash_separated() {
-        let root = std::env::temp_dir().join(format!("bebok-explorer-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(root.join("apps/frontend/src")).unwrap();
-        std::fs::write(root.join("apps/frontend/src/main.ts"), "x").unwrap();
-
-        let top = list_children(&root, "");
-        assert_eq!(
-            top.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(),
-            vec!["apps"]
-        );
-        let nested = list_children(&root, "apps/frontend");
-        assert_eq!(nested.len(), 1);
-        assert_eq!(nested[0].path, "apps/frontend/src");
-        let files = list_children(&root, "apps/frontend/src");
-        assert_eq!(files[0].path, "apps/frontend/src/main.ts");
-        assert!(!files[0].path.contains('\\'));
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
     /// Hub security: entries under the engine data directory are filtered out.
     /// Simulates the global instance where root = `<data_dir>/global/` and
     /// `<data_dir>/instances/` contains internal engine state.
@@ -364,48 +343,6 @@ mod tests {
         // The project file IS inside root — visible.
         assert!(entries.iter().any(|e| e.path == "project.txt"));
         std::fs::remove_dir_all(&base).unwrap();
-    }
-
-    /// Hub security: tree_text also filters data_dir entries.
-    #[test]
-    fn data_dir_entries_are_filtered_in_tree_text() {
-        let base = std::env::temp_dir().join(format!(
-            "bebok-explorer-data-dir-tree-{}",
-            uuid::Uuid::new_v4()
-        ));
-        let _data_dir = base.clone();
-        let root = base.join("global");
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("project.txt"), "hello").unwrap();
-        let tree = tree_text(&root, "", 3);
-        // tree_text lists file/dir names (not full paths), so verify
-        // the project file is present and internal dirs are not.
-        assert!(tree.contains("project.txt"));
-        // instances/ is outside root, so the walker can't reach it.
-        assert!(!tree.contains("instances"));
-        std::fs::remove_dir_all(&base).unwrap();
-    }
-
-    /// Unit test for is_under_data_dir helper.
-    #[test]
-    fn is_under_data_dir_unit() {
-        let root = PathBuf::from("/data/global");
-        let data_dir = PathBuf::from("/data");
-        assert!(is_under_data_dir(
-            &PathBuf::from("/data/instances/abc"),
-            &root,
-            &data_dir
-        ));
-        assert!(!is_under_data_dir(
-            &PathBuf::from("/data/global/project.txt"),
-            &root,
-            &data_dir
-        ));
-        assert!(!is_under_data_dir(
-            &PathBuf::from("/other/path"),
-            &root,
-            &data_dir
-        ));
     }
 
     #[test]

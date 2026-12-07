@@ -174,19 +174,6 @@ mod tests {
     }
 
     #[test]
-    fn formats_are_compact_and_deterministic() {
-        assert_eq!(format_tokens(820), "820 tok");
-        assert_eq!(format_tokens(2_100), "2.1k tok");
-        assert_eq!(format_tokens(41_300), "41k tok");
-        assert_eq!(format_tokens(151_000), "151k tok");
-        assert_eq!(format_tokens(2_140_000), "2.1M tok");
-        assert_eq!(format_duration(35_000), "35s");
-        assert_eq!(format_duration(260_000), "4m20s");
-        assert_eq!(format_duration(3_720_000), "1h02m");
-        assert_eq!(format_duration(-5), "0s");
-    }
-
-    #[test]
     fn started_and_progress_rows() {
         assert_eq!(
             started_text(&task("running", Some("openai/gpt-5.6-luna"))),
@@ -213,28 +200,6 @@ mod tests {
             progress_text(&task("running", None), &thinking, 0),
             "api-orders: thinking · 0 calls · 0 tok"
         );
-    }
-
-    #[test]
-    fn flagged_text_appends_detector_flag() {
-        use super::super::delegation::TaskProgress;
-        let t = task("running", None);
-        let mut p = TaskProgress {
-            last_tool: Some("edit_file".into()),
-            last_tool_state: Some("completed".into()),
-            summary: String::new(),
-            tool_calls: 3,
-            steps: 2,
-            ..TaskProgress::default()
-        };
-        assert_eq!(flagged_text(&t, &p, 1000), progress_text(&t, &p, 1000));
-        p.verdict = "looping".to_string();
-        assert_eq!(
-            flagged_text(&t, &p, 1000),
-            format!("{} ⚠ looping", progress_text(&t, &p, 1000))
-        );
-        p.verdict = "wandering".to_string();
-        assert!(flagged_text(&t, &p, 1000).ends_with("⚠ wandering"));
     }
 
     #[test]

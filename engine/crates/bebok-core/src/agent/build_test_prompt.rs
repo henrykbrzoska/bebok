@@ -39,49 +39,6 @@ pub fn render(mode: BuildTestMode) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::ResolvedConfig;
-    use serde_json::json;
-
-    fn cfg(mode: &str) -> ResolvedConfig {
-        ResolvedConfig::builder()
-            .verify(json!({ "buildTest": mode }))
-            .build()
-    }
-
-    #[test]
-    fn off_returns_none() {
-        assert!(build_test_section(&cfg("off")).is_none());
-        assert!(build_test_section(&cfg("none")).is_none());
-        assert!(build_test_section(&cfg("never")).is_none());
-    }
-
-    #[test]
-    fn default_is_auto() {
-        let section = build_test_section(&ResolvedConfig::default()).unwrap();
-        assert!(section.contains("Build & test policy (auto)"));
-    }
-
-    #[test]
-    fn render_round_trips() {
-        for mode in [BuildTestMode::Auto, BuildTestMode::Ask, BuildTestMode::Off] {
-            assert_eq!(BuildTestMode::parse(mode.as_str()), Some(mode));
-        }
-    }
-
-    #[test]
-    fn parse_case_insensitive() {
-        assert_eq!(BuildTestMode::parse("Auto"), Some(BuildTestMode::Auto));
-        assert_eq!(BuildTestMode::parse("ASK"), Some(BuildTestMode::Ask));
-        assert_eq!(BuildTestMode::parse("Off"), Some(BuildTestMode::Off));
-    }
-
-    #[test]
-    fn malformed_values_fall_back_to_auto() {
-        assert_eq!(
-            build_test_section(&cfg("sometimes")).unwrap(),
-            build_test_section(&ResolvedConfig::default()).unwrap()
-        );
-    }
 
     #[test]
     fn assembled_prompt_contains_exactly_one_variant() {

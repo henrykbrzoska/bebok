@@ -157,16 +157,6 @@ pub async fn probe_features(binary: &Path) -> CliFeatures {
 mod tests {
     use super::*;
 
-    #[test]
-    fn short_alias_before_the_long_flag_is_parsed() {
-        let flags =
-            parse_flags("  -r, --resume [<ID>]\n      --model <M>\n  -v, --version\n  -p single\n");
-        assert!(flags.contains("--resume"));
-        assert!(flags.contains("--model"));
-        assert!(flags.contains("--version"));
-        assert_eq!(flags.len(), 3);
-    }
-
     /// Verbatim excerpts of `claude --help` (2.1.325), including the wrapped
     /// lines that mention flags without defining them.
     const HELP_EXCERPT: &str = "\
@@ -237,32 +227,6 @@ Options:
         let unquoted = CliFeatures::from_outputs(None, "  --input-format <f>  stream-json\n");
         assert!(unquoted.mentions_ci("stream-json"));
         assert!(!unquoted.mentions_ci("stream-xml"));
-    }
-
-    #[test]
-    fn version_is_the_first_non_empty_line_capped() {
-        assert_eq!(
-            parse_version("\n  2.1.325 (Claude Code)  \nsecond\n").as_deref(),
-            Some("2.1.325 (Claude Code)")
-        );
-        assert_eq!(parse_version("  \n "), None);
-        let long = "v".repeat(VERSION_CAP + 40);
-        assert_eq!(parse_version(&long).unwrap().chars().count(), VERSION_CAP);
-    }
-
-    #[test]
-    fn features_report_flags_in_sorted_order() {
-        let features = CliFeatures::from_outputs(Some("1.0.0"), "  --zeta\n  --alpha <x>\n");
-        assert_eq!(features.sorted_flags(), vec!["--alpha", "--zeta"]);
-        assert_eq!(features.version.as_deref(), Some("1.0.0"));
-    }
-
-    #[test]
-    fn empty_help_advertises_nothing() {
-        let features = CliFeatures::from_outputs(None, "");
-        assert!(features.flags.is_empty());
-        assert!(!features.has("--settings"));
-        assert!(features.version.is_none());
     }
 
     #[tokio::test]

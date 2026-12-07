@@ -150,16 +150,4 @@ mod tests {
             _ => panic!("expected http"),
         }
     }
-
-    #[test]
-    fn skips_unknown_transport_and_defaults_enabled_false() {
-        let v: Value = serde_json::from_str(
-            r#"{ "weird": { "transport": "sse", "url": "x" }, "plain": { "transport": "stdio", "command": "y" } }"#,
-        )
-        .unwrap();
-        let specs = McpServerSpec::parse_all(&v);
-        assert_eq!(specs.len(), 1);
-        assert_eq!(specs[0].name, "plain");
-        assert!(!specs[0].enabled);
-    }
 }

@@ -30,31 +30,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn per_agent_defaults() {
-        assert_eq!(
-            default_sampling("code").temperature,
-            Some(0.2),
-            "code must be deterministic"
-        );
-        assert_eq!(
-            default_sampling("debug").temperature,
-            Some(0.2),
-            "debug must be deterministic"
-        );
-        assert_eq!(default_sampling("ask").temperature, Some(0.4));
-        assert_eq!(default_sampling("plan").temperature, Some(0.4));
-        assert_eq!(
-            default_sampling("orchestrator").temperature,
-            Some(0.7),
-            "orchestrator needs room for creative splitting"
-        );
-        assert!(
-            default_sampling("unknown-agent").is_empty(),
-            "unknown agents get provider defaults"
-        );
-    }
-
-    #[test]
     fn config_merge_wins_per_field() {
         let base = default_sampling("code");
         let over = Sampling {

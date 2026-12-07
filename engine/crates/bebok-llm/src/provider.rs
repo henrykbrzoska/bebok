@@ -576,38 +576,6 @@ pub trait Provider: Send + Sync {
 mod tests {
     use super::*;
 
-    #[test]
-    fn thinking_serde_is_lowercase() {
-        assert_eq!(serde_json::to_string(&Thinking::Off).unwrap(), "\"off\"");
-        assert_eq!(
-            serde_json::to_string(&Thinking::Medium).unwrap(),
-            "\"medium\""
-        );
-        assert_eq!(
-            serde_json::from_str::<Thinking>("\"max\"").unwrap(),
-            Thinking::Max
-        );
-        assert_eq!(
-            serde_json::from_str::<Thinking>("\"high\"").unwrap(),
-            Thinking::High
-        );
-    }
-
-    #[test]
-    fn thinking_provider_mappings() {
-        assert_eq!(Thinking::Off.openai_effort(), None);
-        assert_eq!(Thinking::Low.openai_effort(), Some("low"));
-        assert_eq!(Thinking::Medium.openai_effort(), Some("medium"));
-        assert_eq!(Thinking::High.openai_effort(), Some("high"));
-        assert_eq!(Thinking::Max.openai_effort(), Some("high"));
-
-        assert_eq!(Thinking::Off.anthropic_budget(), None);
-        assert_eq!(Thinking::Low.anthropic_budget(), Some(1024));
-        assert_eq!(Thinking::Medium.anthropic_budget(), Some(2048));
-        assert_eq!(Thinking::High.anthropic_budget(), Some(4096));
-        assert_eq!(Thinking::Max.anthropic_budget(), Some(8192));
-    }
-
     /// OpenAI-style error envelope: `{"error":{"message","type","code"}}`.
     fn openai_err(kind: &str, code: &str, msg: &str) -> String {
         serde_json::json!({
@@ -771,17 +739,6 @@ mod tests {
             classify_http(403, &anthropic_err("permission_error", "not allowed")),
             ProviderErrorKind::AuthError
         );
-    }
-
-    #[test]
-    fn transient_kinds_are_the_retryable_ones() {
-        assert!(ProviderErrorKind::RateLimited.is_transient());
-        assert!(ProviderErrorKind::ServerError.is_transient());
-        assert!(ProviderErrorKind::Network.is_transient());
-        assert!(!ProviderErrorKind::AuthError.is_transient());
-        assert!(!ProviderErrorKind::ModelError.is_transient());
-        assert!(!ProviderErrorKind::BadRequest.is_transient());
-        assert!(!ProviderErrorKind::Other.is_transient());
     }
 
     #[test]

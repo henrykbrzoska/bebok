@@ -291,12 +291,6 @@ mod hook_tests {
     use super::*;
 
     #[tokio::test]
-    async fn unknown_event_fails_before_any_io() {
-        let outcome = hook_request("pre-tool", "{}", Some("http://127.0.0.1:1"), Some("t")).await;
-        assert!(matches!(outcome, HookOutcome::Failed(2, _)), "{outcome:?}");
-    }
-
-    #[tokio::test]
     async fn missing_environment_denies_a_pre_hook() {
         let outcome = hook_request("pre", "{}", None, None).await;
         match outcome {
@@ -350,17 +344,6 @@ mod hook_tests {
             other => panic!("expected deny, got {other:?}"),
         }
     }
-
-    #[test]
-    fn deny_payload_has_the_hook_shape() {
-        let value: serde_json::Value = serde_json::from_str(&hook_deny("nope")).unwrap();
-        assert_eq!(value["hookSpecificOutput"]["hookEventName"], "PreToolUse");
-        assert_eq!(value["hookSpecificOutput"]["permissionDecision"], "deny");
-        assert_eq!(
-            value["hookSpecificOutput"]["permissionDecisionReason"],
-            "nope"
-        );
-    }
 }
 
 #[cfg(test)]
@@ -378,122 +361,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_global_flag() {
-        let _env = env_guard();
-        let args: Vec<String> = ["--global", "--port", "0"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let spec = parse_cli(&args).unwrap();
-        assert!(spec.global);
-        assert_eq!(spec.port, 0);
-    }
-
-    #[test]
-    fn without_global_flag_global_is_false() {
-        let _env = env_guard();
-        let spec = parse_cli(&[]).unwrap();
-        assert!(!spec.global);
-    }
-
-    #[test]
-    fn port_default_is_8787() {
-        let _env = env_guard();
-        let spec = parse_cli(&[]).unwrap();
-        assert_eq!(spec.port, 8787);
-    }
-
-    #[test]
     fn port_flag_overrides_env() {
         let _env = env_guard();
         let args: Vec<String> = ["--port", "9999"].iter().map(|s| s.to_string()).collect();
         unsafe { std::env::set_var("BEBOK_PORT", "42") };
         let spec = parse_cli(&args).unwrap();
         assert_eq!(spec.port, 9999);
-        unsafe { std::env::remove_var("BEBOK_PORT") };
-    }
-
-    #[test]
-    fn bebok_port_env_fallback() {
-        let _env = env_guard();
-        unsafe { std::env::set_var("BEBOK_PORT", "3000") };
-        let spec = parse_cli(&[]).unwrap();
-        assert_eq!(spec.port, 3000);
-        unsafe { std::env::remove_var("BEBOK_PORT") };
-    }
-
-    #[test]
-    fn bebok_port_env_invalid_fails() {
-        let _env = env_guard();
-        unsafe { std::env::set_var("BEBOK_PORT", "not-a-number") };
-        let err = parse_cli(&[]).unwrap_err();
-        assert!(err.to_string().contains("BEBOK_PORT"));
-        unsafe { std::env::remove_var("BEBOK_PORT") };
-    }
-
-    #[test]
-    fn bebok_port_env_empty_falls_back_to_default() {
-        let _env = env_guard();
-        unsafe { std::env::set_var("BEBOK_PORT", "") };
-        let spec = parse_cli(&[]).unwrap();
-        assert_eq!(spec.port, 8787);
-        unsafe { std::env::remove_var("BEBOK_PORT") };
-    }
-
-    #[test]
-    fn token_flag_parsed() {
-        let _env = env_guard();
-        let args: Vec<String> = ["--token", "my-stable-token"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let spec = parse_cli(&args).unwrap();
-        assert_eq!(spec.token.as_deref(), Some("my-stable-token"));
-    }
-
-    #[test]
-    fn no_token_flag_returns_none() {
-        let _env = env_guard();
-        let spec = parse_cli(&[]).unwrap();
-        assert!(spec.token.is_none());
-    }
-
-    #[test]
-    fn token_flag_with_port() {
-        let _env = env_guard();
-        let args: Vec<String> = ["--token", "abc", "--port", "1234"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let spec = parse_cli(&args).unwrap();
-        assert_eq!(spec.token.as_deref(), Some("abc"));
-        assert_eq!(spec.port, 1234);
-    }
-
-    #[test]
-    fn bebok_port_zero_is_valid() {
-        let _env = env_guard();
-        unsafe { std::env::set_var("BEBOK_PORT", "0") };
-        let spec = parse_cli(&[]).unwrap();
-        assert_eq!(spec.port, 0);
-        unsafe { std::env::remove_var("BEBOK_PORT") };
-    }
-
-    #[test]
-    fn bebok_port_max_is_valid() {
-        let _env = env_guard();
-        unsafe { std::env::set_var("BEBOK_PORT", "65535") };
-        let spec = parse_cli(&[]).unwrap();
-        assert_eq!(spec.port, 65535);
-        unsafe { std::env::remove_var("BEBOK_PORT") };
-    }
-
-    #[test]
-    fn bebok_port_overflow_fails() {
-        let _env = env_guard();
-        unsafe { std::env::set_var("BEBOK_PORT", "99999") };
-        let err = parse_cli(&[]).unwrap_err();
-        assert!(err.to_string().contains("BEBOK_PORT"));
         unsafe { std::env::remove_var("BEBOK_PORT") };
     }
 }

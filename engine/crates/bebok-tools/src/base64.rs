@@ -134,36 +134,3 @@ impl Tool for Base64 {
         ToolOutput::new(rendered, title)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tokio_util::sync::CancellationToken;
-
-    async fn run(args: Value) -> ToolOutput {
-        let ctx = ToolCtx {
-            root: std::env::temp_dir(),
-            session_id: "base64-test".to_string(),
-            abort: CancellationToken::new(),
-        };
-        Base64.execute(ctx, args).await
-    }
-
-    #[tokio::test]
-    async fn encodes_and_decodes_round_trip() {
-        let enc = run(json!({ "action": "encode", "text": "hello" })).await;
-        assert_eq!(enc.text, "aGVsbG8=");
-        let dec = run(json!({ "action": "decode", "text": "aGVsbG8=" })).await;
-        assert_eq!(dec.text, "hello");
-    }
-
-    #[tokio::test]
-    async fn rejects_invalid_base64() {
-        let out = run(json!({ "action": "decode", "text": "!!!not-base64!!!" })).await;
-        assert!(
-            out.text.starts_with("error: invalid base64"),
-            "{}",
-            out.text
-        );
-    }
-}

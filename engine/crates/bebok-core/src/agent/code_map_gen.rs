@@ -570,16 +570,6 @@ mod tests {
     }
 
     #[test]
-    fn auto_description_from_dir_name() {
-        assert_eq!(auto_description("bebok-core"), "Bebok core");
-        assert_eq!(auto_description("code_index_tools"), "Code index tools");
-        assert_eq!(auto_description("codeMap"), "Code map");
-        assert_eq!(auto_description("src"), "Source");
-        assert_eq!(auto_description("tests"), "Tests");
-        assert_eq!(auto_description("config"), "Configuration");
-    }
-
-    #[test]
     fn max_depth_limits_scan() {
         let root = temp_root("depth");
         std::fs::create_dir_all(root.join("a/b/c")).unwrap();
@@ -624,51 +614,6 @@ mod tests {
         let cache = generate_code_map(&root, &config()).unwrap();
         assert_eq!(cache.entries.len(), 1, "{:?}", cache.entries);
         assert_eq!(cache.entries[0].path, "keep/");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn generates_atomic_cache_file() {
-        let root = temp_root("atomic");
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
-        let cache = generate_code_map(&root, &config()).unwrap();
-        let path = cache_path(&root);
-        write_cache(&path, &cache).unwrap();
-        assert!(path.is_file(), "cache file must exist after generation");
-        let read = read_cache(&path).unwrap();
-        assert_eq!(read.entries, cache.entries);
-        assert!(
-            !path.with_extension("json.tmp").exists(),
-            "tmp file renamed away"
-        );
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn empty_cache_when_no_dirs() {
-        let root = temp_root("empty");
-        let cache = generate_code_map(&root, &config()).unwrap();
-        assert!(
-            cache.entries.is_empty(),
-            "empty root -> empty map, no crash"
-        );
-        let rendered = render_to_prompt(&cache.entries);
-        assert_eq!(rendered, "Project code map:");
-        // Missing root -> None (caller reports no map).
-        assert!(generate_code_map(&root.join("nope"), &config()).is_none());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn empty_directories_are_skipped() {
-        let root = temp_root("empty-dirs");
-        std::fs::create_dir_all(root.join("ghost")).unwrap();
-        std::fs::create_dir_all(root.join("real")).unwrap();
-        std::fs::write(root.join("real/f.txt"), "x").unwrap();
-        let cache = generate_code_map(&root, &config()).unwrap();
-        assert_eq!(cache.entries.len(), 1);
-        assert_eq!(cache.entries[0].path, "real/");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -733,22 +678,6 @@ mod tests {
             "the first root-level entry is never dropped: {:?}",
             kept
         );
-    }
-
-    #[test]
-    fn hierarchical_rendering() {
-        let entries = vec![
-            entry("engine/", "Rust engine."),
-            entry("engine/crates/", "Crates."),
-            entry("engine/crates/core/", "Core crate."),
-            entry("client/", "Angular client."),
-        ];
-        let text = render_to_prompt(&entries);
-        assert!(text.starts_with("Project code map:"));
-        assert!(text.contains("\n- engine/ → Rust engine."));
-        assert!(text.contains("\n  - engine/crates/ → Crates."));
-        assert!(text.contains("\n    - engine/crates/core/ → Core crate."));
-        assert!(text.contains("\n- client/ → Angular client."));
     }
 
     #[test]

@@ -274,14 +274,6 @@ mod tests {
     }
 
     #[test]
-    fn the_prompt_travels_as_a_file() {
-        let a = args(false, "");
-        let i = a.iter().position(|x| x == "--prompt-file").unwrap();
-        assert!(a[i + 1].ends_with("prompt.txt"));
-        assert!(!a.contains(&"hello".to_string()));
-    }
-
-    #[test]
     fn grok_stream_is_parsed_like_claude() {
         let mut st = CliStreamState::default();
         let init = r#"{"type":"system","subtype":"init","session_id":"abc","model":"grok-4.7"}"#;

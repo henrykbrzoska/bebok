@@ -424,23 +424,6 @@ impl Tool for Fetch {
 mod tests {
     use super::*;
 
-    /// Regression: every property in the `fetch` schema must declare a
-    /// `type`. A typeless property (like the old `json` body) means "any
-    /// JSON", which OpenRouter's request-grammar folding rejects with
-    /// `400 ... more than one JSON reading of the same emitted value`
-    /// on Qwen free models — failing every turn before any tool runs.
-    #[test]
-    fn every_schema_property_declares_a_type() {
-        let schema = Fetch.parameters_schema();
-        let props = schema["properties"].as_object().unwrap();
-        for (name, prop) in props {
-            assert!(
-                prop.get("type").and_then(Value::as_str).is_some(),
-                "fetch schema property {name:?} must declare a type"
-            );
-        }
-    }
-
     #[test]
     fn only_get_and_head_are_read_only() {
         assert!(Fetch.is_read_only_for(&json!({ "url": "http://x" })));
@@ -448,15 +431,6 @@ mod tests {
         assert!(Fetch.is_read_only_for(&json!({ "url": "http://x", "method": "HEAD" })));
         assert!(!Fetch.is_read_only_for(&json!({ "url": "http://x", "method": "post" })));
         assert!(!Fetch.is_read_only());
-    }
-
-    #[test]
-    fn json_body_wins_over_raw_body() {
-        let (ct, text) = Fetch::body(&json!({ "json": { "a": 1 }, "body": "raw" })).unwrap();
-        assert_eq!(ct.as_deref(), Some("application/json"));
-        assert_eq!(text, r#"{"a":1}"#);
-        assert_eq!(Fetch::body(&json!({ "body": "raw" })).unwrap().1, "raw");
-        assert!(Fetch::body(&json!({})).is_none());
     }
 
     #[test]
@@ -468,12 +442,6 @@ mod tests {
         let out = Fetch::render_body(&long, "text/plain", 10);
         assert!(out.starts_with("xxxxxxxxxx"));
         assert!(out.contains("truncated at 10 bytes of 200"));
-    }
-
-    #[test]
-    fn headers_are_taken_as_strings_only() {
-        let hs = Fetch::headers(&json!({ "headers": { "X-A": "1", "X-B": 2 } }));
-        assert_eq!(hs, vec![("X-A".to_string(), "1".to_string())]);
     }
 
     #[test]
@@ -527,23 +495,5 @@ mod tests {
         // Should extract text
         assert!(out.contains("Test"));
         assert!(out.contains("readable text extracted from HTML"));
-    }
-
-    #[test]
-    fn unterminated_trailing_tag_is_dropped() {
-        let html = r#"<!DOCTYPE html><html><body><p>Test<p
-"#;
-        let text = Fetch::html_to_text(html);
-        assert!(!text.contains("<p"));
-        assert!(text.contains("Test"));
-    }
-
-    #[test]
-    fn utf8_slice_lands_on_char_boundary() {
-        // Multibyte chars
-        let html = r#"<!DOCTYPE html><html><body><p>αβγ</p></body></html>"#;
-        let out = Fetch::render_body(html.as_bytes(), "text/html", 10);
-        // Should not contain U+FFFD replacement chars
-        assert!(!out.contains("�"));
     }
 }

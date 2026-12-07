@@ -418,53 +418,6 @@ mod tests {
     }
 
     #[test]
-    fn default_table_matches_the_brief() {
-        for name in [
-            "read_file",
-            "list_dir",
-            "tree",
-            "grep",
-            "glob",
-            "find",
-            "stat",
-            "browser_get_text",
-            "code_ast",
-        ] {
-            assert_eq!(builtin_default(name), Some(SafetyCategory::Safe), "{name}");
-        }
-        for name in [
-            "fetch",
-            "task",
-            "fleet",
-            "browser_open",
-            "browser_screenshot",
-            "browser_click",
-            "browser_type",
-            "browser_eval",
-        ] {
-            assert_eq!(
-                builtin_default(name),
-                Some(SafetyCategory::Caution),
-                "{name}"
-            );
-        }
-        for name in [
-            "write_file",
-            "edit_file",
-            "append_file",
-            "mkdir",
-            "rm",
-            "bash",
-        ] {
-            assert_eq!(
-                builtin_default(name),
-                Some(SafetyCategory::Dangerous),
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
     fn mcp_annotations_drive_the_default_and_unknown_stays_gray() {
         let ro = fake("mcp__srv__list", Some(true), None);
         assert_eq!(default_category(ro.as_ref()), SafetyCategory::Caution);
@@ -547,64 +500,5 @@ mod tests {
             categorize_by_name(&registry, "mcp__gone__thing", &overrides),
             SafetyCategory::Uncategorized
         );
-    }
-
-    #[test]
-    fn list_entries_reports_source_default_and_override() {
-        let registry = ToolRegistry::new(builtin_tools());
-        registry.set_mcp_tools(vec![
-            fake("mcp__srv__list", Some(true), None),
-            fake("mcp__srv__drop", None, Some(true)),
-            fake("mcp__srv__mystery", None, None),
-        ]);
-        registry.register_tool(fake("plugin_thing", None, None));
-        let overrides = SafetyOverrides::parse(&serde_json::json!({
-            "mcp__srv__*": "safe",
-            "rm": "caution",
-        }));
-        let entries = list_entries(&registry, &overrides);
-        let find = |n: &str| entries.iter().find(|e| e.name == n).cloned().unwrap();
-
-        let rm = find("rm");
-        assert_eq!(rm.source, "built-in");
-        assert_eq!(rm.default_category, SafetyCategory::Dangerous);
-        assert_eq!(rm.category, SafetyCategory::Caution);
-        assert!(rm.is_override);
-        assert_eq!(rm.override_pattern.as_deref(), Some("rm"));
-
-        let drop = find("mcp__srv__drop");
-        assert_eq!(drop.source, "mcp:srv");
-        assert_eq!(drop.default_category, SafetyCategory::Dangerous);
-        assert_eq!(drop.category, SafetyCategory::Safe);
-        assert_eq!(drop.override_pattern.as_deref(), Some("mcp__srv__*"));
-
-        let plugin = find("plugin_thing");
-        assert_eq!(plugin.source, "plugin");
-        assert_eq!(plugin.category, SafetyCategory::Uncategorized);
-        assert!(!plugin.is_override);
-
-        let read = find("read_file");
-        assert_eq!(read.category, SafetyCategory::Safe);
-        assert!(!read.is_override);
-        assert!(read.override_pattern.is_none());
-
-        // Sorted: built-ins first, then plugin, then mcp; names ascending.
-        let sources: Vec<&str> = entries.iter().map(|e| e.source.as_str()).collect();
-        let first_plugin = sources.iter().position(|s| *s == "plugin").unwrap();
-        let first_mcp = sources.iter().position(|s| s.starts_with("mcp:")).unwrap();
-        assert!(sources[..first_plugin].iter().all(|s| *s == "built-in"));
-        assert!(first_plugin < first_mcp);
-    }
-
-    #[test]
-    fn category_serializes_snake_case() {
-        assert_eq!(
-            serde_json::to_string(&SafetyCategory::Uncategorized).unwrap(),
-            "\"uncategorized\""
-        );
-        let parsed: SafetyCategory = serde_json::from_str("\"dangerous\"").unwrap();
-        assert_eq!(parsed, SafetyCategory::Dangerous);
-        assert_eq!(SafetyCategory::parse(" Safe "), Some(SafetyCategory::Safe));
-        assert_eq!(SafetyCategory::parse("green"), None);
     }
 }

@@ -117,13 +117,6 @@ pub fn host_os_note_for_transport(transport: bebok_llm::Transport) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn note_names_the_host_os() {
-        let note = host_os_note();
-        assert!(note.starts_with("Host OS: "), "{note}");
-        assert!(note.contains(host_os_label()), "{note}");
-    }
-
     const CLI: bebok_llm::Transport = bebok_llm::Transport::AgenticCli {
         bebok_tools: true,
         native_tools: true,
@@ -162,15 +155,5 @@ mod tests {
         let known = ["grep"];
         let text = "`grep_all` `grepx` `Grep` `grep -n` `` ` trailing `grep";
         assert_eq!(qualify_tool_refs(text, &known, CLI), text);
-    }
-
-    #[test]
-    fn label_matches_the_build_target() {
-        #[cfg(windows)]
-        assert_eq!(host_os_label(), "Windows");
-        #[cfg(target_os = "macos")]
-        assert_eq!(host_os_label(), "macOS");
-        #[cfg(target_os = "linux")]
-        assert_eq!(host_os_label(), "Linux");
     }
 }

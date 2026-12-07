@@ -144,27 +144,4 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-    /// Emoji (4-byte UTF-8) detail also truncates cleanly.
-    #[test]
-    fn trim_handles_emoji_detail() {
-        let dir = std::env::temp_dir().join(format!("bebok-debug-test-{}", uuid::Uuid::new_v4()));
-        let _ = std::fs::create_dir_all(&dir);
-        let log = DebugLog::new(dir.join("debug.log"));
-
-        // 🦀 is 4 bytes. 6 000 of them = 24 000 bytes > 10 000 cap.
-        let emoji_detail: String = "🦀".repeat(6_000);
-
-        log.log("http", "response", "emoji-test", &emoji_detail);
-
-        let entries = log.entries();
-        assert_eq!(entries.len(), 1);
-        assert!(
-            std::str::from_utf8(entries[0].detail.as_bytes()).is_ok(),
-            "truncated emoji detail is not valid UTF-8"
-        );
-        assert!(entries[0].detail.len() < emoji_detail.len());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

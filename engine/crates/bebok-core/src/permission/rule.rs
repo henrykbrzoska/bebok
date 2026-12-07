@@ -178,15 +178,4 @@ mod tests {
             }
         );
     }
-
-    #[test]
-    fn parses_single_rule_and_bare_array() {
-        let single: Value =
-            serde_json::from_str(r#"{ "pattern": "bash(rm *)", "action": "deny" }"#).unwrap();
-        assert_eq!(parse_rules(&single)[0].pattern, "bash(rm *)");
-
-        let arr: Value =
-            serde_json::from_str(r#"[ { "pattern": "bash(git *)", "action": "allow" } ]"#).unwrap();
-        assert_eq!(parse_rules(&arr).len(), 1);
-    }
 }

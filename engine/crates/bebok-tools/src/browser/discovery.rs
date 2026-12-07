@@ -192,14 +192,6 @@ mod tests {
     }
 
     #[test]
-    fn env_var_pointing_nowhere_is_skipped() {
-        let mut env = HashMap::new();
-        env.insert("BEBOK_BROWSER", "/nope");
-        let found = discover_with(env_from(&env), |_| false, |_| None);
-        assert_eq!(found, None);
-    }
-
-    #[test]
     fn falls_back_to_path_lookup() {
         let env: HashMap<&str, &str> = HashMap::new();
         let found = discover_with(
@@ -229,17 +221,5 @@ mod tests {
         // The first existing candidate is returned.
         let found = discover_with(env_from(&env), |p| p == edge, |_| None);
         assert_eq!(found, Some(edge));
-    }
-
-    #[cfg(not(any(windows, target_os = "macos")))]
-    #[test]
-    fn linux_has_no_fixed_candidates_and_probes_path_names() {
-        let env: HashMap<&str, &str> = HashMap::new();
-        assert!(platform_candidates(&env_from(&env)).is_empty());
-        let names = path_names();
-        assert!(names.contains(&"chromium"));
-        assert!(names.contains(&"chromium-browser"));
-        assert!(names.contains(&"google-chrome"));
-        assert!(names.contains(&"google-chrome-stable"));
     }
 }

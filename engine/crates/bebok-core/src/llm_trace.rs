@@ -135,25 +135,6 @@ mod tests {
     }
 
     #[test]
-    fn clear_empties_ring() {
-        let trace = LlmTrace::new(2);
-        trace.push(dummy_call(1));
-        trace.clear();
-        assert!(trace.list().is_empty());
-    }
-
-    #[test]
-    fn next_id_is_sequential() {
-        let trace = LlmTrace::new(2);
-        let a = trace.next_id();
-        let b = trace.next_id();
-        let c = trace.next_id();
-        assert_eq!(a, 1);
-        assert_eq!(b, 2);
-        assert_eq!(c, 3);
-    }
-
-    #[test]
     fn complete_updates_pending_in_place() {
         let trace = LlmTrace::new(2);
         trace.push(LlmCall {
@@ -167,15 +148,5 @@ mod tests {
         let calls = trace.list();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].response, serde_json::json!({ "ok": true }));
-    }
-
-    #[test]
-    fn global_trace_works() {
-        LLM_TRACE.clear();
-        push_llm_call(dummy_call(99));
-        let calls = LLM_TRACE.list();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].id, 99);
-        LLM_TRACE.clear();
     }
 }

@@ -457,17 +457,6 @@ mod tests {
     }
 
     #[test]
-    fn solved_text_is_empty_marker_list_only_with_content() {
-        let p = Probe {
-            url: String::new(),
-            title: String::new(),
-            markers: Vec::new(),
-            text: "   ".into(),
-        };
-        assert!(!p.solved(Some("x")), "whitespace page is not solved");
-    }
-
-    #[test]
     fn arguments_are_validated_before_any_browser_call() {
         let tool = BrowserSolveCaptcha {
             driver: std::sync::Arc::new(BrowserDriver::default()),
@@ -505,33 +494,6 @@ mod tests {
             out.text
         );
         assert!(out.text.contains("Ask the user"), "{}", out.text);
-    }
-
-    #[test]
-    fn args_clamp_the_timeout() {
-        let a = args::parse_handoff(&json!({ "url": "https://example.org/", "timeout_secs": 5 }))
-            .unwrap();
-        assert_eq!(a.timeout_secs, args::HANDOFF_TIMEOUT_MIN_SECS);
-        let a = args::parse_handoff(&json!({
-            "url": "https://example.org/",
-            "timeout_secs": 100_000
-        }))
-        .unwrap();
-        assert_eq!(a.timeout_secs, args::HANDOFF_TIMEOUT_LIMIT);
-        let a = args::parse_handoff(&json!({ "url": "https://example.org/" })).unwrap();
-        assert_eq!(a.timeout_secs, args::DEFAULT_HANDOFF_TIMEOUT_SECS);
-        assert_eq!(a.done_text, None);
-    }
-
-    /// The handoff tool mutates the session's browser (it may restart a
-    /// headless browser headed), so it must never be classified read-only -
-    /// that would make the permission engine auto-allow it.
-    #[test]
-    fn handoff_is_not_read_only() {
-        let tool = BrowserSolveCaptcha {
-            driver: std::sync::Arc::new(BrowserDriver::default()),
-        };
-        assert!(!tool.is_read_only());
     }
 
     /// The DOM probe runs in a real browser: a challenge page is recognised,

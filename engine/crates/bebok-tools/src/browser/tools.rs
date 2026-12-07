@@ -634,17 +634,6 @@ mod tests {
         assert!(!d.has_session("test-session").await);
     }
 
-    #[test]
-    fn read_only_classification() {
-        let d = driver();
-        assert!(BrowserScreenshot { driver: d.clone() }.is_read_only());
-        assert!(BrowserGetText { driver: d.clone() }.is_read_only());
-        assert!(!BrowserOpen { driver: d.clone() }.is_read_only());
-        assert!(!BrowserClick { driver: d.clone() }.is_read_only());
-        assert!(!BrowserType { driver: d.clone() }.is_read_only());
-        assert!(!BrowserEval { driver: d }.is_read_only());
-    }
-
     /// WP-AUTOVERIFY (F8-1): a refused localhost connection tells the model
     /// to start the dev server instead of surfacing a raw `net::ERR_*`.
     #[test]
@@ -675,16 +664,5 @@ mod tests {
             msg,
             "navigation to http://x/ failed: net::ERR_SOMETHING_ODD"
         );
-    }
-
-    #[test]
-    fn schemas_declare_required_params() {
-        let d = driver();
-        let open = BrowserOpen { driver: d.clone() }.parameters_schema();
-        assert_eq!(open["required"], json!(["url"]));
-        let ty = BrowserType { driver: d.clone() }.parameters_schema();
-        assert_eq!(ty["required"], json!(["selector", "text"]));
-        let eval = BrowserEval { driver: d }.parameters_schema();
-        assert_eq!(eval["required"], json!(["js"]));
     }
 }

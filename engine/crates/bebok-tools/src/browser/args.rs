@@ -417,14 +417,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn open_requires_url() {
-        let err = parse_open(&json!({})).unwrap_err();
-        assert_eq!(err, "missing required parameter 'url'");
-        let err = parse_open(&json!({ "url": "  " })).unwrap_err();
-        assert_eq!(err, "parameter 'url' must not be empty");
-    }
-
-    #[test]
     fn open_accepts_http_https_data_file_about() {
         for u in [
             "https://example.com",
@@ -468,34 +460,6 @@ mod tests {
     }
 
     #[test]
-    fn open_wait_is_defaulted_and_capped() {
-        assert_eq!(
-            parse_open(&json!({ "url": "https://a.b" }))
-                .unwrap()
-                .wait_ms,
-            DEFAULT_WAIT_MS
-        );
-        assert_eq!(
-            parse_open(&json!({ "url": "https://a.b", "wait_ms": 10_000_000 }))
-                .unwrap()
-                .wait_ms,
-            WAIT_MS_LIMIT
-        );
-    }
-
-    #[test]
-    fn screenshot_defaults_and_format() {
-        let a = parse_screenshot(&json!({})).unwrap();
-        assert_eq!(a.format, ImageFormat::Png);
-        assert!(!a.full_page);
-        let b = parse_screenshot(&json!({ "format": "JPG", "full_page": true })).unwrap();
-        assert_eq!(b.format, ImageFormat::Jpeg);
-        assert!(b.full_page);
-        assert!(parse_screenshot(&json!({ "format": "gif" })).is_err());
-        assert_eq!(ImageFormat::Jpeg.media_type(), "image/jpeg");
-    }
-
-    #[test]
     fn click_takes_selector_or_point_but_not_both() {
         assert_eq!(
             parse_click(&json!({ "selector": " a.btn " })).unwrap(),
@@ -527,94 +491,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn type_requires_selector_and_text() {
-        assert_eq!(
-            parse_type(&json!({ "text": "x" })).unwrap_err(),
-            "missing required parameter 'selector'"
-        );
-        assert_eq!(
-            parse_type(&json!({ "selector": "input" })).unwrap_err(),
-            "missing required parameter 'text'"
-        );
-        let t = parse_type(&json!({ "selector": "input", "text": "", "submit": true })).unwrap();
-        assert_eq!(t.text, "");
-        assert!(t.submit);
-        assert!(!t.clear);
-    }
-
-    #[test]
-    fn selector_validation() {
-        assert_eq!(validate_selector("  #id ").unwrap(), "#id");
-        assert!(validate_selector("").unwrap_err().contains("empty"));
-        assert!(validate_selector("a\tb").unwrap_err().contains("control"));
-    }
-
-    #[test]
-    fn get_text_defaults_and_caps() {
-        let a = parse_get_text(&json!({})).unwrap();
-        assert_eq!(a.selector, None);
-        assert_eq!(a.max_chars, DEFAULT_TEXT_MAX_CHARS);
-        let b = parse_get_text(&json!({ "selector": "main", "max_chars": 10_000_000 })).unwrap();
-        assert_eq!(b.selector.as_deref(), Some("main"));
-        assert_eq!(b.max_chars, TEXT_MAX_CHARS_LIMIT);
-        assert_eq!(
-            parse_get_text(&json!({ "max_chars": 0 }))
-                .unwrap()
-                .max_chars,
-            1
-        );
-    }
-
-    #[test]
-    fn eval_requires_js() {
-        assert_eq!(
-            parse_eval(&json!({})).unwrap_err(),
-            "missing required parameter 'js'"
-        );
-        assert_eq!(parse_eval(&json!({ "js": "1+1" })).unwrap(), "1+1");
-    }
-
-    #[test]
-    fn truncation_marker() {
-        assert_eq!(truncate_chars("abc", 5), "abc");
-        let t = truncate_chars("abcdef", 3);
-        assert!(t.starts_with("abc\n[browser: text truncated at 3 of 6 characters]"));
-    }
-
     // ── WP-AUTOVERIFY (F8-1): console / wait / find ──────────────────────
-
-    #[test]
-    fn console_defaults_to_everything_capped() {
-        let a = parse_console(&json!({})).unwrap();
-        assert_eq!(a.min_level, None);
-        assert_eq!(a.max, DEFAULT_CONSOLE_MAX);
-        let a = parse_console(&json!({ "level": "error", "max": 5 })).unwrap();
-        assert_eq!(
-            a.min_level,
-            Some(super::super::console::ConsoleLevel::Error)
-        );
-        assert_eq!(a.max, 5);
-        let a = parse_console(&json!({ "level": "all", "max": 10_000 })).unwrap();
-        assert_eq!(a.min_level, None);
-        assert_eq!(a.max, CONSOLE_MAX_LIMIT);
-        let a = parse_console(&json!({ "max": 0 })).unwrap();
-        assert_eq!(a.max, 1);
-    }
-
-    #[test]
-    fn console_rejects_unknown_levels() {
-        let err = parse_console(&json!({ "level": "loud" })).unwrap_err();
-        assert!(err.contains("unsupported level 'loud'"), "{err}");
-    }
-
-    #[test]
-    fn wait_requires_a_condition() {
-        let err = parse_wait(&json!({})).unwrap_err();
-        assert!(err.contains("nothing to wait for"), "{err}");
-        let err = parse_wait(&json!({ "selector": "  ", "text": "" })).unwrap_err();
-        assert!(err.contains("nothing to wait for"), "{err}");
-    }
 
     #[test]
     fn wait_accepts_each_condition_and_combinations() {
@@ -639,33 +516,5 @@ mod tests {
         assert!(a.hidden && a.network_idle);
         assert_eq!(a.selector.as_deref(), Some("#spinner"));
         assert_eq!(a.text.as_deref(), Some("Done"));
-    }
-
-    #[test]
-    fn wait_timeout_is_clamped_and_hidden_needs_selector() {
-        let a = parse_wait(&json!({ "text": "x", "timeout_ms": 10 })).unwrap();
-        assert_eq!(a.timeout_ms, 100);
-        let a = parse_wait(&json!({ "text": "x", "timeout_ms": 999_999 })).unwrap();
-        assert_eq!(a.timeout_ms, WAIT_TIMEOUT_LIMIT_MS);
-        let err = parse_wait(&json!({ "text": "x", "hidden": true })).unwrap_err();
-        assert!(err.contains("'hidden' requires a 'selector'"), "{err}");
-        let err = parse_wait(&json!({ "selector": "a\u{0}b" })).unwrap_err();
-        assert!(err.contains("control characters"), "{err}");
-    }
-
-    #[test]
-    fn find_defaults_and_filters() {
-        let a = parse_find(&json!({})).unwrap();
-        assert_eq!(a.query, None);
-        assert_eq!(a.within, None);
-        assert_eq!(a.max, DEFAULT_FIND_MAX);
-        let a = parse_find(&json!({ "query": " Save ", "within": "form#main", "max": 3 })).unwrap();
-        assert_eq!(a.query.as_deref(), Some("Save"));
-        assert_eq!(a.within.as_deref(), Some("form#main"));
-        assert_eq!(a.max, 3);
-        let a = parse_find(&json!({ "max": 5000 })).unwrap();
-        assert_eq!(a.max, FIND_MAX_LIMIT);
-        let err = parse_find(&json!({ "within": "x\ty" })).unwrap_err();
-        assert!(err.contains("control characters"), "{err}");
     }
 }

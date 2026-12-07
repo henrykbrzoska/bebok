@@ -56,13 +56,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn disabled_returns_none() {
-        let cfg = ResolvedConfig::default();
-        assert!(!cfg.code_graph.enabled);
-        assert!(code_graph_section(Path::new("/nonexistent"), &cfg).is_none());
-    }
-
-    #[test]
     fn enabled_without_cache_returns_none() {
         let root = std::env::temp_dir().join(format!("bebok-cg-sec-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();

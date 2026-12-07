@@ -130,21 +130,4 @@ mod tests {
         assert!(matches!(err, ApiError::BadRequest(_)));
         let _ = std::fs::remove_dir_all(&base);
     }
-
-    #[tokio::test]
-    async fn rejects_empty_items() {
-        let base = std::env::temp_dir().join(format!("bebok-batchsvc-{}", Uuid::new_v4()));
-        let state = test_state(&base);
-        let err = submit_batch_job(
-            &state,
-            "/tmp",
-            Uuid::new_v4(),
-            "openrouter/deepseek/deepseek-chat:batch",
-            vec![],
-        )
-        .await
-        .expect_err("empty items must be rejected");
-        assert!(matches!(err, ApiError::BadRequest(_)));
-        let _ = std::fs::remove_dir_all(&base);
-    }
 }

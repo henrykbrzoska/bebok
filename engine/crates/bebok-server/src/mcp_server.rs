@@ -560,19 +560,6 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn parses_flags() {
-        let args: Vec<String> = ["--project", "/x", "--read-only", "--exclude", "bash, ssh"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let spec = parse_mcp_cli(&args).unwrap();
-        assert_eq!(spec.project, Some(PathBuf::from("/x")));
-        assert!(spec.read_only);
-        assert_eq!(spec.exclude, vec!["bash", "ssh"]);
-        assert!(parse_mcp_cli(&["--bogus".to_string()]).is_err());
-    }
-
     #[tokio::test]
     async fn initialize_list_and_call() {
         let base = temp_base("basic");

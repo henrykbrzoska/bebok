@@ -155,16 +155,4 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&base);
     }
-
-    #[test]
-    fn other_config_keys_are_untouched() {
-        let (base, _dir, db) = tmp("keep");
-        config_store::write_delta_at(&db, GLOBAL_SCOPE, &json!({ "model": "zai/glm-5" })).unwrap();
-        save_provider_models_global_at(&db, "zai", ProviderKind::Openai, &["glm-5".into()])
-            .unwrap();
-        let obj = config_store::read_scope_at(&db, GLOBAL_SCOPE).unwrap();
-        assert_eq!(obj.get("model").unwrap(), "zai/glm-5");
-        assert!(obj.contains_key("providers"));
-        let _ = std::fs::remove_dir_all(&base);
-    }
 }

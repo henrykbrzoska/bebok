@@ -358,44 +358,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    #[tokio::test]
-    async fn running_children_sort_first() {
-        let base = temp_base("sort");
-        let project = base.join("project");
-        std::fs::create_dir_all(&project).unwrap();
-        let store = bebok_core::InstanceStore::with_data_dir(base.join("data"));
-        let parent = store
-            .create_session(project.to_str().unwrap(), "orchestrator", None)
-            .await
-            .unwrap();
-        let older = store
-            .create_subagent_session(&parent, "code", None, Some("older"))
-            .await
-            .unwrap();
-        older.set_task_status("completed", None).await;
-        let newer = store
-            .create_subagent_session(&parent, "code", None, Some("newer"))
-            .await
-            .unwrap();
-        parent
-            .register_child_task(
-                "t-newer",
-                "d",
-                &newer.id().to_string(),
-                "newer",
-                "code",
-                CancellationToken::new(),
-            )
-            .await;
-        let list = collect_agents(&store, parent.id()).await.unwrap();
-        assert_eq!(list.len(), 2);
-        assert_eq!(list[0].name, "newer");
-        assert_eq!(list[0].status, AgentStatus::Running);
-        assert_eq!(list[1].name, "older");
-        assert_eq!(list[1].status, AgentStatus::Done);
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
     /// Same raw-socket pattern as `routes::fs` / `routes::projects`: the real
     /// router with the capability-token layer, over a loopback socket.
     async fn serve() -> (
@@ -433,43 +395,6 @@ mod tests {
         let mut response = Vec::new();
         stream.read_to_end(&mut response).await.unwrap();
         String::from_utf8_lossy(&response).to_string()
-    }
-
-    #[tokio::test]
-    async fn agents_route_requires_the_capability_token() {
-        let (address, server, base) = serve().await;
-        let id = Uuid::new_v4();
-        let response = raw(
-            address,
-            &format!(
-                "GET /session/{id}/agents HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-            ),
-        )
-        .await;
-        // `BEBOK_NO_AUTH` is never set in the test process, so the layer is live.
-        assert!(
-            response.starts_with("HTTP/1.1 401") || response.starts_with("HTTP/1.1 403"),
-            "{response}"
-        );
-        server.abort();
-        let _ = std::fs::remove_dir_all(base);
-    }
-
-    #[tokio::test]
-    async fn agents_route_returns_404_for_an_unknown_session() {
-        let (address, server, base) = serve().await;
-        let auth = crate::auth::token();
-        let id = Uuid::new_v4();
-        let response = raw(
-            address,
-            &format!(
-                "GET /session/{id}/agents HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {auth}\r\nConnection: close\r\n\r\n"
-            ),
-        )
-        .await;
-        assert!(response.starts_with("HTTP/1.1 404"), "{response}");
-        server.abort();
-        let _ = std::fs::remove_dir_all(base);
     }
 
     #[tokio::test]

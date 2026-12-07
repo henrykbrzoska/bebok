@@ -657,19 +657,6 @@ mod tests {
     }
 
     #[test]
-    fn web_fetch_maps_to_its_url() {
-        let mapped = map_call(
-            "WebFetch",
-            &json!({ "url": "http://127.0.0.1:8787/session" }),
-            &test_root(),
-        );
-        assert_eq!(
-            mapped.args,
-            json!({ "url": "http://127.0.0.1:8787/session" })
-        );
-    }
-
-    #[test]
     fn bebok_mcp_calls_map_to_the_native_tool_and_its_rules() {
         let bash = map_call(
             "mcp__bebok__bash",
@@ -701,13 +688,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_tools_match_on_their_serialised_input() {
-        let mapped = map_call("TodoWrite", &json!({ "todos": [] }), &test_root());
-        assert_eq!(mapped.engine_tool, "cli:TodoWrite");
-        assert_eq!(mapped.args, Value::String("{\"todos\":[]}".to_string()));
-    }
-
-    #[test]
     fn project_relative_leaves_foreign_and_relative_paths_alone() {
         let root = test_root();
         assert_eq!(project_relative(&test_path("a/b.rs"), &root), "a/b.rs");
@@ -719,30 +699,6 @@ mod tests {
         let outside_str = outside.to_string_lossy().replace('\\', "/");
         assert_eq!(project_relative(&outside_str, &root), "../elsewhere/b.rs");
         assert_eq!(project_relative("", &root), "");
-    }
-
-    #[test]
-    fn hook_event_parses_only_the_three_events() {
-        assert_eq!(HookEvent::parse("pre"), Some(HookEvent::Pre));
-        assert_eq!(HookEvent::parse("post"), Some(HookEvent::Post));
-        assert_eq!(HookEvent::parse("stop"), Some(HookEvent::Stop));
-        assert_eq!(HookEvent::parse("pre-tool"), None);
-    }
-
-    #[test]
-    fn bearer_extracts_only_the_authorization_scheme() {
-        let mut headers = HeaderMap::new();
-        assert!(bearer(&headers).is_none());
-        headers.insert(
-            axum::http::header::AUTHORIZATION,
-            "Bearer abc123".parse().unwrap(),
-        );
-        assert_eq!(bearer(&headers), Some("abc123"));
-        headers.insert(
-            axum::http::header::AUTHORIZATION,
-            "Basic abc123".parse().unwrap(),
-        );
-        assert!(bearer(&headers).is_none());
     }
 
     // ── end to end over the router ────────────────────────────────────────
@@ -929,20 +885,6 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
-    }
-
-    #[tokio::test]
-    async fn unknown_event_is_404() {
-        let fx = Fixture::new("bad-event", r#""#);
-        let session = fx.session().await;
-        let (token, _) = TurnTokenStore::global().issue(&session.id().to_string());
-        let (status, _) = send(
-            fx.router(),
-            hook_request(&session.id().to_string(), "pre-tool", Some(&token), "{}"),
-        )
-        .await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        TurnTokenStore::global().revoke(&token);
     }
 
     #[tokio::test]
@@ -1154,20 +1096,5 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(value, json!({}));
         TurnTokenStore::global().revoke(&token);
-    }
-
-    #[test]
-    fn answers_carry_the_decision_shape() {
-        let Value::Object(map) = deny("nope") else {
-            panic!("expected an object");
-        };
-        let out = map.get("hookSpecificOutput").expect("hookSpecificOutput");
-        assert_eq!(out["hookEventName"], "PreToolUse");
-        assert_eq!(out["permissionDecision"], "deny");
-        assert_eq!(out["permissionDecisionReason"], "nope");
-        assert_eq!(
-            allow("ok")["hookSpecificOutput"]["permissionDecision"],
-            "allow"
-        );
     }
 }

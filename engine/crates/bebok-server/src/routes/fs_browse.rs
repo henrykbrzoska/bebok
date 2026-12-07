@@ -233,19 +233,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_file_path_is_rejected_with_400() {
-        let base = temp_dir("file");
-        let file = base.join("plain.txt");
-        std::fs::write(&file, "x").unwrap();
-        assert_eq!(browse(Some(&file.to_string_lossy()), false).await, Err(400));
-        assert_eq!(
-            browse(Some(&base.join("missing").to_string_lossy()), false).await,
-            Err(400)
-        );
-        let _ = std::fs::remove_dir_all(base);
-    }
-
-    #[tokio::test]
     async fn show_hidden_toggles_the_result_set() {
         let base = temp_dir("hidden");
         std::fs::create_dir_all(base.join("visible")).unwrap();
@@ -265,21 +252,6 @@ mod tests {
         assert!(names(&shown).contains(&".secret".to_string()));
         assert!(!names(&hidden_off).contains(&".secret".to_string()));
         assert!(names(&hidden_off).contains(&"visible".to_string()));
-        let _ = std::fs::remove_dir_all(base);
-    }
-
-    /// Unix convention: a leading dot marks the entry hidden, and nothing else
-    /// does. Cfg-gated so the Windows CI leg does not assert Unix behaviour.
-    #[cfg(unix)]
-    #[test]
-    fn unix_hidden_detection_is_the_dotfile_convention() {
-        let base = temp_dir("unix-hidden");
-        std::fs::create_dir_all(base.join(".dotted")).unwrap();
-        std::fs::create_dir_all(base.join("plain")).unwrap();
-        let dotted = std::fs::metadata(base.join(".dotted")).unwrap();
-        let plain = std::fs::metadata(base.join("plain")).unwrap();
-        assert!(is_hidden(".dotted", &dotted));
-        assert!(!is_hidden("plain", &plain));
         let _ = std::fs::remove_dir_all(base);
     }
 

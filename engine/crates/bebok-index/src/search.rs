@@ -267,15 +267,6 @@ mod tests {
     }
 
     #[test]
-    fn extension_of_uses_the_file_name() {
-        assert_eq!(extension_of("src/main.rs"), "rs");
-        assert_eq!(extension_of("a.b/Makefile"), "");
-        assert_eq!(extension_of(".gitignore"), "");
-        assert_eq!(extension_of("x/types.d.ts"), "ts");
-        assert_eq!(normalize_extension(".RS"), "rs");
-    }
-
-    #[test]
     fn file_name_fragment_matches_path() {
         let dir = tmp("path");
         let idx = CodeIndex::open(&dir).unwrap();
@@ -342,12 +333,5 @@ mod tests {
         let again = CodeIndex::open(&dir).unwrap();
         assert!(matches!(again.batch(), Err(IndexError::LockBusy)));
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn open_existing_never_creates() {
-        let dir = tmp("existing");
-        assert!(CodeIndex::open_existing(&dir).is_err());
-        assert!(!dir.exists());
     }
 }

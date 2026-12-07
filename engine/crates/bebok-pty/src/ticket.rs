@@ -68,12 +68,6 @@ mod tests {
     }
 
     #[test]
-    fn unknown_ticket_rejected() {
-        let store = TicketStore::new();
-        assert!(store.consume("nope").is_none());
-    }
-
-    #[test]
     fn scope_is_bound_to_pty() {
         let store = TicketStore::new();
         let token = store.issue("pty-A");

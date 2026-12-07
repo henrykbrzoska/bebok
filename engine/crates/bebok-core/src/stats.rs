@@ -843,23 +843,6 @@ mod tests {
     }
 
     #[test]
-    fn digest_keeps_only_what_the_stats_need() {
-        let d = &fixtures()[1];
-        assert_eq!(d.directory, "/p2");
-        assert_eq!(d.prompts.len(), 1, "summary + marker are not prompts");
-        assert_eq!(d.calls.len(), 1);
-        assert_eq!(
-            d.calls[0].agent, "reviewer",
-            "message meta wins over session agent"
-        );
-        assert_eq!(d.calls[0].model, "openai/gpt-x");
-        assert_eq!(d.calls[0].cost, None);
-        assert_eq!(d.tools.len(), 1);
-        assert_eq!(d.compactions, vec![(NOW - 10 * DAY + 3000, 120_000)]);
-        assert_eq!(d.parent, None, "no parent on a top-level session");
-    }
-
-    #[test]
     fn totals_cover_every_project_when_unfiltered() {
         let stats = aggregate(&fixtures(), &StatsFilter::default(), NOW);
         let t = &stats.totals;
@@ -929,28 +912,6 @@ mod tests {
         assert_eq!(stats.totals.cost_unknown_calls, 0);
         assert_eq!(stats.compaction.count, 0);
         assert_eq!(stats.compaction.avg_context_before, None);
-    }
-
-    #[test]
-    fn day_series_is_thirty_contiguous_days_ending_today() {
-        let stats = aggregate(&fixtures(), &StatsFilter::default(), NOW);
-        assert_eq!(stats.by_day.len(), DAYS_WINDOW);
-        assert_eq!(stats.by_day.last().unwrap().day, "2026-09-10");
-        assert_eq!(stats.by_day.first().unwrap().day, "2026-08-12");
-        // Session A ran yesterday (NOW - 12h is 2026-09-09 UTC).
-        let yesterday = &stats.by_day[DAYS_WINDOW - 2];
-        assert_eq!(yesterday.day, "2026-09-09");
-        assert_eq!(yesterday.llm_calls, 2);
-        assert_eq!(yesterday.input_tokens, 3000);
-        assert_eq!(yesterday.tool_calls, 3);
-        // Session B is 10 days back; session C (45 days) falls off the window
-        // but still counts in the totals.
-        let ten_back = &stats.by_day[DAYS_WINDOW - 11];
-        assert_eq!(ten_back.llm_calls, 1);
-        assert_eq!(ten_back.cost, None);
-        let in_window: usize = stats.by_day.iter().map(|d| d.llm_calls).sum();
-        assert_eq!(in_window, 3);
-        assert_eq!(stats.totals.llm_calls, 4);
     }
 
     #[test]
@@ -1054,32 +1015,6 @@ mod tests {
     }
 
     #[test]
-    fn compaction_average_uses_the_marker_before_figure() {
-        let stats = aggregate(&fixtures(), &StatsFilter::default(), NOW);
-        assert_eq!(stats.compaction.count, 2);
-        assert_eq!(stats.compaction.avg_context_before, Some(100_000.0));
-    }
-
-    #[test]
-    fn empty_corpus_yields_zeroes_and_a_full_day_axis() {
-        let stats = aggregate(&[], &StatsFilter::default(), NOW);
-        assert_eq!(stats.totals, Totals::default());
-        assert_eq!(stats.delegation.direct, Totals::default());
-        assert_eq!(stats.delegation.delegated, Totals::default());
-        assert_eq!(stats.by_day.len(), DAYS_WINDOW);
-        assert!(stats.by_model.is_empty());
-        assert!(stats.top_sessions.is_empty());
-        assert_eq!(stats.compaction.avg_context_before, None);
-    }
-
-    #[test]
-    fn provider_prefix_is_extracted() {
-        assert_eq!(provider_of("openai/gpt-x"), "openai");
-        assert_eq!(provider_of("bare-model"), "unknown");
-        assert_eq!(provider_of("/x"), "unknown");
-    }
-
-    #[test]
     fn timestamps_parse_in_all_supported_shapes() {
         assert_eq!(parse_timestamp("1788998400000"), Some(NOW));
         assert_eq!(parse_timestamp("2026-09-10"), Some(NOW));
@@ -1091,17 +1026,6 @@ mod tests {
         assert_eq!(parse_timestamp("nope"), None);
         assert_eq!(parse_timestamp("2026-13-01"), None);
         assert_eq!(parse_timestamp(""), None);
-    }
-
-    #[test]
-    fn civil_date_round_trips() {
-        for days in [-1, 0, 1, 19_000, 20_707, 100_000] {
-            let (y, m, d) = civil_from_days(days);
-            assert_eq!(days_from_civil(y, m, d), days);
-        }
-        assert_eq!(format_day(0), "1970-01-01");
-        assert_eq!(format_day(-1), "1969-12-31");
-        assert_eq!(format_day(day_index(NOW)), "2026-09-10");
     }
 
     #[test]

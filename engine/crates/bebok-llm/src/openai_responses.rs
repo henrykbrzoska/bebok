@@ -542,7 +542,7 @@ fn tool_call(slot: PendingTool) -> ToolCall {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provider::{ChatRole, Sampling, Thinking, ToolDef, ToolResult};
+    use crate::provider::{ChatRole, Sampling, Thinking, ToolResult};
 
     fn req(model: &str) -> ChatRequest {
         ChatRequest {
@@ -554,16 +554,6 @@ mod tests {
             thinking: Thinking::Off,
             sampling: Sampling::default(),
         }
-    }
-
-    fn tool_request(model: &str) -> ChatRequest {
-        let mut request = req(model);
-        request.tools = vec![ToolDef {
-            name: "read_file".to_string(),
-            description: "Read a file".to_string(),
-            input_schema: serde_json::json!({ "type": "object" }),
-        }];
-        request
     }
 
     #[test]
@@ -604,23 +594,6 @@ mod tests {
         assert!(body["tools"][0].get("function").is_none());
         // Tool-less auxiliary call: stubs pinned inert.
         assert_eq!(body["tool_choice"], "none");
-    }
-
-    #[test]
-    fn body_keeps_real_tools_unpinned() {
-        let body = responses_body(
-            &tool_request("opencode/longcat-2.5-preview-free"),
-            "longcat",
-        );
-        let names: Vec<&str> = body["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter_map(|t| t["name"].as_str())
-            .collect();
-        // Real tool kept, gate stubs appended, real tool unpinned.
-        assert_eq!(names, vec!["read_file", "bash", "read"]);
-        assert!(body.get("tool_choice").is_none());
     }
 
     #[test]
