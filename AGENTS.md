@@ -16,6 +16,12 @@ Read order: [`README.md`](./README.md) (features, quick start, config shape)
 single route table), `engine/crates/bebok-core/src/agent/mod.rs`,
 `engine/crates/bebok-core/src/store/mod.rs`, `client/src/app/app.routes.ts`.
 There is no `SPEC.md`; the code is the specification.
+For how the orchestrator decomposes, spawns and supervises sub-agents see
+[`docs/orchestrator.md`](./docs/orchestrator.md). For how an external agentic CLI
+is driven as a provider (Claude Code, and the `CliBackend` contract for adding
+others) see [`docs/cli-agents.md`](./docs/cli-agents.md). For driving the user's
+own Chrome through the Bebok Companion extension see
+[`docs/chrome-extension-remote-browser.md`](./docs/chrome-extension-remote-browser.md) (Polish).
 
 ## 2. Build, run, test
 
@@ -114,7 +120,7 @@ engine/                      Rust workspace (virtual; edition 2024; rust ≥ 1.8
                              (line streaming, hard timeout, tree kill, Windows .cmd shim),
                              CliProvider: bebok_llm::Provider, discovery, transcript,
                              backends/ (claude). CLI tool use is presentation only, never
-                             a StreamEvent::ToolCall; see `bebok-cli-agents/src/backend.rs`
+                             a StreamEvent::ToolCall - see docs/cli-agents.md
   crates/bebok-mcp/          rmcp bridge (stdio + streamable HTTP) → tools mcp__<server>__<tool>
   crates/bebok-skills/       AGENTS.md + skill/<name>/SKILL.md discovery, frontmatter, toggles
   crates/bebok-pty/          PTY manager (portable-pty, scrollback ring, single-use tickets, Job Object)
@@ -129,9 +135,10 @@ client/                      Angular 20.3 (standalone, signals, zoneless) — se
   android/, capacitor.config.ts   Capacitor shell + EngineLauncher plugin — wired but NOT part of any release
   scripts/                   copy-sidecar.mjs, bump-version.mjs (npm run version:bump), tauri helpers
 scripts/bebok.mjs            root orchestration;  scripts/release.mjs  guided release (PR -> draft -> merge -> publish)
-scripts/latest-json.mjs      updater manifest (CI);
+scripts/latest-json.mjs      updater manifest (CI);  scripts/release.md  runbook (CI mechanics)
 scripts/check-windows.mjs    zig-backed Windows cross-check (`check:windows`, `lint:cfg`)
 skills/                      repo-level skills (remote-browser-extension/SKILL.md)
+docs/                        orchestrator.md, cli-agents.md, chrome-extension-remote-browser.md
 .github/workflows/ci.yml     fmt + clippy + build + test (engine), npm ci + build (client)
 .github/workflows/release.yml tag-triggered 4-leg matrix, SHA256SUMS.txt, optional signing
 docs/screenshots/            README images;  CHANGELOG.md;  LICENSE (AGPL-3.0-or-later)
@@ -426,7 +433,7 @@ then live bytes; JSON control frames `resize` / `input`. PTY env is scrubbed of
   `release/X.Y.Z` PR); CI builds a draft from that PR and the merge tags and
   publishes it. When asked to "release", run `npm run release:check`, report
   the blockers, then run `npm run release` and hand the PR link back - do
-  not merge it yourself. CI mechanics: `.github/workflows/release.yml`.
+  not merge it yourself. CI mechanics: [`scripts/release.md`](./scripts/release.md).
 
 ## 7. Gotchas
 

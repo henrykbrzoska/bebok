@@ -1,6 +1,6 @@
 //! `RemotePage`: a tab in the user's own browser, driven through the
 //! Bebok Companion Chrome extension over HTTP (phase 1.2 of the
-//! remote-browser plan).
+//! remote-browser plan, `docs/chrome-extension-remote-browser.md`).
 //!
 //! Direction (MVP): the extension registers with the engine
 //! (`POST /browser/register`) and keeps a heartbeat; the engine forwards

@@ -725,7 +725,7 @@
   color: var(--text);
 }
 
-/* Completion popup over the code editor, laid
+/* Completion popup over the code editor (docs/editor-completion.md), laid
    out like Lapce: coloured kind badge, fuzzy hits in bold, signature panel. */
 .complete-box {
   position: absolute;

@@ -122,4 +122,5 @@ console.log(changed.length ? `\n${changed.length} file(s) updated.` : '\nnothing
 console.log(`
 next:
   git add -A && git commit -m "chore: bump version to ${version}"
-  git tag ${version} && git push origin main ${version}`);
+  git tag ${version} && git push origin main ${version}
+  (see scripts/release.md)`);
