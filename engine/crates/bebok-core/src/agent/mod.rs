@@ -88,7 +88,7 @@ pub use index_prompt::{index_section, index_section_for_transport};
 pub use model_policy::{HEAVY, resolve_subagent_model};
 pub use observe::{emit_message, emit_part, emit_session, title_from};
 pub use preset::Agent;
-pub use prompt_env::{host_os_note, host_os_note_for_transport, tool_ref};
+pub use prompt_env::{host_os_note, host_os_note_for_transport, qualify_tool_refs, tool_ref};
 pub use question_prompt::question_section;
 pub use question_tool::{AnswerError, AskUserTool, answer_question, pending_questions};
 pub use request::{RequestBuilder, build_request, prune_for_budget};
