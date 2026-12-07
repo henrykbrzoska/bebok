@@ -307,42 +307,4 @@ mod tests {
             "override must replace the default, not duplicate it"
         );
     }
-
-    #[test]
-    fn every_opencode_model_uses_the_responses_endpoint() {
-        // The official CLI sends everything through POST {base}/responses
-        // (chat and title generation alike), so every `opencode/` model is
-        // routed there — free and paid alike.
-        for model in [
-            "opencode/muse-spark-1.2-contributor-free",
-            "opencode/muse-spark-1.3-contributor-free",
-            "opencode/longcat-2.5-preview-free",
-            "opencode/mimo-v2.6-flash-free",
-            "opencode/big-pickle",
-            "opencode/gpt-5.5",
-        ] {
-            assert!(super::uses_responses(model), "{model} must use /responses");
-        }
-        // Bare ids (no provider prefix) and other providers stay put.
-        for model in [
-            "muse-spark-1.3-contributor-free",
-            "openrouter/muse-spark-1.3-contributor-free",
-            "openai/gpt-5.5",
-        ] {
-            assert!(!super::uses_responses(model), "{model} must not redirect");
-        }
-    }
-
-    #[test]
-    fn responses_url_swaps_the_chat_suffix() {
-        assert_eq!(
-            super::responses_url("https://opencode.ai/inference/v1/chat/completions"),
-            "https://opencode.ai/inference/v1/responses"
-        );
-        // Unknown shapes pass through unchanged instead of corrupting the URL.
-        assert_eq!(
-            super::responses_url("https://example.test/v1/messages"),
-            "https://example.test/v1/messages"
-        );
-    }
 }

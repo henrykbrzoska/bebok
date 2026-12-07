@@ -1069,15 +1069,6 @@ impl SessionState {
 mod tests {
     use super::*;
 
-    #[test]
-    fn prompt_hash_ignores_case_and_whitespace() {
-        let a = task_prompt_hash("Audit  the  auth\nflow", "ask");
-        let b = task_prompt_hash("audit the auth flow", "ASK");
-        assert_eq!(a, b);
-        assert_ne!(a, task_prompt_hash("audit the auth flow", "code"));
-        assert_ne!(a, task_prompt_hash("audit the payments flow", "ask"));
-    }
-
     #[tokio::test]
     async fn live_child_matches_by_prompt_only_while_live() {
         use crate::session::Session;

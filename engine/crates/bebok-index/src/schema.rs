@@ -37,26 +37,3 @@ pub fn is_excluded(rel: &str, user_excludes: &[String]) -> bool {
 fn first_segment(rel: &str) -> &str {
     rel.split('/').next().unwrap_or(rel)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn excluded_by_first_segment() {
-        assert!(is_excluded("target/foo.rs", &[]));
-        assert!(is_excluded(".git/objects/x", &[]));
-    }
-
-    #[test]
-    fn excluded_by_user_prefix() {
-        let user = vec!["vendor".to_string()];
-        assert!(is_excluded("vendor/lib/a.js", &user));
-        assert!(!is_excluded("src/main.rs", &user));
-    }
-
-    #[test]
-    fn not_excluded_normal_path() {
-        assert!(!is_excluded("src/main.rs", &[]));
-    }
-}

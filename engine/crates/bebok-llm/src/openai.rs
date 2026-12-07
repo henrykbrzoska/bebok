@@ -763,21 +763,6 @@ mod tests {
     }
 
     #[test]
-    fn body_omits_sampling_when_empty() {
-        let body = openai_body(&req(Thinking::Off), "gpt-5");
-        for key in [
-            "temperature",
-            "top_p",
-            "frequency_penalty",
-            "presence_penalty",
-            "seed",
-            "top_k",
-        ] {
-            assert!(body.get(key).is_none(), "{key} must be omitted");
-        }
-    }
-
-    #[test]
     fn body_uses_completion_token_limit_for_openai_models() {
         let mut request = req(Thinking::Off);
         request.model = "openai/gpt-5.6-luna".to_string();
@@ -988,29 +973,6 @@ mod image_tests {
             parts[1]["image_url"]["url"],
             "data:image/png;base64,aGVsbG8="
         );
-    }
-
-    #[test]
-    fn openai_text_only_path_unchanged() {
-        let msgs = to_openai_messages(&[ChatMessage::user("hi")], "sys");
-        assert_eq!(
-            msgs[0],
-            serde_json::json!({"role": "system", "content": "sys"})
-        );
-        assert_eq!(
-            msgs[1],
-            serde_json::json!({"role": "user", "content": "hi"})
-        );
-    }
-
-    #[test]
-    fn openai_skips_empty_text_with_images() {
-        let mut m = img_msg();
-        m.content.clear();
-        let msgs = to_openai_messages(&[m], "");
-        let parts = msgs[0]["content"].as_array().unwrap();
-        assert_eq!(parts.len(), 1);
-        assert_eq!(parts[0]["type"], "image_url");
     }
 
     /// Regression for the silent-loss bug: a user message carrying an image

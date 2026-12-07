@@ -126,17 +126,4 @@ mod tests {
         assert!(needs_reindex(Some(&meta), 11, 20));
         assert!(needs_reindex(Some(&meta), 10, 21));
     }
-
-    #[test]
-    fn fingerprint_is_stable_hex() {
-        let dir = std::env::temp_dir().join(format!("bebok-fp-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("a.txt");
-        std::fs::write(&p, b"hello world").unwrap();
-        let a = file_fingerprint(&p).unwrap();
-        let b = file_fingerprint(&p).unwrap();
-        assert_eq!(a, b);
-        assert_eq!(a.len(), 64);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

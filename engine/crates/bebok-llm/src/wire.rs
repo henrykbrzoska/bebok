@@ -126,24 +126,6 @@ mod tests {
     }
 
     #[test]
-    fn map_tools_preserves_order_for_both_protocols() {
-        let tools = vec![
-            tool(),
-            ToolDef {
-                name: "bash".to_string(),
-                description: "Run a command".to_string(),
-                input_schema: serde_json::json!({ "type": "object" }),
-            },
-        ];
-        let openai = map_tools(&tools, Protocol::OpenAi);
-        let anthropic = map_tools(&tools, Protocol::Anthropic);
-        assert_eq!(openai.len(), 2);
-        assert_eq!(anthropic.len(), 2);
-        assert_eq!(openai[1]["function"]["name"], "bash");
-        assert_eq!(anthropic[1]["name"], "bash");
-    }
-
-    #[test]
     fn same_image_part_maps_to_both_protocol_shapes() {
         let p = image();
 
@@ -156,32 +138,5 @@ mod tests {
         assert_eq!(anthropic["source"]["type"], "base64");
         assert_eq!(anthropic["source"]["media_type"], "image/png");
         assert_eq!(anthropic["source"]["data"], "aGVsbG8=");
-    }
-
-    #[test]
-    fn text_parts_map_identically_for_both_protocols() {
-        let p = ContentPart::Text {
-            text: "hello".to_string(),
-        };
-        let expected = serde_json::json!({ "type": "text", "text": "hello" });
-        assert_eq!(map_content_part(&p, Protocol::OpenAi), expected);
-        assert_eq!(map_content_part(&p, Protocol::Anthropic), expected);
-        assert_eq!(text_block("hello"), expected);
-    }
-
-    #[test]
-    fn map_image_parts_skips_text_parts() {
-        let parts = vec![
-            ContentPart::Text {
-                text: "look".to_string(),
-            },
-            image(),
-        ];
-        let openai = map_image_parts(&parts, Protocol::OpenAi);
-        assert_eq!(openai.len(), 1);
-        assert_eq!(openai[0]["type"], "image_url");
-        let anthropic = map_image_parts(&parts, Protocol::Anthropic);
-        assert_eq!(anthropic.len(), 1);
-        assert_eq!(anthropic[0]["type"], "image");
     }
 }

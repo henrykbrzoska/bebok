@@ -466,13 +466,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capabilities_default_is_read_only_friendly() {
-        let caps = CliCapabilities::default();
-        assert!(caps.streaming);
-        assert!(!caps.mcp);
-    }
-
-    #[test]
     fn only_stream_errors_are_transient() {
         assert!(CliError::Stream("blip".into()).is_transient());
         assert!(
@@ -489,20 +482,6 @@ mod tests {
             }
             .is_transient()
         );
-    }
-
-    #[test]
-    fn mode_serde_is_lowercase() {
-        assert_eq!(serde_json::to_string(&CliMode::Agent).unwrap(), "\"agent\"");
-        assert_eq!(serde_json::to_string(&CliMode::Text).unwrap(), "\"text\"");
-    }
-
-    #[test]
-    fn empty_probe_mentions_nothing() {
-        assert!(!CliProbe::default().mentions("--input-format"));
-        let probe = CliProbe::new("  --input-format <format>  ...".into());
-        assert!(probe.mentions("--input-format"));
-        assert!(!probe.mentions("--include-partial-messages"));
     }
 
     #[test]

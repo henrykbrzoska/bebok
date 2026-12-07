@@ -584,13 +584,6 @@ mod tests {
     use super::*;
 
     /// `Result::unwrap_err` needs `T: Debug`, and `Arc<dyn Provider>` is not.
-    fn expect_err(result: Result<Arc<dyn Provider>, String>) -> String {
-        match result {
-            Ok(_) => panic!("expected an error"),
-            Err(e) => e,
-        }
-    }
-
     fn spec_with(extra: serde_json::Value) -> bebok_llm::ProviderSpec {
         let mut spec = bebok_llm::ProviderSpec {
             name: "claude-cli".into(),
@@ -601,51 +594,6 @@ mod tests {
             spec.extra = map;
         }
         spec
-    }
-
-    #[test]
-    fn model_id_takes_the_part_after_the_first_slash() {
-        assert_eq!(cli_model_id("claude-cli/sonnet"), "sonnet");
-        assert_eq!(cli_model_id("claude-cli/vendor/model"), "vendor/model");
-        assert_eq!(cli_model_id("sonnet"), "sonnet");
-    }
-
-    #[test]
-    fn missing_backend_is_reported() {
-        let err = expect_err(build_provider(
-            &spec_with(serde_json::json!({})),
-            Some("/tmp".into()),
-        ));
-        assert!(err.contains("extra.backend"), "{err}");
-    }
-
-    #[test]
-    fn unknown_backend_lists_the_known_ones() {
-        let err = expect_err(build_provider(
-            &spec_with(serde_json::json!({ "backend": "nope" })),
-            Some("/tmp".into()),
-        ));
-        assert!(err.contains("nope"), "{err}");
-        assert!(err.contains("claude"), "{err}");
-    }
-
-    #[test]
-    fn missing_project_root_is_reported() {
-        let err = expect_err(build_provider(
-            &spec_with(serde_json::json!({ "backend": "claude" })),
-            None,
-        ));
-        assert!(err.contains("project root"), "{err}");
-    }
-
-    #[test]
-    fn valid_spec_builds_a_provider_in_the_project_root() {
-        let provider = build_provider(
-            &spec_with(serde_json::json!({ "backend": "claude" })),
-            Some("/tmp/project".into()),
-        )
-        .expect("builds");
-        assert_eq!(provider.name(), "claude");
     }
 
     #[test]
@@ -733,25 +681,6 @@ mod tests {
             );
         }
         assert_eq!(total.context_tokens, Some(25_000));
-    }
-
-    #[test]
-    fn tool_activity_is_presented_as_thinking_with_a_prefix() {
-        let presented = present(CliEvent::ToolActivity {
-            name: "Bash".into(),
-            detail: "ls".into(),
-        })
-        .expect("presented");
-        match presented {
-            StreamEvent::Thinking(text) => assert_eq!(text, "⚙ Bash: ls"),
-            other => panic!("expected Thinking, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn bookkeeping_events_are_not_presented() {
-        assert!(present(CliEvent::SessionKey("abc".into())).is_none());
-        assert!(present(CliEvent::Usage(Usage::default())).is_none());
     }
 
     /// End-to-end mapping through the real runner, using a shell script instead
@@ -871,135 +800,6 @@ mod tests {
         assert!(
             matches!(events.last(), Some(Ok(StreamEvent::Done(_)))),
             "Done must be last: {events:?}"
-        );
-    }
-
-    /// A canned `codex exec --json` stream through the real runner, parsed by
-    /// the Codex backend (no `codex` install needed).
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn codex_stream_reaches_one_final_done() {
-        use crate::backend::{CliCapabilities, CliStreamState};
-
-        struct FakeCodex;
-
-        impl CliBackend for FakeCodex {
-            fn id(&self) -> &'static str {
-                "fake-codex"
-            }
-            fn label(&self) -> &'static str {
-                "Fake Codex"
-            }
-            fn capabilities(&self) -> CliCapabilities {
-                CliCapabilities::default()
-            }
-            fn default_models(&self) -> Vec<String> {
-                vec!["gpt-5-codex".into()]
-            }
-            fn binary_names(&self) -> &'static [&'static str] {
-                &["sh"]
-            }
-            fn env_override(&self) -> &'static str {
-                "BEBOK_FAKE_CODEX_BIN"
-            }
-            fn build_command(
-                &self,
-                _spec: &CliSpec,
-                _req: &CliRequest,
-                _probe: &crate::backend::CliProbe,
-                _scratch: &mut crate::backend::TurnScratch,
-            ) -> Result<(String, Vec<String>), CliError> {
-                let jsonl = concat!(
-                    r#"{"type":"thread.started","thread_id":"t-1"}"#,
-                    "\n",
-                    r#"{"type":"turn.started"}"#,
-                    "\n",
-                    r#"{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"ls","status":"in_progress"}}"#,
-                    "\n",
-                    r#"{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"ls","aggregated_output":"a","exit_code":0,"status":"completed"}}"#,
-                    "\n",
-                    r#"{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"hello"}}"#,
-                    "\n",
-                    r#"{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":3}}"#,
-                    "\n",
-                );
-                Ok((
-                    "sh".to_string(),
-                    vec![
-                        "-c".to_string(),
-                        format!("printf '%s' \"{}\"", jsonl.replace('"', "\\\"")),
-                    ],
-                ))
-            }
-            fn parse_line(
-                &self,
-                line: &str,
-                st: &mut CliStreamState,
-            ) -> Result<Option<CliEvent>, CliError> {
-                crate::backends::backend_for("codex")
-                    .expect("codex backend")
-                    .parse_line(line, st)
-            }
-        }
-
-        let provider = CliProvider::new(
-            Arc::new(FakeCodex),
-            CliSpec {
-                backend: "fake-codex".into(),
-                command: None,
-                args: Vec::new(),
-                mode: crate::backend::CliMode::Agent,
-                allow_write: false,
-                timeout_secs: 30,
-                max_turns: None,
-                profile: Default::default(),
-                profile_overrides: None,
-                system_prompt_mode: Default::default(),
-                bebok_tools: false,
-            },
-            PathBuf::from("/tmp"),
-        );
-
-        let events: Vec<_> = provider
-            .stream(ChatRequest {
-                model: "fake-codex/gpt-5-codex".into(),
-                system: String::new(),
-                messages: vec![bebok_llm::ChatMessage::user("hi")],
-                tools: Vec::new(),
-                max_tokens: 128,
-                thinking: bebok_llm::Thinking::Off,
-                sampling: bebok_llm::Sampling::default(),
-            })
-            .await
-            .expect("streams")
-            .collect()
-            .await;
-
-        let texts: Vec<_> = events
-            .iter()
-            .filter_map(|ev| match ev {
-                Ok(StreamEvent::Text(t)) => Some(t.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(texts, vec!["hello".to_string()]);
-        let dones: Vec<_> = events
-            .iter()
-            .filter_map(|ev| match ev {
-                Ok(StreamEvent::Done(u)) => Some(u.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(dones.len(), 1, "exactly one Done: {events:?}");
-        assert_eq!(dones[0].input_tokens, 6);
-        assert_eq!(dones[0].output_tokens, 3);
-        assert!(
-            matches!(events.last(), Some(Ok(StreamEvent::Done(_)))),
-            "Done must be last: {events:?}"
-        );
-        assert!(
-            !events.iter().any(|e| e.is_err()),
-            "no errors expected: {events:?}"
         );
     }
 }

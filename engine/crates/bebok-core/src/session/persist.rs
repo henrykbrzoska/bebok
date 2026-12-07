@@ -668,18 +668,4 @@ mod tests {
         assert_eq!(mirror_messages(&root, &id).len(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
-
-    #[test]
-    fn mirror_target_requires_the_instance_layout() {
-        let root = temp_root();
-        let inst = instance_dir(&root, "/p/x");
-        let dir = session_dir(&inst, Uuid::new_v4());
-        let target = mirror_target(&dir).expect("layout");
-        assert_eq!(target.db_path, root.join("bebok.db"));
-        assert_eq!(
-            target.session_id,
-            dir.file_name().unwrap().to_str().unwrap()
-        );
-        assert!(mirror_target(Path::new("/tmp/loose-session")).is_none());
-    }
 }

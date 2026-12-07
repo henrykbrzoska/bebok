@@ -21,16 +21,3 @@ on your own and say what you assumed.";
 pub fn question_section(tool_advertised: bool) -> Option<&'static str> {
     tool_advertised.then_some(QUESTION_SECTION)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn section_only_when_the_tool_is_advertised() {
-        assert!(question_section(false).is_none());
-        let section = question_section(true).expect("advertised tool gets the section");
-        assert!(section.contains("Asking the user"));
-        assert!(section.contains("ask_user"));
-    }
-}

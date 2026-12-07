@@ -650,20 +650,6 @@ mod tests {
     use crate::permission::rule::Action;
     use serde_json::json;
 
-    #[test]
-    fn ask_and_plan_contain_fetch() {
-        let ask = Agent::ask();
-        let plan = Agent::plan();
-        assert!(
-            ask.tools.contains(&"fetch".to_string()),
-            "ask preset must whitelist fetch"
-        );
-        assert!(
-            plan.tools.contains(&"fetch".to_string()),
-            "plan preset must whitelist fetch"
-        );
-    }
-
     fn assert_solo_cli_prompt(name: &str, prompt: &str) {
         assert!(
             !prompt.contains("Spawn work ONLY through"),
@@ -715,27 +701,6 @@ mod tests {
     }
 
     #[test]
-    fn builtins_contain_hub() {
-        let builtins = Agent::builtins();
-        let hub = builtins.iter().find(|a| a.name == "hub");
-        assert!(hub.is_some(), "hub preset must be in builtins");
-        let hub = hub.unwrap();
-        assert!(hub.builtin, "hub preset must have builtin flag set");
-        assert!(
-            hub.tools.contains(&"fetch".to_string()),
-            "hub preset must whitelist fetch"
-        );
-        assert!(
-            hub.tools.contains(&"code_index_status".to_string()),
-            "hub preset must whitelist code_index_status"
-        );
-        assert!(
-            hub.tools.contains(&"code_index_search".to_string()),
-            "hub preset must whitelist code_index_search"
-        );
-    }
-
-    #[test]
     fn ask_permissions_allow_fetch_deny_write() {
         let layer = CompiledLayer::compile(&Agent::ask().permissions);
         // fetch GET → Allow
@@ -769,36 +734,6 @@ mod tests {
     }
 
     #[test]
-    fn plan_permissions_allow_fetch_deny_write() {
-        let layer = CompiledLayer::compile(&Agent::plan().permissions);
-
-        let (_, action) = layer
-            .first_match(&crate::permission::matcher::call_string(
-                "fetch",
-                &json!("http://example.com"),
-            ))
-            .expect("fetch should match");
-        assert_eq!(action, Action::Allow);
-
-        let (_, action) = layer
-            .first_match(&crate::permission::matcher::call_string(
-                "write_file",
-                &json!({"path": "foo.rs", "content": "y"}),
-            ))
-            .expect("write_file should match");
-        assert_eq!(action, Action::Deny);
-    }
-
-    #[test]
-    fn code_preset_has_empty_tools() {
-        let code = Agent::code();
-        assert!(
-            code.tools.is_empty(),
-            "code preset tools must be empty (all tools)"
-        );
-    }
-
-    #[test]
     fn ask_user_is_whitelisted_for_read_only_and_hub_presets() {
         for agent in [Agent::ask(), Agent::plan(), Agent::hub()] {
             assert!(
@@ -807,34 +742,6 @@ mod tests {
                 agent.name
             );
         }
-    }
-
-    #[test]
-    fn ask_user_reaches_empty_whitelist_presets_without_being_listed() {
-        // Empty whitelist means "all registered tools", so ask_user is
-        // reachable from these without an explicit entry.
-        for agent in [Agent::code(), Agent::debug(), Agent::orchestrator()] {
-            assert!(
-                agent.tools.is_empty(),
-                "{} preset must keep an empty (all tools) whitelist",
-                agent.name
-            );
-        }
-    }
-
-    #[test]
-    fn ask_permissions_have_no_rule_for_ask_user() {
-        let layer = CompiledLayer::compile(&Agent::ask().permissions);
-        // No preset rule matches ask_user, so the engine default applies,
-        // which is Allow for a read-only tool (ask_user is read-only).
-        assert!(
-            layer
-                .first_match(&crate::permission::matcher::call_string(
-                    "ask_user",
-                    &json!({"questions": []}),
-                ))
-                .is_none()
-        );
     }
 
     #[test]

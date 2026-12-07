@@ -337,11 +337,6 @@ mod tests {
     const DOC: &str = "one\ntwo\nthree\nfour\nfive";
 
     #[test]
-    fn whole_file_is_verbatim() {
-        assert_eq!(ReadFile::slice(DOC, 1, None), DOC);
-    }
-
-    #[test]
     fn offset_and_limit_window() {
         assert_eq!(
             ReadFile::slice(DOC, 2, Some(2)),

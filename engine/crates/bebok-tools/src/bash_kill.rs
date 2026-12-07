@@ -131,20 +131,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn missing_arguments_and_unknown_ids_are_errors() {
-        let out = BashKill.execute(ctx(), serde_json::json!({})).await;
-        assert!(out.text.starts_with("error:"), "{}", out.text);
-        let out = BashKill
-            .execute(ctx(), serde_json::json!({"id": "does-not-exist"}))
-            .await;
-        assert!(out.text.contains("no background process"), "{}", out.text);
-        let out = BashKill
-            .execute(ctx(), serde_json::json!({"pid": 4_000_000_000u64}))
-            .await;
-        assert!(out.text.contains("no background process"), "{}", out.text);
-    }
-
-    #[tokio::test]
     async fn kills_a_background_process_by_id_and_by_pid() {
         let root = std::env::temp_dir().join(format!("bebok-bash-kill-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();

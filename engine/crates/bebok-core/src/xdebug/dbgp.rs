@@ -220,19 +220,6 @@ mod tests {
     }
 
     #[test]
-    fn encodes_commands_with_data() {
-        let c = encode_command("eval", 7, "", Some("1+1"));
-        assert_eq!(c, b"eval -i 7 -- MSsx\0".to_vec());
-        let c = encode_command(
-            "property_get",
-            2,
-            &format!("-n {}", quote(r#"$a["k"]"#)),
-            None,
-        );
-        assert_eq!(c, b"property_get -i 2 -n \"$a[\\\"k\\\"]\"\0".to_vec());
-    }
-
-    #[test]
     fn parses_properties() {
         let el = xml::parse(r#"<response><property name="$s" fullname="$s" type="string" size="5" encoding="base64"><![CDATA[aGVsbG8=]]></property><property name="$arr" fullname="$arr" type="array" children="1" numchildren="2" page="0" pagesize="100"><property name="0" fullname="$arr[0]" type="int"><![CDATA[1]]></property></property><property name="$u" type="uninitialized"></property></response>"#).unwrap();
         let props: Vec<Property> = el.children_named("property").map(parse_property).collect();

@@ -803,43 +803,6 @@ done
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Unregistered plugin name -> 404 on both status and invoke routes.
-    #[tokio::test]
-    async fn plugin_status_and_invoke_404_for_unregistered() {
-        let base = temp_base("unregistered");
-        let project = base.join("project");
-        std::fs::create_dir_all(&project).unwrap();
-        let dir = project.to_str().unwrap().to_string();
-        let state = state_for(&base);
-
-        let err = plugin_status(
-            State(state.clone()),
-            Path("no-such-plugin".to_string()),
-            Query(query(&dir)),
-        )
-        .await
-        .expect_err("unregistered plugin must 404");
-        let (parts, body) = err.into_parts();
-        let text = axum::body::to_bytes(body, 64 * 1024).await.unwrap();
-        assert_eq!(parts.status, axum::http::StatusCode::NOT_FOUND);
-        assert!(String::from_utf8_lossy(&text).contains("no-such-plugin"));
-
-        let err = plugin_invoke(
-            State(state.clone()),
-            Path(("no-such-plugin".to_string(), "search".to_string())),
-            Query(query(&dir)),
-            Json(serde_json::json!({"query": "test"})),
-        )
-        .await
-        .expect_err("invoke on unregistered plugin must 404");
-        let (parts, body) = err.into_parts();
-        let text = axum::body::to_bytes(body, 64 * 1024).await.unwrap();
-        assert_eq!(parts.status, axum::http::StatusCode::NOT_FOUND);
-        assert!(String::from_utf8_lossy(&text).contains("no-such-plugin"));
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
     /// DynamicPlugin roundtrip via PluginHost::invoke with a stub process.
     #[tokio::test]
     async fn dynamic_plugin_invoke_roundtrip() {

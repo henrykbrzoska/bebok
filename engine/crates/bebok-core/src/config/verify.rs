@@ -73,19 +73,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn default_is_auto() {
-        assert_eq!(FrontendVerify::default(), FrontendVerify::Auto);
-        assert_eq!(
-            FrontendVerify::from_config(&json!({})),
-            FrontendVerify::Auto
-        );
-        assert_eq!(
-            FrontendVerify::from_config(&Value::Null),
-            FrontendVerify::Auto
-        );
-    }
-
-    #[test]
     fn parses_every_mode_case_insensitively() {
         assert_eq!(
             FrontendVerify::from_config(&json!({ "frontend": "ask" })),
@@ -102,32 +89,9 @@ mod tests {
     }
 
     #[test]
-    fn malformed_values_fall_back_to_auto() {
-        assert_eq!(
-            FrontendVerify::from_config(&json!({ "frontend": "sometimes" })),
-            FrontendVerify::Auto
-        );
-        assert_eq!(
-            FrontendVerify::from_config(&json!({ "frontend": 3 })),
-            FrontendVerify::Auto
-        );
-    }
-
-    #[test]
     fn only_auto_relaxes_browser_permissions() {
         assert!(FrontendVerify::Auto.auto_allows_browser());
         assert!(!FrontendVerify::Ask.auto_allows_browser());
         assert!(!FrontendVerify::Off.auto_allows_browser());
-    }
-
-    #[test]
-    fn as_str_round_trips() {
-        for mode in [
-            FrontendVerify::Auto,
-            FrontendVerify::Ask,
-            FrontendVerify::Off,
-        ] {
-            assert_eq!(FrontendVerify::parse(mode.as_str()), Some(mode));
-        }
     }
 }

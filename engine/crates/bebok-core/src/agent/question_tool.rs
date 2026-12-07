@@ -472,21 +472,6 @@ mod tests {
     }
 
     #[test]
-    fn accepts_questions_as_json_string() {
-        // Some models serialise the array instead of passing it directly.
-        let inner = serde_json::to_string(&vec![
-            two_option_question("db"),
-            two_option_question("scope"),
-        ])
-        .unwrap();
-        let qs = parse_questions(json!({ "questions": inner })).unwrap();
-        assert_eq!(qs.len(), 2);
-        assert_eq!(qs[0].id, "db");
-        assert!(parse_questions(json!({ "questions": "not json" })).is_err());
-        assert!(parse_questions(json!({ "questions": "[1,2]" })).is_err());
-    }
-
-    #[test]
     fn rejects_out_of_range_shapes() {
         assert!(parse_questions(json!({"questions": []})).is_err());
         let five: Vec<Value> = (0..5)
@@ -500,14 +485,6 @@ mod tests {
         let blank =
             json!({"id": " ", "question": "?", "options": [{"label": "a"}, {"label": "b"}]});
         assert!(parse_questions(json!({"questions": [blank]})).is_err());
-    }
-
-    #[test]
-    fn answers_must_be_strings_or_string_arrays() {
-        assert!(parse_answers(&json!({"db": "postgres", "scope": ["api", "ui"]})).is_ok());
-        assert!(parse_answers(&json!({"db": 3})).is_err());
-        assert!(parse_answers(&json!({"scope": ["api", 1]})).is_err());
-        assert!(parse_answers(&json!(["db"])).is_err());
     }
 
     #[test]

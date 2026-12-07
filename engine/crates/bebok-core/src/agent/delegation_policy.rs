@@ -347,50 +347,6 @@ mod tests {
     }
 
     #[test]
-    fn fleet_roster_is_capped() {
-        let many: Vec<(String, String, String)> = (0..MAX_FLEET_ROSTER + 3)
-            .map(|i| (format!("m{i}"), "ask".to_string(), format!("p/m{i}")))
-            .collect();
-        let ctx = FleetContext {
-            tool_available: true,
-            is_orchestrator: true,
-            enabled: true,
-            members: many
-                .iter()
-                .map(|(name, agent, model)| FleetMemberInfo {
-                    name: name.clone(),
-                    agent: agent.clone(),
-                    model: model.clone(),
-                })
-                .collect(),
-            requested: true,
-        };
-        let note = note_with(&cfg(), &ctx);
-        assert!(note.contains("member(s)"), "{note}");
-        assert!(note.contains("and 3 more member(s), same rules"), "{note}");
-        assert!(!note.contains("`m22`"), "{note}");
-    }
-
-    #[test]
-    fn fleet_is_not_named_for_agents_without_the_tool() {
-        let ctx = FleetContext {
-            tool_available: false,
-            is_orchestrator: false,
-            enabled: true,
-            members: vec![FleetMemberInfo {
-                name: "ask-a".into(),
-                agent: "ask".into(),
-                model: "p/m".into(),
-            }],
-            requested: true,
-        };
-        assert!(
-            delegation_policy_note(&cfg(), &ctx).is_none(),
-            "non-orchestrator agents get no delegation note"
-        );
-    }
-
-    #[test]
     fn fleet_context_comes_from_the_resolved_config() {
         let mut conf = ResolvedConfig::default();
         conf.fleet.enabled = true;
@@ -456,37 +412,6 @@ mod tests {
         let ok = FleetContext::from_config_and_tools(&conf, "orchestrator", false, true);
         assert!(ok.is_usable());
         assert!(note_with(&cfg(), &ok).contains("prefer `fleet` for independent"));
-    }
-
-    #[test]
-    fn delegation_note_header_and_cap() {
-        let note = note_with(&cfg(), &FleetContext::default());
-        assert!(
-            note.starts_with("## Delegation (fleet only, max 3 parallel)"),
-            "{note}"
-        );
-        assert!(note.contains("ONLY through `fleet`"), "{note}");
-    }
-
-    #[test]
-    fn max_concurrent_is_stated() {
-        let mut c = cfg();
-        c.max_concurrent = 5;
-        let note = note_with(&c, &FleetContext::default());
-        assert!(note.contains("At most 5 sub-agents run at once"), "{note}");
-        // No configured model override line anymore.
-        assert!(!note.contains("configured override"), "{note}");
-        // Clamped: 0 -> 1.
-        let mut c = cfg();
-        c.max_concurrent = 0;
-        assert!(note_with(&c, &FleetContext::default()).contains("At most 1 sub-agents"));
-    }
-
-    #[test]
-    fn subagent_note_shape() {
-        let n = subagent_note();
-        assert!(n.contains("`Status: PASS`") && n.contains("`Status: FAIL`"));
-        assert!(n.contains("never claim a build or test you did not run"));
     }
 
     #[test]

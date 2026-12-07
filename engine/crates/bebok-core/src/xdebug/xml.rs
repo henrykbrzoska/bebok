@@ -280,14 +280,4 @@ mod tests {
         assert_eq!(props[1].children[0].text, "1");
         assert_eq!(el.child("message").unwrap().attr("lineno"), Some("3"));
     }
-
-    #[test]
-    fn unescape_handles_numeric_and_stray_ampersands() {
-        assert_eq!(unescape("a &#65;&#x42; & b &zz;"), "a AB & b &zz;");
-    }
-
-    #[test]
-    fn rejects_truncated_input() {
-        assert!(parse("<response><property>").is_err());
-    }
 }

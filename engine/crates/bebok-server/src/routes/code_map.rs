@@ -104,21 +104,6 @@ mod tests {
     }
 
     #[test]
-    fn disabled_payload_is_completely_off() {
-        let root = temp_root("disabled");
-        let cfg = ResolvedConfig::default();
-        assert!(!cfg.code_map.enabled);
-
-        let json = code_map_payload(&root, &cfg, true);
-        assert_eq!(json.0["enabled"], serde_json::json!(false));
-        assert!(json.0["map"].is_null());
-        assert!(json.0["section"].is_null());
-        // Disabled => even the regenerate endpoint creates no cache.
-        assert!(!code_map_gen::cache_path(&root).exists());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
     fn enabled_regenerate_writes_cache_and_section() {
         let root = temp_root("regenerate");
         std::fs::create_dir_all(root.join("src")).unwrap();

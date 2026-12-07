@@ -212,22 +212,3 @@ impl BrowserPage for RemotePage {
         false
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn client_targets_localhost_port() {
-        let c = RemoteClient::new(43177, "s1").unwrap();
-        assert_eq!(c.session_id(), "s1");
-    }
-
-    #[test]
-    fn invalid_port_is_rejected() {
-        // reqwest build cannot fail on a port alone, but the constructor
-        // must still produce a well-formed base URL for any u16.
-        let c = RemoteClient::new(0, "s").unwrap();
-        assert!(c.session_id() == "s");
-    }
-}

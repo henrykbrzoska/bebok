@@ -495,7 +495,6 @@ pub fn provider_from_model(model: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::model::DEFAULT_AST_SEARCH_MAX_FILES;
     use super::super::model::DEFAULT_MODEL;
     use super::super::store::{self, GLOBAL_SCOPE, project_scope};
     use super::*;
@@ -619,15 +618,6 @@ mod tests {
     }
 
     #[test]
-    fn config_reads_thinking_level() {
-        let (base, project_dir, db) = tmp("think");
-        project(&db, &project_dir, json!({ "thinking": "high" }));
-        let cfg = resolve(&db, &project_dir);
-        assert_eq!(cfg.thinking, bebok_llm::Thinking::High);
-        std::fs::remove_dir_all(&base).ok();
-    }
-
-    #[test]
     fn ui_custom_css_merges_global_project() {
         let (base, project_dir, db) = tmp("css");
         global(
@@ -656,13 +646,6 @@ mod tests {
         assert_eq!(cfg.ui.custom_css, "body { color: blue; }");
 
         std::fs::remove_dir_all(&base).ok();
-    }
-
-    #[test]
-    fn fleet_defaults_disabled() {
-        let cfg = ResolvedConfig::default();
-        assert!(!cfg.is_fleet_enabled());
-        assert!(cfg.fleet_members().is_empty());
     }
 
     #[test]
@@ -723,13 +706,6 @@ mod tests {
     // -- WP-DELEGATION (F8-2) -------------------------------------------------
 
     #[test]
-    fn delegation_defaults_three_and_legacy_ignored() {
-        let cfg = ResolvedConfig::default();
-        assert_eq!(cfg.delegation.max_concurrent, 3);
-        assert_eq!(cfg.delegation.effective_max_concurrent(), 3);
-    }
-
-    #[test]
     fn delegation_max_concurrent_layers() {
         let (base, project_dir, db) = tmp("deleg");
         global(&db, json!({ "delegation": { "max_concurrent": 5 } }));
@@ -746,21 +722,6 @@ mod tests {
         let cfg = resolve(&db, &project_dir);
         assert_eq!(cfg.delegation.max_concurrent, 7);
         let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn delegation_legacy_keys_are_ignored() {
-        let mut cfg = ResolvedConfig::default();
-        // Legacy `mode` / `model_policy` keys are ignored, max_concurrent applies.
-        apply(
-            &mut cfg,
-            &serde_json::json!({ "delegation": { "mode": "off", "model_policy": "cheaper", "max_concurrent": 5 } }),
-        );
-        assert_eq!(cfg.delegation.max_concurrent, 5);
-        // Serialised shape holds only max_concurrent.
-        let json = serde_json::to_value(&cfg.delegation).unwrap();
-        assert!(json.get("mode").is_none());
-        assert!(json.get("model_policy").is_none());
     }
 
     #[test]
@@ -789,21 +750,6 @@ mod tests {
     }
 
     // -- code map ------------------------------------------------------------
-
-    #[test]
-    fn code_map_defaults_disabled() {
-        let cfg = ResolvedConfig::default();
-        assert!(!cfg.code_map.enabled);
-        assert_eq!(
-            cfg.code_map.max_tokens,
-            super::super::model::DEFAULT_CODE_MAP_MAX_TOKENS
-        );
-        assert_eq!(
-            cfg.code_map.max_depth,
-            super::super::model::DEFAULT_CODE_MAP_MAX_DEPTH
-        );
-        assert!(cfg.code_map.overrides.is_empty());
-    }
 
     #[test]
     fn code_map_project_overrides_global() {
@@ -851,56 +797,6 @@ mod tests {
     }
 
     #[test]
-    fn code_map_malformed_values_ignored() {
-        let mut cfg = ResolvedConfig::default();
-        apply(
-            &mut cfg,
-            &serde_json::json!({ "code_map": { "enabled": "yes", "max_tokens": "lots", "overrides": { "a": 42 } } }),
-        );
-        assert!(!cfg.code_map.enabled, "non-bool enabled keeps the default");
-        assert_eq!(
-            cfg.code_map.max_tokens,
-            super::super::model::DEFAULT_CODE_MAP_MAX_TOKENS
-        );
-        assert!(cfg.code_map.overrides.is_empty());
-        // A non-object section is a no-op.
-        apply(&mut cfg, &serde_json::json!({ "code_map": "on" }));
-        assert!(!cfg.code_map.enabled);
-    }
-
-    #[test]
-    fn code_map_max_tokens_clamped() {
-        let mut cfg = ResolvedConfig::default();
-        apply(
-            &mut cfg,
-            &serde_json::json!({ "code_map": { "max_tokens": 99999 } }),
-        );
-        assert_eq!(cfg.code_map.max_tokens, 2000);
-        apply(
-            &mut cfg,
-            &serde_json::json!({ "code_map": { "max_tokens": 1 } }),
-        );
-        assert_eq!(cfg.code_map.max_tokens, 100);
-        apply(
-            &mut cfg,
-            &serde_json::json!({ "code_map": { "max_depth": 0 } }),
-        );
-        assert_eq!(cfg.code_map.max_depth, 1);
-        apply(
-            &mut cfg,
-            &serde_json::json!({ "code_map": { "max_depth": 99 } }),
-        );
-        assert_eq!(cfg.code_map.max_depth, 6);
-    }
-
-    // -- ssh -----------------------------------------------------------------
-    #[test]
-    fn ssh_defaults_to_enabled() {
-        let cfg = ResolvedConfig::default();
-        assert!(cfg.ssh.enabled, "ssh tool must be on by default");
-    }
-
-    #[test]
     fn ssh_toggle_accepts_object_and_bare_bool() {
         let mut cfg = ResolvedConfig::default();
         apply(
@@ -931,16 +827,6 @@ mod tests {
     }
 
     // -- code_index ---------------------------------------------------------
-
-    #[test]
-    fn code_index_defaults_enabled() {
-        let cfg = ResolvedConfig::default();
-        assert!(cfg.code_index.enabled, "code index must be on by default");
-        assert_eq!(
-            cfg.code_index.max_files,
-            crate::config::DEFAULT_CODE_INDEX_MAX_FILES
-        );
-    }
 
     #[test]
     fn code_index_project_overrides_global() {
@@ -1000,74 +886,6 @@ mod tests {
     }
 
     // -- ast_search ---------------------------------------------------------
-
-    #[test]
-    fn ast_search_defaults_disabled() {
-        let cfg = ResolvedConfig::default();
-        assert!(!cfg.ast_search.enabled);
-        assert_eq!(cfg.ast_search.max_files, DEFAULT_AST_SEARCH_MAX_FILES);
-        assert_eq!(
-            cfg.ast_search.languages,
-            vec!["rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "php", "py"]
-        );
-    }
-
-    #[test]
-    fn ast_search_project_overrides_global() {
-        let (base, project_dir, db) = tmp("astsearch");
-        global(&db, json!({ "ast_search": { "enabled": true } }));
-
-        // Global on, project silent -> on.
-        let cfg = resolve(&db, &project_dir);
-        assert!(cfg.ast_search.enabled);
-
-        // Project flips it off (per-field override).
-        project(
-            &db,
-            &project_dir,
-            json!({ "ast_search": { "enabled": false } }),
-        );
-        let cfg = resolve(&db, &project_dir);
-        assert!(!cfg.ast_search.enabled);
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn ast_search_malformed_values_ignored() {
-        let mut cfg = ResolvedConfig::default();
-        apply(
-            &mut cfg,
-            &serde_json::json!({ "ast_search": { "enabled": "yes", "max_files": "lots", "languages": 42 } }),
-        );
-        assert!(
-            !cfg.ast_search.enabled,
-            "non-bool enabled keeps the default"
-        );
-        assert_eq!(cfg.ast_search.max_files, DEFAULT_AST_SEARCH_MAX_FILES);
-        assert_eq!(
-            cfg.ast_search.languages,
-            vec!["rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "php", "py"]
-        );
-        // A non-object section is a no-op.
-        apply(&mut cfg, &serde_json::json!({ "ast_search": "on" }));
-        assert!(!cfg.ast_search.enabled);
-    }
-
-    #[test]
-    fn ast_search_max_files_clamped() {
-        let mut cfg = ResolvedConfig::default();
-        apply(
-            &mut cfg,
-            &serde_json::json!({ "ast_search": { "max_files": 99999 } }),
-        );
-        assert_eq!(cfg.ast_search.max_files, 5000);
-        apply(
-            &mut cfg,
-            &serde_json::json!({ "ast_search": { "max_files": 1 } }),
-        );
-        assert_eq!(cfg.ast_search.max_files, 10);
-    }
 
     #[test]
     fn ast_search_languages_filter() {

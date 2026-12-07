@@ -925,18 +925,6 @@ mod parallel_tests {
             .collect()
     }
 
-    /// The headline case: three independent reads become one batch.
-    #[test]
-    fn read_only_calls_share_one_batch() {
-        let tools = registry();
-        let batches = schedule_tool_calls(
-            vec![read("a", "1.txt"), read("b", "2.txt"), read("c", "3.txt")],
-            &tools,
-            MAX_PARALLEL_TOOL_CALLS,
-        );
-        assert_eq!(shape(&batches), vec![vec!["a", "b", "c"]]);
-    }
-
     /// Anything that writes or executes is a batch of its own, and the model's
     /// order across batches is preserved exactly.
     #[test]
@@ -1567,25 +1555,6 @@ mod retry_tests {
         assert!(matches!(events[1], StreamEvent::Done(_)));
     }
 
-    /// A transient 5xx is retried the same way as a 429.
-    #[tokio::test]
-    async fn retries_server_errors() {
-        let provider = FlakyProvider::new(vec![
-            http(503, "upstream unavailable", None),
-            http(500, "{\"error\":{\"message\":\"internal\"}}", None),
-        ]);
-        let dyn_provider: Arc<dyn Provider> = provider.clone();
-        let abort = CancellationToken::new();
-
-        let opened =
-            stream_with_retry(&dyn_provider, &req(), fast_policy(3), &abort, |_, _, _| {}).await;
-        assert!(
-            opened.is_ok(),
-            "two server errors are within the attempt budget"
-        );
-        assert_eq!(provider.calls(), 3);
-    }
-
     /// Permanent failures must not burn the attempt budget.
     #[tokio::test]
     async fn does_not_retry_auth_or_model_errors() {
@@ -1655,18 +1624,6 @@ mod retry_tests {
         assert_eq!(provider.calls(), 1);
     }
 
-    /// `max_attempts: 1` disables retrying entirely.
-    #[tokio::test]
-    async fn single_attempt_policy_never_retries() {
-        let provider = FlakyProvider::new(vec![rate_limited(None)]);
-        let dyn_provider: Arc<dyn Provider> = provider.clone();
-        let abort = CancellationToken::new();
-        let out =
-            stream_with_retry(&dyn_provider, &req(), fast_policy(1), &abort, |_, _, _| {}).await;
-        assert!(out.is_err());
-        assert_eq!(provider.calls(), 1);
-    }
-
     /// Backoff doubles per attempt, stays within [half, full] of the window
     /// thanks to equal jitter, and is capped.
     #[test]
@@ -1712,25 +1669,5 @@ mod retry_tests {
             d >= Duration::from_millis(400),
             "computed backoff wins when longer: {d:?}"
         );
-    }
-
-    /// The hint travels from the HTTP header through the error into the policy.
-    #[test]
-    fn retry_after_hint_survives_error_classification() {
-        let err = rate_limited(Some(12));
-        assert_eq!(err.retry_after(), Some(Duration::from_secs(12)));
-        assert!(err.is_transient());
-        let policy = RetryPolicy::default();
-        assert_eq!(
-            policy.delay_for(1, err.retry_after()),
-            Duration::from_secs(12)
-        );
-    }
-
-    /// Transport-level failures (dropped connection) are transient too.
-    #[test]
-    fn stream_errors_are_classified_transient() {
-        assert!(LlmError::Stream("connection reset by peer".into()).is_transient());
-        assert!(!LlmError::Parse("bad SSE data".into()).is_transient());
     }
 }

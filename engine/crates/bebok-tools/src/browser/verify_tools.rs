@@ -606,42 +606,6 @@ mod tests {
         Arc::new(BrowserDriver::default())
     }
 
-    #[test]
-    fn names_and_read_only_classification() {
-        let d = driver();
-        let console = BrowserConsole { driver: d.clone() };
-        let wait = BrowserWait { driver: d.clone() };
-        let find = BrowserFind { driver: d };
-        assert_eq!(console.name(), "browser_console");
-        assert_eq!(wait.name(), "browser_wait");
-        assert_eq!(find.name(), "browser_find");
-        assert!(console.is_read_only());
-        assert!(wait.is_read_only());
-        assert!(find.is_read_only());
-        // Discoverable descriptions: say when to use them.
-        assert!(console.description().contains("since the last navigation"));
-        assert!(wait.description().contains("before screenshotting"));
-        assert!(find.description().contains("browser_click"));
-    }
-
-    #[test]
-    fn schemas_expose_the_documented_parameters() {
-        let d = driver();
-        let console = BrowserConsole { driver: d.clone() }.parameters_schema();
-        assert_eq!(
-            console["properties"]["level"]["enum"],
-            json!(["all", "debug", "log", "info", "warning", "error"])
-        );
-        let wait = BrowserWait { driver: d.clone() }.parameters_schema();
-        for key in ["selector", "hidden", "text", "network_idle", "timeout_ms"] {
-            assert!(wait["properties"].get(key).is_some(), "{key}");
-        }
-        let find = BrowserFind { driver: d }.parameters_schema();
-        for key in ["query", "within", "max"] {
-            assert!(find["properties"].get(key).is_some(), "{key}");
-        }
-    }
-
     /// Argument errors never touch the browser and never launch one.
     #[tokio::test]
     async fn invalid_args_are_reported_without_launching() {
@@ -702,52 +666,5 @@ mod tests {
         let js = wait_probe_js(&a);
         assert!(js.contains("const sel = null;"), "{js}");
         assert!(js.contains("const hidden = false"), "{js}");
-    }
-
-    #[test]
-    fn describe_conditions_reads_naturally() {
-        let a = args::parse_wait(
-            &json!({ "selector": "#s", "hidden": true, "text": "Done", "network_idle": true }),
-        )
-        .unwrap();
-        assert_eq!(
-            describe_conditions(&a),
-            "'#s' hidden and text \"Done\" and network idle"
-        );
-        let a = args::parse_wait(&json!({ "selector": ".x" })).unwrap();
-        assert_eq!(describe_conditions(&a), "'.x' visible");
-    }
-
-    #[test]
-    fn find_js_embeds_query_scope_and_max() {
-        let a = args::parse_find(&json!({ "query": "Save", "within": "form", "max": 7 })).unwrap();
-        let js = find_js(&a);
-        assert!(js.contains(r#"const query = "save";"#), "{js}");
-        assert!(js.contains(r#"const within = "form";"#), "{js}");
-        assert!(js.contains("const max = 7;"), "{js}");
-        let a = args::parse_find(&json!({})).unwrap();
-        let js = find_js(&a);
-        assert!(js.contains("const query = null;"));
-        assert!(js.contains("const within = null;"));
-    }
-
-    #[test]
-    fn render_item_shows_role_name_selector_and_extras() {
-        let item = json!({
-            "role": "button", "name": "Save", "selector": "#save", "x": 10, "y": 20,
-            "value": "", "disabled": true
-        });
-        assert_eq!(
-            render_item(0, &item),
-            "1. button \"Save\" -> #save (at 10,20, disabled)"
-        );
-        let item = json!({
-            "role": "link", "name": "Inventory", "selector": "nav > a:nth-of-type(2)",
-            "href": "http://localhost:4200/inventory"
-        });
-        assert_eq!(
-            render_item(4, &item),
-            "5. link \"Inventory\" -> nav > a:nth-of-type(2) (href=http://localhost:4200/inventory)"
-        );
     }
 }

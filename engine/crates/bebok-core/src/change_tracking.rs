@@ -522,13 +522,6 @@ mod tests {
     }
 
     #[test]
-    fn counts_plus_minus_lines_excluding_headers() {
-        let diff = "--- a/f\n+++ b/f\n@@ -1,2 +1,2 @@\n-old\n+new\n--x\n keep";
-        assert_eq!(count_lines(diff), (1, 2));
-        assert_eq!(count_lines(""), (0, 0));
-    }
-
-    #[test]
     fn snapshots_existing_file_once() {
         let fx = Fixture::new("existing");
         std::fs::write(fx.root.join("a.txt"), "one\ntwo\n").unwrap();

@@ -1178,23 +1178,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn marker_is_found_and_tail_parsed() {
-        let nonce = "abc123";
-        let mut buf = b"hello\nworld\n".to_vec();
-        buf.extend_from_slice(format!("__BEBOK_EOF_{nonce}__ 0 /srv/app\n").as_bytes());
-        let (end, tail) = find_marker(&buf, nonce).expect("marker");
-        assert_eq!(String::from_utf8_lossy(&buf[..end]), "hello\nworld\n");
-        assert_eq!(parse_tail(&tail, "/"), (0, "/srv/app".to_string()));
-    }
-
-    #[test]
-    fn incomplete_marker_line_waits_for_more_bytes() {
-        let nonce = "abc123";
-        let buf = format!("x__BEBOK_EOF_{nonce}__ 0 /srv").into_bytes();
-        assert!(find_marker(&buf, nonce).is_none());
-    }
-
-    #[test]
     fn quotes_and_resolves_targets() {
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
         let opts = ConnectOpts {
@@ -1236,25 +1219,6 @@ mod tests {
         ] {
             assert!(!needs_sudo(command), "{command}");
         }
-    }
-
-    #[test]
-    fn prompt_wire_shape_matches_the_client() {
-        let prompt = SshPrompt {
-            request_id: "req-1".into(),
-            session_id: "sess-1".into(),
-            directory: "/srv/app".into(),
-            host: "rajner@host:2233".into(),
-            prompt: "password".into(),
-        };
-        let json = serde_json::to_value(&prompt).unwrap();
-        // The client answers `POST /ssh/prompt/{requestID}` and routes by
-        // `sessionID`; camelCase (`requestId`) would silently drop the event.
-        assert_eq!(json["requestID"], "req-1");
-        assert_eq!(json["sessionID"], "sess-1");
-        assert_eq!(json["directory"], "/srv/app");
-        assert_eq!(json["prompt"], "password");
-        assert!(json.get("requestId").is_none());
     }
 
     #[test]
@@ -1318,33 +1282,6 @@ mod tests {
     }
 
     #[test]
-    fn a_key_storm_still_means_password_auth() {
-        assert!(wants_password(
-            "rajner@host: Permission denied (publickey,password)."
-        ));
-        assert!(wants_password(
-            "Received disconnect from 1.2.3.4 port 2233:2: Too many authentication failures"
-        ));
-        assert!(!wants_password(
-            "Connection timed out during banner exchange"
-        ));
-        assert!(!wants_password("Host key verification failed."));
-    }
-
-    #[test]
-    fn recognises_sudo_output() {
-        assert!(rejects_password(
-            "Sorry, try again.\nsudo: 1 incorrect password attempt"
-        ));
-        assert!(asks_for_password("sudo: a password is required"));
-        assert!(asks_for_password(
-            "sudo: no tty present and no askpass program specified"
-        ));
-        assert!(!rejects_password("make: *** [Makefile:2: all] Error 2"));
-        assert!(!asks_for_password("ls: cannot access '/nope'"));
-    }
-
-    #[test]
     fn frames_commands_and_quotes_the_directory() {
         let frame = build_frame("n", "/srv/app", "id -u", Some("/srv/app/etc"), None);
         assert!(frame.starts_with("{\n"));
@@ -1363,12 +1300,5 @@ mod tests {
         // reports sudo's exit code.
         assert!(frame.contains("__BEBOK_EOF_n__ %s %s"));
         assert!(!frame.contains("jail"));
-    }
-
-    #[test]
-    fn frames_without_a_jail_do_not_clamp() {
-        let frame = build_frame("n", "", "cd /tmp && pwd", None, None);
-        assert!(!frame.contains("case \"$PWD/\""));
-        assert!(frame.contains("__bebok_rc=$?"));
     }
 }

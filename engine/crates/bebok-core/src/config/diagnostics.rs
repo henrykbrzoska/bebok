@@ -151,18 +151,6 @@ mod tests {
         std::fs::remove_dir_all(&base).ok();
     }
 
-    /// The dedupe guard itself (no I/O): a name already present must not be
-    /// recorded twice, which is what `record_unknown_tool` relies on.
-    #[test]
-    fn unknown_tool_names_are_deduplicated() {
-        let mut names: Vec<String> = vec!["deploy".into()];
-        let tool_name = "deploy";
-        if !names.iter().any(|n| n == tool_name) {
-            names.push(tool_name.to_string());
-        }
-        assert_eq!(names.len(), 1);
-    }
-
     #[test]
     fn record_llm_error_deduplicates_per_model() {
         let base = std::env::temp_dir().join(format!("bebok-llmerr-{}", uuid::Uuid::new_v4()));

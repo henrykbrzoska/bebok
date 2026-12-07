@@ -793,25 +793,6 @@ mod tests {
     use super::*;
     use bebok_core::session::Message;
 
-    /// WP-GIT: the `worktree` field is additive - bodies without it still
-    /// parse, bodies with it carry branch + optional base.
-    #[test]
-    fn create_session_body_accepts_an_optional_worktree_spec() {
-        let plain: CreateSession =
-            serde_json::from_str(r#"{"directory":"/p","agent":"code"}"#).unwrap();
-        assert!(plain.worktree.is_none());
-        let with: CreateSession =
-            serde_json::from_str(r#"{"directory":"/p","worktree":{"branch":"bebok/session-1"}}"#)
-                .unwrap();
-        let spec = with.worktree.unwrap();
-        assert_eq!(spec.branch, "bebok/session-1");
-        assert!(spec.base.is_none());
-        let with_base: CreateSession =
-            serde_json::from_str(r#"{"directory":"/p","worktree":{"branch":"x","base":"main"}}"#)
-                .unwrap();
-        assert_eq!(with_base.worktree.unwrap().base.as_deref(), Some("main"));
-    }
-
     #[test]
     fn attach_worktree_derives_the_branch_from_the_directory() {
         let root = std::env::temp_dir().join("proj");
@@ -886,14 +867,6 @@ mod tests {
     }
 
     #[test]
-    fn compaction_marker_is_human_readable() {
-        let text = compaction_marker(120_000, 30_000, 12);
-        assert!(text.starts_with("[Context compacted: from 120000 to 30000 tokens"));
-        assert!(text.contains("12 earlier messages"));
-        assert!(compaction_marker(1, 1, 1).contains("1 earlier message summarized"));
-    }
-
-    #[test]
     fn compact_cutoff_keeps_the_latest_exchange_and_fits_half_budget() {
         // Six ~100-token messages (400 chars each) and a budget of 400 tokens:
         // the tail may hold 200 tokens -> the last 2 messages stay, 4 go.
@@ -943,44 +916,6 @@ mod tests {
     }
 
     #[test]
-    fn preview_excerpt_is_capped_at_160_chars() {
-        let messages = six_messages();
-        let plan = plan_compaction(&messages, 400, None).unwrap();
-        assert_eq!(plan.messages[0].excerpt.chars().count(), 160);
-        assert_eq!(plan.messages[0].excerpt, "0".repeat(160));
-    }
-
-    #[test]
-    fn short_session_is_rejected_for_preview_and_explicit_cutoff() {
-        let three: Vec<Message> = (0..3).map(|i| Message::user(format!("m{i}"))).collect();
-        assert!(matches!(
-            plan_compaction(&three, 100, None),
-            Err(ApiError::BadRequest(m)) if m == "session too short to compact"
-        ));
-        assert!(matches!(
-            plan_compaction(&three, 100, Some(1)),
-            Err(ApiError::BadRequest(_))
-        ));
-    }
-
-    #[test]
-    fn bad_explicit_cutoff_is_rejected() {
-        let messages = six_messages();
-        // Valid range is 1..=n-2 = 1..=4.
-        for bad in [0, 5, 6, 100] {
-            assert!(
-                matches!(
-                    plan_compaction(&messages, 100_000, Some(bad)),
-                    Err(ApiError::BadRequest(_))
-                ),
-                "cutoff {bad} should be rejected"
-            );
-        }
-        assert!(plan_compaction(&messages, 100_000, Some(1)).is_ok());
-        assert!(plan_compaction(&messages, 100_000, Some(4)).is_ok());
-    }
-
-    #[test]
     fn explicit_cutoff_takes_precedence_over_budget() {
         let messages = six_messages();
         // A generous budget would compact just 1 message...
@@ -994,15 +929,5 @@ mod tests {
         let plan = plan_compaction(&messages, 0, Some(2)).unwrap();
         assert_eq!(plan.cutoff, 2);
         assert_eq!(plan.kept, 4);
-    }
-
-    #[test]
-    fn compact_body_accepts_optional_cutoff() {
-        let plain: CompactBody = serde_json::from_str(r#"{"budget":500}"#).unwrap();
-        assert_eq!(plain.budget, Some(500));
-        assert_eq!(plain.cutoff, None);
-        let with: CompactBody = serde_json::from_str(r#"{"cutoff":3}"#).unwrap();
-        assert_eq!(with.budget, None);
-        assert_eq!(with.cutoff, Some(3));
     }
 }

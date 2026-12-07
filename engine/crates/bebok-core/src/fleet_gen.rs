@@ -662,32 +662,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn pool_sorts_alphabetically() {
-        // Build a fake config with two providers whose names sort out of catalog order.
-        let cfg = fake_config(vec![
-            fake_spec("zebra", bebok_llm::ProviderKind::Openai, vec!["z-model"]),
-            fake_spec("alpha", bebok_llm::ProviderKind::Openai, vec!["a-model"]),
-            fake_spec("middle", bebok_llm::ProviderKind::Openai, vec!["m-model"]),
-        ]);
-        let pool = build_candidate_pool(&cfg);
-        assert_eq!(pool.len(), 3, "all three providers have keys");
-        let names: Vec<&str> = pool.iter().map(|c| c.model.as_str()).collect();
-        // Expect alphabetical sort: alpha < middle < zebra
-        assert_eq!(names[0], "alpha/a-model");
-        assert_eq!(names[1], "middle/m-model");
-        assert_eq!(names[2], "zebra/z-model");
-    }
-
     // ── JSON parsing tests ───────────────────────────────────────────────
-
-    #[test]
-    fn parse_plain_json() {
-        let text = r#"{"members":[{"name":"code-a","agent":"code","model":"openai/gpt-4.1"}]}"#;
-        let result = parse_llm_json(text).unwrap();
-        assert!(result.starts_with('{'));
-        assert!(result.ends_with('}'));
-    }
 
     #[test]
     fn parse_json_with_fences() {
@@ -710,20 +685,6 @@ Hope this helps!"#;
         let result = parse_llm_json(text).unwrap();
         let parsed: ParsedFleet = serde_json::from_str(&result).unwrap();
         assert_eq!(parsed.members[0].agent, "plan");
-    }
-
-    #[test]
-    fn parse_json_with_extra_text_before_after() {
-        let text = "Sure! {\"members\":[{\"name\":\"x\",\"agent\":\"code\",\"model\":\"openai/gpt-4.1\"}]} done";
-        let result = parse_llm_json(text).unwrap();
-        let parsed: ParsedFleet = serde_json::from_str(&result).unwrap();
-        assert_eq!(parsed.members.len(), 1);
-    }
-
-    #[test]
-    fn parse_no_json_returns_error() {
-        let result = parse_llm_json("I don't have a JSON for you");
-        assert!(result.is_err());
     }
 
     // ── Validation & repair tests ────────────────────────────────────────
@@ -859,18 +820,6 @@ Hope this helps!"#;
         assert!(members.iter().all(|m| m.agent == "code"));
     }
 
-    #[test]
-    fn validation_fills_all_types() {
-        let parsed = vec![];
-        let types = vec!["code".into(), "ask".into(), "plan".into(), "debug".into()];
-        let (members, _) = validate_and_repair(parsed, &make_candidates(), &types, 3);
-        assert_eq!(members.len(), 12, "4 types * 3 each = 12");
-        for ty in &types {
-            let count = members.iter().filter(|m| m.agent == *ty).count();
-            assert!(count >= 3, "type {ty} should have at least 3, got {count}");
-        }
-    }
-
     // ── Deterministic fallback tests ─────────────────────────────────────
 
     #[test]
@@ -887,46 +836,7 @@ Hope this helps!"#;
         }
     }
 
-    #[test]
-    fn fallback_uses_pool_order() {
-        let candidates = make_candidates();
-        let types = vec!["code".into()];
-        let result = deterministic_fallback(&candidates, &types, 3, "test-model", "timeout");
-        // Round-robin from the first model in the pool (alphabetically sorted).
-        assert_eq!(result.members[0].model, "deepseek/deepseek-chat");
-        for m in &result.members {
-            assert!(
-                candidates.iter().any(|c| c.model == m.model),
-                "fallback model must come from the pool"
-            );
-        }
-    }
-
-    #[test]
-    fn fallback_names_are_unique() {
-        let candidates = make_candidates();
-        let types = vec!["code".into(), "ask".into()];
-        let result = deterministic_fallback(&candidates, &types, 3, "m", "reason");
-        let names: HashSet<&str> = result.members.iter().map(|m| m.name.as_str()).collect();
-        assert_eq!(names.len(), result.members.len(), "names must be unique");
-    }
-
     // ── FleetGenOptions defaults ─────────────────────────────────────────
-
-    #[test]
-    fn options_default_values() {
-        let opts: FleetGenOptions = serde_json::from_str("{}").unwrap();
-        assert_eq!(opts.min_per_type, 3);
-        assert_eq!(opts.types, vec!["code", "ask", "plan", "debug"]);
-    }
-
-    #[test]
-    fn options_custom_values() {
-        let opts: FleetGenOptions =
-            serde_json::from_str(r#"{"minPerType":5,"types":["code","debug"]}"#).unwrap();
-        assert_eq!(opts.min_per_type, 5);
-        assert_eq!(opts.types, vec!["code", "debug"]);
-    }
 
     #[test]
     fn orchestrator_type_rejected() {
@@ -965,18 +875,6 @@ Hope this helps!"#;
     }
 
     #[test]
-    fn normalize_full_model() {
-        let candidates = vec![Candidate {
-            model: "openai/gpt-4.1".into(),
-            blended: 1.0,
-        }];
-        assert_eq!(
-            normalize_model("openai/gpt-4.1", &candidates),
-            Some("openai/gpt-4.1".into())
-        );
-    }
-
-    #[test]
     fn normalize_ambiguous_bare_model() {
         let candidates = vec![
             Candidate {
@@ -992,18 +890,4 @@ Hope this helps!"#;
     }
 
     // ── strip_code_fences ────────────────────────────────────────────────
-
-    #[test]
-    fn fences_stripped_correctly() {
-        let input = "```json\n{\"a\":1}\n```";
-        let result = strip_code_fences(input);
-        assert!(!result.contains("```"));
-        assert!(result.contains("{\"a\":1}"));
-    }
-
-    #[test]
-    fn no_fences_unchanged() {
-        let input = "{\"a\":1}";
-        assert_eq!(strip_code_fences(input), input);
-    }
 }

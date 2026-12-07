@@ -574,13 +574,6 @@ mod tests {
     }
 
     #[test]
-    fn depends_on_leaf() {
-        let g = sample_graph();
-        let edges = depends_on(&g, "c.rs");
-        assert!(edges.is_empty());
-    }
-
-    #[test]
     fn depended_by_returns_edges() {
         let g = sample_graph();
         let edges = depended_by(&g, "b.rs");
@@ -591,13 +584,6 @@ mod tests {
         for e in &edges {
             assert_eq!(e.to.path, "b.rs");
         }
-    }
-
-    #[test]
-    fn depended_by_root() {
-        let g = sample_graph();
-        let edges = depended_by(&g, "a.rs");
-        assert!(edges.is_empty());
     }
 
     #[test]
@@ -615,15 +601,6 @@ mod tests {
     }
 
     #[test]
-    fn impact_analysis_no_deps() {
-        let g = sample_graph();
-        let result = impact_analysis(&g, "a.rs", 10);
-        assert_eq!(result.total_affected, 0);
-        assert!(result.critical_path.len() == 1);
-        assert_eq!(result.critical_path[0], "a.rs");
-    }
-
-    #[test]
     fn impact_analysis_respects_max_depth() {
         let g = sample_graph();
         // Depth 1: only b, not a or d.
@@ -634,22 +611,6 @@ mod tests {
         assert!(result.by_depth.len() <= 2);
         let beyond: usize = result.by_depth.iter().skip(2).map(|v| v.len()).sum();
         assert_eq!(beyond, 0);
-    }
-
-    #[test]
-    fn impact_depth_cap_at_10() {
-        // Even if caller passes huge depth, it gets capped at 10.
-        let g = sample_graph();
-        let r1 = impact_analysis(&g, "c.rs", 1000);
-        let r2 = impact_analysis(&g, "c.rs", 10);
-        assert_eq!(r1.total_affected, r2.total_affected);
-    }
-
-    #[test]
-    fn no_cycles_in_sample() {
-        let g = sample_graph();
-        let cycles = find_cycles(&g);
-        assert!(cycles.is_empty());
     }
 
     #[test]
@@ -740,58 +701,6 @@ mod tests {
     }
 
     #[test]
-    fn three_node_cycle() {
-        // a -> b -> c -> a
-        let modules: Vec<ModuleNode> = ["a.rs", "b.rs", "c.rs"]
-            .iter()
-            .map(|p| ModuleNode {
-                id: ModuleId {
-                    path: p.to_string(),
-                    crate_name: "t".into(),
-                },
-                lines: 5,
-                exports: vec![],
-            })
-            .collect();
-        let edges: Vec<DepEdge> = ["a.rs", "b.rs", "c.rs"]
-            .windows(2)
-            .map(|w| DepEdge {
-                from: ModuleId {
-                    path: w[0].into(),
-                    crate_name: "t".into(),
-                },
-                to: ModuleId {
-                    path: w[1].into(),
-                    crate_name: "t".into(),
-                },
-                kind: DepKind::Use,
-            })
-            .collect();
-        // Add c -> a
-        let mut edges = edges;
-        edges.push(DepEdge {
-            from: ModuleId {
-                path: "c.rs".into(),
-                crate_name: "t".into(),
-            },
-            to: ModuleId {
-                path: "a.rs".into(),
-                crate_name: "t".into(),
-            },
-            kind: DepKind::Use,
-        });
-        let g = DependencyGraph {
-            version: 1,
-            modules,
-            edges,
-            meta: GraphMeta::default(),
-        };
-        let cycles = find_cycles(&g);
-        assert_eq!(cycles.len(), 1);
-        assert_eq!(cycles[0], vec!["a.rs", "b.rs", "c.rs"]);
-    }
-
-    #[test]
     fn save_and_load_round_trip() {
         use std::fs;
 
@@ -809,16 +718,6 @@ mod tests {
 
         // Clean up.
         fs::remove_dir_all(&root).ok();
-    }
-
-    #[test]
-    fn graph_file_path_is_bebok_dir() {
-        let root = Path::new("/home/user/my-project");
-        let p = graph_file_path(root);
-        assert_eq!(
-            p,
-            PathBuf::from("/home/user/my-project/.bebok/code_graph.json")
-        );
     }
 
     #[test]

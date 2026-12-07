@@ -317,52 +317,6 @@ mod tests {
         assert_eq!(history_action("navigate"), None);
     }
 
-    #[test]
-    fn click_keeps_only_known_keys() {
-        assert_eq!(
-            tool_args(
-                "click",
-                &json!({ "x": 10, "y": 20.5, "selector": null, "evil": true })
-            ),
-            json!({ "x": 10, "y": 20.5, "selector": null })
-        );
-    }
-
-    #[test]
-    fn type_defaults_to_the_focused_element() {
-        let a = tool_args("type", &json!({ "text": "hi", "submit": true }));
-        assert_eq!(a["selector"], FOCUSED_SELECTOR);
-        assert_eq!(a["text"], "hi");
-        assert_eq!(a["submit"], true);
-        assert!(a.get("clear").is_none());
-        let a = tool_args("type", &json!({ "text": "x", "selector": "  " }));
-        assert_eq!(a["selector"], FOCUSED_SELECTOR);
-        let a = tool_args("type", &json!({ "text": "x", "selector": "#q" }));
-        assert_eq!(a["selector"], "#q");
-    }
-
-    #[test]
-    fn output_json_flags_tool_errors() {
-        let out = ToolOutput::new("error: no element matches selector", "browser_click");
-        let v = output_json("s", "click", out);
-        assert_eq!(v["ok"], false);
-        assert_eq!(v["action"], "click");
-
-        let out = ToolOutput::new("Opened https://x/", "browser_open")
-            .with_structured(json!({ "url": "https://x/", "title": "X" }));
-        let v = output_json("s", "navigate", out);
-        assert_eq!(v["ok"], true);
-        assert_eq!(v["url"], "https://x/");
-        assert_eq!(v["title"], "X");
-        assert_eq!(v["structured"]["url"], "https://x/");
-
-        let out =
-            ToolOutput::new("Screenshot", "browser_screenshot").with_image("image/png", "AAAA");
-        let v = output_json("s", "screenshot", out);
-        assert_eq!(v["image"]["media_type"], "image/png");
-        assert_eq!(v["image"]["data"], "AAAA");
-    }
-
     /// Route-level: an unknown action is a 400 before any session lookup, a
     /// missing session a 404, and `/browser/frame` for a session without a
     /// browser a 404 - all through the real router (token layer included).

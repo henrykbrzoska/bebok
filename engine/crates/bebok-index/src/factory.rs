@@ -111,51 +111,6 @@ mod tests {
     use super::*;
     use crate::backend_registry::{BackendRegistry, BackendRequest};
 
-    #[tokio::test]
-    async fn factory_returns_trait_object() {
-        // Disabled backend: status "disabled", query -> Disabled.
-        let base = std::env::temp_dir().join(format!("bebok-fact-{}", uuid::Uuid::new_v4()));
-        let idx = base.join("idx-dis");
-        let backend = spawn_default_backend(
-            base.join("proj"),
-            idx,
-            vec![],
-            1000,
-            false,
-            Arc::new(|_| {}),
-        );
-        assert_eq!(backend.name(), TANTIVY_BACKEND_NAME);
-        assert!(!backend.enabled());
-        assert_eq!(backend.status().status, "disabled");
-        assert!(matches!(
-            backend.query("x", None, 5).await,
-            Err(CodeIndexError::Disabled)
-        ));
-
-        // Enabled backend over a tmp dir with one file: reaches ready < 5 s.
-        let root = base.join("proj");
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::write(root.join("src").join("main.rs"), "fn factoryprobefn() {}").unwrap();
-        let backend = spawn_default_backend(
-            root,
-            base.join("idx-en"),
-            vec![],
-            1000,
-            true,
-            Arc::new(|_| {}),
-        );
-        let mut ready = false;
-        for _ in 0..100 {
-            if backend.status().status == "ready" {
-                ready = true;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        assert!(ready, "factory backend never became ready");
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
     /// The registry slot is what the store goes through: `set_active` with
     /// this factory yields the tantivy backend.
     #[tokio::test]

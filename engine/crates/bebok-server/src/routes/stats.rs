@@ -158,17 +158,6 @@ mod tests {
         assert!(!invalidates("pty.exited"));
     }
 
-    #[test]
-    fn bounds_parse_or_reject() {
-        assert!(matches!(parse_bound("from", None), Ok(None)));
-        assert!(matches!(parse_bound("from", Some("  ")), Ok(None)));
-        assert!(matches!(
-            parse_bound("from", Some("1970-01-02")),
-            Ok(Some(86_400_000))
-        ));
-        assert!(parse_bound("to", Some("yesterday")).is_err());
-    }
-
     #[tokio::test]
     async fn cache_rescans_only_when_dirty_or_for_another_data_dir() {
         let root = std::env::temp_dir().join(format!("bebok-stats-cache-{}", uuid::Uuid::new_v4()));

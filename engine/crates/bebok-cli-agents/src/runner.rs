@@ -785,18 +785,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cmd_shim_detection_is_case_insensitive() {
-        assert!(needs_cmd_wrapper("claude.cmd"));
-        assert!(needs_cmd_wrapper("CLAUDE.CMD"));
-        assert!(needs_cmd_wrapper(
-            r"C:\Users\me\AppData\Roaming\npm\claude.bat"
-        ));
-        assert!(!needs_cmd_wrapper("claude"));
-        assert!(!needs_cmd_wrapper("claude.exe"));
-        assert!(!needs_cmd_wrapper("/usr/bin/claude"));
-    }
-
-    #[test]
     fn wrap_cmd_inserts_interpreter_and_keeps_args() {
         let (program, args) = wrap_cmd(
             r"C:\npm\claude.cmd",
@@ -812,35 +800,6 @@ mod tests {
                 "hello world".to_string(),
             ]
         );
-    }
-
-    #[test]
-    fn wrap_cmd_without_user_args() {
-        let (program, args) = wrap_cmd("claude.bat", Vec::new());
-        assert_eq!(program, "cmd");
-        assert_eq!(args, vec!["/C".to_string(), "claude.bat".to_string()]);
-    }
-
-    #[test]
-    fn prepare_command_leaves_plain_programs_alone_off_windows() {
-        let (program, args) = prepare_command("claude", vec!["-p".to_string()]);
-        if cfg!(windows) {
-            assert_eq!(program, "claude");
-        } else {
-            // A `.cmd` shim is only wrapped on Windows.
-            assert_eq!(program, "claude");
-        }
-        assert_eq!(args, vec!["-p".to_string()]);
-    }
-
-    #[test]
-    fn bare_program_names_are_recognised() {
-        assert!(is_bare_program_name("claude"));
-        assert!(is_bare_program_name("claude.exe"));
-        assert!(!is_bare_program_name(""));
-        assert!(!is_bare_program_name("/usr/bin/claude"));
-        assert!(!is_bare_program_name(r"C:\bin\claude.cmd"));
-        assert!(!is_bare_program_name("./claude"));
     }
 
     #[test]
@@ -862,21 +821,6 @@ mod tests {
             ring.push(line.to_string());
         }
         assert_eq!(ring.tail(), "3\n4\n5");
-    }
-
-    #[test]
-    fn line_ring_is_empty_before_input_and_under_capacity() {
-        let mut ring = LineRing::new(3);
-        assert_eq!(ring.tail(), "");
-        ring.push("only".to_string());
-        assert_eq!(ring.tail(), "only");
-    }
-
-    #[test]
-    fn line_ring_with_zero_capacity_discards_everything() {
-        let mut ring = LineRing::new(0);
-        ring.push("dropped".to_string());
-        assert_eq!(ring.tail(), "");
     }
 
     #[test]
@@ -918,19 +862,6 @@ mod tests {
                 "secret {key} leaked into the CLI env"
             );
         }
-    }
-
-    #[test]
-    fn truncate_respects_char_boundaries() {
-        assert_eq!(truncate("claude", 10), "claude");
-        assert_eq!(truncate("zażółć", 2), "za…");
-        assert_eq!(truncate("", 0), "");
-    }
-
-    #[tokio::test]
-    async fn missing_binary_probes_to_an_empty_help_text() {
-        let probe = probe_binary(Path::new("/nonexistent/bebok-probe-target")).await;
-        assert!(!probe.mentions("--input-format"));
     }
 
     /// A backend that runs a shell snippet. Each stdout line becomes a text

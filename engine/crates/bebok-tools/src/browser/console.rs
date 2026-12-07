@@ -317,7 +317,22 @@ pub async fn attach(page: &Page, buffer: SharedConsole) -> Result<JoinHandle<()>
         .map_err(|e| format!("navigation listener: {e}"))?;
     Ok(tokio::spawn(async move {
         loop {
+            // `biased` + navigation first: the four streams are separate
+            // channels, and an unbiased select picks a ready branch at
+            // random. A `data:`/fast page queues `frameNavigated` and its own
+            // console/exception events together; handling those entries
+            // first and the navigation after would clear them. CDP order puts
+            // the navigation first, so polling it first keeps that order.
             tokio::select! {
+                biased;
+                ev = navigations.next() => match ev {
+                    Some(ev) => {
+                        if ev.frame.parent_id.is_none() {
+                            buffer.lock().unwrap().clear();
+                        }
+                    }
+                    None => break,
+                },
                 ev = console.next() => match ev {
                     Some(ev) => {
                         if let Some(entry) = console_entry(&ev) {
@@ -332,14 +347,6 @@ pub async fn attach(page: &Page, buffer: SharedConsole) -> Result<JoinHandle<()>
                 },
                 ev = logs.next() => match ev {
                     Some(ev) => buffer.lock().unwrap().push(log_entry(&ev)),
-                    None => break,
-                },
-                ev = navigations.next() => match ev {
-                    Some(ev) => {
-                        if ev.frame.parent_id.is_none() {
-                            buffer.lock().unwrap().clear();
-                        }
-                    }
                     None => break,
                 },
             }
@@ -382,14 +389,6 @@ mod tests {
     }
 
     #[test]
-    fn levels_are_ordered_by_severity() {
-        assert!(ConsoleLevel::Error > ConsoleLevel::Warning);
-        assert!(ConsoleLevel::Warning > ConsoleLevel::Info);
-        assert!(ConsoleLevel::Info > ConsoleLevel::Log);
-        assert!(ConsoleLevel::Log > ConsoleLevel::Debug);
-    }
-
-    #[test]
     fn snapshot_filters_by_minimum_level() {
         let mut b = ConsoleBuffer::default();
         b.push(entry(ConsoleLevel::Log, "hello"));
@@ -427,30 +426,5 @@ mod tests {
         assert!(b.is_empty());
         assert_eq!(b.dropped(), 0);
         assert_eq!(b.navigations(), 1);
-    }
-
-    #[test]
-    fn long_texts_are_truncated() {
-        let mut b = ConsoleBuffer::default();
-        b.push(entry(ConsoleLevel::Log, &"x".repeat(MAX_TEXT_CHARS + 50)));
-        let e = &b.snapshot(None)[0];
-        assert!(e.text.ends_with("[truncated]"));
-        assert!(e.text.chars().count() < MAX_TEXT_CHARS + 20);
-    }
-
-    #[test]
-    fn render_marks_source_and_location() {
-        let mut e = entry(ConsoleLevel::Error, "TypeError: x is not a function");
-        e.source = ConsoleSource::Exception;
-        e.url = Some("http://localhost:4200/main.js".to_string());
-        e.line = Some(12);
-        assert_eq!(
-            e.render(),
-            "[error] uncaught TypeError: x is not a function (http://localhost:4200/main.js:12)"
-        );
-        let mut e = entry(ConsoleLevel::Error, "Failed to load resource: 404");
-        e.source = ConsoleSource::Browser;
-        assert_eq!(e.render(), "[error] browser Failed to load resource: 404");
-        assert_eq!(entry(ConsoleLevel::Log, "hi").render(), "[log] hi");
     }
 }

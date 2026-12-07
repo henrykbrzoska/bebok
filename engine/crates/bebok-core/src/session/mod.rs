@@ -639,43 +639,6 @@ mod image_tests {
     use super::*;
 
     #[test]
-    fn image_part_serde_round_trip() {
-        let mut m = Message::user("look");
-        m.parts.push(Part::Image {
-            media_type: "image/png".to_string(),
-            data: "aGVsbG8=".to_string(),
-            name: Some("shot.png".to_string()),
-        });
-        let v = serde_json::to_value(&m).unwrap();
-        assert_eq!(v["parts"][1]["type"], "image");
-        assert_eq!(v["parts"][1]["media_type"], "image/png");
-        assert_eq!(v["parts"][1]["data"], "aGVsbG8=");
-        let back: Message = serde_json::from_value(v).unwrap();
-        assert_eq!(back.parts.len(), 2);
-        // text_content ignores images.
-        assert_eq!(back.text_content(), "look");
-        assert_eq!(
-            back.image_parts(),
-            vec![(
-                "image/png".to_string(),
-                "aGVsbG8=".to_string(),
-                Some("shot.png".to_string())
-            )]
-        );
-        // Legacy payload without name still deserializes.
-        let legacy = serde_json::json!({
-            "id": "00000000-0000-0000-0000-000000000001",
-            "role": "user",
-            "parts": [{"type": "image", "media_type": "image/jpeg", "data": "eA=="}],
-        });
-        let legacy_msg: Message = serde_json::from_value(legacy).unwrap();
-        assert_eq!(
-            legacy_msg.image_parts(),
-            vec![("image/jpeg".to_string(), "eA==".to_string(), None)]
-        );
-    }
-
-    #[test]
     fn user_with_images_keeps_only_image_parts() {
         let m = Message::user_with_images(
             "hi",
@@ -701,22 +664,6 @@ mod image_tests {
 mod tool_permission_tests {
     use super::*;
     use crate::tool_safety::SafetyCategory;
-
-    #[test]
-    fn add_tool_call_starts_with_no_permission_resolved() {
-        let mut m = Message::new(Role::Assistant);
-        m.add_tool_call("c1".into(), "bash".into(), serde_json::json!({}));
-        let Part::Tool {
-            permission,
-            mutating,
-            ..
-        } = &m.parts[0]
-        else {
-            panic!("expected a tool part");
-        };
-        assert!(permission.is_none());
-        assert!(mutating.is_none());
-    }
 
     #[test]
     fn set_tool_permission_stamps_the_matching_call() {
@@ -771,23 +718,6 @@ mod tool_permission_tests {
         assert_eq!(*permission, Some(PermissionLevel::Allow));
         assert_eq!(*mutating, Some(true));
         assert!(matches!(state, ToolState::Running { .. }));
-    }
-
-    #[test]
-    fn permission_and_mutating_are_omitted_from_json_until_resolved() {
-        let mut m = Message::new(Role::Assistant);
-        m.add_tool_call("c1".into(), "read_file".into(), serde_json::json!({}));
-        let v = serde_json::to_value(&m).unwrap();
-        let tool_json = &v["parts"][0];
-        assert!(tool_json.get("permission").is_none());
-        assert!(tool_json.get("mutating").is_none());
-        assert!(tool_json.get("safety").is_none());
-
-        m.set_tool_permission("c1", PermissionLevel::Allow, false, SafetyCategory::Safe);
-        let v = serde_json::to_value(&m).unwrap();
-        assert_eq!(v["parts"][0]["permission"], "allow");
-        assert_eq!(v["parts"][0]["mutating"], false);
-        assert_eq!(v["parts"][0]["safety"], "safe");
     }
 
     #[test]

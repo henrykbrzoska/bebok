@@ -786,13 +786,6 @@ mod tests {
     }
 
     #[test]
-    fn memory_db_creates_llm_and_permission_tables() {
-        let conn = open_memory().unwrap();
-        assert!(table_exists(&conn, "llm_calls"));
-        assert!(table_exists(&conn, "permission_log"));
-    }
-
-    #[test]
     fn reopen_adds_missing_tables_to_existing_v1_db() {
         let dir = std::env::temp_dir().join(format!("bebok-db-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();

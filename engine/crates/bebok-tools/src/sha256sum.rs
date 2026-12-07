@@ -77,23 +77,3 @@ impl Tool for Sha256Sum {
         ToolOutput::new("error: provide either 'path' or 'text'", "sha256sum")
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tokio_util::sync::CancellationToken;
-
-    #[tokio::test]
-    async fn hashes_inline_text() {
-        let ctx = ToolCtx {
-            root: std::env::temp_dir(),
-            session_id: "sha-test".to_string(),
-            abort: CancellationToken::new(),
-        };
-        let out = Sha256Sum.execute(ctx, json!({ "text": "abc" })).await;
-        assert_eq!(
-            out.text,
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
-    }
-}

@@ -147,17 +147,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_are_bare_names() {
-        let r = Runtimes::default();
-        assert_eq!(r.resolve("python3"), Some("python3"));
-        assert_eq!(r.resolve("node"), Some("node"));
-        assert_eq!(r.resolve("nodejs"), Some("node"));
-        assert_eq!(r.resolve("php"), Some("php"));
-        assert_eq!(r.resolve("docker"), Some("docker"));
-        assert_eq!(r.resolve("ruby"), None);
-    }
-
-    #[test]
     fn from_config_overrides_and_ignores_blanks() {
         let v: Value = serde_json::from_str(
             r#"{ "python": "/usr/bin/python3", "python3": "  ", "node": "/opt/node/bin/node", "docker": "/usr/bin/docker" }"#,

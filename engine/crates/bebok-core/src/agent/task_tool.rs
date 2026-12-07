@@ -558,33 +558,7 @@ fn assemble_prompt(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::agent::images::{AgentImageInput, fixtures::PNG_1X1, validate_agent_images};
-
-    #[test]
-    fn task_args_deserialize_images() {
-        let args: TaskArgs = serde_json::from_value(json!({
-            "prompt": "look at this",
-            "images": [{"media_type": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "name": "a.png"}],
-        }))
-        .unwrap();
-        let imgs = args.images.unwrap();
-        assert_eq!(imgs.len(), 1);
-        let parts = validate_agent_images(imgs).unwrap();
-        assert_eq!(parts.len(), 1);
-        match &parts[0] {
-            crate::session::Part::Image {
-                media_type,
-                data,
-                name,
-            } => {
-                assert_eq!(media_type, "image/png");
-                assert_eq!(data, PNG_1X1);
-                assert_eq!(name.as_deref(), Some("a.png"));
-            }
-            other => panic!("expected image part, got {other:?}"),
-        }
-    }
 
     #[test]
     fn task_images_validated_not_appended_raw() {

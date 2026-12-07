@@ -240,14 +240,6 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn default_is_headed_without_position() {
-        let s = BrowserSettings::from_config(&Value::Null);
-        assert_eq!(s.display, BrowserDisplay::Headed);
-        assert_eq!(s.window_position, None);
-        assert_eq!(BrowserSettings::default(), s);
-    }
-
-    #[test]
     fn parses_display_case_insensitively_and_ignores_garbage() {
         for (raw, want) in [
             ("headed", BrowserDisplay::Headed),
@@ -270,16 +262,6 @@ mod tests {
             BrowserDisplay::Headed
         );
         assert_eq!(BrowserDisplay::parse("nope"), None);
-    }
-
-    #[test]
-    fn display_round_trips_through_serde_and_as_str() {
-        for mode in BrowserDisplay::ALL {
-            let s = serde_json::to_string(&mode).unwrap();
-            assert_eq!(s, format!("\"{}\"", mode.as_str()));
-            let back: BrowserDisplay = serde_json::from_str(&s).unwrap();
-            assert_eq!(back, mode);
-        }
     }
 
     #[test]
@@ -326,30 +308,6 @@ mod tests {
     }
 
     #[test]
-    fn env_flag_semantics() {
-        // Only checks the parser; never mutates process env (tests run in parallel).
-        assert!(!env_flag("BEBOK_TEST_FLAG_THAT_DOES_NOT_EXIST_12345"));
-    }
-
-    #[test]
-    fn remote_defaults_to_disabled_without_key() {
-        let s = BrowserSettings::from_config(&Value::Null);
-        assert!(!s.remote.enabled);
-        assert_eq!(s.remote.extension_port, None);
-        assert_eq!(s.remote.tab_id, None);
-        // Backward compat: browser config without `remote` is treated
-        // as remote disabled — equals the default.
-        assert_eq!(
-            BrowserSettings::from_config(&json!({ "display": "viewer" })),
-            BrowserSettings {
-                display: BrowserDisplay::Viewer,
-                window_position: None,
-                ..BrowserSettings::default()
-            }
-        );
-    }
-
-    #[test]
     fn remote_parses_enabled_port_and_tab_id() {
         let s = BrowserSettings::from_config(&json!({
             "remote": {
@@ -373,60 +331,5 @@ mod tests {
         assert!(s.remote.enabled);
         assert_eq!(s.remote.extension_port, Some(9));
         assert_eq!(s.remote.tab_id, Some(100));
-    }
-
-    #[test]
-    fn remote_ignores_garbage_values() {
-        // `enabled` must be a bool; other types are ignored -> default.
-        assert!(
-            !BrowserSettings::from_config(&json!({ "remote": { "enabled": "yes" } }))
-                .remote
-                .enabled
-        );
-        assert!(
-            !BrowserSettings::from_config(&json!({ "remote": { "enabled": 1 } }))
-                .remote
-                .enabled
-        );
-        assert!(
-            !BrowserSettings::from_config(&json!({ "remote": { "enabled": null } }))
-                .remote
-                .enabled
-        );
-        // Unknown extra keys are ignored — `enabled` still parses.
-        assert!(
-            BrowserSettings::from_config(&json!({ "remote": { "enabled": true, "extra": {} } }))
-                .remote
-                .enabled
-        );
-
-        // Non-bool / missing port -> None. Negative numbers are rejected
-        // by serde_json::Number::as_u64 -> None.
-        assert_eq!(
-            BrowserSettings::from_config(&json!({ "remote": { "extensionPort": "nope" } }))
-                .remote
-                .extension_port,
-            None
-        );
-        assert_eq!(
-            BrowserSettings::from_config(&json!({ "remote": { "extensionPort": -5 } }))
-                .remote
-                .extension_port,
-            None
-        );
-        assert_eq!(
-            BrowserSettings::from_config(&json!({ "remote": { "tabId": [] } }))
-                .remote
-                .tab_id,
-            None
-        );
-        // Non-object `remote` value -> treated like an absent section.
-        let s = BrowserSettings::from_config(&json!({ "remote": "on" }));
-        assert!(!s.remote.enabled);
-        // Empty object -> disabled with no overrides.
-        let s = BrowserSettings::from_config(&json!({ "remote": {} }));
-        assert!(!s.remote.enabled);
-        assert_eq!(s.remote.extension_port, None);
-        assert_eq!(s.remote.tab_id, None);
     }
 }

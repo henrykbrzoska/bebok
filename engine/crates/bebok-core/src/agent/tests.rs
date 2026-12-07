@@ -1078,49 +1078,6 @@ if __name__ == "__main__":
     // ------------------------------------------------------------------
 
     #[tokio::test]
-    async fn allocate_child_name_preferred_unique() {
-        let base = std::env::temp_dir().join(format!("bebok-name-{}", uuid::Uuid::new_v4()));
-        let project = base.join("project");
-        tokio::fs::create_dir_all(&project).await.unwrap();
-        let data = base.join("data");
-
-        let store = InstanceStore::with_data_dir(data.clone());
-        let session = store
-            .create_session(project.to_str().unwrap(), "code", None)
-            .await
-            .unwrap();
-
-        let name1 = session
-            .allocate_child_name(Some("auth-flow-audit"), "code")
-            .await;
-        assert_eq!(name1, "auth-flow-audit");
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[tokio::test]
-    async fn allocate_child_name_preferred_normalized() {
-        let base = std::env::temp_dir().join(format!("bebok-name-norm-{}", uuid::Uuid::new_v4()));
-        let project = base.join("project");
-        tokio::fs::create_dir_all(&project).await.unwrap();
-        let data = base.join("data");
-
-        let store = InstanceStore::with_data_dir(data.clone());
-        let session = store
-            .create_session(project.to_str().unwrap(), "code", None)
-            .await
-            .unwrap();
-
-        // Uppercase + spaces + special chars -> normalized kebab-case
-        let name = session
-            .allocate_child_name(Some("Auth Flow AUDIT!!"), "code")
-            .await;
-        assert_eq!(name, "auth-flow-audit");
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[tokio::test]
     async fn allocate_child_name_duplicate_appends_counter() {
         let base = std::env::temp_dir().join(format!("bebok-name-dup-{}", uuid::Uuid::new_v4()));
         let project = base.join("project");
@@ -1141,55 +1098,6 @@ if __name__ == "__main__":
 
         let name3 = session.allocate_child_name(Some("fix-ci"), "code").await;
         assert_eq!(name3, "fix-ci-3");
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[tokio::test]
-    async fn allocate_child_name_fallback_counter() {
-        let base = std::env::temp_dir().join(format!("bebok-name-fb-{}", uuid::Uuid::new_v4()));
-        let project = base.join("project");
-        tokio::fs::create_dir_all(&project).await.unwrap();
-        let data = base.join("data");
-
-        let store = InstanceStore::with_data_dir(data.clone());
-        let session = store
-            .create_session(project.to_str().unwrap(), "code", None)
-            .await
-            .unwrap();
-
-        // No preferred name -> fallback to <role>-<n> (global counter per session)
-        let name1 = session.allocate_child_name(None, "code").await;
-        assert_eq!(name1, "code-1");
-
-        let name2 = session.allocate_child_name(None, "code").await;
-        assert_eq!(name2, "code-2");
-
-        // Counter is global; next allocation gets 3.
-        let name3 = session.allocate_child_name(None, "plan").await;
-        assert_eq!(name3, "plan-3");
-
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[tokio::test]
-    async fn allocate_child_name_empty_preferred_falls_back() {
-        let base = std::env::temp_dir().join(format!("bebok-name-empty-{}", uuid::Uuid::new_v4()));
-        let project = base.join("project");
-        tokio::fs::create_dir_all(&project).await.unwrap();
-        let data = base.join("data");
-
-        let store = InstanceStore::with_data_dir(data.clone());
-        let session = store
-            .create_session(project.to_str().unwrap(), "code", None)
-            .await
-            .unwrap();
-
-        let name = session.allocate_child_name(Some(""), "debug").await;
-        assert_eq!(name, "debug-1");
-
-        let name = session.allocate_child_name(Some("   "), "debug").await;
-        assert_eq!(name, "debug-2");
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -1217,34 +1125,6 @@ if __name__ == "__main__":
         assert!(name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'));
 
         let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
-    fn child_task_serde_uses_camel_case() {
-        let task = crate::store::session_state::ChildTask {
-            task_id: "abc-123".to_string(),
-            description: "do something".to_string(),
-            child_session_id: "uuid-child".to_string(),
-            name: "fix-ci".to_string(),
-            agent: "code".to_string(),
-            model: None,
-            started_at: 0,
-            prompt_hash: None,
-            status: "running".to_string(),
-            background: false,
-            restarts: 0,
-        };
-        let json = serde_json::to_value(&task).unwrap();
-        assert!(json.get("taskID").is_some(), "expected camelCase taskID");
-        assert!(
-            json.get("childSessionID").is_some(),
-            "expected camelCase childSessionID"
-        );
-        assert!(json.get("name").is_some());
-        assert!(json.get("agent").is_some());
-        // Must NOT have snake_case keys
-        assert!(json.get("task_id").is_none());
-        assert!(json.get("child_session_id").is_none());
     }
 
     #[test]

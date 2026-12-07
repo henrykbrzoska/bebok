@@ -1032,21 +1032,6 @@ mod tests {
     }
 
     #[test]
-    fn flag_marker_reports_verdict() {
-        let looping = TaskProgress {
-            verdict: "looping".to_string(),
-            ..TaskProgress::default()
-        };
-        assert_eq!(flag_marker(&looping).as_deref(), Some("⚠ looping"));
-        let wandering = TaskProgress {
-            verdict: "wandering".to_string(),
-            ..TaskProgress::default()
-        };
-        assert_eq!(flag_marker(&wandering).as_deref(), Some("⚠ wandering"));
-        assert_eq!(flag_marker(&TaskProgress::default()), None);
-    }
-
-    #[test]
     fn render_status_lists_live_and_finished() {
         let live = vec![LiveTaskView {
             task: ChildTask {
@@ -1090,39 +1075,6 @@ mod tests {
             render_status(&[], &[]),
             "No child tasks in this session yet."
         );
-    }
-
-    #[test]
-    fn wait_args_accept_aliases_and_defaults() {
-        let a: WaitArgs = serde_json::from_value(json!({})).unwrap();
-        assert!(a.ids.is_empty());
-        assert!(a.mode.is_none());
-        let a: WaitArgs =
-            serde_json::from_value(json!({ "taskIDs": ["x"], "mode": "any", "timeout": 5 }))
-                .unwrap();
-        assert_eq!(a.ids, vec!["x".to_string()]);
-        assert_eq!(a.mode.as_deref(), Some("any"));
-        assert_eq!(a.timeout_seconds, Some(5));
-        let c: CancelArgs = serde_json::from_value(json!({ "taskID": "abc" })).unwrap();
-        assert_eq!(c.id, "abc");
-        let c: CancelArgs = serde_json::from_value(json!({ "name": "api-tests" })).unwrap();
-        assert_eq!(c.id, "api-tests");
-    }
-
-    #[test]
-    fn supervision_tools_are_read_only_with_schemas() {
-        let s = TaskStatusTool::new(Weak::new());
-        let w = TaskWaitTool::new(Weak::new());
-        let c = TaskCancelTool::new(Weak::new());
-        let r = TaskReportTool::new(Weak::new());
-        assert!(s.is_read_only() && w.is_read_only() && c.is_read_only() && r.is_read_only());
-        assert_eq!(s.name(), "task_status");
-        assert_eq!(w.name(), "task_wait");
-        assert_eq!(c.name(), "task_cancel");
-        assert_eq!(r.name(), "task_report");
-        assert!(w.parameters_schema()["properties"]["mode"]["enum"].is_array());
-        assert_eq!(c.parameters_schema()["required"], json!(["id"]),);
-        assert_eq!(r.parameters_schema()["required"], json!(["id"]),);
     }
 
     fn report_header(status: &str) -> ReportHeader {

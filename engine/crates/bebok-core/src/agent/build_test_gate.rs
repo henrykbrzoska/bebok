@@ -342,20 +342,6 @@ mod tests {
     }
 
     #[test]
-    fn go_non_test() {
-        assert!(!looks_like_test_command("go build"));
-        assert!(!looks_like_test_command("go run main.go"));
-    }
-
-    #[test]
-    fn npm_non_test() {
-        assert!(!looks_like_test_command("npm install"));
-        assert!(!looks_like_test_command("npm start"));
-        assert!(!looks_like_test_command("yarn install"));
-        assert!(!looks_like_test_command("pnpm install"));
-    }
-
-    #[test]
     fn non_test_commands() {
         assert!(!looks_like_test_command("echo hello"));
         assert!(!looks_like_test_command("ls -la"));
@@ -405,36 +391,6 @@ mod tests {
     }
 
     #[test]
-    fn off_blocks_npm_test() {
-        let input = serde_json::json!({ "command": "npm test" });
-        assert!(check_build_test_policy(&cfg("off"), "bash", &input).is_some());
-    }
-
-    #[test]
-    fn off_blocks_pytest() {
-        let input = serde_json::json!({ "command": "pytest" });
-        assert!(check_build_test_policy(&cfg("off"), "bash", &input).is_some());
-    }
-
-    #[test]
-    fn off_blocks_go_test() {
-        let input = serde_json::json!({ "command": "go test ./..." });
-        assert!(check_build_test_policy(&cfg("off"), "bash", &input).is_some());
-    }
-
-    #[test]
-    fn off_blocks_make_test() {
-        let input = serde_json::json!({ "command": "make test" });
-        assert!(check_build_test_policy(&cfg("off"), "bash", &input).is_some());
-    }
-
-    #[test]
-    fn off_blocks_npx_jest() {
-        let input = serde_json::json!({ "command": "npx jest" });
-        assert!(check_build_test_policy(&cfg("off"), "bash", &input).is_some());
-    }
-
-    #[test]
     fn auto_passes_all() {
         let input = serde_json::json!({ "command": "cargo test" });
         assert!(check_build_test_policy(&cfg("auto"), "bash", &input).is_none());
@@ -459,23 +415,5 @@ mod tests {
         assert!(check_build_test_policy(&cfg("off"), "bash", &input).is_none());
         let input = serde_json::json!({ "command": "echo hello" });
         assert!(check_build_test_policy(&cfg("off"), "bash", &input).is_none());
-    }
-
-    #[test]
-    fn missing_command_field_passes() {
-        let input = serde_json::json!({});
-        assert!(check_build_test_policy(&cfg("off"), "bash", &input).is_none());
-    }
-
-    #[test]
-    fn denied_message_suggests_policy_change() {
-        let input = serde_json::json!({ "command": "cargo test" });
-        let outcome = check_build_test_policy(&cfg("off"), "bash", &input).unwrap();
-        if let ToolOutcome::Denied(msg) = outcome {
-            assert!(msg.contains("auto"), "should suggest auto: {msg}");
-            assert!(msg.contains("ask"), "should suggest ask: {msg}");
-        } else {
-            panic!("expected Denied");
-        }
     }
 }

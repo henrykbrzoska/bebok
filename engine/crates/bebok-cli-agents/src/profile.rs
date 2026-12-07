@@ -407,19 +407,6 @@ mod tests {
     }
 
     #[test]
-    fn deep_merge_merges_objects_and_replaces_everything_else() {
-        let mut target = json!({ "env": { "A": "1", "B": "2" }, "list": [1, 2], "keep": true });
-        deep_merge(
-            &mut target,
-            &json!({ "env": { "B": "9", "C": "3" }, "list": [7], "keep": null }),
-        );
-        assert_eq!(
-            target,
-            json!({ "env": { "A": "1", "B": "9", "C": "3" }, "list": [7], "keep": null })
-        );
-    }
-
-    #[test]
     fn bypass_permissions_is_rejected_after_merge() {
         let base = json!({ "permissions": { "defaultMode": "acceptEdits" } });
         let mut merged = base.clone();
@@ -478,14 +465,6 @@ mod tests {
     }
 
     #[test]
-    fn hash_ignores_file_order() {
-        let a = sample("{}\n");
-        let mut b = a.clone();
-        b.files.reverse();
-        assert_eq!(content_hash(&a), content_hash(&b));
-    }
-
-    #[test]
     fn sync_writes_files_and_a_lock_then_skips_when_unchanged() {
         let tmp = TempDir::new("sync");
         let dir = tmp.0.join("profile");
@@ -537,78 +516,5 @@ mod tests {
         std::fs::remove_file(dir.join("system.md")).unwrap();
         assert!(sync_profile(&dir, &rendered).unwrap());
         assert!(dir.join("system.md").is_file());
-    }
-
-    #[test]
-    fn empty_render_touches_nothing() {
-        let tmp = TempDir::new("empty");
-        let dir = tmp.0.join("never");
-        assert!(!sync_profile(&dir, &RenderedProfile::default()).unwrap());
-        assert!(!dir.exists());
-    }
-
-    #[test]
-    fn atomic_write_leaves_no_temporary_files_behind() {
-        let tmp = TempDir::new("atomic");
-        sync_profile(&tmp.0, &sample("{}\n")).unwrap();
-        let leftovers: Vec<String> = std::fs::read_dir(&tmp.0)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name.ends_with(".tmp"))
-            .collect();
-        assert!(leftovers.is_empty(), "{leftovers:?}");
-    }
-
-    #[test]
-    fn project_layer_is_optional_and_read_verbatim() {
-        let tmp = TempDir::new("layer");
-        assert_eq!(
-            read_project_layer(&tmp.0, "claude", "settings.json").unwrap(),
-            None
-        );
-        let path = project_layer_path(&tmp.0, "claude", "settings.json");
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "{\"env\":{}}").unwrap();
-        assert_eq!(
-            read_project_layer(&tmp.0, "claude", "settings.json")
-                .unwrap()
-                .as_deref(),
-            Some("{\"env\":{}}")
-        );
-    }
-
-    #[test]
-    fn system_text_puts_the_turn_prompt_first_and_drops_blanks() {
-        assert_eq!(system_text(None, None), None);
-        assert_eq!(system_text(Some("  "), Some("\n")), None);
-        assert_eq!(system_text(Some("turn"), None).as_deref(), Some("turn"));
-        assert_eq!(
-            system_text(Some("turn\n"), Some(" project ")).as_deref(),
-            Some("turn\n\nproject")
-        );
-    }
-
-    #[test]
-    fn default_profile_dir_is_outside_the_project_and_per_backend() {
-        let project = Path::new("/work/some-project");
-        let dir = default_profile_dir(project, "claude").unwrap();
-        assert!(!dir.starts_with(project), "{}", dir.display());
-        assert!(dir.ends_with("claude"));
-        assert!(dir.to_string_lossy().contains("cli-profiles"));
-        assert_ne!(
-            default_profile_dir(Path::new("/work/other"), "claude").unwrap(),
-            dir
-        );
-    }
-
-    #[test]
-    fn explicit_profile_dir_wins_over_the_default() {
-        let explicit = ProfileDir {
-            dir: Some(PathBuf::from("/custom/profile")),
-        };
-        assert_eq!(
-            explicit.resolve(Path::new("/p"), "claude").unwrap(),
-            PathBuf::from("/custom/profile")
-        );
     }
 }

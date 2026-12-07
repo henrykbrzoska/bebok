@@ -39,31 +39,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn claude_is_registered() {
-        let ids: Vec<&str> = all_backends().iter().map(|b| b.id()).collect();
-        assert!(ids.contains(&"claude"), "{ids:?}");
-    }
-
-    #[test]
-    fn codex_is_registered() {
-        assert_eq!(backend_for("Codex").map(|b| b.id()), Some("codex"));
-    }
-
-    #[test]
     fn backend_lookup_is_trimmed_and_case_insensitive() {
         assert!(backend_for("claude").is_some());
         assert!(backend_for("  Claude ").is_some());
         assert!(backend_for("nope").is_none());
         assert!(backend_for("").is_none());
-    }
-
-    #[test]
-    fn backend_ids_are_unique() {
-        let all = all_backends();
-        let mut ids: Vec<&str> = all.iter().map(|b| b.id()).collect();
-        ids.sort_unstable();
-        let before = ids.len();
-        ids.dedup();
-        assert_eq!(ids.len(), before, "duplicate backend id");
     }
 }

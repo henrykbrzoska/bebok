@@ -60,6 +60,8 @@
   agent instructions named the tools as `read_file` or `code_index_search`,
   but inside the CLI they are called `mcp__bebok__read_file` and so on, so
   the CLI could not find them and fell back to its own Read, Grep and Bash.
+- The browser console check no longer occasionally comes back empty for a
+  page that logged warnings or errors right as it loaded.
 
 ## 1.16.1 — 2026-12-07
 

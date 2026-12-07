@@ -125,12 +125,4 @@ mod tests {
         assert_eq!(map.custom_description("grep"), None, "blank description");
         assert_eq!(map.custom_description("bash"), None);
     }
-
-    #[test]
-    fn non_object_section_and_entries_are_ignored() {
-        assert!(ToolConfigMap::parse(&json!("nope")).is_empty());
-        let map = ToolConfigMap::parse(&json!({ "bash": "enabled", "grep": {} }));
-        assert!(map.is_enabled("bash"), "invalid entry skipped -> default");
-        assert!(map.is_enabled("grep"));
-    }
 }

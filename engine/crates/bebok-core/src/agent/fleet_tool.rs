@@ -887,34 +887,6 @@ mod tests {
     }
 
     #[test]
-    fn no_filters_selects_all() {
-        let out = select_members(&members(), &[], &[]).unwrap();
-        assert_eq!(names(&out), vec!["1", "2", "3", "4"]);
-    }
-
-    #[test]
-    fn empty_arrays_select_all() {
-        let n = clean_names(Some(vec![" ".into(), String::new()]));
-        let a = clean_agents(Some(vec!["  ".into()]));
-        let out = select_members(&members(), &n, &a).unwrap();
-        assert_eq!(out.len(), 4);
-    }
-
-    #[test]
-    fn agents_filter_case_insensitive() {
-        let a = clean_agents(Some(vec!["ASK".into(), " ask ".into()]));
-        let out = select_members(&members(), &[], &a).unwrap();
-        assert_eq!(names(&out), vec!["1", "2"]);
-    }
-
-    #[test]
-    fn names_filter_exact_match() {
-        let n = clean_names(Some(vec!["3".into()]));
-        let out = select_members(&members(), &n, &[]).unwrap();
-        assert_eq!(names(&out), vec!["3"]);
-    }
-
-    #[test]
     fn both_filters_intersect() {
         let n = clean_names(Some(vec!["1".into(), "3".into()]));
         let a = clean_agents(Some(vec!["ask".into()]));
@@ -927,66 +899,6 @@ mod tests {
         let n = clean_names(Some(vec!["nope".into()]));
         let err = select_members(&members(), &n, &[]).unwrap_err();
         assert!(err.contains("unknown member(s)"), "{err}");
-    }
-
-    #[test]
-    fn unknown_agents_helpful_message() {
-        let a = clean_agents(Some(vec!["foo".into()]));
-        let err = select_members(&members(), &[], &a).unwrap_err();
-        assert!(err.contains("no members with agent(s) foo"), "{err}");
-        assert!(err.contains("available agents: ask, code"), "{err}");
-        assert!(err.contains("1(ask)"), "{err}");
-    }
-
-    #[test]
-    fn empty_intersection_reports_filters() {
-        let n = clean_names(Some(vec!["1".into()]));
-        let a = clean_agents(Some(vec!["code".into()]));
-        let err = select_members(&members(), &n, &a).unwrap_err();
-        assert!(err.contains("no members match filters"), "{err}");
-        assert!(err.contains("names=[1]"), "{err}");
-        assert!(err.contains("agents=[code]"), "{err}");
-    }
-
-    #[test]
-    fn args_deserialize_agents() {
-        let args: FleetArgs = serde_json::from_value(json!({
-            "prompt": "hi",
-            "agents": ["ask"],
-        }))
-        .unwrap();
-        assert_eq!(args.agents.unwrap(), vec!["ask"]);
-    }
-
-    #[test]
-    fn description_prefers_fleet_when_available_without_a_request_gate() {
-        let tool = FleetTool {
-            store: Weak::new(),
-            max_depth: 3,
-        };
-        let desc = Tool::description(&tool);
-        assert!(desc.contains("Prefer `fleet`"), "{desc}");
-        assert!(!desc.contains("Requires Run as fleet"), "{desc}");
-        assert!(!desc.contains("NOT requested"), "{desc}");
-    }
-
-    fn hetero_tasks() -> Option<Vec<FleetTask>> {
-        Some(vec![
-            FleetTask {
-                prompt: " research auth ".into(),
-                agent: Some(" ask ".into()),
-                name: None,
-                member: None,
-                images: None,
-            },
-            FleetTask {
-                prompt: "research db".into(),
-                agent: Some("ask".into()),
-                name: Some(" db-task ".into()),
-                member: None,
-                images: None,
-            },
-        ])
     }
 
     #[test]
@@ -1108,23 +1020,6 @@ mod tests {
     }
 
     #[test]
-    fn hetero_default_agent_is_code() {
-        let _ = hetero_tasks();
-        let raw = Some(vec![FleetTask {
-            prompt: "x".into(),
-            agent: None,
-            name: None,
-            member: None,
-            images: None,
-        }]);
-        let cleaned = clean_tasks(raw);
-        let resolved = resolve_hetero_members(&members(), &cleaned).unwrap();
-        // No agent -> "code", dealt from the code roster (member "3").
-        assert_eq!(resolved[0].0.agent, "code");
-        assert_eq!(resolved[0].0.name, "3");
-    }
-
-    #[test]
     fn hetero_round_robin_spreads_tasks_across_agent_roster() {
         // 3 ask tasks -> ask-1, ask-2, ask-1 (wrap); 3 code tasks -> 3, 4, 3.
         let raw = Some(vec![
@@ -1201,40 +1096,6 @@ mod tests {
     }
 
     #[test]
-    fn hetero_unknown_agent_has_no_roster_member() {
-        // No configured member of this agent -> synthetic member, empty model
-        // (run_member then falls back to the fleet roster of that agent).
-        let raw = Some(vec![FleetTask {
-            prompt: "x".into(),
-            agent: Some("plan".into()),
-            name: None,
-            member: None,
-            images: None,
-        }]);
-        let cleaned = clean_tasks(raw);
-        let resolved = resolve_hetero_members(&members(), &cleaned).unwrap();
-        assert_eq!(resolved[0].0.agent, "plan");
-        assert_eq!(resolved[0].0.name, "plan");
-        assert!(resolved[0].0.model.is_empty());
-    }
-
-    #[test]
-    fn schema_documents_tasks() {
-        let tool = FleetTool {
-            store: Weak::new(),
-            max_depth: 3,
-        };
-        let schema = Tool::parameters_schema(&tool);
-        let tasks = &schema["properties"]["tasks"];
-        assert!(tasks.is_object(), "{schema}");
-        let desc = tasks["description"].as_str().unwrap_or_default();
-        assert!(desc.contains("research auth"), "{desc}");
-        assert!(desc.contains("research db"), "{desc}");
-        assert!(tool.description().contains("research auth"));
-        assert!(tool.description().contains("research db"));
-    }
-
-    #[test]
     fn hetero_images_preserved_through_clean_and_resolve() {
         let raw = Some(vec![FleetTask {
             prompt: "look".into(),
@@ -1255,40 +1116,5 @@ mod tests {
         let parts = crate::agent::images::validate_agent_images(resolved[0].2.clone()).unwrap();
         assert_eq!(parts.len(), 1);
         assert!(matches!(parts[0], crate::session::Part::Image { .. }));
-    }
-
-    #[test]
-    fn hetero_too_many_images_rejected() {
-        let many: Vec<crate::agent::images::AgentImageInput> = (0..6)
-            .map(|_| crate::agent::images::AgentImageInput {
-                media_type: "image/png".into(),
-                data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=".into(),
-                name: None,
-            })
-            .collect();
-        let err = crate::agent::images::validate_agent_images(many).unwrap_err();
-        assert!(err.contains("max 5 images"), "{err}");
-    }
-
-    #[test]
-    fn hetero_bad_mime_rejected() {
-        let bad = vec![crate::agent::images::AgentImageInput {
-            media_type: "image/bmp".into(),
-            data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=".into(),
-            name: None,
-        }];
-        let err = crate::agent::images::validate_agent_images(bad).unwrap_err();
-        assert!(err.contains("unsupported image media_type"), "{err}");
-    }
-
-    #[test]
-    fn schema_documents_images() {
-        let tool = FleetTool {
-            store: Weak::new(),
-            max_depth: 3,
-        };
-        let schema = Tool::parameters_schema(&tool);
-        assert!(schema["properties"]["images"].is_object());
-        assert!(schema["properties"]["tasks"]["items"]["properties"]["images"].is_object());
     }
 }

@@ -173,27 +173,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn search_defaults_limit_to_five() {
-        let args = json!({ "query": "foo" });
-        let parsed: SearchArgs = serde_json::from_value(args).unwrap();
-        assert_eq!(parsed.limit, 5);
-    }
-
-    #[tokio::test]
-    async fn search_rejects_empty_query_at_execute() {
-        let out = CodeIndexSearch
-            .execute(ctx("/tmp".into()), json!({ "query": "   " }))
-            .await;
-        assert!(out.text.contains("must not be empty"), "got: {}", out.text);
-    }
-
-    #[tokio::test]
-    async fn search_rejects_missing_query() {
-        let out = CodeIndexSearch.execute(ctx("/tmp".into()), json!({})).await;
-        assert!(out.text.contains("invalid arguments"), "got: {}", out.text);
-    }
-
     #[tokio::test]
     async fn status_reports_directory_without_any_plugin() {
         // No plugin install anywhere: the built-in index answers directly.

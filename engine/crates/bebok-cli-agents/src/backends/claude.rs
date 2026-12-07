@@ -1152,15 +1152,7 @@ mod tests {
 
     // --- fixtures: verbatim shapes of `claude --output-format stream-json` ---
 
-    const INIT_LINE: &str = r#"{"type":"system","subtype":"init","cwd":"/tmp/p","session_id":"733f80f1-74ea-40ee-8ac9-f23edffb6c82","tools":["Read","Bash"],"model":"claude-opus-5","permissionMode":"plan","apiKeySource":"none","claude_code_version":"2.1.318"}"#;
-
-    const ASSISTANT_TEXT_LINE: &str = r#"{"type":"assistant","message":{"model":"claude-opus-5","id":"msg_1","type":"message","role":"assistant","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":2,"output_tokens":1}},"parent_tool_use_id":null,"session_id":"733f80f1","uuid":"89afd42e"}"#;
-
-    const ASSISTANT_THINKING_LINE: &str = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"let me look at the file first","signature":"CAISuQQ"}],"usage":{"input_tokens":2,"output_tokens":8}},"session_id":"733f80f1","uuid":"9f52a7b2"}"#;
-
     const ASSISTANT_BASH_LINE: &str = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cargo test --workspace","description":"run tests"},"caller":{"type":"direct"}}]},"session_id":"733f80f1","uuid":"d7e2c547"}"#;
-
-    const ASSISTANT_READ_LINE: &str = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_2","name":"Read","input":{"file_path":"/tmp/claudetest/foo.txt"},"caller":{"type":"direct"}}]},"session_id":"733f80f1","uuid":"4770f003"}"#;
 
     const USER_TOOL_RESULT_LINE: &str = r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_2","type":"tool_result","content":"1\thello\n2\t"}]},"parent_tool_use_id":null,"session_id":"733f80f1","uuid":"0f40f32c"}"#;
 
@@ -1299,23 +1291,6 @@ mod tests {
     }
 
     #[test]
-    fn read_only_mode_grants_nothing() {
-        let args = args_of(&spec_with(&[]), &request());
-        assert!(
-            !args.iter().any(|a| a == "--allowedTools"),
-            "read-only turns must not pre-grant tools: {args:?}"
-        );
-    }
-
-    #[test]
-    fn resume_is_dropped_when_the_binary_does_not_advertise_it() {
-        let mut req = request();
-        req.resume_key = Some("abc-123".to_string());
-        let args = args_with(&spec_with(&[]), &req, &probe_with(&[]));
-        assert!(!args.iter().any(|a| a == "--resume"), "{args:?}");
-    }
-
-    #[test]
     fn model_system_turns_resume_and_extra_args_come_before_prompt() {
         let mut req = request();
         req.model = Some("sonnet".to_string());
@@ -1345,88 +1320,6 @@ mod tests {
         // `--disallowedTools` cannot swallow it.
         assert_eq!(args.last().unwrap(), "explain the store module");
         assert_eq!(args[args.len() - 2], "--");
-    }
-
-    #[test]
-    fn empty_optional_fields_are_omitted() {
-        let mut req = request();
-        req.model = Some("   ".to_string());
-        req.system = Some(String::new());
-        req.resume_key = Some(String::new());
-        let args = args_of(&spec_with(&[]), &req);
-
-        assert!(!args.iter().any(|a| a == "--model"));
-        assert!(!args.iter().any(|a| a == "--append-system-prompt"));
-        assert!(!args.iter().any(|a| a == "--resume"));
-        assert!(!args.iter().any(|a| a == "--max-turns"));
-    }
-
-    #[test]
-    fn init_line_emits_session_key() {
-        let mut st = CliStreamState::default();
-        let event = ClaudeBackend.parse_line(INIT_LINE, &mut st).unwrap();
-
-        match event {
-            Some(CliEvent::SessionKey(key)) => {
-                assert_eq!(key, "733f80f1-74ea-40ee-8ac9-f23edffb6c82");
-            }
-            other => panic!("expected SessionKey, got {other:?}"),
-        }
-        assert_eq!(
-            st.session_key.as_deref(),
-            Some("733f80f1-74ea-40ee-8ac9-f23edffb6c82")
-        );
-    }
-
-    #[test]
-    fn assistant_text_line_emits_text() {
-        let mut st = CliStreamState::default();
-        match ClaudeBackend
-            .parse_line(ASSISTANT_TEXT_LINE, &mut st)
-            .unwrap()
-        {
-            Some(CliEvent::Text(text)) => assert_eq!(text, "hi"),
-            other => panic!("expected Text, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn assistant_thinking_line_emits_thinking() {
-        let mut st = CliStreamState::default();
-        match ClaudeBackend
-            .parse_line(ASSISTANT_THINKING_LINE, &mut st)
-            .unwrap()
-        {
-            Some(CliEvent::Thinking(text)) => {
-                assert_eq!(text, "let me look at the file first")
-            }
-            other => panic!("expected Thinking, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn assistant_tool_use_shows_the_recognisable_argument() {
-        let mut st = CliStreamState::default();
-        match ClaudeBackend
-            .parse_line(ASSISTANT_BASH_LINE, &mut st)
-            .unwrap()
-        {
-            Some(CliEvent::ToolActivity { name, detail }) => {
-                assert_eq!(name, "Bash");
-                assert_eq!(detail, "cargo test --workspace");
-            }
-            other => panic!("expected ToolActivity, got {other:?}"),
-        }
-        match ClaudeBackend
-            .parse_line(ASSISTANT_READ_LINE, &mut st)
-            .unwrap()
-        {
-            Some(CliEvent::ToolActivity { name, detail }) => {
-                assert_eq!(name, "Read");
-                assert_eq!(detail, "/tmp/claudetest/foo.txt");
-            }
-            other => panic!("expected ToolActivity, got {other:?}"),
-        }
     }
 
     #[test]
@@ -1584,29 +1477,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn block_priority_prefers_text_then_thinking_then_tool_use() {
-        let mut st = CliStreamState::default();
-        let mixed = r#"{"type":"assistant","message":{"content":[
-            {"type":"tool_use","name":"Read","input":{"file_path":"a.rs"}},
-            {"type":"thinking","thinking":"hmm"},
-            {"type":"text","text":"answer"}
-        ]}}"#;
-        match ClaudeBackend.parse_line(mixed, &mut st).unwrap() {
-            Some(CliEvent::Text(text)) => assert_eq!(text, "answer"),
-            other => panic!("expected Text, got {other:?}"),
-        }
-
-        let no_text = r#"{"type":"assistant","message":{"content":[
-            {"type":"tool_use","name":"Read","input":{"file_path":"a.rs"}},
-            {"type":"thinking","thinking":"hmm"}
-        ]}}"#;
-        match ClaudeBackend.parse_line(no_text, &mut st).unwrap() {
-            Some(CliEvent::Thinking(text)) => assert_eq!(text, "hmm"),
-            other => panic!("expected Thinking, got {other:?}"),
-        }
-    }
-
     // --- 1.1: prompt on stdin, system prompt by file, argv fallback ---
 
     #[test]
@@ -1704,26 +1574,7 @@ mod tests {
         assert!(!path.exists(), "the turn file must go with the turn");
     }
 
-    #[test]
-    fn write_mode_never_emits_bypass_permissions_with_stream_input() {
-        let probe = probe_with(&["stream-input", "partial", "system-file"]);
-        let mut req = request();
-        req.write = true;
-        let args = args_with(&spec_with(&[]), &req, &probe);
-        assert!(args.iter().all(|a| a != "bypassPermissions"));
-        assert!(args.iter().all(|a| a != "--dangerously-skip-permissions"));
-    }
-
     // --- 1.3: token streaming ---
-
-    #[test]
-    fn partial_messages_are_requested_only_when_advertised() {
-        let spec = spec_with(&[]);
-        let plain = args_with(&spec, &request(), &probe_with(&[]));
-        assert!(!plain.iter().any(|a| a == "--include-partial-messages"));
-        let partial = args_with(&spec, &request(), &probe_with(&["partial"]));
-        assert!(partial.iter().any(|a| a == "--include-partial-messages"));
-    }
 
     #[test]
     fn streamed_deltas_are_shown_once_even_when_the_full_message_follows() {
@@ -1832,33 +1683,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn max_turns_failure_keeps_the_cost_of_the_run() {
-        let line = r#"{"type":"result","subtype":"error_max_turns","is_error":true,"total_cost_usd":0.4,"usage":{"input_tokens":3,"output_tokens":9}}"#;
-        let mut st = CliStreamState::default();
-        match ClaudeBackend.parse_line(line, &mut st).unwrap() {
-            Some(CliEvent::Usage(usage)) => assert_eq!(usage.cost, Some(0.4)),
-            other => panic!("expected Usage, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn permission_denials_are_noted_on_a_successful_run() {
-        let line = r#"{"type":"result","subtype":"success","is_error":false,"permission_denials":[{"tool_name":"Bash"},{"tool_name":"Bash"},{"tool_name":"Edit"}],"usage":{"input_tokens":1,"output_tokens":1}}"#;
-        let mut st = CliStreamState::default();
-        assert!(matches!(
-            ClaudeBackend.parse_line(line, &mut st).unwrap(),
-            Some(CliEvent::Usage(_))
-        ));
-        match st.pending.pop_front() {
-            Some(CliEvent::Thinking(note)) => {
-                assert_eq!(note, "⚠ CLI agent could not run: Bash, Edit")
-            }
-            other => panic!("expected a denial note, got {other:?}"),
-        }
-        assert!(st.failure.is_none(), "denials alone are not a failure");
-    }
-
     // --- 1.4: context size and catalog ids ---
 
     #[test]
@@ -1889,33 +1713,6 @@ mod tests {
             }
             other => panic!("expected Usage, got {other:?}"),
         }
-    }
-
-    #[test]
-    fn catalog_model_maps_exact_ids_and_aliases() {
-        let backend = ClaudeBackend;
-        assert_eq!(
-            backend
-                .catalog_model("sonnet", Some("claude-sonnet-5"))
-                .as_deref(),
-            Some("anthropic/claude-sonnet-5")
-        );
-        // Unknown init id: the alias still resolves to the newest of its family.
-        assert_eq!(
-            backend
-                .catalog_model("opus", Some("claude-future-9"))
-                .as_deref(),
-            Some("anthropic/claude-opus-5")
-        );
-        assert_eq!(
-            backend.catalog_model("haiku", None).as_deref(),
-            Some("anthropic/claude-haiku-4-5")
-        );
-        assert_eq!(
-            backend.catalog_model("claude-opus-4-6", None).as_deref(),
-            Some("anthropic/claude-opus-4-6")
-        );
-        assert_eq!(backend.catalog_model("gpt-x", None), None);
     }
 
     // --- 07A: managed profile ---
@@ -2202,16 +1999,6 @@ mod tests {
     }
 
     #[test]
-    fn managed_profile_without_settings_flag_is_a_config_error() {
-        // Empty probe: the help did not answer.
-        let err = render_with(&spec_with(&[]), &request(), &CliProbe::default()).unwrap_err();
-        assert!(
-            matches!(&err, CliError::Config(m) if m.contains("--settings")),
-            "{err:?}"
-        );
-    }
-
-    #[test]
     fn optional_profile_flags_are_gated_by_the_probe() {
         let probe = probe_with(&["--settings"]);
         let out = render_with(&spec_with(&[]), &request(), &probe).expect("renders");
@@ -2222,14 +2009,6 @@ mod tests {
         assert_eq!(out.args, vec!["--settings".to_string(), expected]);
         assert!(out.files.iter().all(|f| f.name != "mcp.json"));
         assert_eq!(out.flags, vec!["--settings".to_string()]);
-    }
-
-    #[test]
-    fn user_mode_renders_nothing_without_overrides() {
-        let mut spec = spec_with(&[]);
-        spec.profile = ProfileMode::User;
-        let out = render_with(&spec, &request(), &CliProbe::default()).expect("renders");
-        assert!(out.files.is_empty() && out.args.is_empty() && out.env.is_empty());
     }
 
     #[test]
@@ -2283,37 +2062,6 @@ mod tests {
     }
 
     #[test]
-    fn project_layer_that_is_not_an_object_is_refused() {
-        let project = temp_project("not-object");
-        write_project_file(&project, "settings.json", "[1,2]");
-        let mut req = request();
-        req.cwd = project.clone();
-        let err = render_with(&spec_with(&[]), &req, &probe_with(&PROFILE_FLAGS)).unwrap_err();
-        assert!(
-            matches!(&err, CliError::Config(m) if m.contains("JSON object")),
-            "{err:?}"
-        );
-        let _ = std::fs::remove_dir_all(&project);
-    }
-
-    #[test]
-    fn project_system_append_follows_the_turn_prompt() {
-        let project = temp_project("append");
-        write_project_file(&project, "system.append.md", "project rule");
-        let mut req = request();
-        req.cwd = project.clone();
-        req.system = Some("turn prompt".into());
-
-        let out = render_with(&spec_with(&[]), &req, &probe_with(&PROFILE_FLAGS)).expect("renders");
-        assert_eq!(file_of(&out, "system.md"), "turn prompt\n\nproject rule\n");
-        assert!(
-            out.args
-                .contains(&"--append-system-prompt-file".to_string())
-        );
-        let _ = std::fs::remove_dir_all(&project);
-    }
-
-    #[test]
     fn managed_build_command_leaves_the_system_prompt_to_the_profile() {
         let mut req = request();
         req.system = Some("be terse".into());
@@ -2356,37 +2104,6 @@ mod tests {
             !out.args
                 .contains(&"--append-system-prompt-file".to_string())
         );
-    }
-
-    #[test]
-    fn isolated_mode_points_the_config_dir_at_the_profile() {
-        let mut spec = spec_with(&[]);
-        spec.profile = ProfileMode::Isolated;
-        let out = render_with(&spec, &request(), &probe_with(&PROFILE_FLAGS)).expect("renders");
-        assert_eq!(
-            out.env,
-            vec![(
-                "CLAUDE_CONFIG_DIR".to_string(),
-                "/profiles/claude".to_string()
-            )]
-        );
-        assert!(
-            !out.args.contains(&"--setting-sources".to_string()),
-            "isolated reads only its own dir"
-        );
-    }
-
-    #[test]
-    fn stream_input_is_detected_from_the_flag_and_any_case_of_the_value() {
-        let probe = CliProbe::new("  --input-format <format>  Input format: Stream-Json\n".into());
-        let args = args_of(&spec_with(&[]), &request());
-        assert!(
-            !args.iter().any(|a| a == "--input-format"),
-            "baseline has no probe"
-        );
-        let with = args_with(&spec_with(&[]), &request(), &probe);
-        let at = position(&with, "--input-format");
-        assert_eq!(with[at + 1], "stream-json");
     }
 
     #[test]

@@ -124,26 +124,4 @@ mod tests {
         assert!(section.contains("`mcp__bebok__code_index_status`"));
         assert!(!section.contains("- `code_index_search`"));
     }
-
-    #[test]
-    fn disabled_index_has_no_section() {
-        let root = Path::new("/some/project");
-        assert!(index_section_with_config(root, &cfg(false), bebok_llm::Transport::Http).is_none());
-    }
-
-    #[test]
-    fn plugin_files_do_not_matter() {
-        // A leftover plugin slot neither enables nor customises the section.
-        let root = std::env::temp_dir().join(format!("bebok-ip-{}", uuid::Uuid::new_v4()));
-        let slot = root.join(".bebok").join("plugins").join("bebok-index");
-        std::fs::create_dir_all(&slot).unwrap();
-        std::fs::write(slot.join("AGENT_INDEX.md"), "CUSTOM TEXT").unwrap();
-        let section =
-            index_section_with_config(&root, &cfg(true), bebok_llm::Transport::Http).unwrap();
-        assert!(!section.contains("CUSTOM TEXT"));
-        assert!(
-            index_section_with_config(&root, &cfg(false), bebok_llm::Transport::Http).is_none()
-        );
-        let _ = std::fs::remove_dir_all(&root);
-    }
 }

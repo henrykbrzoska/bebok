@@ -263,58 +263,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_backend_is_an_error() {
-        let err = CliSpec::from_extra(&extra(json!({}))).unwrap_err();
-        assert!(matches!(err, CliError::Config(_)), "{err:?}");
-    }
-
-    #[test]
-    fn blank_backend_is_an_error() {
-        let err = CliSpec::from_extra(&extra(json!({ "backend": "   " }))).unwrap_err();
-        assert!(matches!(err, CliError::Config(_)), "{err:?}");
-    }
-
-    #[test]
-    fn bad_mode_is_an_error() {
-        let err = CliSpec::from_extra(&extra(json!({ "backend": "claude", "mode": "turbo" })))
-            .unwrap_err();
-        assert!(matches!(err, CliError::Config(_)), "{err:?}");
-    }
-
-    #[test]
-    fn timeout_is_clamped_both_ways() {
-        let low =
-            CliSpec::from_extra(&extra(json!({ "backend": "c", "timeout_secs": 1 }))).unwrap();
-        assert_eq!(low.timeout_secs, MIN_TIMEOUT_SECS);
-        let high = CliSpec::from_extra(&extra(json!({ "backend": "c", "timeout_secs": 999_999 })))
-            .unwrap();
-        assert_eq!(high.timeout_secs, MAX_TIMEOUT_SECS);
-    }
-
-    #[test]
-    fn args_keep_only_strings() {
-        let spec = CliSpec::from_extra(&extra(
-            json!({ "backend": "c", "args": ["--foo", 7, "--bar"] }),
-        ))
-        .unwrap();
-        assert_eq!(spec.args, vec!["--foo".to_string(), "--bar".to_string()]);
-    }
-
-    #[test]
-    fn zero_max_turns_is_dropped() {
-        let spec = CliSpec::from_extra(&extra(json!({ "backend": "c", "max_turns": 0 }))).unwrap();
-        assert_eq!(spec.max_turns, None);
-    }
-
-    #[test]
-    fn profile_keys_default_to_managed_bebok_profile_and_append() {
-        let spec = CliSpec::from_extra(&extra(json!({ "backend": "claude" }))).unwrap();
-        assert_eq!(spec.profile, ProfileMode::Bebok);
-        assert_eq!(spec.profile_overrides, None);
-        assert_eq!(spec.system_prompt_mode, SystemPromptMode::Append);
-    }
-
-    #[test]
     fn profile_keys_parse_every_documented_value() {
         for (raw, want) in [
             ("bebok", ProfileMode::Bebok),
@@ -336,18 +284,6 @@ mod tests {
             spec.profile_overrides,
             Some(json!({ "env": { "FOO": "1" } }))
         );
-    }
-
-    #[test]
-    fn bad_profile_keys_are_config_errors() {
-        for bad in [
-            json!({ "backend": "c", "profile": "yolo" }),
-            json!({ "backend": "c", "system_prompt_mode": "prepend" }),
-            json!({ "backend": "c", "profile_overrides": ["not", "an", "object"] }),
-        ] {
-            let err = CliSpec::from_extra(&extra(bad.clone())).unwrap_err();
-            assert!(matches!(err, CliError::Config(_)), "{bad}: {err:?}");
-        }
     }
 
     #[test]

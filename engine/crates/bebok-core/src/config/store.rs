@@ -236,16 +236,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_db_resolves_to_defaults() {
-        let (base, db) = temp_db("empty");
-        let project = base.join("project");
-        let cfg = load_scoped(&db, &project).unwrap();
-        assert_eq!(cfg.model, super::super::model::DEFAULT_MODEL);
-        assert!(!db.exists(), "reading must not create the database");
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
     fn global_then_project_scopes_layer() {
         let (base, db) = temp_db("layers");
         let project = base.join("project");

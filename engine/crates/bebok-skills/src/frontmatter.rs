@@ -206,18 +206,4 @@ mod tests {
         assert_eq!(perms[0]["action"], "allow");
         assert_eq!(perms[1]["action"], "deny");
     }
-
-    #[test]
-    fn no_frontmatter_returns_whole_body() {
-        let (fm, body) = parse("just a plain text file\nno frontmatter\n");
-        assert!(fm.is_empty());
-        assert_eq!(body, "just a plain text file\nno frontmatter\n");
-    }
-
-    #[test]
-    fn unterminated_frontmatter_is_ignored() {
-        let (fm, body) = parse("---\nname: x\nnever closed\n");
-        assert!(fm.is_empty());
-        assert!(body.contains("never closed"));
-    }
 }

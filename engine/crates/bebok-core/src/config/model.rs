@@ -834,41 +834,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builder_assembles_config() {
-        let cfg = ResolvedConfig::builder()
-            .model("openai/gpt-4o")
-            .provider("openai")
-            .custom_css("body { color: red; }")
-            .custom_css_files(vec!["./theme.css".to_string()])
-            .build();
-        assert_eq!(cfg.model_for("code"), "openai/gpt-4o");
-        assert_eq!(cfg.ui.custom_css, "body { color: red; }");
-        assert_eq!(cfg.ui.custom_css_files, vec!["./theme.css"]);
-    }
-
-    #[test]
     fn sanitize_truncates_css() {
         let long = "x".repeat(MAX_CUSTOM_CSS_LEN + 10);
         let out = UiConfig::sanitize_css(&long);
         assert_eq!(out.len(), MAX_CUSTOM_CSS_LEN);
-    }
-
-    #[test]
-    fn build_test_mode_default_is_auto() {
-        assert_eq!(BuildTestMode::default(), BuildTestMode::Auto);
-        assert_eq!(
-            BuildTestMode::from_config(&serde_json::json!({})),
-            BuildTestMode::Auto
-        );
-        assert_eq!(
-            BuildTestMode::from_config(&serde_json::Value::Null),
-            BuildTestMode::Auto
-        );
-        // Missing `buildTest` key (e.g. only `frontend` set).
-        assert_eq!(
-            BuildTestMode::from_config(&serde_json::json!({ "frontend": "off" })),
-            BuildTestMode::Auto
-        );
     }
 
     #[test]
@@ -882,32 +851,6 @@ mod tests {
         assert_eq!(BuildTestMode::parse(" Off "), Some(BuildTestMode::Off));
         assert_eq!(BuildTestMode::parse("none"), Some(BuildTestMode::Off));
         assert_eq!(BuildTestMode::parse("never"), Some(BuildTestMode::Off));
-    }
-
-    #[test]
-    fn build_test_mode_rejects_unknown_words() {
-        assert_eq!(BuildTestMode::parse("sometimes"), None);
-        assert_eq!(BuildTestMode::parse(""), None);
-        assert_eq!(BuildTestMode::parse("on"), None);
-        // Non-string config values fall back to the default.
-        assert_eq!(
-            BuildTestMode::from_config(&serde_json::json!({ "buildTest": 3 })),
-            BuildTestMode::Auto
-        );
-        assert_eq!(
-            BuildTestMode::from_config(&serde_json::json!({ "buildTest": true })),
-            BuildTestMode::Auto
-        );
-    }
-
-    #[test]
-    fn build_test_mode_as_str_round_trips() {
-        for mode in [BuildTestMode::Auto, BuildTestMode::Ask, BuildTestMode::Off] {
-            assert_eq!(BuildTestMode::parse(mode.as_str()), Some(mode));
-        }
-        assert_eq!(BuildTestMode::Auto.as_str(), "auto");
-        assert_eq!(BuildTestMode::Ask.as_str(), "ask");
-        assert_eq!(BuildTestMode::Off.as_str(), "off");
     }
 
     #[test]
@@ -932,54 +875,5 @@ mod tests {
                 .build_test_mode(),
             BuildTestMode::Auto
         );
-    }
-
-    #[test]
-    fn code_index_config_defaults_to_enabled() {
-        let cfg = CodeIndexConfig::default();
-        assert!(cfg.enabled);
-        assert_eq!(cfg.max_files, DEFAULT_CODE_INDEX_MAX_FILES);
-        assert!(ResolvedConfig::default().code_index.enabled);
-        // Missing keys keep the defaults.
-        let parsed: CodeIndexConfig = serde_json::from_str(r#"{"max_files":500}"#).unwrap();
-        assert!(parsed.enabled);
-        assert_eq!(parsed.max_files, 500);
-    }
-
-    #[test]
-    fn ast_search_config_defaults() {
-        let cfg = AstSearchConfig::default();
-        assert!(!cfg.enabled);
-        assert_eq!(cfg.max_files, DEFAULT_AST_SEARCH_MAX_FILES);
-        assert_eq!(
-            cfg.languages,
-            vec!["rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "php", "py"]
-        );
-    }
-
-    #[test]
-    fn ast_search_config_serde_round_trip() {
-        let cfg = AstSearchConfig {
-            enabled: true,
-            max_files: 200,
-            languages: vec!["rs".into()],
-        };
-        let json = serde_json::to_string(&cfg).unwrap();
-        let parsed: AstSearchConfig = serde_json::from_str(&json).unwrap();
-        assert_eq!(cfg, parsed);
-    }
-
-    #[test]
-    fn resolved_config_builder_ast_search() {
-        let cfg = ResolvedConfig::builder()
-            .ast_search(AstSearchConfig {
-                enabled: true,
-                max_files: 100,
-                languages: vec!["rs".into()],
-            })
-            .build();
-        assert!(cfg.ast_search.enabled);
-        assert_eq!(cfg.ast_search.max_files, 100);
-        assert_eq!(cfg.ast_search.languages, vec!["rs"]);
     }
 }

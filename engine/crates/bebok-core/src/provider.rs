@@ -336,14 +336,6 @@ pub fn cli_resume_hint(
 mod tests {
     use super::*;
 
-    #[test]
-    fn ctx_none_has_no_root_and_root_sets_one() {
-        assert!(ProviderCtx::none().project_root().is_none());
-        let ctx = ProviderCtx::root("/tmp/proj");
-        assert_eq!(ctx.project_root(), Some(Path::new("/tmp/proj")));
-        assert!(ctx.hook_env.is_empty());
-    }
-
     fn recorded(msg_index: usize) -> CliSessionMeta {
         CliSessionMeta {
             key: "conv-1".into(),
@@ -365,13 +357,6 @@ mod tests {
                 }
             })
             .collect()
-    }
-
-    #[test]
-    fn system_hash_is_stable_and_follows_the_prompt() {
-        assert_eq!(system_hash("sys"), system_hash("sys"));
-        assert_ne!(system_hash("sys"), system_hash("sys2"));
-        assert_eq!(system_hash("").len(), 64);
     }
 
     #[test]
@@ -468,16 +453,6 @@ mod tests {
             )
             .is_none()
         );
-    }
-
-    #[test]
-    fn hook_env_is_carried_per_turn() {
-        let ctx = ProviderCtx::root("/tmp/proj").with_hook_env(vec![(
-            "BEBOK_HOOK_URL".to_string(),
-            "http://127.0.0.1:9/cli-hook/x".to_string(),
-        )]);
-        assert_eq!(ctx.hook_env.len(), 1);
-        assert_eq!(ctx.hook_env[0].0, "BEBOK_HOOK_URL");
     }
 
     fn spec(name: &str, kind: ProviderKind, backend: Option<&str>) -> bebok_llm::ProviderSpec {

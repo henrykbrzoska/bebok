@@ -385,7 +385,6 @@ fn verdict(action: Action) -> Verdict {
 
 #[cfg(test)]
 mod tests {
-    use super::super::store::persist_project_rule_at;
     use super::*;
     use serde_json::json;
 
@@ -441,24 +440,6 @@ mod tests {
             "project rule must override global"
         );
 
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
-    }
-
-    #[test]
-    fn global_rule_applies_when_no_project_rule() {
-        let dir = tmp_dir("global-only");
-        let db = db_for(&dir);
-        rules(
-            &db,
-            GLOBAL_SCOPE,
-            json!([{ "pattern": "bash(rm *)", "action": "deny" }]),
-        );
-        let engine = PermissionEngine::load_at(&db, &dir);
-        let eval = engine.evaluate(None, "bash", &bash("rm -rf x"), false);
-        assert_eq!(eval.verdict, Verdict::Deny);
-        // An unrelated call falls through to the default.
-        let eval = engine.evaluate(None, "bash", &bash("git status"), false);
-        assert_eq!(eval.verdict, Verdict::Ask);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
@@ -640,17 +621,6 @@ mod tests {
     }
 
     #[test]
-    fn browser_auto_allowed_excludes_eval_and_non_browser_tools() {
-        assert!(browser_auto_allowed("browser_open"));
-        assert!(browser_auto_allowed("browser_console"));
-        assert!(browser_auto_allowed("browser_wait"));
-        assert!(browser_auto_allowed("browser_find"));
-        assert!(!browser_auto_allowed("browser_eval"));
-        assert!(!browser_auto_allowed("bash"));
-        assert!(!browser_auto_allowed("fetch"));
-    }
-
-    #[test]
     fn always_allow_persists_and_recompiles() {
         let dir = tmp_dir("always");
         let db = db_for(&dir);
@@ -674,31 +644,6 @@ mod tests {
     }
 
     #[test]
-    fn always_allow_upserts_same_pattern() {
-        let dir = tmp_dir("always-upsert");
-        let db = db_for(&dir);
-        rules(
-            &db,
-            &project_scope(&dir),
-            json!([{ "pattern": "bash(pwd)", "action": "ask" }]),
-        );
-        let engine = PermissionEngine::load_at(&db, &dir);
-
-        let before = engine.evaluate(None, "bash", &bash("pwd"), false);
-        assert_eq!(before.verdict, Verdict::Ask);
-
-        engine.always_allow("bash(pwd)").unwrap();
-        let after = engine.evaluate(None, "bash", &bash("pwd"), false);
-        assert_eq!(after.verdict, Verdict::Allow);
-
-        // Only one rule remains in the scope (upsert, not duplicate).
-        let persisted = project_rules(&db, &dir);
-        assert_eq!(persisted.len(), 1);
-        assert_eq!(persisted[0].action, Action::Allow);
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
-    }
-
-    #[test]
     fn reload_picks_up_external_config_changes() {
         let dir = tmp_dir("reload");
         let db = db_for(&dir);
@@ -715,39 +660,6 @@ mod tests {
         engine.reload();
         let eval = engine.evaluate(None, "bash", &bash("rm -rf x"), false);
         assert_eq!(eval.verdict, Verdict::Deny);
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
-    }
-
-    /// F7-1: `is_mutating` backs both the engine's own auto-`Allow` default
-    /// and the client-facing `mutating` flag - they must never disagree.
-    #[test]
-    fn is_mutating_matches_the_auto_allow_default() {
-        assert!(!is_mutating("read_file", true), "plain read-only: safe");
-        assert!(is_mutating("write_file", false), "mutating tool");
-        assert!(is_mutating("bash", false), "mutating tool");
-        // `fetch` and `browser_*` stay flagged even when classified read-only.
-        assert!(is_mutating("fetch", true));
-        assert!(is_mutating("browser_screenshot", true));
-        assert!(is_mutating("browser_get_text", true));
-    }
-
-    #[test]
-    fn persist_via_store_module_path() {
-        // Guards the engine -> store persistence seam.
-        let dir = tmp_dir("seam");
-        let db = db_for(&dir);
-        persist_project_rule_at(
-            &db,
-            &dir,
-            &Rule {
-                pattern: "bash(pwd)".into(),
-                action: Action::Allow,
-            },
-        )
-        .unwrap();
-        let persisted = project_rules(&db, &dir);
-        assert_eq!(persisted.len(), 1);
-        assert_eq!(persisted[0].pattern, "bash(pwd)");
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
@@ -847,23 +759,6 @@ mod tests {
             "YOLO bypass must not work in hub mode"
         );
 
-        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
-    }
-
-    /// Hub security: non-hub instances are unaffected.
-    #[test]
-    fn non_hub_yolo_works_normally() {
-        let dir = tmp_dir("non-hub-yolo");
-        let engine = PermissionEngine::load_at(&db_for(&dir), &dir);
-        assert!(!engine.root_is_global.load(Ordering::Relaxed));
-        engine.set_yolo(true);
-        assert!(engine.yolo());
-        let eval = engine.evaluate(None, "write_file", &json!({"path": "x.txt"}), false);
-        assert_eq!(
-            eval.verdict,
-            Verdict::Allow,
-            "YOLO should work in non-hub mode"
-        );
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 }

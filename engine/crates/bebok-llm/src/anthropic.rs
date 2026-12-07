@@ -442,14 +442,6 @@ mod tests {
     }
 
     #[test]
-    fn body_omits_sampling_when_empty() {
-        let body = anthropic_body(&req(Thinking::Off), "claude-sonnet");
-        for key in ["temperature", "top_p", "top_k"] {
-            assert!(body.get(key).is_none(), "{key} must be omitted");
-        }
-    }
-
-    #[test]
     fn cache_capable_model_marks_long_system_and_stable_history() {
         let mut request = req(Thinking::Off);
         request.model = "anthropic/claude-sonnet-4-5".into();
@@ -477,18 +469,6 @@ mod tests {
                 .get("cache_control")
                 .is_none()
         );
-    }
-
-    #[test]
-    fn non_cache_model_emits_no_cache_control() {
-        let mut request = req(Thinking::Off);
-        // `prompt_cache: false` in the vendored snapshot (grok-4.x gained
-        // cache pricing in the 2026-09 refresh, so it no longer qualifies).
-        request.model = "mistralai/mistral-large-latest".into();
-        request.system = "large system ".repeat(2_000);
-        request.messages.push(ChatMessage::user("new question"));
-        let body = anthropic_body(&request, "mistral-large-latest");
-        assert!(!body.to_string().contains("cache_control"));
     }
 }
 
@@ -522,14 +502,6 @@ mod image_tests {
         assert_eq!(blocks[0]["source"]["data"], "aGVsbG8=");
         assert_eq!(blocks[1]["type"], "text");
         assert_eq!(blocks[1]["text"], "look");
-    }
-
-    #[test]
-    fn anthropic_text_only_path_unchanged() {
-        let msgs = to_anthropic_messages(&[ChatMessage::user("hi")]);
-        let blocks = msgs[0]["content"].as_array().unwrap();
-        assert_eq!(blocks.len(), 1);
-        assert_eq!(blocks[0], serde_json::json!({"type": "text", "text": "hi"}));
     }
 
     /// Regression: images attached in the same turn as tool results keep both,

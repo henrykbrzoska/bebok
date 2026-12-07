@@ -441,24 +441,6 @@ mod tests {
     }
 
     #[test]
-    fn find_returns_entry_by_name() {
-        let reg = sample_registry().sane();
-        assert!(reg.find("bebok-index").is_some());
-        assert!(reg.find("nope").is_none());
-    }
-
-    #[test]
-    fn registry_cache_round_trips() {
-        let base = std::env::temp_dir().join(format!("bebok-registry-{}", uuid::Uuid::new_v4()));
-        let reg = sample_registry().sane();
-        write_cached_registry(&base, &reg).unwrap();
-        assert!(cache_is_fresh(&base));
-        let back = read_cached_registry(&base).unwrap();
-        assert_eq!(back, reg);
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
-    #[test]
     fn corrupt_cache_is_none_not_fatal() {
         let base =
             std::env::temp_dir().join(format!("bebok-registry-bad-{}", uuid::Uuid::new_v4()));

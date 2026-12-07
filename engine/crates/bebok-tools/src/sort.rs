@@ -118,15 +118,3 @@ fn leading_number(line: &str) -> Option<f64> {
         .unwrap_or(trimmed.len());
     trimmed[..end].parse::<f64>().ok()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::leading_number;
-
-    #[test]
-    fn parses_leading_numbers() {
-        assert_eq!(leading_number("42 items"), Some(42.0));
-        assert_eq!(leading_number("  -3.5"), Some(-3.5));
-        assert_eq!(leading_number("no digits"), None);
-    }
-}

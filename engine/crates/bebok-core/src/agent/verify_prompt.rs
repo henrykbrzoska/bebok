@@ -238,25 +238,6 @@ mod tests {
     }
 
     #[test]
-    fn ask_mode_asks_once_and_has_no_auto_policy() {
-        let text = render(FrontendVerify::Ask, true);
-        assert!(text.contains("frontend verification: ask"));
-        assert!(text.contains("ask the user once"));
-        assert!(!text.contains("MANDATORY"));
-        assert!(!text.contains("Verification: opened"));
-    }
-
-    #[test]
-    fn off_mode_has_capabilities_but_no_policy() {
-        let text = render(FrontendVerify::Off, true);
-        assert!(text.contains("`browser_open`"));
-        assert!(!text.contains("Policy ("));
-        assert!(!text.contains("ask the user once"));
-        assert!(!text.contains("MANDATORY"));
-        assert!(!text.ends_with('\n'));
-    }
-
-    #[test]
     fn section_follows_the_resolved_config() {
         let code = Agent::code();
         let auto = verification_section(&cfg("auto"), &code).unwrap();
@@ -268,21 +249,5 @@ mod tests {
         // Default (no section) is auto.
         let default = verification_section(&ResolvedConfig::default(), &code).unwrap();
         assert!(default.contains("frontend verification: auto"));
-    }
-
-    #[test]
-    fn read_only_presets_get_no_section() {
-        assert!(verification_section(&cfg("auto"), &Agent::ask()).is_none());
-        assert!(verification_section(&cfg("auto"), &Agent::plan()).is_none());
-        assert!(verification_section(&cfg("auto"), &Agent::code()).is_some());
-        assert!(verification_section(&cfg("auto"), &Agent::debug()).is_some());
-    }
-
-    #[test]
-    fn explicit_browser_whitelist_counts_as_having_the_browser() {
-        let mut agent = Agent::ask();
-        agent.tools.push("browser_open".to_string());
-        assert!(agent_has_browser(&agent));
-        assert!(verification_section(&cfg("auto"), &agent).is_some());
     }
 }

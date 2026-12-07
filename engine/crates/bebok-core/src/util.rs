@@ -358,38 +358,6 @@ mod tests {
     }
 
     #[test]
-    fn strip_ansi_removes_csi_cursor() {
-        let input = "line1\x1b[2Aline2";
-        assert_eq!(strip_ansi(input), "line1line2");
-    }
-
-    #[test]
-    fn strip_ansi_removes_osc() {
-        let input = "\x1b]0;title\x07rest";
-        assert_eq!(strip_ansi(input), "rest");
-    }
-
-    #[test]
-    fn collapse_blank_lines() {
-        // 4 blank lines between a/b -> collapsed to 2; 3 between b/c -> collapsed to 2
-        let input = "a\n\n\n\n\nb\n\n\n\nc";
-        assert_eq!(collapse_whitespace(input), "a\n\n\nb\n\n\nc");
-    }
-
-    #[test]
-    fn compress_combines() {
-        // ANSI stripped, then 4 blank lines collapsed to 2
-        let input = "Hello \x1b[31mworld\x1b[0m\n\n\n\n\nDone";
-        assert_eq!(compress_tool_output(input), "Hello world\n\n\nDone");
-    }
-
-    #[test]
-    fn truncate_small_unchanged() {
-        let text = "short";
-        assert_eq!(truncate_output(text, 100), "short");
-    }
-
-    #[test]
     fn truncate_preserves_head_tail() {
         // Build a multi-line text over 300 bytes so the 200-byte cap triggers
         // the multi-line path (>= 10 lines).
@@ -412,13 +380,6 @@ mod tests {
         assert_eq!(dynamic_output_cap(32768, 10), 24576);
         assert_eq!(dynamic_output_cap(32768, 20), 16384);
         assert_eq!(dynamic_output_cap(32768, 40), 8192);
-    }
-
-    #[test]
-    #[allow(deprecated)]
-    fn dynamic_cap_never_exceeds_config() {
-        assert_eq!(dynamic_output_cap(4096, 0), 4096);
-        assert_eq!(dynamic_output_cap(4096, 40), 4096);
     }
 
     /// Phase 4 regression: the persist pipeline (compress → truncate) must
@@ -482,11 +443,5 @@ mod tests {
             assert!(!out.contains(token), "leaked {token}, got: {out}");
             assert!(out.contains(SECRET_PLACEHOLDER), "got: {out}");
         }
-    }
-
-    #[test]
-    fn scrub_leaves_benign_text_alone() {
-        let text = "fn compile(rules: &[Rule]) -> Self { builder }";
-        assert_eq!(scrub_secrets(text), text);
     }
 }

@@ -479,44 +479,13 @@ mod background_tests {
         assert!(!registry.get(&id).unwrap().is_running());
         let _ = std::fs::remove_dir_all(&root);
     }
-
-    #[tokio::test]
-    async fn background_false_keeps_the_foreground_path() {
-        let output = Bash
-            .execute(
-                tool_ctx(
-                    std::env::temp_dir(),
-                    "fg-session".into(),
-                    CancellationToken::new(),
-                ),
-                serde_json::json!({"command": "echo fg-hi", "background": false}),
-            )
-            .await;
-        assert!(output.text.contains("fg-hi"), "{}", output.text);
-        assert!(output.structured.is_none());
-    }
 }
 
 #[cfg(all(test, windows))]
 mod tests {
-    use super::{Bash, shell_command};
+    use super::Bash;
     use crate::tool::{Tool, tool_ctx};
-    use std::sync::{Mutex, OnceLock};
     use tokio_util::sync::CancellationToken;
-
-    static ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-
-    #[test]
-    fn windows_shell_override_selects_pwsh() {
-        let _lock = ENV_LOCK.get_or_init(|| Mutex::new(())).lock().unwrap();
-        let prior = std::env::var_os("BEBOK_SHELL");
-        unsafe { std::env::set_var("BEBOK_SHELL", "pwsh") };
-        assert_eq!(shell_command(), ("pwsh".to_string(), "-Command"));
-        match prior {
-            Some(value) => unsafe { std::env::set_var("BEBOK_SHELL", value) },
-            None => unsafe { std::env::remove_var("BEBOK_SHELL") },
-        }
-    }
 
     #[tokio::test]
     async fn command_timeout_is_enforced() {

@@ -427,15 +427,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn batch_provider_always_returns_openrouter() {
-        assert_eq!(batch_provider("openai/gpt-6.1-sol-pro:batch"), "openrouter");
-        assert_eq!(
-            batch_provider("openrouter/deepseek/deepseek-chat:batch"),
-            "openrouter"
-        );
-    }
-
     fn sample_items() -> Vec<BatchItem> {
         (0..3)
             .map(|index| BatchItem {

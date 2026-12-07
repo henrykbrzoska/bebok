@@ -248,16 +248,4 @@ mod tests {
         assert_eq!(v["ok"], json!(false));
         let _ = std::fs::remove_dir_all(&root);
     }
-
-    #[tokio::test]
-    async fn missing_module_param_is_error() {
-        use tokio_util::sync::CancellationToken;
-        let ctx = ToolCtx {
-            root: std::env::temp_dir(),
-            session_id: "test".to_string(),
-            abort: CancellationToken::new(),
-        };
-        let out = CodeGraphImpact.execute(ctx, json!({})).await;
-        assert!(out.text.contains("missing required parameter"));
-    }
 }

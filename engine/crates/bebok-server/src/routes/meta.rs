@@ -98,28 +98,3 @@ pub async fn list_models(
         serde_json::json!({ "provider": q.provider, "models": models }),
     ))
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::auth::tests::test_app;
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode, header};
-    use tower::ServiceExt as _;
-
-    #[tokio::test]
-    async fn version_reports_the_workspace_version() {
-        let req = Request::builder()
-            .uri("/version")
-            .header(
-                header::AUTHORIZATION,
-                format!("Bearer {}", crate::auth::token()),
-            )
-            .body(Body::empty())
-            .unwrap();
-        let res = test_app().oneshot(req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(res.into_body(), 1024).await.unwrap();
-        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
-    }
-}

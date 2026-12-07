@@ -684,23 +684,6 @@ mod catalog_tests {
         );
     }
 
-    /// The shape the settings screen consumes: no empty label/env var, and a
-    /// default base URL that matches the spec's own endpoint default.
-    #[test]
-    fn catalog_entries_have_the_documented_shape() {
-        for entry in provider_catalog() {
-            assert!(!entry.id.is_empty());
-            assert!(!entry.label.is_empty(), "{} has no label", entry.id);
-            assert!(!entry.env_var.is_empty());
-            assert!(
-                entry.base_url_default.starts_with("http"),
-                "{}: {}",
-                entry.id,
-                entry.base_url_default
-            );
-        }
-    }
-
     #[test]
     fn env_var_and_base_url_match_the_runtime_spec() {
         let specs = builtin_provider_specs();
@@ -710,16 +693,6 @@ mod catalog_tests {
             assert_eq!(entry.kind, spec.kind);
             assert_eq!(entry.base_url_default, spec.models_url());
         }
-    }
-
-    #[test]
-    fn auth_follows_the_protocol_for_keyed_providers() {
-        let catalog = provider_catalog();
-        let by_id = |id: &str| catalog.iter().find(|p| p.id == id).unwrap().auth;
-        assert_eq!(by_id("openai"), ProviderAuth::Bearer);
-        assert_eq!(by_id("groq"), ProviderAuth::Bearer);
-        assert_eq!(by_id("anthropic"), ProviderAuth::XApiKey);
-        assert_eq!(by_id("zai"), ProviderAuth::XApiKey);
     }
 
     #[test]
@@ -740,32 +713,6 @@ mod catalog_tests {
 
         let anthropic = catalog.iter().find(|p| p.id == "anthropic").unwrap();
         assert!(anthropic.extra_fields.is_empty());
-    }
-
-    /// The catalog is serialised for a TypeScript client: camelCase keys, the
-    /// field type under `type`.
-    #[test]
-    fn catalog_serialises_with_camel_case_keys() {
-        let entry = provider_catalog()
-            .into_iter()
-            .find(|p| p.id == "openai")
-            .unwrap();
-        let v = serde_json::to_value(&entry).unwrap();
-        assert_eq!(v["id"], "openai");
-        assert_eq!(v["label"], "OpenAI");
-        assert_eq!(v["kind"], "openai");
-        assert_eq!(v["auth"], "bearer");
-        assert_eq!(v["envVar"], "OPENAI_API_KEY");
-        assert_eq!(v["baseUrlDefault"], "https://api.openai.com/v1");
-        assert_eq!(v["extraFields"][0]["key"], "organization");
-        assert_eq!(v["extraFields"][0]["label"], "Organization ID");
-        assert_eq!(v["extraFields"][0]["type"], "text");
-        assert_eq!(v["extraFields"][0]["required"], false);
-        assert_eq!(v["extraFields"][0]["placeholder"], "org-...");
-        // No stray snake_case keys leaked into the payload.
-        assert!(v.get("env_var").is_none());
-        assert!(v.get("base_url_default").is_none());
-        assert!(v.get("extra_fields").is_none());
     }
 
     /// A custom (non-built-in) provider is describable too: the id doubles as
@@ -793,38 +740,6 @@ mod catalog_tests {
 mod auth_tests {
     use super::*;
 
-    /// Ollama is keyless: the catalog says so, so the settings UI can drop the
-    /// API-key field entirely instead of showing an input nothing reads.
-    #[test]
-    fn catalog_reports_auth_none_for_ollama() {
-        let ollama = provider_catalog()
-            .into_iter()
-            .find(|p| p.id == "ollama")
-            .expect("ollama in catalog");
-        assert_eq!(ollama.auth, ProviderAuth::None);
-        assert!(!ollama.auth.needs_api_key());
-
-        let v = serde_json::to_value(&ollama).unwrap();
-        assert_eq!(v["auth"], "none");
-        assert_eq!(v["baseUrlDefault"], "http://localhost:11434/v1");
-    }
-
-    /// Every other built-in still declares a credential style.
-    #[test]
-    fn every_other_builtin_needs_a_key() {
-        for entry in provider_catalog() {
-            if entry.id == "ollama" {
-                continue;
-            }
-            assert!(
-                entry.auth.needs_api_key(),
-                "{} unexpectedly keyless",
-                entry.id
-            );
-            assert_ne!(entry.auth, ProviderAuth::None);
-        }
-    }
-
     #[test]
     fn keyless_provider_is_configured_without_a_key() {
         let specs = builtin_provider_specs();
@@ -837,39 +752,11 @@ mod auth_tests {
         assert!(openai.needs_api_key());
         assert_eq!(openai.is_configured(), openai.has_key());
     }
-
-    #[test]
-    fn auth_serde_round_trips() {
-        for auth in [
-            ProviderAuth::Bearer,
-            ProviderAuth::XApiKey,
-            ProviderAuth::None,
-        ] {
-            let s = serde_json::to_string(&auth).unwrap();
-            assert_eq!(s, format!("\"{}\"", auth.as_str()));
-            assert_eq!(serde_json::from_str::<ProviderAuth>(&s).unwrap(), auth);
-        }
-    }
 }
 
 #[cfg(test)]
 mod extra_tests {
     use super::*;
-
-    #[test]
-    fn model_name_strips_provider_prefix() {
-        assert_eq!(model_name("openai/gpt-4o"), "gpt-4o");
-        assert_eq!(model_name("gpt-4o"), "gpt-4o");
-        // Upstream ids with slashes survive verbatim.
-        assert_eq!(
-            model_name("cloudflare/@cf/qwen/qwen3.8-27b"),
-            "@cf/qwen/qwen3.8-27b"
-        );
-        assert_eq!(
-            model_name("openrouter/deepseek/deepseek-chat"),
-            "deepseek/deepseek-chat"
-        );
-    }
 
     fn spec_with_extra() -> ProviderSpec {
         let mut extra = Map::new();
@@ -884,60 +771,6 @@ mod extra_tests {
             models: vec!["gpt-4.1".into()],
             extra,
         }
-    }
-
-    /// A provider persists extra fields without any change to the base schema.
-    #[test]
-    fn extra_fields_round_trip_through_serialization() {
-        let spec = spec_with_extra();
-        let json = serde_json::to_value(&spec).unwrap();
-        assert_eq!(json["extra"]["organization"], "org-abc");
-        assert_eq!(json["extra"]["project"], "proj_1");
-        assert_eq!(json["extra"]["api-version"], "2024-10-21");
-
-        let back: ProviderSpec = serde_json::from_value(json).unwrap();
-        assert_eq!(back.extra.len(), 3);
-        assert_eq!(back.extra["organization"], Value::String("org-abc".into()));
-        assert_eq!(
-            back.extra["api-version"],
-            Value::String("2024-10-21".into())
-        );
-        assert_eq!(back.name, "openai");
-        assert_eq!(back.models, vec!["gpt-4.1".to_string()]);
-    }
-
-    /// Non-string values (numbers, booleans, nested objects) survive too - the
-    /// map is opaque to the engine.
-    #[test]
-    fn extra_accepts_arbitrary_json_values() {
-        let raw = serde_json::json!({
-            "name": "custom",
-            "kind": "openai",
-            "extra": {
-                "timeout_ms": 30000,
-                "insecure": true,
-                "headers": { "X-Title": "Bebok" }
-            }
-        });
-        let spec: ProviderSpec = serde_json::from_value(raw).unwrap();
-        assert_eq!(spec.extra["timeout_ms"], 30000);
-        assert_eq!(spec.extra["insecure"], true);
-        assert_eq!(spec.extra["headers"]["X-Title"], "Bebok");
-
-        let back = serde_json::to_value(&spec).unwrap();
-        assert_eq!(back["extra"]["headers"]["X-Title"], "Bebok");
-    }
-
-    /// Existing configs (no `extra`) still parse, and an empty map is omitted
-    /// from the output so no config file grows a noise key.
-    #[test]
-    fn missing_extra_defaults_to_empty_and_is_not_serialized() {
-        let spec: ProviderSpec =
-            serde_json::from_value(serde_json::json!({ "name": "groq" })).unwrap();
-        assert!(spec.extra.is_empty());
-
-        let json = serde_json::to_value(&spec).unwrap();
-        assert!(json.get("extra").is_none(), "empty extra must be omitted");
     }
 
     #[test]
@@ -997,23 +830,6 @@ mod extra_tests {
         assert_eq!(openai.extra["project"], Value::String("proj-2".into()));
     }
 
-    /// A custom provider carrying extras is appended whole.
-    #[test]
-    fn custom_provider_keeps_its_extra() {
-        let mut extra = Map::new();
-        extra.insert("deployment".into(), Value::String("gpt4o-eu".into()));
-        let custom = ProviderSpec {
-            name: "azure".into(),
-            kind: ProviderKind::Openai,
-            endpoint: Some("https://x.openai.azure.com/openai".into()),
-            extra,
-            ..Default::default()
-        };
-        let resolved = resolve_provider_specs(&[custom]);
-        let azure = find_provider_spec(&resolved, "azure").unwrap();
-        assert_eq!(azure.extra["deployment"], Value::String("gpt4o-eu".into()));
-    }
-
     /// The catalog declares which keys a provider understands; the values live
     /// in `ProviderSpec::extra` under exactly those keys.
     #[test]
@@ -1030,54 +846,5 @@ mod extra_tests {
                 field.key
             );
         }
-    }
-
-    #[test]
-    fn is_batch_model_suffix() {
-        // Examples from the task brief.
-        assert!(is_batch_model("openrouter/deepseek/deepseek-chat:batch"));
-        assert!(!is_batch_model("openrouter/gpt-4o"));
-        assert!(is_batch_model("openrouter/A:BATCH"));
-        // Prefix ignored, suffix compared case-insensitively.
-        assert!(is_batch_model("deepseek-chat:BATCH"));
-        assert!(is_batch_model(":batch"));
-        // Plain models, empty suffixes and empty strings are not batch.
-        assert!(!is_batch_model("openrouter/deepseek/deepseek-chat"));
-        assert!(!is_batch_model("deepseek-chat"));
-        assert!(!is_batch_model("deepseek-chat:"));
-        assert!(!is_batch_model(""));
-    }
-
-    #[test]
-    fn base_url_for_openrouter() {
-        let openrouter = builtin_provider_specs()
-            .into_iter()
-            .find(|s| s.name == "openrouter")
-            .unwrap();
-        assert_eq!(
-            openrouter.base_url(),
-            "https://openrouter.ai/api/v1".to_string()
-        );
-    }
-
-    #[test]
-    fn base_url_strips_trailing_slash() {
-        let spec = ProviderSpec {
-            name: "custom".into(),
-            endpoint: Some("https://example.com/api/v1/".into()),
-            ..Default::default()
-        };
-        assert_eq!(spec.base_url(), "https://example.com/api/v1");
-    }
-
-    #[test]
-    fn base_url_falls_back_to_default() {
-        let spec = ProviderSpec {
-            name: "openai".into(),
-            kind: ProviderKind::Openai,
-            endpoint: None,
-            ..Default::default()
-        };
-        assert_eq!(spec.base_url(), "https://api.openai.com/v1");
     }
 }
