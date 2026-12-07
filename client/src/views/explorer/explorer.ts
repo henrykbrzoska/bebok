@@ -69,13 +69,15 @@ import {
   popupPlacement,
   prefixAt,
   rankCompletions,
+  reusablePrefix,
   utf8Offset,
   type CaretBox,
   type RankedCompleteItem,
 } from './explorer-complete';
 
-/** Idle time after the last keystroke before asking the engine for suggestions. */
-const COMPLETE_DEBOUNCE_MS = 120;
+/** At most one completion request per this interval while typing
+ *  (leading + trailing, so the list updates during continuous typing). */
+const COMPLETE_THROTTLE_MS = 80;
 /** Items moved per PgUp / PgDn. */
 const COMPLETE_PAGE = 8;
 /** Two Shift taps within this window open "Go to" on the All tab. */
@@ -388,6 +390,10 @@ export class ExplorerView implements OnInit {
   private completeTimer: ReturnType<typeof setTimeout> | null = null;
   /** Bumped on every request/close so late responses are dropped. */
   private completeSeq = 0;
+  /** In-flight `/fs/complete`, aborted when a newer one starts. */
+  private completeAbort: AbortController | null = null;
+  /** When the last request was sent (throttle while typing). */
+  private completeSentAt = 0;
   /** Set while the popup itself writes into the textarea (accept). */
   private completeAccepting = false;
   /** Navigation blocked by unsaved edits: Save / Discard / Cancel. */
@@ -2320,16 +2326,27 @@ export class ExplorerView implements OnInit {
         this.completePos.set(null);
       }
     }
-    if (this.completeTimer !== null) {
-      clearTimeout(this.completeTimer);
-    }
-    this.completeTimer = setTimeout(() => {
-      this.completeTimer = null;
+    // First keystroke of a word or a member operator: ask at once; while
+    // typing, at most one request per COMPLETE_THROTTLE_MS (plus a trailing
+    // one), so the list keeps up instead of waiting for a pause.
+    const wait = this.completePos() ? COMPLETE_THROTTLE_MS - (Date.now() - this.completeSentAt) : 0;
+    if (wait <= 0) {
+      if (this.completeTimer !== null) {
+        clearTimeout(this.completeTimer);
+        this.completeTimer = null;
+      }
       void this.requestCompletion(area);
-    }, COMPLETE_DEBOUNCE_MS);
+    } else if (this.completeTimer === null) {
+      this.completeTimer = setTimeout(() => {
+        this.completeTimer = null;
+        void this.requestCompletion(area);
+      }, wait);
+    }
   }
 
-  /** Ask the engine for suggestions at the caret; ignores stale answers. */
+  /** Ask the engine for suggestions at the caret. An answer that arrives
+   *  after more typing in the same word is re-ranked for the current prefix
+   *  instead of being dropped. */
   async requestCompletion(area: HTMLTextAreaElement): Promise<void> {
     const dir = this.directory();
     const path = this.selectedPath();
@@ -2337,26 +2354,34 @@ export class ExplorerView implements OnInit {
       return;
     }
     const seq = ++this.completeSeq;
+    this.completeAbort?.abort();
+    const abort = new AbortController();
+    this.completeAbort = abort;
+    this.completeSentAt = Date.now();
     const text = area.value;
     const offset = area.selectionStart ?? 0;
+    const php = isPhpPath(path);
     try {
-      const res = await this.engine.fsComplete(dir, {
-        path,
-        text,
-        offset: utf8Offset(text, offset),
-        limit: 50,
-      });
-      if (seq !== this.completeSeq || area.value !== text) {
-        return; // superseded, closed, or the buffer changed meanwhile
+      const res = await this.engine.fsComplete(
+        dir,
+        { path, text, offset: utf8Offset(text, offset), limit: 100 },
+        abort.signal,
+      );
+      if (seq !== this.completeSeq || this.selectedPath() !== path) {
+        return; // superseded or closed
       }
-      const prefix = prefixAt(text, offset, isPhpPath(path));
+      const caretNow = area.selectionStart ?? 0;
+      const prefix = reusablePrefix(text, offset, area.value, caretNow, php);
+      if (prefix === null) {
+        return; // the caret left the word meanwhile
+      }
       const ranked = rankCompletions(res.items, prefix);
       if (ranked.length === 0) {
         this.closeCompletion();
         return;
       }
       // Anchor at the start of the word, so the list does not slide while typing.
-      const caret: CaretBox = caretBox(area, offset - prefix.length);
+      const caret: CaretBox = caretBox(area, caretNow - prefix.length);
       const box = { width: area.clientWidth, height: area.clientHeight };
       const keep = this.completeActive()?.label;
       this.completeSource = res.items;
@@ -2367,7 +2392,14 @@ export class ExplorerView implements OnInit {
       this.scrollActiveCompletion();
     } catch {
       // Suggestions are best-effort: a failed request just shows nothing.
-      this.closeCompletion();
+      // An aborted one was replaced by a newer request: leave the list alone.
+      if (!abort.signal.aborted && seq === this.completeSeq) {
+        this.closeCompletion();
+      }
+    } finally {
+      if (this.completeAbort === abort) {
+        this.completeAbort = null;
+      }
     }
   }
 
@@ -2399,6 +2431,8 @@ export class ExplorerView implements OnInit {
 
   closeCompletion(): void {
     this.completeSeq++;
+    this.completeAbort?.abort();
+    this.completeAbort = null;
     if (this.completeTimer !== null) {
       clearTimeout(this.completeTimer);
       this.completeTimer = null;

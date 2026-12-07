@@ -181,8 +181,7 @@ yet and nothing is released.
   `gzip`, `realpath`, `basename`, `dirname`, `sha256sum`, `base64`.
 - Right-click context menus (chat, Explorer, terminal, debug log, settings):
   one DOM overlay shared by the web and Tauri builds, per-view providers
-  (`client/src/views/*/[view].menus.ts`) — see
-  [docs/context-menu.md](docs/context-menu.md).
+  (`client/src/views/*/[view].menus.ts`).
 
 ## Supported providers
 
@@ -425,14 +424,12 @@ Copy the tree into a named volume first if `npm ci` over the bind mount is slow.
 `npm run release` - the script suggests the version from the commits, drafts
 the changelog, opens a `release/X.Y.Z` PR; CI builds a draft release from it;
 merging publishes it and installed desktop apps update themselves. Never
-assemble releases by hand. [CONTRIBUTING.md](CONTRIBUTING.md#releasing)
-([PL](CONTRIBUTING.pl.md)) has the three steps; CI internals are in
+assemble releases by hand. CI internals are in
 [scripts/release.md](scripts/release.md).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) (Polish: [CONTRIBUTING.pl.md](CONTRIBUTING.pl.md))
-and [AGENTS.md](AGENTS.md).
+See [AGENTS.md](AGENTS.md).
 
 ## License
 

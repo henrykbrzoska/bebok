@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.16.2 — 2026-12-07
+
+### Fixes
+
+- Claude Code (and other agentic CLIs) now actually uses Bebok's tools. The
+  agent instructions named the tools as `read_file` or `code_index_search`,
+  but inside the CLI they are called `mcp__bebok__read_file` and so on, so
+  the CLI could not find them and fell back to its own Read, Grep and Bash.
+
+## 1.16.1 — 2026-12-07
+
+### Fixes
+
+- Autocomplete in the Explorer editor is much faster. The first suggestions
+  appear right away instead of after a second-long project scan, because the
+  project is now indexed in the background as soon as the Explorer opens.
+  Later suggestions come back in a few milliseconds and keep up while you
+  type.
+- Autocomplete suggests only symbols from the same language as the open
+  file, so a Rust file no longer gets TypeScript or PHP names. After `.`,
+  `->` or `::` it lists members (fields and methods) and shows the open
+  file's own members first.
+
 ## 1.16.0 — 2026-12-06
 
 ### Features

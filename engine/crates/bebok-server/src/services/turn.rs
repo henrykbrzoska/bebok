@@ -489,6 +489,12 @@ fn assemble_prompt(
     );
     let is_cli = transport.is_cli();
 
+    // The preset names Bebok's tools bare (`read_file`, `grep`, ...); inside a
+    // CLI they exist only as `mcp__bebok__*`. Rewrite before anything else is
+    // appended so AGENTS.md / skills text stays verbatim.
+    agent.prompt =
+        bebok_core::agent::qualify_tool_refs(&agent.prompt, &instance.tools.names(), transport);
+
     // AGENTS.md / skills — via profile for CLI without bebok_tools (faza 07).
     if !is_cli_without_bebok {
         let mut discovered = bebok_core::skills::discover(&instance.root);

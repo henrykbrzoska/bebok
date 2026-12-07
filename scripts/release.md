@@ -12,8 +12,8 @@
 One run produces every platform bundle, a merged `SHA256SUMS.txt`, the
 updater manifest `latest.json`, and creates or updates the GitHub Release.
 
-The process itself (`npm run release` -> test the draft -> merge) and what to
-do when a run fails is in [CONTRIBUTING.md#releasing](../CONTRIBUTING.md#releasing).
+The process itself (`npm run release` -> test the draft -> merge) is described
+in [AGENTS.md](../AGENTS.md) (Releasing).
 This file covers the mechanics only: what the workflow builds, signing, the
 updater feed, dry runs and the local equivalent of one matrix leg.
 

@@ -393,3 +393,89 @@ describe('ExplorerView editor tabs', () => {
     expect(view.openTabs().length).toBe(1);
   });
 });
+
+describe('ExplorerView completion requests', () => {
+  let view: ExplorerView;
+  let fsComplete: jasmine.Spy;
+  const signals: AbortSignal[] = [];
+  const pending: ((v: unknown) => void)[] = [];
+
+  beforeEach(async () => {
+    localStorage.clear();
+    signals.length = 0;
+    pending.length = 0;
+    TestBed.resetTestingModule();
+    fsComplete = jasmine
+      .createSpy('fsComplete')
+      .and.callFake((_dir: string, _body: unknown, signal: AbortSignal) => {
+        signals.push(signal);
+        return new Promise((resolve) => pending.push(resolve));
+      });
+    TestBed.configureTestingModule({
+      imports: [ExplorerView],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideRouter([]),
+        {
+          provide: EngineClient,
+          useValue: {
+            connected: () => true,
+            fsFile: () => Promise.resolve({ path: 'a.ts', content: '' }),
+            fsTree: () => Promise.resolve({ entries: [] }),
+            fsComplete,
+            readLastDirectory: () => null,
+          },
+        },
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            snapshot: {
+              firstChild: null,
+              data: {},
+              paramMap: convertToParamMap({}),
+              queryParamMap: convertToParamMap({ directory: '/proj' }),
+            },
+            queryParamMap: of(convertToParamMap({})),
+          },
+        },
+      ],
+    });
+    const fixture = TestBed.createComponent(ExplorerView);
+    view = fixture.componentInstance;
+    TestBed.inject(ExplorerSelectionStore).openInExplorer('/proj', 'a.ts');
+    await view.ngOnInit();
+    await fixture.whenStable();
+  });
+
+  function area(value: string): HTMLTextAreaElement {
+    const el = document.createElement('textarea');
+    el.value = value;
+    el.setSelectionRange(value.length, value.length);
+    return el;
+  }
+
+  it('aborts the in-flight request when a newer one starts', () => {
+    const el = area('ge');
+    void view.requestCompletion(el);
+    void view.requestCompletion(el);
+    expect(fsComplete).toHaveBeenCalledTimes(2);
+    expect(signals[0].aborted).toBeTrue();
+    expect(signals[1].aborted).toBeFalse();
+  });
+
+  it('re-ranks a late answer for the word typed meanwhile instead of dropping it', async () => {
+    const el = area('ge');
+    const done = view.requestCompletion(el);
+    el.value = 'getU';
+    el.setSelectionRange(4, 4);
+    pending[0]({
+      prefix: 'ge',
+      items: [
+        { label: 'getAll', kind: 'function', source: 'project' },
+        { label: 'getUser', kind: 'function', source: 'project' },
+      ],
+    });
+    await done;
+    expect(view.completeItems().map((i) => i.label)).toEqual(['getUser']);
+  });
+});
