@@ -71,8 +71,23 @@ fn section_with(
     ) {
         return None;
     }
-    Some(SECTION_TEMPLATE.replace("<project-root>", &root.to_string_lossy()))
+    let section = SECTION_TEMPLATE.replace("<project-root>", &root.to_string_lossy());
+    // Inside a CLI these tools are `mcp__bebok__*`; bare names match nothing.
+    Some(super::prompt_env::qualify_tool_refs(
+        &section,
+        SECTION_TOOLS,
+        transport,
+    ))
 }
+
+/// Bebok tools the section names (all served by `bebok-server mcp`).
+const SECTION_TOOLS: &[&str] = &[
+    "code_index_status",
+    "code_index_search",
+    "grep",
+    "glob",
+    "read_file",
+];
 
 #[cfg(test)]
 mod tests {
@@ -95,6 +110,19 @@ mod tests {
         assert!(!section.contains("<project-root>"));
         // No leftovers of the plugin era.
         assert!(!section.contains("/plugins/bebok-index"));
+    }
+
+    #[test]
+    fn cli_section_names_the_bridged_tools() {
+        let root = Path::new("/some/project");
+        let cli = bebok_llm::Transport::AgenticCli {
+            bebok_tools: true,
+            native_tools: true,
+        };
+        let section = index_section_with_config(root, &cfg(true), cli).unwrap();
+        assert!(section.contains("`mcp__bebok__code_index_search`"));
+        assert!(section.contains("`mcp__bebok__code_index_status`"));
+        assert!(!section.contains("- `code_index_search`"));
     }
 
     #[test]

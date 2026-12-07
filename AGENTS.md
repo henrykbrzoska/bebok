@@ -12,7 +12,6 @@ mode against a manually started engine). All state and logic live in the
 engine — the GUI only renders and sends input.
 
 Read order: [`README.md`](./README.md) (features, quick start, config shape)
-→ [`CONTRIBUTING.md`](./CONTRIBUTING.md) (rules, release flow; Polish: `CONTRIBUTING.pl.md`)
 → this file → the code: `engine/crates/bebok-server/src/routes/mod.rs` (the
 single route table), `engine/crates/bebok-core/src/agent/mod.rs`,
 `engine/crates/bebok-core/src/store/mod.rs`, `client/src/app/app.routes.ts`.
@@ -434,8 +433,7 @@ then live bytes; JSON control frames `resize` / `input`. PTY env is scrubbed of
   `release/X.Y.Z` PR); CI builds a draft from that PR and the merge tags and
   publishes it. When asked to "release", run `npm run release:check`, report
   the blockers, then run `npm run release` and hand the PR link back - do
-  not merge it yourself. Details: [`CONTRIBUTING.md`](./CONTRIBUTING.md#releasing);
-  CI mechanics: [`scripts/release.md`](./scripts/release.md).
+  not merge it yourself. CI mechanics: [`scripts/release.md`](./scripts/release.md).
 
 ## 7. Gotchas
 

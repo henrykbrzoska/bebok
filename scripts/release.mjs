@@ -8,7 +8,7 @@
 // The whole process is: this script opens a release PR, CI builds a draft
 // release from it (install it, test it), merging the PR publishes the release
 // automatically and installed apps update themselves. Nothing here talks to
-// GitHub Releases directly - the workflow owns that (see CONTRIBUTING.md).
+// GitHub Releases directly - the workflow owns that (see AGENTS.md).
 //
 // What "start" does, asking before every step unless --yes:
 //   1. runs the readiness check (git, gh, clean tree, main in sync, CI green,

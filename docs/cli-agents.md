@@ -40,7 +40,7 @@ paired `tool_use`/`tool_result` blocks become `StreamEvent::ExternalTool` (see
 
 ## Known limitations
 
-Status as of the CLI-parity work (`docs/plans/cli-parity/`):
+Status as of the CLI-parity work:
 
 | Limitation | Status |
 |---|---|
