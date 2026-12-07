@@ -7,6 +7,7 @@ import {
   popupPlacement,
   prefixAt,
   rankCompletions,
+  reusablePrefix,
   utf8Offset,
 } from './explorer-complete';
 
@@ -33,6 +34,23 @@ describe('explorer-complete helpers', () => {
     expect(utf8Offset('abc', 2)).toBe(2);
     expect(utf8Offset('zażół', 3)).toBe(4); // 'z' + 'a' + 'ż' (two bytes)
     expect(utf8Offset('x', 99)).toBe(1);
+  });
+
+  it('reusablePrefix keeps an answer while typing in the same word', () => {
+    // Requested at `fn x() { ge`, the user typed `tU` meanwhile: re-rank for `getU`.
+    expect(reusablePrefix('fn x() { ge', 11, 'fn x() { getU', 13, false)).toBe('getU');
+    // Backspace inside the word.
+    expect(reusablePrefix('a.foo', 5, 'a.f', 3, false)).toBe('f');
+    // Unchanged buffer.
+    expect(reusablePrefix('ab', 2, 'ab', 2, false)).toBe('ab');
+    // PHP keeps the `$`.
+    expect(reusablePrefix('echo $u', 7, 'echo $use', 9, true)).toBe('$use');
+  });
+
+  it('reusablePrefix drops an answer once the caret left the word', () => {
+    expect(reusablePrefix('foo', 3, 'foo bar', 7, false)).toBeNull();
+    expect(reusablePrefix('a foo', 5, 'a  foo', 6, false)).toBeNull();
+    expect(reusablePrefix('a = b', 5, 'a = c.b', 7, false)).toBeNull();
   });
 
   it('isPhpPath is case-insensitive', () => {

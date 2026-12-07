@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use tree_sitter::{Language, Parser, Query, QueryCursor, StreamingIterator};
+use tree_sitter::{Language, Parser, Query, QueryCursor, StreamingIterator, Tree};
 
 /// One definition site.
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
@@ -55,6 +55,16 @@ pub(crate) enum Lang {
     Python,
 }
 
+/// Group of languages whose files reference each other (see [`Lang::family`]).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum LangFamily {
+    Rust,
+    Web,
+    Php,
+    Go,
+    Python,
+}
+
 impl Lang {
     pub(crate) fn from_ext(ext: &str) -> Option<Self> {
         Some(match ext {
@@ -80,6 +90,24 @@ impl Lang {
             Lang::Go => &["go"],
             Lang::Python => &["py"],
         }
+    }
+
+    /// Language family: files of one family see each other's symbols
+    /// (TS / TSX / JS share one family, like [`Self::family_exts`]).
+    pub(crate) fn family(self) -> LangFamily {
+        match self {
+            Lang::Rust => LangFamily::Rust,
+            Lang::Ts | Lang::Tsx | Lang::Js => LangFamily::Web,
+            Lang::Php => LangFamily::Php,
+            Lang::Go => LangFamily::Go,
+            Lang::Python => LangFamily::Python,
+        }
+    }
+
+    /// Language of a project-relative path, by extension.
+    pub(crate) fn from_path(rel: &str) -> Option<Self> {
+        let ext = Path::new(rel).extension()?.to_str()?.to_ascii_lowercase();
+        Self::from_ext(&ext)
     }
 
     pub(crate) fn language(self) -> Language {
@@ -231,14 +259,30 @@ fn definitions_matching(
     content: &str,
     accept: &dyn Fn(&str) -> bool,
 ) -> Vec<(String, usize, usize, String, String)> {
-    let Some(dq) = query_for(lang) else {
-        return Vec::new();
-    };
-    let mut parser = Parser::new();
-    if parser.set_language(&lang.language()).is_err() {
+    if query_for(lang).is_none() {
         return Vec::new();
     }
-    let Some(tree) = parser.parse(content, None) else {
+    let Some(tree) = parse(lang, content) else {
+        return Vec::new();
+    };
+    definitions_in_tree(lang, &tree, content, accept)
+}
+
+/// Parse `content` with the grammar of `lang`.
+pub(crate) fn parse(lang: Lang, content: &str) -> Option<Tree> {
+    let mut parser = Parser::new();
+    parser.set_language(&lang.language()).ok()?;
+    parser.parse(content, None)
+}
+
+/// [`definitions_matching`] over an already parsed `tree` of `content`.
+fn definitions_in_tree(
+    lang: Lang,
+    tree: &Tree,
+    content: &str,
+    accept: &dyn Fn(&str) -> bool,
+) -> Vec<(String, usize, usize, String, String)> {
+    let Some(dq) = query_for(lang) else {
         return Vec::new();
     };
     let src = content.as_bytes();
@@ -773,7 +817,15 @@ pub(crate) fn symbols_in_file(rel: &str, content: &str) -> Vec<SymbolHit> {
     let Some(lang) = Lang::from_ext(&ext) else {
         return Vec::new();
     };
-    definitions_matching(lang, content, &|_| true)
+    match parse(lang, content) {
+        Some(tree) => symbols_in_tree(lang, &tree, rel, content),
+        None => Vec::new(),
+    }
+}
+
+/// Every definition of an already parsed buffer (`tree` of `content`).
+pub(crate) fn symbols_in_tree(lang: Lang, tree: &Tree, rel: &str, content: &str) -> Vec<SymbolHit> {
+    definitions_in_tree(lang, tree, content, &|_| true)
         .into_iter()
         .map(|(name, line, column, kind, snippet)| SymbolHit {
             name,

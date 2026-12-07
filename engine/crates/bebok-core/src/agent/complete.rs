@@ -6,7 +6,8 @@
 //! 1. `local`   — variables and parameters declared before the caret in the
 //!    enclosing function (or at file level);
 //! 2. `file`    — definitions of the file being edited;
-//! 3. `project` — indexed definitions of the other project files;
+//! 3. `project` — indexed definitions of the other project files of the
+//!    same language family (no TS symbols in a `.rs` file);
 //! 4. `keyword` — static per-language keyword list.
 //!
 //! Items are matched fuzzily against the identifier before the caret (Lapce
@@ -17,17 +18,21 @@
 //!
 //! Purely syntactic: the scope is the nearest enclosing function (block
 //! scoping is ignored) and there is no type inference, so member completion
-//! offers functions / fields of the file and the project, not of the type.
+//! offers member-shaped symbols ([`member_ok`]) of the file (first) and the
+//! project, not of the receiver's type.
 //! `offset` is a UTF-8 byte offset into `text`.
 
+use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use tree_sitter::{Node, Parser, Query, QueryCursor, StreamingIterator};
+use tree_sitter::{Node, Query, QueryCursor, StreamingIterator, Tree};
 
-use super::goto_definition::{self, Lang, SymbolHit};
-use super::symbol_index::SymbolIndex;
+use super::goto_definition::{Lang, SymbolHit};
+use super::symbol_index::{self, SymbolIndex};
 
 pub const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 200;
@@ -154,25 +159,37 @@ pub fn fuzzy_score(query: &[char], label: &str) -> Option<i32> {
             *slot = Some(16 + bonus(j) - (j as i32).min(5));
         }
     }
+    // O(n·m): a gap of `g` chars costs `2 + min(g, 8)`, so every match at
+    // least `FAR` positions back costs the same and is folded into a running
+    // maximum (`far`); only the last few positions are looked at one by one.
+    const FAR: usize = 9;
+    let mut cur: Vec<Option<i32>> = vec![None; m];
     for &q in &query[1..] {
-        let mut cur: Vec<Option<i32>> = vec![None; m];
+        let mut far: Option<i32> = None;
         for j in 1..m {
+            if j >= FAR {
+                far = far.max(prev[j - FAR]);
+            }
+            cur[j] = None;
             if lower[j] != q {
                 continue;
             }
-            let mut best: Option<i32> = None;
-            for (k, slot) in prev.iter().enumerate().take(j) {
+            let gap_step = 16 + bonus(j) - 2;
+            let mut best = far.map(|b| b + gap_step - 8);
+            let near = j.saturating_sub(FAR - 1);
+            for (k, slot) in prev.iter().enumerate().take(j).skip(near) {
                 let Some(base) = *slot else { continue };
                 let step = if k + 1 == j {
                     16 + bonus(j).max(6)
                 } else {
-                    16 + bonus(j) - 2 - ((j - k - 1) as i32).min(8)
+                    gap_step - ((j - k - 1) as i32).min(8)
                 };
-                best = Some(best.map_or(base + step, |b| b.max(base + step)));
+                best = best.max(Some(base + step));
             }
             cur[j] = best;
         }
-        prev = cur;
+        cur[0] = None;
+        std::mem::swap(&mut prev, &mut cur);
     }
     let best = prev.into_iter().flatten().max()?;
     Some(if n == m { best + 20 } else { best })
@@ -201,63 +218,138 @@ pub fn prefix_at(text: &str, offset: usize, php: bool) -> String {
     head[start..].to_string()
 }
 
+/// Can a symbol (tree-sitter definition kind `ts`, definition line
+/// `snippet`) follow the member operator `member` in `lang`? Syntactic only:
+/// the receiver's type is unknown, so this filters by symbol shape.
+fn member_ok(lang: Lang, member: Option<&str>, ts: &str, snippet: &str) -> bool {
+    let Some(op) = member else {
+        return true;
+    };
+    let kind = symbol_kind(ts);
+    let is_static = snippet
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| w == "static");
+    match (lang, op) {
+        // `x.` → fields and methods (a receiver: `self` on the definition line,
+        // or a signature that continues on the next lines).
+        (Lang::Rust, ".") => {
+            kind == "property"
+                || (kind == "function" && (snippet.contains("self") || !snippet.contains(')')))
+        }
+        // `Type::` / `module::` → associated items, variants, nested items.
+        (Lang::Rust, _) => kind != "property",
+        (Lang::Php, "->") => matches!(kind, "function" | "property") && !is_static,
+        // `Foo::` → static members, constants, enum cases; any method for
+        // `parent::` / `self::` calls.
+        (Lang::Php, _) => match kind {
+            "function" | "constant" | "enum" => true,
+            "property" => is_static,
+            _ => false,
+        },
+        // `pkg.` / `module.` also reach types.
+        (Lang::Go | Lang::Python, _) => kind != "module",
+        _ => matches!(kind, "function" | "property" | "constant" | "symbol"),
+    }
+}
+
 /// Ranked completion for one caret position.
-pub fn complete(root: &Path, index: &SymbolIndex, req: &CompleteRequest) -> CompleteResponse {
+///
+/// Never walks the project: a due index refresh is only scheduled
+/// ([`SymbolIndex::refresh_in_background`]); until the first walk finishes
+/// the answer has locals, file symbols and keywords only.
+pub fn complete(root: &Path, index: &Arc<SymbolIndex>, req: &CompleteRequest) -> CompleteResponse {
+    let started = Instant::now();
     let limit = req.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let rel = req.path.replace('\\', "/");
     let text = req.text.as_str();
-    let offset = req.offset.min(text.len());
-    let lang = Path::new(&rel)
-        .extension()
-        .and_then(|e| e.to_str())
-        .and_then(|e| Lang::from_ext(&e.to_ascii_lowercase()));
+    let mut offset = req.offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let lang = Lang::from_path(&rel);
     let php = lang == Some(Lang::Php);
     let prefix = prefix_at(text, offset, php);
     let key = prefix.trim_start_matches('$').to_lowercase();
     let query: Vec<char> = key.chars().collect();
     let member = member_trigger(text, offset - prefix.len());
-    // After `.` / `->` only members make sense; `::` also reaches nested
-    // types, enum variants and modules.
-    let member_ok = |kind: &str| match member {
-        None | Some("::") => true,
-        Some(_) => matches!(kind, "function" | "property" | "constant" | "symbol"),
-    };
 
+    index.refresh_in_background(root);
+
+    // Buffer: one (cached) parse for both locals and file symbols.
     let mut cands: Vec<CompleteItem> = Vec::new();
-    if let Some(lang) = lang {
+    if let Some(lang) = lang
+        && let Some((tree, symbols)) = index.buffer(lang, &rel, text)
+    {
         if member.is_none() {
-            for (name, kind) in visible_locals(lang, text, offset) {
+            for (name, kind) in visible_locals(lang, &tree, text, offset) {
                 let label = if php { format!("${name}") } else { name };
                 cands.push(CompleteItem::plain(label, kind, "local"));
             }
         }
-        for h in goto_definition::symbols_in_file(&rel, text) {
-            cands.push(symbol_item(&h, "file"));
+        for h in symbols.iter() {
+            if member_ok(lang, member, &h.kind, &h.snippet) {
+                cands.push(symbol_item(h, "file"));
+            }
         }
     }
-    index.refresh(root);
-    let project = if query.is_empty() {
-        index.starts_with("", Some(&rel), limit * 4)
-    } else {
-        index.fuzzy(&key, limit * 8)
-    };
-    for h in project.iter().filter(|h| h.path != rel) {
-        cands.push(symbol_item(h, "project"));
-    }
+    let t_buffer = started.elapsed();
     if let (Some(lang), None) = (lang, member) {
         for kw in keywords(lang) {
             cands.push(CompleteItem::plain((*kw).to_string(), "keyword", "keyword"));
         }
     }
-
     let mut scored: Vec<(i32, CompleteItem)> = cands
         .into_iter()
-        .filter(|c| member_ok(&c.kind))
         .filter_map(|c| fuzzy_score(&query, &c.label).map(|s| (s, c)))
         .collect();
+
+    // Project: only the bucket of the file's language family.
+    let mut scanned = 0usize;
+    if let Some(lang) = lang
+        && let Some(bucket) = index.bucket(lang.family())
+    {
+        let mut hits: Vec<(i32, &SymbolHit)> = Vec::new();
+        for file in bucket.iter() {
+            if file.first().is_some_and(|n| n.hit.path == rel) {
+                continue;
+            }
+            for n in file.iter() {
+                scanned += 1;
+                if !symbol_index::is_subsequence(&query, &n.lower)
+                    || !member_ok(lang, member, &n.hit.kind, &n.hit.snippet)
+                {
+                    continue;
+                }
+                if let Some(s) = fuzzy_score(&query, &n.hit.name) {
+                    hits.push((s, &n.hit));
+                }
+            }
+        }
+        // Top-K without sorting everything; room for labels deduplicated
+        // against the buffer's own items.
+        let keep = limit * 2;
+        let by_rank = |(sa, a): &(i32, &SymbolHit), (sb, b): &(i32, &SymbolHit)| {
+            sb.cmp(sa)
+                .then(a.name.len().cmp(&b.name.len()))
+                .then_with(|| a.name.cmp(&b.name))
+        };
+        if hits.len() > keep {
+            hits.select_nth_unstable_by(keep, by_rank);
+            hits.truncate(keep);
+        }
+        scored.extend(
+            hits.into_iter()
+                .map(|(s, h)| (s, symbol_item(h, "project"))),
+        );
+    }
+
+    // After a member operator the open file's own members come first.
+    let member_mode = member.is_some();
     scored.sort_by(|(sa, a), (sb, b)| {
-        sb.cmp(sa)
-            .then(source_rank(a.source).cmp(&source_rank(b.source)))
+        let src = source_rank(a.source).cmp(&source_rank(b.source));
+        (if member_mode { src } else { Ordering::Equal })
+            .then(sb.cmp(sa))
+            .then(src)
             .then(a.label.len().cmp(&b.label.len()))
             .then_with(|| a.label.cmp(&b.label))
     });
@@ -268,6 +360,18 @@ pub fn complete(root: &Path, index: &SymbolIndex, req: &CompleteRequest) -> Comp
         .filter(|c| seen.insert(c.label.clone()))
         .take(limit)
         .collect();
+    tracing::debug!(
+        target: "bebok::complete",
+        path = %rel,
+        prefix = %prefix,
+        member = member.unwrap_or(""),
+        buffer_us = t_buffer.as_micros() as u64,
+        total_us = started.elapsed().as_micros() as u64,
+        scanned,
+        items = items.len(),
+        index_ready = index.is_built(),
+        "complete"
+    );
     CompleteResponse { prefix, items }
 }
 
@@ -363,6 +467,22 @@ fn local_patterns(lang: Lang) -> &'static [&'static str] {
     }
 }
 
+/// Lazily compiled, process-wide locals query per language (compiling it
+/// costs more than running it, so not per keystroke).
+fn local_query_for(lang: Lang) -> Option<&'static Query> {
+    static CELLS: [OnceLock<Option<Query>>; 7] = [const { OnceLock::new() }; 7];
+    let i = match lang {
+        Lang::Rust => 0,
+        Lang::Ts => 1,
+        Lang::Tsx => 2,
+        Lang::Js => 3,
+        Lang::Php => 4,
+        Lang::Go => 5,
+        Lang::Python => 6,
+    };
+    CELLS[i].get_or_init(|| local_query(lang)).as_ref()
+}
+
 fn local_query(lang: Lang) -> Option<Query> {
     let language = lang.language();
     let source = local_patterns(lang)
@@ -396,15 +516,13 @@ fn scope_of<'t>(node: Node<'t>, scopes: &[&str]) -> (Option<Node<'t>>, bool) {
 
 /// Locals and parameters visible at `offset`: declared before it, inside the
 /// enclosing scope (or at file level). Returns `(name, "variable"|"parameter")`.
-fn visible_locals(lang: Lang, text: &str, offset: usize) -> Vec<(String, &'static str)> {
-    let Some(query) = local_query(lang) else {
-        return Vec::new();
-    };
-    let mut parser = Parser::new();
-    if parser.set_language(&lang.language()).is_err() {
-        return Vec::new();
-    }
-    let Some(tree) = parser.parse(text, None) else {
+fn visible_locals(
+    lang: Lang,
+    tree: &Tree,
+    text: &str,
+    offset: usize,
+) -> Vec<(String, &'static str)> {
+    let Some(query) = local_query_for(lang) else {
         return Vec::new();
     };
     let Some(name_idx) = query.capture_index_for_name("name") else {
@@ -413,7 +531,7 @@ fn visible_locals(lang: Lang, text: &str, offset: usize) -> Vec<(String, &'stati
     let src = text.as_bytes();
     let scopes = scope_kinds(lang);
     let mut cursor = QueryCursor::new();
-    let mut matches = cursor.matches(&query, tree.root_node(), src);
+    let mut matches = cursor.matches(query, tree.root_node(), src);
     let mut out: Vec<(String, &'static str)> = Vec::new();
     while let Some(m) = matches.next() {
         for c in m.captures.iter().filter(|c| c.index == name_idx) {
@@ -576,7 +694,8 @@ mod tests {
     /// Local names visible right after the first occurrence of `marker`.
     fn locals(lang: Lang, text: &str, marker: &str) -> Vec<String> {
         let at = text.find(marker).expect("marker in source") + marker.len();
-        let mut names: Vec<String> = visible_locals(lang, text, at)
+        let tree = super::super::goto_definition::parse(lang, text).unwrap();
+        let mut names: Vec<String> = visible_locals(lang, &tree, text, at)
             .into_iter()
             .map(|(n, _)| n)
             .collect();
@@ -658,7 +777,7 @@ mod tests {
     fn complete_ranks_fuzzy_and_offers_members_after_dot() {
         let root = std::env::temp_dir().join(format!("bebok-complete-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
-        let idx = SymbolIndex::new();
+        let idx = Arc::new(SymbolIndex::new());
         let text =
             "fn get_user_name() {}\nfn gun() {}\nfn main() {\n    let gadget = 1;\n    gun\n}\n";
         let at = text.find("    gun\n").unwrap() + "    gun".len();
@@ -677,8 +796,7 @@ mod tests {
         assert!(labels.contains(&"get_user_name".to_string()));
         assert!(!labels.contains(&"gadget".to_string()));
 
-        let text =
-            "struct S { field: i32 }\nfn helper() {}\nfn main() {\n    let s = 1;\n    s.\n}\n";
+        let text = "struct S { field: i32 }\nimpl S {\n    fn get(&self) {}\n    fn new() -> S { S { field: 0 } }\n}\nfn helper() {}\nfn main() {\n    let s = 1;\n    s.\n}\n";
         let at = text.find("s.\n").unwrap() + 2;
         let req = CompleteRequest {
             path: "b.rs".into(),
@@ -692,8 +810,245 @@ mod tests {
                 .iter()
                 .all(|i| i.source != "keyword" && i.source != "local")
         );
-        assert!(items.iter().any(|i| i.label == "helper"));
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
+        assert!(labels.contains(&"field") && labels.contains(&"get"));
+        // Free functions and associated functions without `self` are not members.
+        assert!(!labels.contains(&"helper") && !labels.contains(&"new"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Blocking project scan until the index is built.
+    fn built(root: &Path) -> Arc<SymbolIndex> {
+        let idx = Arc::new(SymbolIndex::new());
+        idx.refresh(root);
+        idx
+    }
+
+    fn req_at(path: &str, text: &str, marker: &str) -> CompleteRequest {
+        CompleteRequest {
+            path: path.into(),
+            offset: text.find(marker).unwrap() + marker.len(),
+            text: text.into(),
+            limit: None,
+        }
+    }
+
+    #[test]
+    fn project_symbols_come_only_from_the_same_language_family() {
+        let root = std::env::temp_dir().join(format!("bebok-complete-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("lib.rs"), "pub fn shared_rust() {}\n").unwrap();
+        std::fs::write(root.join("app.ts"), "export function sharedTs() {}\n").unwrap();
+        std::fs::write(root.join("old.js"), "function sharedJs() {}\n").unwrap();
+        std::fs::write(root.join("x.php"), "<?php\nfunction shared_php() {}\n").unwrap();
+        let idx = built(&root);
+        let labels = |path: &str, text: &str| -> Vec<String> {
+            complete(&root, &idx, &req_at(path, text, "shar"))
+                .items
+                .into_iter()
+                .filter(|i| i.source == "project")
+                .map(|i| i.label)
+                .collect()
+        };
+        assert_eq!(labels("main.rs", "fn main() { shar }"), vec!["shared_rust"]);
+        let mut web = labels("main.ts", "shar");
+        web.sort();
+        assert_eq!(web, vec!["sharedJs", "sharedTs"]);
+        assert_eq!(labels("y.php", "<?php\nshar"), vec!["shared_php"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn complete_does_not_wait_for_a_running_index_walk() {
+        let root = std::env::temp_dir().join(format!("bebok-complete-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let idx = Arc::new(SymbolIndex::new());
+        // Hold a walk "in progress": a blocking refresh would hang here.
+        let walk = idx.clone();
+        let (hold_tx, hold_rx) = std::sync::mpsc::channel::<()>();
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || {
+            walk.hold_walk_for_test(|| {
+                locked_tx.send(()).unwrap();
+                let _ = hold_rx.recv();
+            })
+        });
+        locked_rx.recv().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (r2, i2) = (root.clone(), idx.clone());
+        std::thread::spawn(move || {
+            let res = complete(&r2, &i2, &req_at("a.rs", "fn local_fn() {}\nloc", "\nloc"));
+            let _ = tx.send(res.items.into_iter().map(|i| i.label).collect::<Vec<_>>());
+        });
+        let labels = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .expect("complete blocked on the index walk");
+        assert_eq!(labels.first().map(String::as_str), Some("local_fn"));
+        hold_tx.send(()).unwrap();
+        holder.join().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn member_completion_lists_the_open_files_members_first() {
+        let root = std::env::temp_dir().join(format!("bebok-complete-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("other.rs"), "struct O { aaa: i32 }\n").unwrap();
+        let idx = built(&root);
+        let text = "struct S { zzz: i32 }\nfn main(s: S) {\n    s.\n}\n";
+        let items = complete(&root, &idx, &req_at("a.rs", text, "s.")).items;
+        let labels: Vec<(&str, &str)> =
+            items.iter().map(|i| (i.label.as_str(), i.source)).collect();
+        assert_eq!(labels, vec![("zzz", "file"), ("aaa", "project")]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The pre-1.16.1 O(n·m²) scorer, kept to prove the O(n·m) one equal.
+    fn fuzzy_score_reference(query: &[char], label: &str) -> Option<i32> {
+        let chars: Vec<char> = label.trim_start_matches('$').chars().collect();
+        let (n, m) = (query.len(), chars.len());
+        if n == 0 {
+            return Some(0);
+        }
+        if n > m {
+            return None;
+        }
+        let lower: Vec<char> = chars
+            .iter()
+            .map(|c| c.to_lowercase().next().unwrap_or(*c))
+            .collect();
+        let bonus = |j: usize| -> i32 {
+            if j == 0 {
+                10
+            } else if is_boundary(chars[j - 1], chars[j]) {
+                8
+            } else {
+                0
+            }
+        };
+        let mut prev: Vec<Option<i32>> = vec![None; m];
+        for (j, slot) in prev.iter_mut().enumerate() {
+            if lower[j] == query[0] {
+                *slot = Some(16 + bonus(j) - (j as i32).min(5));
+            }
+        }
+        for &q in &query[1..] {
+            let mut cur: Vec<Option<i32>> = vec![None; m];
+            for j in 1..m {
+                if lower[j] != q {
+                    continue;
+                }
+                let mut best: Option<i32> = None;
+                for (k, slot) in prev.iter().enumerate().take(j) {
+                    let Some(base) = *slot else { continue };
+                    let step = if k + 1 == j {
+                        16 + bonus(j).max(6)
+                    } else {
+                        16 + bonus(j) - 2 - ((j - k - 1) as i32).min(8)
+                    };
+                    best = Some(best.map_or(base + step, |b| b.max(base + step)));
+                }
+                cur[j] = best;
+            }
+            prev = cur;
+        }
+        let best = prev.into_iter().flatten().max()?;
+        Some(if n == m { best + 20 } else { best })
+    }
+
+    #[test]
+    fn linear_fuzzy_score_equals_the_reference() {
+        let labels = [
+            "getUser",
+            "get_user_name",
+            "a_very_long_identifier_with_many_parts_and_repeats_aaaa",
+            "aXaXaXaXaXaXaXaXaXaXaXaXaXaX",
+            "FindInFiles",
+            "$request",
+            "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxab",
+            "abababababababababababababab",
+            "ZażółćGęśląJaźń",
+        ];
+        let queries = [
+            "g",
+            "gu",
+            "gtusr",
+            "aaaa",
+            "axa",
+            "fif",
+            "req",
+            "ab",
+            "aab",
+            "bbb",
+            "zgj",
+            "xab",
+            "vlip",
+            "aaaaaaaaaaa",
+        ];
+        for l in labels {
+            for q in queries {
+                let q: Vec<char> = q.chars().collect();
+                assert_eq!(
+                    fuzzy_score(&q, l),
+                    fuzzy_score_reference(&q, l),
+                    "{l} / {q:?}"
+                );
+            }
+        }
+    }
+
+    /// Manual benchmark over this repository (`cargo test -p bebok-core --lib
+    /// complete_bench -- --ignored --nocapture`); `BEBOK_BENCH_ROOT` points it
+    /// at another project, `BEBOK_BENCH_FILE` at another buffer.
+    #[test]
+    #[ignore]
+    fn complete_bench() {
+        let root = std::env::var("BEBOK_BENCH_ROOT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."));
+        let root = root.canonicalize().unwrap();
+        let file = std::env::var("BEBOK_BENCH_FILE")
+            .unwrap_or_else(|_| "engine/crates/bebok-core/src/agent/goto_definition.rs".into());
+        let base = std::fs::read_to_string(root.join(&file)).unwrap();
+        let idx = Arc::new(SymbolIndex::new());
+        let at = base.len() / 2;
+        let at = (0..=at).rev().find(|i| base.is_char_boundary(*i)).unwrap();
+        let req = |typed: &str| {
+            let text = format!("{}\n    {typed}\n{}", &base[..at], &base[at..]);
+            CompleteRequest {
+                path: file.clone(),
+                offset: at + 5 + typed.len(),
+                text,
+                limit: None,
+            }
+        };
+        let t = std::time::Instant::now();
+        let n = complete(&root, &idx, &req("fzsc")).items.len();
+        eprintln!("cold first answer: {:?} ({n} items)", t.elapsed());
+        while !idx.is_built() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        eprintln!(
+            "background index: {:?} ({} files)",
+            t.elapsed(),
+            idx.file_count()
+        );
+        for typed in ["f", "fzsc", "req.", "gtUsr", "self.sy"] {
+            let r = req(typed);
+            let mut times: Vec<std::time::Duration> = (0..30)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    let _ = complete(&root, &idx, &r);
+                    t.elapsed()
+                })
+                .collect();
+            times.sort();
+            eprintln!(
+                "warm {typed:>8}: p50 {:?} p95 {:?}",
+                times[times.len() / 2],
+                times[times.len() * 95 / 100]
+            );
+        }
     }
 
     #[test]

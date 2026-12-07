@@ -71,6 +71,9 @@ pub async fn fs_tree(
     bebok_core::explorer::validate_rel(&instance.root, rel)
         .map_err(|e| ApiError::bad_request(e).into_response())?;
     let entries = bebok_core::explorer::list_children(&instance.root, rel);
+    // Explorer is open: warm the completion / Go to Symbol index in the
+    // background so the first popup does not wait for a project parse.
+    instance.symbols.refresh_in_background(&instance.root);
     Ok(Json(serde_json::json!({ "path": rel, "entries": entries })))
 }
 
@@ -148,7 +151,12 @@ pub async fn fs_file_write(
         .ok_or_else(|| ApiError::bad_request("missing 'content'").into_response())?;
     match bebok_core::explorer::write_file_text(&instance.root, rel, content) {
         Ok(()) => {
-            instance.symbols.invalidate(&rel.replace('\\', "/"));
+            let (symbols, root, rel_owned) = (
+                instance.symbols.clone(),
+                instance.root.clone(),
+                rel.to_string(),
+            );
+            tokio::task::spawn_blocking(move || symbols.reindex_file(&root, &rel_owned));
             Ok(Json(serde_json::json!({ "path": rel, "saved": true })))
         }
         Err(e) => Err(ApiError::bad_request(e.to_string()).into_response()),
@@ -532,7 +540,13 @@ pub async fn fs_symbols(
     let index = instance.symbols.clone();
     let limit = q.limit.unwrap_or(300).clamp(1, 2000);
     let symbols = tokio::task::spawn_blocking(move || {
-        index.refresh(&root);
+        // Go to Symbol has nothing to show without the index: build it once
+        // in place, afterwards refresh in the background only.
+        if index.is_built() {
+            index.refresh_in_background(&root);
+        } else {
+            index.refresh(&root);
+        }
         index.fuzzy(&q.q, limit)
     })
     .await
