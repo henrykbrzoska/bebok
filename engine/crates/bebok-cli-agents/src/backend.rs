@@ -8,7 +8,7 @@
 //! those through `exec.rs` and fail the turn).
 //!
 //! Adding a new CLI is meant to be one file under [`crate::backends`] plus a
-//! registry line — see `docs/cli-agents.md`.
+//! registry line.
 
 use std::collections::VecDeque;
 use std::path::PathBuf;

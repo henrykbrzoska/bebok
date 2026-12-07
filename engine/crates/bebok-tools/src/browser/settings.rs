@@ -57,7 +57,7 @@ impl BrowserDisplay {
 
 /// Configuration for driving a tab in the user's own browser through the
 /// Bebok Companion Chrome extension (`browser.remote.*`, phase 3.2 of the
-/// remote-browser plan, `docs/chrome-extension-remote-browser.md`).
+/// remote-browser plan).
 /// When `enabled` is `false` (the default) the engine uses its built-in
 /// headless browser instead.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

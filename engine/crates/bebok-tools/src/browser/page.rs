@@ -3,8 +3,7 @@
 //! user's own browser driven through the Bebok Companion Chrome extension
 //! ([`RemotePage`], see [`super::remote`]).
 //!
-//! Phase 1 of the remote-browser plan
-//! (`docs/chrome-extension-remote-browser.md`): this trait plus the local
+//! Phase 1 of the remote-browser plan: this trait plus the local
 //! implementation. `RemotePage` (phase 1.2) implements the same trait over
 //! HTTP; the driver keeps returning [`LocalPage`] until the local/remote
 //! routing lands (phase 3).

@@ -113,8 +113,7 @@ yet and nothing is released.
   Bebok's permission rules, and files it edits do not appear in the Changes
   panel (they are missing from change tracking, not from disk).
 - Adding another CLI (codex, gemini, aider, opencode) is one file in
-  `bebok-cli-agents/src/backends/` — see
-  [docs/cli-agents.md](docs/cli-agents.md).
+  `bebok-cli-agents/src/backends/`.
 
 ### Projects & git
 - Project registry with groups and a grouped, collapsible switcher.
@@ -181,8 +180,7 @@ yet and nothing is released.
   `gzip`, `realpath`, `basename`, `dirname`, `sha256sum`, `base64`.
 - Right-click context menus (chat, Explorer, terminal, debug log, settings):
   one DOM overlay shared by the web and Tauri builds, per-view providers
-  (`client/src/views/*/[view].menus.ts`) — see
-  [docs/context-menu.md](docs/context-menu.md).
+  (`client/src/views/*/[view].menus.ts`).
 
 ## Supported providers
 
@@ -228,7 +226,7 @@ A CLI provider needs no endpoint and no key — the CLI authenticates itself:
 
 `extra.backend` picks the backend (`claude`), `allow_write` (default `false`)
 is the only switch that lets the CLI modify files, and `timeout_secs` (default
-`900`) bounds a turn. See [docs/cli-agents.md](docs/cli-agents.md).
+`900`) bounds a turn.
 
 ## Downloads (1.14.0)
 
@@ -395,7 +393,7 @@ client/                    Angular 20.3 (standalone, signals, zoneless) + Tauri 
   android/                 Capacitor shell + EngineLauncher plugin (unreleased scaffolding)
 skills/                    bundled skills (e.g. remote-browser-extension)
 scripts/bebok.mjs          doctor / full-build-dev / full-build-app / engine / client
-scripts/release.md         release runbook        .github/workflows/{ci,release}.yml
+scripts/release.mjs        guided release         .github/workflows/{ci,release}.yml
 ```
 
 Tests:
@@ -425,14 +423,11 @@ Copy the tree into a named volume first if `npm ci` over the bind mount is slow.
 `npm run release` - the script suggests the version from the commits, drafts
 the changelog, opens a `release/X.Y.Z` PR; CI builds a draft release from it;
 merging publishes it and installed desktop apps update themselves. Never
-assemble releases by hand. [CONTRIBUTING.md](CONTRIBUTING.md#releasing)
-([PL](CONTRIBUTING.pl.md)) has the three steps; CI internals are in
-[scripts/release.md](scripts/release.md).
+assemble releases by hand. Details: [AGENTS.md](AGENTS.md).
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) (Polish: [CONTRIBUTING.pl.md](CONTRIBUTING.pl.md))
-and [AGENTS.md](AGENTS.md).
+See [AGENTS.md](AGENTS.md).
 
 ## License
 

@@ -10,9 +10,9 @@ name: Release
 #
 # Any other push to main (version already tagged) stops after preflight.
 # Normal flow: `node scripts/release.mjs X.Y.Z` -> review/test the draft -> merge.
-# Full runbook: scripts/release.md
+# Release flow: AGENTS.md (Releasing) and scripts/release.mjs
 #
-# Signing is OPTIONAL and gated on repository secrets (see scripts/release.md):
+# Signing is OPTIONAL and gated on repository secrets:
 #   WINDOWS_CERT_PFX_BASE64 + WINDOWS_CERT_PASSWORD  -> Authenticode-sign .exe/.msi
 #   GPG_PRIVATE_KEY + GPG_PASSPHRASE                  -> .asc detached signatures (Linux + SHA256SUMS)
 # The updater signature is NOT optional: installed apps only accept bundles
@@ -322,7 +322,7 @@ jobs:
         if: env.TAURI_SIGNING_PRIVATE_KEY == ''
         shell: bash
         run: |
-          echo "::error title=Updater signing key missing::TAURI_SIGNING_PRIVATE_KEY is not set. Installed desktop apps only accept signed bundles (tauri.conf.json plugins.updater.pubkey); see scripts/release.md."
+          echo "::error title=Updater signing key missing::TAURI_SIGNING_PRIVATE_KEY is not set. Installed desktop apps only accept signed bundles (tauri.conf.json plugins.updater.pubkey)."
           exit 1
 
       # ---- engine -----------------------------------------------------------
