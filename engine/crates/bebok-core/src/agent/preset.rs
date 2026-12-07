@@ -655,7 +655,13 @@ mod tests {
             !prompt.contains("Spawn work ONLY through"),
             "{name}: delegation wording leaked: {prompt}"
         );
-        for token in ["`task`", "`fleet`", "`task_", "`Fleet:`", "`mcp__bebok__task"] {
+        for token in [
+            "`task`",
+            "`fleet`",
+            "`task_",
+            "`Fleet:`",
+            "`mcp__bebok__task",
+        ] {
             assert!(
                 !prompt.contains(token),
                 "{name}: {token} leaked into CLI prompt: {prompt}"

@@ -12,6 +12,12 @@
 
 ### Fixes
 
+- Grok CLI provider (`grok-cli`) no longer cancels every shell call with
+  "User cancelled the execution". The engine pre-granted Claude's tool names
+  (`Bash`, `Edit`, `Write`), which grant nothing on Grok, so its native
+  `run_terminal_command` was never approved in a headless run. The engine now
+  pre-grants Grok's own names and denies its mutating tools whenever Bebok's
+  tools are mounted, so the shell goes through `bebok_turn__bash`.
 - Grok CLI provider (`grok-cli`) no longer burns a turn on its native
   `spawn_subagent` tool. Spawning a subagent needs an interactive approval,
   so every headless attempt ended with "User cancelled the execution".
