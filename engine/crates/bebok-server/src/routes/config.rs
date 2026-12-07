@@ -175,6 +175,10 @@ pub async fn get_config(
 /// configuration is shared by every project.
 const GLOBAL_ONLY_KEYS: [&str; 2] = ["providers", "api_key"];
 
+/// `share.*` keys that only the `global` scope may hold: the tunnel binary
+/// and the master toggle are machine-wide settings.
+const GLOBAL_ONLY_SHARE_KEYS: [&str; 2] = ["share.enabled", "share.ngrok_authtoken"];
+
 /// `PUT /config?directory=[&scope=global][&replace=true]` -> write a config
 /// delta to a scope in `bebok.db` and reload. `providers` / `api_key` are
 /// accepted only with `scope=global` (400 otherwise). Returns the resolved
@@ -204,15 +208,27 @@ pub async fn put_config(
     // deleted); partial bodies merge top-level keys.
     let scope_global = q.scope.as_deref() == Some("global");
     let replace = q.replace.unwrap_or(false);
-    if !scope_global
-        && let Some(key) = GLOBAL_ONLY_KEYS
+    if !scope_global {
+        if let Some(key) = GLOBAL_ONLY_KEYS
             .iter()
             .find(|k| delta.get(**k).is_some_and(|v| !v.is_null()))
-    {
-        return Err(ApiError::bad_request(format!(
-            "'{key}' is global-only (providers are shared by all projects); use ?scope=global"
-        ))
-        .into_response());
+        {
+            return Err(ApiError::bad_request(format!(
+                "'{key}' is global-only (providers are shared by all projects); use ?scope=global"
+            ))
+            .into_response());
+        }
+        if let Some(share) = delta.get("share").and_then(|v| v.as_object())
+            && let Some(key) = GLOBAL_ONLY_SHARE_KEYS.iter().find(|k| {
+                let field = k.strip_prefix("share.").unwrap_or(*k);
+                share.get(field).is_some_and(|v| !v.is_null())
+            })
+        {
+            return Err(ApiError::bad_request(format!(
+                "'{key}' is global-only (the share tunnel is a machine-wide setting); use ?scope=global"
+            ))
+            .into_response());
+        }
     }
     let db = instance.config_db_path().to_path_buf();
     let scope_id = if scope_global {

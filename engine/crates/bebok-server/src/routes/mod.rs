@@ -38,6 +38,7 @@ pub mod pty;
 pub mod question;
 pub mod schedules;
 pub mod session;
+pub mod share;
 pub mod ssh;
 pub mod stats;
 pub mod tools;
@@ -297,6 +298,19 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/xdebug/session/{id}/property", get(xdebug::property))
         .route("/xdebug/session/{id}/eval", post(xdebug::eval))
         .route("/xdebug/session/{id}/{action}", post(xdebug::action))
+        // Session sharing (PR1): host routes (capability-token gated like the rest).
+        .route(
+            "/session/{id}/share",
+            post(share::create_share).get(share::share_status),
+        )
+        .route("/share/{invite_id}", delete(share::revoke_invite))
+        .route("/share/{invite}/qr.svg", get(share::invite_qr))
+        .route("/share/join/{req}/decide", post(share::decide_join))
+        .route(
+            "/share/guest/{id}",
+            delete(share::drop_guest).patch(share::patch_guest),
+        )
+        .route("/share/probe", get(share::probe))
         .route("/event", get(events::event_stream))
         .route(
             "/debug/log",

@@ -25,6 +25,7 @@ mod middleware;
 mod routes;
 mod server;
 mod services;
+pub mod share_server;
 mod state;
 
 /// Default `RUST_LOG` when the environment does not set one. chromiumoxide's

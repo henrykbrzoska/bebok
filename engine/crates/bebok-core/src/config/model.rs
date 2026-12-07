@@ -262,6 +262,41 @@ impl Default for SshConfig {
     }
 }
 
+/// Session sharing config (`share`, PR1 host cz.2).
+///
+/// When `enabled`, the host may create guest invites for a session
+/// (`POST /session/{id}/share`) served through the guest router
+/// (`share_server.rs`). Off by default. `enabled` and `ngrok_authtoken` are
+/// global-only (the tunnel credential is a machine-wide secret); the
+/// remaining keys may be overridden per project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShareConfig {
+    /// Master toggle: when false, share routes answer 403.
+    pub enabled: bool,
+    /// ngrok authtoken (empty = resolve from `NGROK_AUTHTOKEN` env).
+    /// Redacted in GET /config like any `*_token` secret.
+    pub ngrok_authtoken: String,
+    /// Default invite lifetime (minutes).
+    pub default_ttl_minutes: u32,
+    /// Max concurrent guests per session.
+    pub max_guests: u32,
+    /// Tools the guest router exposes via `POST /s/api/mcp`.
+    pub guest_tools: Vec<String>,
+}
+
+impl Default for ShareConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ngrok_authtoken: String::new(),
+            default_ttl_minutes: 60,
+            max_guests: 4,
+            guest_tools: Vec::new(),
+        }
+    }
+}
+
 /// AST-aware structural search config (`ast_search`).
 ///
 /// When `enabled`, the agent can use the `code_ast` tool to query the AST shape
@@ -445,6 +480,9 @@ pub struct ResolvedConfig {
     /// Remote-server access through the `ssh` tool (on by default).
     #[serde(default)]
     pub ssh: SshConfig,
+    /// Session sharing (off by default; opt-in globally).
+    #[serde(default)]
+    pub share: ShareConfig,
 }
 
 impl Default for ResolvedConfig {
@@ -480,6 +518,7 @@ impl Default for ResolvedConfig {
             code_index: CodeIndexConfig::default(),
             ast_search: AstSearchConfig::default(),
             ssh: SshConfig::default(),
+            share: ShareConfig::default(),
         }
     }
 }
@@ -762,6 +801,11 @@ impl ResolvedConfigBuilder {
 
     pub fn ssh(mut self, ssh: SshConfig) -> Self {
         self.inner.ssh = ssh;
+        self
+    }
+
+    pub fn share(mut self, share: ShareConfig) -> Self {
+        self.inner.share = share;
         self
     }
 

@@ -29,13 +29,14 @@ pub use model::{
     DEFAULT_CONTEXT_BUDGET, DEFAULT_DELEGATION_MAX_CONCURRENT, DEFAULT_MAX_TOKENS, DEFAULT_MODEL,
     DEFAULT_TOOL_OUTPUT_CAP, DelegationConfig, FleetConfig, FleetMember, MAX_CUSTOM_CSS_FILES,
     MAX_CUSTOM_CSS_LEN, MAX_DELEGATION_MAX_CONCURRENT, ResolvedConfig, ResolvedConfigBuilder,
-    SshConfig, UiConfig,
+    ShareConfig, SshConfig, UiConfig,
 };
 
 // --- loader (load/apply/merge_providers/parse_thinking/provider_from_model) ---
 pub use loader::{
     Layer, apply, apply_code_graph, apply_code_index, apply_code_map, apply_delegation,
-    apply_layer, apply_ssh, load, merge_providers, parse_thinking, provider_from_model,
+    apply_layer, apply_share, apply_ssh, load, merge_providers, parse_thinking,
+    provider_from_model,
 };
 
 // --- store (the config DB is the only config source) ---

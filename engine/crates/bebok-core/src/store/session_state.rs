@@ -334,6 +334,18 @@ impl SessionState {
         self.max_message_index.fetch_max(idx + 1, Ordering::Relaxed);
     }
 
+    /// Append a fully built message (session sharing: a guest's prompt or
+    /// working reply carries `meta.author`), persist it and return its index.
+    pub async fn append_message(&self, message: crate::session::Message) -> usize {
+        let idx = {
+            let mut messages = self.messages.write().await;
+            messages.push(message);
+            messages.len() - 1
+        };
+        self.persist_message_at(idx).await;
+        idx
+    }
+
     /// Append the user prompt message and persist it. Returns its index.
     pub async fn append_user_message(&self, text: &str) -> Result<usize> {
         self.append_user_message_with_attachments(text, Vec::new())

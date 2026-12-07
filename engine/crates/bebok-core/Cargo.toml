@@ -30,8 +30,10 @@ bebok-mcp = { path = "../bebok-mcp" }
 bebok-skills = { path = "../bebok-skills" }
 bebok-tools = { path = "../bebok-tools" }
 
+ngrok = { version = "0.19", default-features = false, features = ["ring"] }
 regex.workspace = true
 reqwest.workspace = true
+url.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

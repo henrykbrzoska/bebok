@@ -16,6 +16,58 @@
   </button>
 </div>
 
+
+<div class="card" data-testid="share-card">
+  <h3>{{ t('settings.shareTitle') }}</h3>
+  <p class="card-sub">{{ t('settings.shareHint') }}</p>
+
+  <label class="share-toggle">
+    <input
+      type="checkbox"
+      [checked]="shareEnabled()"
+      (change)="toggleShare($any($event.target).checked)"
+      [disabled]="shareSaving()"
+      data-testid="share-enabled"
+    />
+    <span>{{ t('settings.shareEnabled') }}</span>
+  </label>
+
+  <label class="field share-path">
+    <span class="micro-label">{{ t('settings.sharePath') }}</span>
+    <input
+      type="text"
+      [value]="sharePath()"
+      (input)="sharePath.set($any($event.target).value)"
+      [placeholder]="t('settings.sharePathPlaceholder')"
+      [disabled]="!shareEnabled() || shareSaving()"
+      data-testid="share-path"
+    />
+  </label>
+  <p class="faint small">{{ t('settings.sharePathHint') }}</p>
+
+  <div class="share-status">
+    <span class="dot {{ shareStatusTone() }}" aria-hidden="true"></span>
+    <span class="small" data-testid="share-status">{{ shareStatusText() }}</span>
+    @if (shareProbe()?.publicUrl) {
+      <code class="mono small" data-testid="share-public-url">{{ shareProbe()?.publicUrl }}</code>
+    }
+    <button
+      type="button"
+      class="btn btn-text"
+      (click)="probeShare()"
+      [disabled]="shareProbing()"
+      data-testid="share-probe"
+    >{{ shareProbing() ? t('settings.shareProbing') : t('settings.shareProbe') }}</button>
+    <button
+      type="button"
+      class="btn"
+      (click)="saveShare()"
+      [disabled]="shareSaving()"
+      data-testid="share-save"
+    >{{ shareSaving() ? t('settings.shareSaving') : t('settings.shareSave') }}</button>
+  </div>
+</div>
+
 <div class="card">
   <h3>{{ t('settings.pluginsTitle') }}</h3>
   <p class="card-sub">{{ t('settings.pluginsHint') }}</p>

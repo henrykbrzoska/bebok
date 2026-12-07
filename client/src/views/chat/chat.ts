@@ -42,6 +42,8 @@ import { ModelSelect } from '../../ui/model-select/model-select';
 import { PermissionPopup } from '../../ui/permission-popup/permission-popup';
 import { QuestionDialog, type AnsweredQuestion } from '../../ui/question-dialog/question-dialog';
 import { QuestionRecord } from '../../ui/question-dialog/question-record';
+import { ShareDialog } from '../../ui/share-dialog/share-dialog';
+import { ShareJoinPopup } from '../../ui/share-join-popup/share-join-popup';
 import { SshPromptPopup } from '../../ui/ssh-prompt/ssh-prompt';
 import { TaskProgressLine } from '../../ui/task-progress-line/task-progress-line';
 import { ToastHost } from '../../ui/toast/toast-host';
@@ -225,6 +227,8 @@ function persistDrafts(drafts: Record<string, string>): void {
     QuestionDialog,
     QuestionRecord,
     SshPromptPopup,
+    ShareDialog,
+    ShareJoinPopup,
     MessageRowComponent,
     ToolRunRowComponent,
     TaskProgressLine,
@@ -258,8 +262,13 @@ export class ChatView implements OnInit, OnDestroy {
    */
   readonly sessionID = signal<string>('');
 
+  /** PR1 host: is the "Share session" dialog open? */
+  readonly shareOpen = signal(false);
+
   readonly meta = signal<SessionMeta | null>(null);
   private readonly directory = signal<string | null>(null);
+  /** Public view of the working directory (templates cannot read private fields). */
+  readonly workingDirectory = computed(() => this.directory() ?? '');
   readonly messages = signal<Message[]>([]);
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
@@ -1423,6 +1432,21 @@ export class ChatView implements OnInit, OnDestroy {
    * a fresh forked session and open it. Compaction is fork-based, so the
    * caller navigates to the new id rather than expecting an in-place change.
    */
+  /**
+   * PR1 host: open the sharing dialog for the open session (`ShareStore` loads
+   * the invites/guests/tunnel on demand, so nothing is fetched until here).
+   */
+  openShare(): void {
+    if (!this.sessionID()) {
+      return;
+    }
+    this.shareOpen.set(true);
+  }
+
+  closeShare(): void {
+    this.shareOpen.set(false);
+  }
+
   async compactNow(): Promise<void> {
     if (!this.canCompact()) {
       return;

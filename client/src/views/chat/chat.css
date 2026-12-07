@@ -185,6 +185,26 @@
   cursor: not-allowed;
 }
 
+.tb-share {
+  flex: 0 0 auto;
+  font-size: var(--fs-12);
+  padding: 4px 12px;
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control-sm);
+  color: var(--text-muted);
+}
+
+.tb-share:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.tb-share:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .tb-abort {
   flex: 0 0 auto;
   font-size: var(--fs-12);

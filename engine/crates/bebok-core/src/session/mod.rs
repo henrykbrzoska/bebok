@@ -167,6 +167,27 @@ pub struct MessageMeta {
     /// The model used to produce this message (assistant messages only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Who wrote this message when it was not the host (session sharing:
+    /// `{ kind: "guest", nick }`). Absent for the host's own messages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<MessageAuthor>,
+}
+
+/// Author of a message written by someone other than the host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MessageAuthor {
+    /// `guest` for a session-sharing guest.
+    pub kind: String,
+    pub nick: String,
+}
+
+impl MessageAuthor {
+    pub fn guest(nick: &str) -> Self {
+        Self {
+            kind: "guest".to_string(),
+            nick: nick.to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -189,6 +210,7 @@ impl Message {
                 created_at: now_ms(),
                 agent: None,
                 model: None,
+                author: None,
             },
         }
     }

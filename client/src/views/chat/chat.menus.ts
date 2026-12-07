@@ -19,6 +19,8 @@ export interface ChatMessagePayload {
     copyText: () => void;
     rollback?: () => void;
     quoteInComposer?: (text: string) => void;
+    /** PR1 host: open the session sharing dialog from the message menu. */
+    shareSession?: () => void;
   };
 }
 
@@ -30,6 +32,21 @@ export interface ChatToolPayload {
     copyOutput: () => void;
     copyInput?: () => void;
   };
+}
+
+/** PR1 host: "Share session" entry, only when the view wired a handler. */
+function shareItem(share?: () => void): ContextMenuItem[] {
+  return share
+    ? [
+        {
+          id: 'share-session',
+          labelKey: 'share.open',
+          icon: '🔗',
+          separated: true,
+          run: () => share(),
+        },
+      ]
+    : [];
 }
 
 function selectionItem(selection: string): ContextMenuItem[] {
@@ -64,6 +81,7 @@ export const CHAT_USER_PROVIDER: ContextMenuProvider<ChatMessagePayload> = {
         run: () => data.actions.rollback?.(),
       });
     }
+    items.push(...shareItem(data.actions.shareSession));
     return items;
   },
 };
@@ -88,6 +106,7 @@ export const CHAT_ASSISTANT_PROVIDER: ContextMenuProvider<ChatMessagePayload> = 
         run: () => data.actions.quoteInComposer?.(data.text),
       });
     }
+    items.push(...shareItem(data.actions.shareSession));
     return items;
   },
 };

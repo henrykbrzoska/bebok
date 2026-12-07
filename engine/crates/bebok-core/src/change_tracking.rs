@@ -49,6 +49,10 @@ struct SnapshotMeta {
     /// Snapshot file name inside `changes/` (only when `existed`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     file: Option<String>,
+    /// Who made the change when it was not the host's agent (session
+    /// sharing: `guest:<nick>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    author: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -86,6 +90,10 @@ pub struct ChangeEntry {
     /// F9-6: true when the change came from a descendant session.
     #[serde(rename = "isChild")]
     pub is_child: bool,
+    /// Session sharing: who made the change when it was a guest
+    /// (`guest:<nick>`); absent for the host's own agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
 }
 
 impl ChangeEntry {
@@ -150,13 +158,30 @@ impl Tracker {
     /// a snapshot already exists for it. Returns `Ok(true)` when a new snapshot
     /// was captured, `Ok(false)` when one existed already.
     pub fn snapshot_before_write(&self, input: &str) -> Result<bool, String> {
+        self.snapshot_before_write_by(input, None)
+    }
+
+    /// [`Self::snapshot_before_write`] that also records who made the change
+    /// (session-sharing guests). An existing entry without an author gets it.
+    pub fn snapshot_before_write_by(
+        &self,
+        input: &str,
+        author: Option<&str>,
+    ) -> Result<bool, String> {
         let rel = normalize_rel(input)?;
         let full = bebok_tools::resolve_in_root(&self.root, &rel)?;
         let _guard = INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut index = self.read_index();
-        if index.entries.iter().any(|e| e.path == rel) {
+        if let Some(entry) = index.entries.iter_mut().find(|e| e.path == rel) {
+            if entry.author.is_none()
+                && let Some(author) = author
+            {
+                entry.author = Some(author.to_string());
+                self.write_index(&index)?;
+            }
             return Ok(false);
         }
+        let author = author.map(str::to_string);
         std::fs::create_dir_all(&self.changes_dir)
             .map_err(|e| format!("cannot create changes dir: {e}"))?;
         let meta = match std::fs::read(&full) {
@@ -168,12 +193,14 @@ impl Tracker {
                     path: rel,
                     existed: true,
                     file: Some(name),
+                    author,
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => SnapshotMeta {
                 path: rel,
                 existed: false,
                 file: None,
+                author,
             },
             Err(e) => return Err(format!("cannot read {input}: {e}")),
         };
@@ -206,6 +233,7 @@ impl Tracker {
                     session_id: String::new(),
                     agent: String::new(),
                     is_child: false,
+                    author: meta.author.clone(),
                 }
             })
             .collect()

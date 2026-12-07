@@ -28,6 +28,7 @@ dirs.workspace = true
 reqwest = { version = "0.12", features = ["json"] }
 chrono.workspace = true
 uuid.workspace = true
+qrcode = "0.15.0"
 
 [dev-dependencies]
 # `oneshot` in the auth middleware tests (drives the assembled Router without

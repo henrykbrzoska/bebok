@@ -47,6 +47,16 @@
 //! `POST /cli-hook/{session}/stop` when a managed-profile CLI turn (Claude Code)
 //! ends. `changedFiles` is the number of paths the change tracker holds for the
 //! session at that moment (`Tracker::tracked_count`), not a per-turn diff.
+//!
+//! Session sharing (PR1): `share.tunnel` (`properties`:
+//! `{ state, url?, error? }`, `state` one of `starting` / `up` / `failed` /
+//! `closed`), `share.join.asked` (`properties`:
+//! `{ requestID, inviteID, nick }` — a guest waits for host approval; answer
+//! with `POST /share/join/{requestID}/decide` `{ approve }`),
+//! `share.join.resolved` (`properties`: `{ requestID, outcome }`, `outcome`
+//! one of `approved` / `rejected`), `share.guest.joined` (`properties`:
+//! `{ guestID, nick, inviteID }`) and `share.guest.left` (`properties`:
+//! `{ guestID, nick? }`).
 
 use tokio::sync::broadcast;
 
@@ -203,13 +213,115 @@ impl Event {
             "total": total,
         }))
     }
+
+    /// Share tunnel state: `share.tunnel` with `{ state, url?, error? }`.
+    pub fn share_tunnel(
+        directory: &str,
+        state: &str,
+        url: Option<&str>,
+        error: Option<&str>,
+    ) -> Self {
+        let mut properties = serde_json::json!({ "state": state });
+        if let Some(url) = url {
+            properties["url"] = serde_json::json!(url);
+        }
+        if let Some(error) = error {
+            properties["error"] = serde_json::json!(error);
+        }
+        Self::new("share.tunnel", directory, "").with_properties(properties)
+    }
+
+    /// A guest asked to join: `share.join.asked` with `{ requestID, inviteID, nick }`.
+    pub fn share_join_asked(
+        directory: &str,
+        session_id: &str,
+        request_id: &str,
+        invite_id: &str,
+        nick: &str,
+    ) -> Self {
+        Self::new("share.join.asked", directory, session_id).with_properties(serde_json::json!({
+            "requestID": request_id,
+            "inviteID": invite_id,
+            "nick": nick,
+        }))
+    }
+
+    /// A join request was resolved: `share.join.resolved` with `{ requestID, outcome }`.
+    pub fn share_join_resolved(
+        directory: &str,
+        session_id: &str,
+        request_id: &str,
+        outcome: &str,
+    ) -> Self {
+        Self::new("share.join.resolved", directory, session_id).with_properties(serde_json::json!({
+            "requestID": request_id,
+            "outcome": outcome,
+        }))
+    }
+
+    /// A guest joined: `share.guest.joined` with `{ guestID, nick, inviteID }`.
+    pub fn share_guest_joined(
+        directory: &str,
+        session_id: &str,
+        guest_id: &str,
+        nick: &str,
+        invite_id: &str,
+    ) -> Self {
+        Self::new("share.guest.joined", directory, session_id).with_properties(serde_json::json!({
+            "guestID": guest_id,
+            "nick": nick,
+            "inviteID": invite_id,
+        }))
+    }
+
+    /// A guest left: `share.guest.left` with `{ guestID }`.
+    pub fn share_guest_left(directory: &str, session_id: &str, guest_id: &str) -> Self {
+        Self::new("share.guest.left", directory, session_id).with_properties(serde_json::json!({
+            "guestID": guest_id,
+        }))
+    }
+
+    /// A guest's role or nickname changed: `share.guest.updated` with
+    /// `{ guestID, nick, role }`.
+    pub fn share_guest_updated(
+        directory: &str,
+        session_id: &str,
+        guest_id: &str,
+        nick: &str,
+        role: &str,
+    ) -> Self {
+        Self::new("share.guest.updated", directory, session_id)
+            .with_properties(serde_json::json!({ "guestID": guest_id, "nick": nick, "role": role }))
+    }
+
+    /// A guest turn lease started or ended. `kind` is `share.turn.started` or
+    /// `share.turn.ended`; `outcome` (ended only) is `completed`, `aborted`
+    /// or `revoked`.
+    pub fn share_turn(
+        kind: &str,
+        directory: &str,
+        session_id: &str,
+        lease_id: &str,
+        guest_id: &str,
+        nick: &str,
+        outcome: Option<&str>,
+    ) -> Self {
+        let mut properties = serde_json::json!({
+            "leaseID": lease_id,
+            "guestID": guest_id,
+            "nick": nick,
+        });
+        if let Some(outcome) = outcome {
+            properties["outcome"] = serde_json::json!(outcome);
+        }
+        Self::new(kind, directory, session_id).with_properties(properties)
+    }
 }
 
 #[derive(Clone)]
 pub struct EventBus {
     tx: broadcast::Sender<Event>,
 }
-
 impl EventBus {
     pub fn new(capacity: usize) -> Self {
         let (tx, _) = broadcast::channel(capacity);
