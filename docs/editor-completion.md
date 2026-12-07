@@ -1,5 +1,11 @@
 # Explorer editor — autocomplete without AI (handoff)
 
+> **1.16.1:** speed + per-language filtering implemented — see
+> [`editor-completion-perf-plan.md`](./editor-completion-perf-plan.md)
+> (background index, per-language buckets, O(n·m) scorer, buffer parse
+> cache, client throttle + abort). Measured on this repo (release build):
+> first answer 1.47 s → 50 ms, warm p50 9–26 ms → 0.3–3.7 ms.
+
 > Status: **Steps 1–3 implemented and tested; Lapce-style ranking and a
 > syntactic Step 4 (members after `.` / `->` / `::`, no type inference) done.** Engine: `agent/symbol_index.rs`,
 > `agent/complete.rs`, `POST /fs/complete`. Client: `explorer-complete.ts`

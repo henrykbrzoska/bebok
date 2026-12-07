@@ -1053,11 +1053,12 @@ export class EngineClient {
   }
 
   /** Editor completion for the unsaved buffer (Explorer editor popup). */
-  fsComplete(directory: string, body: FsCompleteRequest): Promise<FsCompleteResponse> {
+  fsComplete(directory: string, body: FsCompleteRequest, signal?: AbortSignal): Promise<FsCompleteResponse> {
     return this.request<FsCompleteResponse>(
       'POST',
       `/fs/complete?directory=${encodeURIComponent(directory)}`,
       body,
+      signal,
     );
   }
 
@@ -2108,9 +2109,14 @@ export class EngineClient {
     return conn;
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async request<T>(
+    method: string,
+    path: string,
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
     const conn = this.requireConnection();
-    const init: RequestInit = { method };
+    const init: RequestInit = signal ? { method, signal } : { method };
     if (body !== undefined) {
       init.body = JSON.stringify(body);
     }

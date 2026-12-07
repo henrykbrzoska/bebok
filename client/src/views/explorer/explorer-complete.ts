@@ -30,6 +30,31 @@ export function utf8Offset(text: string, index: number): number {
   return new TextEncoder().encode(text.slice(0, Math.max(0, index))).length;
 }
 
+/**
+ * Can an answer requested for `(reqText, reqCaret)` still be shown now that
+ * the buffer is `(curText, curCaret)`? Yes when the caret is still in the
+ * same word: same word start and unchanged text before it (typing or
+ * Backspace inside the word). Returns the current prefix to re-rank the
+ * answer with, or `null` when the answer is stale.
+ */
+export function reusablePrefix(
+  reqText: string,
+  reqCaret: number,
+  curText: string,
+  curCaret: number,
+  php: boolean,
+): string | null {
+  const start = reqCaret - prefixAt(reqText, reqCaret, php).length;
+  const prefix = prefixAt(curText, curCaret, php);
+  if (curCaret - prefix.length !== start) {
+    return null;
+  }
+  if (curText !== reqText && curText.slice(0, start) !== reqText.slice(0, start)) {
+    return null;
+  }
+  return prefix;
+}
+
 /** True for a PHP source path (variables carry a `$` in completion labels). */
 export function isPhpPath(path: string | null | undefined): boolean {
   return !!path && /\.php$/i.test(path);
