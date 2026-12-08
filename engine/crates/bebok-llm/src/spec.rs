@@ -384,6 +384,7 @@ impl ProviderExtraField {
         Self::of_type(key, label, placeholder, ProviderFieldType::Url)
     }
 
+    #[allow(dead_code)] // no built-in field is required today; kept for declaring new ones
     fn required(mut self) -> Self {
         self.required = true;
         self
@@ -445,15 +446,13 @@ fn builtin_extra_fields(name: &str) -> Vec<ProviderExtraField> {
             ProviderExtraField::text(
                 "oauth_client_id",
                 "OAuth client ID",
-                "GitHub OAuth App client ID (web flow)",
-            )
-            .required(),
+                "optional: default device flow client (VS Code), or your GitHub OAuth App client ID",
+            ),
             ProviderExtraField::password(
                 "oauth_client_secret",
                 "OAuth client secret",
-                "GitHub OAuth App client secret",
-            )
-            .required(),
+                "optional: only for the web flow (GitHub OAuth App secret)",
+            ),
             ProviderExtraField::url(
                 "oauth_redirect_uri",
                 "Redirect URI",
@@ -780,8 +779,8 @@ mod catalog_tests {
         assert_eq!(
             fields,
             vec![
-                ("oauth_client_id", ProviderFieldType::Text, true),
-                ("oauth_client_secret", ProviderFieldType::Password, true),
+                ("oauth_client_id", ProviderFieldType::Text, false),
+                ("oauth_client_secret", ProviderFieldType::Password, false),
                 ("oauth_redirect_uri", ProviderFieldType::Url, false),
                 ("editor_version", ProviderFieldType::Text, false),
                 ("integration_id", ProviderFieldType::Text, false),
@@ -789,7 +788,9 @@ mod catalog_tests {
         );
         assert_eq!(
             copilot.extra_fields[0].placeholder.as_deref(),
-            Some("GitHub OAuth App client ID (web flow)")
+            Some(
+                "optional: default device flow client (VS Code), or your GitHub OAuth App client ID"
+            )
         );
     }
 

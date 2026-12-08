@@ -1043,6 +1043,28 @@ export interface CopilotAuthorizeStart {
   expiresIn: number;
 }
 
+/**
+ * `POST /providers/copilot/device/start` answer: one GitHub Device Flow login
+ * (used when no OAuth App client secret is configured).
+ */
+export interface CopilotDeviceStart {
+  loginId: string;
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete?: string | null;
+  /** Seconds until the user code expires. */
+  expiresIn: number;
+  /** Minimum seconds between polls, as GitHub suggests. */
+  interval: number;
+  mode: 'device';
+}
+
+/**
+ * Any login start the Copilot flow can return: the web-OAuth session
+ * (`loopback` / `paste`) or the Device Flow session (`device`). Narrow on `mode`.
+ */
+export type CopilotAuthorizeResult = CopilotAuthorizeStart | CopilotDeviceStart;
+
 /** `GET /providers/copilot/login/{id}` answer: poll state of one login. */
 export interface CopilotLoginPoll {
   status: 'pending' | 'done' | 'failed';

@@ -20,6 +20,7 @@ import {
   CliProbeResult,
   CliProfilePreview,
   CopilotAuthorizeStart,
+  CopilotDeviceStart,
   CopilotStatus,
   ProviderKind,
 } from '../../core/engine.dtos';
@@ -82,7 +83,14 @@ export class ProvidersTab {
   readonly exchanging = signal(false);
   /** Inline error of the last login/logout attempt. */
   readonly copilotError = signal<string | null>(null);
+  /** Device Flow session (`POST /providers/copilot/device/start`), no client secret. */
+  readonly copilotDevice = signal<CopilotDeviceStart | null>(null);
+  /** True after the user code was copied (inline feedback). */
+  readonly copilotCodeCopied = signal(false);
+  /** Current time, ticked once a second while a Device Flow login is shown. */
+  readonly copilotNow = signal(Date.now());
   private copilotTimer: ReturnType<typeof setInterval> | null = null;
+  private copilotTicker: ReturnType<typeof setInterval> | null = null;
   private copilotDeadline = 0;
 
   constructor() {
@@ -147,6 +155,8 @@ export class ProvidersTab {
     this.store.providerModelsError.set(null);
     this.stopCopilotPolling();
     this.copilotAuth.set(null);
+    this.copilotDevice.set(null);
+    this.copilotCodeCopied.set(false);
     this.copilotError.set(null);
     this.pastedCode.set('');
     if (this.catalog.needsOAuthLogin(name)) {
@@ -265,6 +275,10 @@ export class ProvidersTab {
     if (this.copilotStarting() || this.copilotPolling() || this.exchanging()) {
       return;
     }
+    const provider = this.selected();
+    if (provider && this.useDeviceFlow(provider)) {
+      return this.startCopilotDevice();
+    }
     this.copilotStarting.set(true);
     this.copilotError.set(null);
     this.pastedCode.set('');
@@ -286,10 +300,85 @@ export class ProvidersTab {
     }
   }
 
+  /**
+   * Device Flow is used when the provider has no OAuth App client secret
+   * (`oauth_client_secret` empty); otherwise the web-OAuth flow runs.
+   */
+  useDeviceFlow(provider: ProviderDraft): boolean {
+    return this.extraValue(provider, 'oauth_client_secret').trim() === '';
+  }
+
+  /**
+   * Start a GitHub Device Flow login. The user copies the short code, enters
+   * it at `verificationUri`, and the 2 s poll of `GET .../login/{id}` picks up
+   * the approval. Nothing is opened automatically: the link is shown instead.
+   */
+  async startCopilotDevice(): Promise<void> {
+    if (this.copilotStarting() || this.copilotPolling() || this.exchanging()) {
+      return;
+    }
+    this.copilotStarting.set(true);
+    this.copilotError.set(null);
+    this.copilotCodeCopied.set(false);
+    this.pastedCode.set('');
+    try {
+      const started = await this.engine.authorizeCopilotDevice();
+      this.copilotDevice.set(started);
+      this.copilotPolling.set(true);
+      this.copilotDeadline = Date.now() + started.expiresIn * 1000;
+      this.stopCopilotPolling();
+      this.copilotNow.set(Date.now());
+      this.copilotTimer = setInterval(() => void this.pollCopilotOnce(started.loginId), 2000);
+      this.copilotTicker = setInterval(() => this.copilotNow.set(Date.now()), 1000);
+    } catch (err) {
+      this.copilotError.set(this.store.describe(err));
+      this.copilotPolling.set(false);
+    } finally {
+      this.copilotStarting.set(false);
+    }
+  }
+
+  /** Seconds left on the Device Flow code, as `m:ss`. */
+  copilotRemaining(): string {
+    const secs = Math.max(0, Math.ceil((this.copilotDeadline - this.copilotNow()) / 1000));
+    const m = Math.floor(secs / 60);
+    const s = String(secs % 60).padStart(2, '0');
+    return `${m}:${s}`;
+  }
+
+  /** Copy the Device Flow user code (the big code the user types at GitHub). */
+  async copyCopilotUserCode(code: string): Promise<void> {
+    try {
+      await navigator.clipboard?.writeText(code);
+      this.copilotCodeCopied.set(true);
+    } catch {
+      this.copilotError.set(this.t('settings.copilotCopyFailed'));
+    }
+  }
+
+  /** Abandon a pending Device Flow login: stop polling, tell the engine. */
+  async cancelCopilotDevice(): Promise<void> {
+    const device = this.copilotDevice();
+    this.stopCopilotPolling();
+    this.copilotPolling.set(false);
+    this.copilotDevice.set(null);
+    this.copilotCodeCopied.set(false);
+    this.copilotError.set(null);
+    if (!device) {
+      return;
+    }
+    try {
+      await this.engine.cancelCopilotDevice(device.loginId);
+    } catch (err) {
+      this.copilotError.set(this.store.describe(err));
+    }
+  }
+
   private async pollCopilotOnce(loginId: string): Promise<void> {
     if (Date.now() >= this.copilotDeadline) {
       this.stopCopilotPolling();
       this.copilotPolling.set(false);
+      this.copilotDevice.set(null);
       this.copilotError.set(this.t('settings.copilotStateExpired'));
       return;
     }
@@ -299,10 +388,12 @@ export class ProvidersTab {
         this.stopCopilotPolling();
         this.copilotPolling.set(false);
         this.copilotAuth.set(null);
+        this.copilotDevice.set(null);
         await this.refreshCopilotStatus();
       } else if (poll.status === 'failed') {
         this.stopCopilotPolling();
         this.copilotPolling.set(false);
+        this.copilotDevice.set(null);
         this.copilotError.set(poll.error ?? this.t('settings.copilotFailed'));
       }
       // `pending` keeps polling until the deadline.
@@ -317,6 +408,10 @@ export class ProvidersTab {
     if (this.copilotTimer !== null) {
       clearInterval(this.copilotTimer);
       this.copilotTimer = null;
+    }
+    if (this.copilotTicker !== null) {
+      clearInterval(this.copilotTicker);
+      this.copilotTicker = null;
     }
   }
 

@@ -120,6 +120,125 @@ fn map_oauth_error(v: &Value) -> LlmError {
     LlmError::Provider(format!("GitHub OAuth: {detail}"))
 }
 
+// Device-flow helpers: no route calls them yet, so each is allowed to be unused
+// until the login route is wired up.
+/// GitHub's device-code endpoint (device flow: no client secret, no redirect).
+#[allow(dead_code)]
+pub const DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
+/// VS Code's public OAuth App client id. Device flow needs no secret, so this
+/// works out of the box; a config value (`oauth_client_id`) overrides it.
+#[allow(dead_code)]
+pub const DEFAULT_DEVICE_CLIENT_ID: &str = "Iv1.b507a08c87ecfe98";
+#[allow(dead_code)]
+const DEFAULT_DEVICE_EXPIRES_IN: u64 = 900;
+#[allow(dead_code)]
+const DEFAULT_DEVICE_INTERVAL_SECS: u64 = 5;
+
+/// Response of `POST /login/device/code`: what the user must enter, where.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceStart {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub verification_uri_complete: Option<String>,
+    pub expires_in: u64,
+    pub interval_secs: u64,
+}
+
+/// Outcome of one `POST /login/oauth/access_token` poll in the device flow.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DevicePoll {
+    Granted(String),
+    Pending,
+    SlowDown,
+    Denied(String),
+    Expired,
+}
+
+/// Starts the device flow: returns the user code and verification URL.
+#[allow(dead_code)]
+pub async fn device_start(client_id: &str) -> Result<DeviceStart, LlmError> {
+    let resp = reqwest::Client::new()
+        .post(DEVICE_CODE_URL)
+        .header("accept", "application/json")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("user-agent", bebok_version())
+        .body(form_encode(&[
+            ("client_id", client_id),
+            ("scope", COPILOT_SCOPE),
+        ]))
+        .send()
+        .await
+        .map_err(LlmError::Request)?;
+    let v = read_json(resp).await?;
+    parse_device_start(&v)
+}
+
+/// Parses the device-code response. Pure, so it is unit-tested offline.
+#[allow(dead_code)]
+fn parse_device_start(v: &Value) -> Result<DeviceStart, LlmError> {
+    if v["error"].as_str().is_some() {
+        return Err(map_oauth_error(v));
+    }
+    Ok(DeviceStart {
+        device_code: str_field(v, "device_code")?,
+        user_code: str_field(v, "user_code")?,
+        verification_uri: str_field(v, "verification_uri")?,
+        verification_uri_complete: v["verification_uri_complete"].as_str().map(str::to_string),
+        expires_in: v["expires_in"]
+            .as_u64()
+            .unwrap_or(DEFAULT_DEVICE_EXPIRES_IN),
+        interval_secs: v["interval"]
+            .as_u64()
+            .unwrap_or(DEFAULT_DEVICE_INTERVAL_SECS),
+    })
+}
+
+/// Polls once for the device-flow token. The caller sleeps `interval_secs`
+/// between polls (longer after [`DevicePoll::SlowDown`]).
+#[allow(dead_code)]
+pub async fn device_poll_once(client_id: &str, device_code: &str) -> Result<DevicePoll, LlmError> {
+    let resp = reqwest::Client::new()
+        .post(ACCESS_TOKEN_URL)
+        .header("accept", "application/json")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .header("user-agent", bebok_version())
+        .body(form_encode(&[
+            ("client_id", client_id),
+            ("device_code", device_code),
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ]))
+        .send()
+        .await
+        .map_err(LlmError::Request)?;
+    let v = read_json(resp).await?;
+    map_device_poll(&v)
+}
+
+/// Maps a device-flow poll body to its outcome. Pure, so it is unit-tested.
+#[allow(dead_code)]
+fn map_device_poll(v: &Value) -> Result<DevicePoll, LlmError> {
+    if let Some(token) = v["access_token"].as_str() {
+        return Ok(DevicePoll::Granted(token.to_string()));
+    }
+    match v["error"].as_str().unwrap_or("") {
+        "authorization_pending" => Ok(DevicePoll::Pending),
+        "slow_down" => Ok(DevicePoll::SlowDown),
+        "expired_token" => Ok(DevicePoll::Expired),
+        "access_denied" => {
+            let desc = v["error_description"].as_str().unwrap_or("").trim();
+            Ok(DevicePoll::Denied(if desc.is_empty() {
+                "the authorisation was refused".to_string()
+            } else {
+                desc.to_string()
+            }))
+        }
+        _ => Err(map_oauth_error(v)),
+    }
+}
+
 #[derive(Debug, Clone)]
 struct CopilotToken {
     token: String,
@@ -450,6 +569,85 @@ mod tests {
             LlmError::Provider(msg) => assert_eq!(msg, "GitHub OAuth: unknown error"),
             other => panic!("unexpected error variant: {other:?}"),
         }
+    }
+
+    #[test]
+    fn device_poll_maps_pending_and_terminal_states() {
+        let p = |v: Value| map_device_poll(&v).unwrap();
+        assert_eq!(
+            p(serde_json::json!({ "access_token": "gho_x", "token_type": "bearer" })),
+            DevicePoll::Granted("gho_x".into())
+        );
+        assert_eq!(
+            p(serde_json::json!({ "error": "authorization_pending" })),
+            DevicePoll::Pending
+        );
+        assert_eq!(
+            p(serde_json::json!({ "error": "slow_down" })),
+            DevicePoll::SlowDown
+        );
+        assert_eq!(
+            p(serde_json::json!({ "error": "expired_token" })),
+            DevicePoll::Expired
+        );
+        assert_eq!(
+            p(serde_json::json!({ "error": "access_denied", "error_description": "nope" })),
+            DevicePoll::Denied("nope".into())
+        );
+        assert_eq!(
+            p(serde_json::json!({ "error": "access_denied" })),
+            DevicePoll::Denied("the authorisation was refused".into())
+        );
+    }
+
+    #[test]
+    fn device_poll_unknown_error_is_an_oauth_error() {
+        let v = serde_json::json!({ "error": "unsupported_grant_type" });
+        match map_device_poll(&v) {
+            Err(LlmError::Provider(msg)) => assert_eq!(msg, "GitHub OAuth: unsupported_grant_type"),
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn device_start_applies_defaults_for_missing_timing() {
+        let v = serde_json::json!({
+            "device_code": "dc",
+            "user_code": "WDJB-MJHT",
+            "verification_uri": "https://github.com/login/device",
+        });
+        let s = parse_device_start(&v).unwrap();
+        assert_eq!(s.device_code, "dc");
+        assert_eq!(s.user_code, "WDJB-MJHT");
+        assert_eq!(s.verification_uri, "https://github.com/login/device");
+        assert_eq!(s.verification_uri_complete, None);
+        assert_eq!(s.expires_in, 900);
+        assert_eq!(s.interval_secs, 5);
+    }
+
+    #[test]
+    fn device_start_reads_all_fields_when_present() {
+        let v = serde_json::json!({
+            "device_code": "dc",
+            "user_code": "UC",
+            "verification_uri": "https://github.com/login/device",
+            "verification_uri_complete": "https://github.com/login/device?user_code=UC",
+            "expires_in": 600,
+            "interval": 10,
+        });
+        let s = parse_device_start(&v).unwrap();
+        assert_eq!(
+            s.verification_uri_complete.as_deref(),
+            Some("https://github.com/login/device?user_code=UC")
+        );
+        assert_eq!(s.expires_in, 600);
+        assert_eq!(s.interval_secs, 10);
+    }
+
+    #[test]
+    fn device_start_surfaces_oauth_error_body() {
+        let v = serde_json::json!({ "error": "incorrect_client_credentials" });
+        assert!(parse_device_start(&v).is_err());
     }
 
     #[test]

@@ -31,6 +31,7 @@ import {
   CliProbeResult,
   CliProfilePreview,
   CopilotAuthorizeStart,
+  CopilotDeviceStart,
   CopilotExchangeBody,
   CopilotExchangeResult,
   CopilotLoginPoll,
@@ -1225,8 +1226,24 @@ export class EngineClient {
   }
 
   /**
+   * `POST /providers/copilot/device/start` -> start a GitHub Device Flow login
+   * (`loginId`, `userCode`, `verificationUri`, `expiresIn`, `interval`).
+   * Used when the provider has no OAuth App client secret.
+   */
+  authorizeCopilotDevice(): Promise<CopilotDeviceStart> {
+    return this.request<CopilotDeviceStart>('POST', '/providers/copilot/device/start');
+  }
+
+  /** `POST /providers/copilot/device/cancel` -> abandon a pending Device Flow login. */
+  cancelCopilotDevice(loginId: string): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>('POST', '/providers/copilot/device/cancel', {
+      loginId,
+    });
+  }
+
+  /**
    * `GET /providers/copilot/login/{id}` -> `pending` | `done` | `failed`.
-   * The wait-for-callback poll, used only in `loopback` mode.
+   * The wait-for-callback poll (`loopback` mode) and the Device Flow poll.
    */
   pollCopilotLogin(loginId: string): Promise<CopilotLoginPoll> {
     return this.request<CopilotLoginPoll>(

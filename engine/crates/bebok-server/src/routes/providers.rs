@@ -130,7 +130,9 @@ pub async fn copilot_authorize(
         logins.retain(|_, s| {
             matches!(
                 s,
-                CopilotLoginState::AwaitingCode { .. } | CopilotLoginState::Exchanging
+                CopilotLoginState::AwaitingCode { .. }
+                    | CopilotLoginState::AwaitingDevice { .. }
+                    | CopilotLoginState::Exchanging
             )
         });
         logins.insert(
@@ -314,7 +316,9 @@ pub async fn copilot_login_status(
         .await
         .ok_or_else(|| ApiError::not_found("unknown Copilot login"))?;
     Ok(Json(match snapshot {
-        CopilotLoginState::AwaitingCode { .. } | CopilotLoginState::Exchanging => {
+        CopilotLoginState::AwaitingCode { .. }
+        | CopilotLoginState::AwaitingDevice { .. }
+        | CopilotLoginState::Exchanging => {
             json!({ "status": "pending" })
         }
         CopilotLoginState::Done { login } => json!({ "status": "done", "login": login }),
@@ -361,6 +365,177 @@ pub async fn copilot_status(State(state): State<AppState>) -> Json<Value> {
         // verbatim before a login is started.
         "redirectUri": copilot_redirect_uri(&db),
     }))
+}
+
+// ── GitHub Copilot device flow ──────────────────────────────────────────
+//
+// Same account linking as the web flow, but for machines without a browser
+// redirect: GitHub shows a `user_code` the user types at `verification_uri`,
+// while a background task polls until approval. No secret is required; the
+// protocol lives in `bebok_llm` (`device_start` / `device_poll_once`).
+
+use bebok_llm::{DEFAULT_DEVICE_CLIENT_ID, DevicePoll, device_poll_once, device_start};
+
+/// `POST /providers/copilot/device/start` -> `{loginId, userCode,
+/// verificationUri, verificationUriComplete, expiresIn, interval, mode:
+/// "device"}`. No secret required.
+pub async fn copilot_device_start(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    let db = state.store.config_db_path();
+    let client_id = copilot_device_client_id(&db);
+    let started = device_start(&client_id)
+        .await
+        .map_err(|e| ApiError::bad_gateway(e.to_string()))?;
+    let login_id = uuid::Uuid::new_v4().to_string();
+    let expires_at = now_secs().saturating_add(started.expires_in);
+    {
+        let mut logins = state.copilot_logins.lock().await;
+        logins.retain(|_, s| {
+            matches!(
+                s,
+                CopilotLoginState::AwaitingCode { .. }
+                    | CopilotLoginState::AwaitingDevice { .. }
+                    | CopilotLoginState::Exchanging
+            )
+        });
+        logins.insert(
+            login_id.clone(),
+            CopilotLoginState::AwaitingDevice {
+                device_code: started.device_code.clone(),
+                expires_at,
+                interval_secs: started.interval_secs,
+            },
+        );
+    }
+    tokio::spawn(device_poll_loop(
+        state.clone(),
+        login_id.clone(),
+        client_id,
+        started.device_code.clone(),
+        started.interval_secs,
+    ));
+    tokio::spawn(expire_login_later(
+        state.clone(),
+        login_id.clone(),
+        Duration::from_secs(started.expires_in),
+    ));
+    Ok(Json(json!({
+        "loginId": login_id,
+        "userCode": started.user_code,
+        "verificationUri": started.verification_uri,
+        "verificationUriComplete": started.verification_uri_complete,
+        "expiresIn": started.expires_in,
+        "interval": started.interval_secs,
+        "mode": "device",
+    })))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceCancelBody {
+    login_id: String,
+}
+
+/// `POST /providers/copilot/device/cancel` `{loginId}` -> `{ok: true}`.
+/// Removes a pending device login; the poll loop notices the missing entry
+/// and stops. 404 for an unknown or already-settled login.
+pub async fn copilot_device_cancel(
+    State(state): State<AppState>,
+    Json(body): Json<DeviceCancelBody>,
+) -> Result<Json<Value>, ApiError> {
+    let mut logins = state.copilot_logins.lock().await;
+    match logins.get(&body.login_id) {
+        Some(CopilotLoginState::AwaitingDevice { .. }) => {
+            logins.remove(&body.login_id);
+            Ok(Json(json!({ "ok": true })))
+        }
+        _ => Err(ApiError::not_found("unknown Copilot device login")),
+    }
+}
+
+/// Device-flow client id: user-configured `oauth_client_id` if set, else the
+/// public fallback (no secret needed for device flow).
+fn copilot_device_client_id(db: &Path) -> String {
+    copilot_extra(db, CLIENT_ID_EXTRA).unwrap_or_else(|| DEFAULT_DEVICE_CLIENT_ID.to_string())
+}
+
+/// Background poll loop for one device login. Honours `interval_secs` (+5s on
+/// `slow_down`), stops when the entry is gone (cancel/logout/expiry), claims
+/// the login once (`AwaitingDevice` -> `Exchanging`) and finishes through the
+/// shared [`finish_login`] helper so token storage is identical to web flow.
+async fn device_poll_loop(
+    state: AppState,
+    login_id: String,
+    client_id: String,
+    device_code: String,
+    mut interval_secs: u64,
+) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(interval_secs.max(1))).await;
+        // Bail when the login was cancelled, expired or settled elsewhere.
+        let active = matches!(
+            state.copilot_logins.lock().await.get(&login_id),
+            Some(CopilotLoginState::AwaitingDevice { .. })
+        );
+        if !active {
+            return;
+        }
+        match device_poll_once(&client_id, &device_code).await {
+            Ok(DevicePoll::Granted(token)) => {
+                let claimed = {
+                    let mut logins = state.copilot_logins.lock().await;
+                    match logins.get(&login_id) {
+                        Some(CopilotLoginState::AwaitingDevice { .. }) => {
+                            logins.insert(login_id.clone(), CopilotLoginState::Exchanging);
+                            true
+                        }
+                        _ => false,
+                    }
+                };
+                if claimed {
+                    let _ = finish_login(&state, &login_id, &token).await;
+                }
+                return;
+            }
+            Ok(DevicePoll::Pending) => {}
+            Ok(DevicePoll::SlowDown) => {
+                interval_secs = interval_secs.saturating_add(5);
+                set_device_interval(&state, &login_id, interval_secs).await;
+            }
+            Ok(DevicePoll::Denied(detail)) => {
+                set_login(
+                    &state,
+                    &login_id,
+                    failed(&format!("GitHub device authorisation denied: {detail}")),
+                )
+                .await;
+                return;
+            }
+            Ok(DevicePoll::Expired) => {
+                set_login(
+                    &state,
+                    &login_id,
+                    failed("this device login expired, start a new one"),
+                )
+                .await;
+                return;
+            }
+            Err(error) => {
+                // Transient network/parse failure: keep polling; the TTL expiry
+                // still bounds the loop. Log at debug for diagnostics.
+                eprintln!("copilot device poll: {error}");
+            }
+        }
+    }
+}
+
+async fn set_device_interval(state: &AppState, id: &str, interval_secs: u64) {
+    if let Some(CopilotLoginState::AwaitingDevice {
+        interval_secs: slot,
+        ..
+    }) = state.copilot_logins.lock().await.get_mut(id)
+    {
+        *slot = interval_secs;
+    }
 }
 
 /// Why a login cannot be claimed. Messages are safe to show to clients.
@@ -559,6 +734,7 @@ async fn expire_login_later(state: AppState, login_id: String, after: Duration) 
     if matches!(
         logins.get(&login_id),
         Some(CopilotLoginState::AwaitingCode { .. })
+            | Some(CopilotLoginState::AwaitingDevice { .. })
     ) {
         logins.remove(&login_id);
     }

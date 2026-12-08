@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- GitHub Copilot login now offers the device flow as an alternative to the web
+  OAuth flow: when the OAuth client secret is empty, the Providers tab shows a
+  user code to enter at github.com/login/device instead of requiring your own
+  OAuth App with a callback URL. The web flow still applies when the secret is
+  set; both need an active Copilot subscription on the GitHub account.
+
+### Fixes
+
+- With Parallel fleet enabled, sub-agents can no longer silently run on a model outside the fleet roster (for example the global default model when none of the fleet models is configured). Bebok now always picks a fleet model, and if it cannot, it refuses to start the sub-agent with a clear error naming the allowed fleet models.
+
 ## 1.16.6 — 2026-12-08
 
 ### Fixes

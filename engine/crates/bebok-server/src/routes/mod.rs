@@ -144,6 +144,14 @@ pub fn build_api_router() -> Router<AppState> {
             "/providers/copilot/login/{id}",
             get(providers::copilot_login_status),
         )
+        .route(
+            "/providers/copilot/device/start",
+            post(providers::copilot_device_start),
+        )
+        .route(
+            "/providers/copilot/device/cancel",
+            post(providers::copilot_device_cancel),
+        )
         .route("/providers/copilot/logout", post(providers::copilot_logout))
         .route("/providers/copilot/status", get(providers::copilot_status))
         // CLI agents (Claude Code and friends) as providers: the Settings card

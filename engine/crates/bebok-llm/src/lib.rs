@@ -31,7 +31,10 @@ pub use provider::{
     is_opencode_free_tier_denial, retry_after_from_headers,
 };
 pub use providers::adapter_config;
-pub use providers::copilot::{AUTHORIZE_URL, COPILOT_SCOPE, authorize_url, exchange_code};
+pub use providers::copilot::{
+    AUTHORIZE_URL, COPILOT_SCOPE, DEFAULT_DEVICE_CLIENT_ID, DevicePoll, DeviceStart, authorize_url,
+    device_poll_once, device_start, exchange_code,
+};
 pub use providers::openrouter_batch::{
     BatchCounts, BatchJob, BatchRequest, BatchRequestBody, BatchResponse, BatchResult, BatchStatus,
     BatchUsage, get_batch, submit_batch,

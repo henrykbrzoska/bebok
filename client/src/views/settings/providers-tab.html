@@ -153,6 +153,42 @@
               </button>
             }
 
+            @if (copilotDevice(); as device) {
+              <div class="copilot-device" data-testid="copilot-device">
+                <p class="small faint">{{ t('settings.copilotDeviceHint') }}</p>
+                <span class="micro-label">{{ t('settings.copilotUserCode') }}</span>
+                <div class="copilot-device-code">
+                  <code class="mono copilot-user-code" data-testid="copilot-device-code">{{ device.userCode }}</code>
+                  <button
+                    type="button"
+                    data-testid="copilot-device-copy"
+                    (click)="copyCopilotUserCode(device.userCode)"
+                  >
+                    {{ copilotCodeCopied() ? t('settings.copilotCopied') : t('settings.copilotCopyCode') }}
+                  </button>
+                </div>
+                <p class="small">
+                  <a
+                    [href]="device.verificationUriComplete || device.verificationUri"
+                    target="_blank"
+                    rel="noopener"
+                    data-testid="copilot-device-link"
+                  >{{ t('settings.copilotOpenVerify') }}</a>
+                </p>
+                <p class="small faint" data-testid="copilot-device-countdown">
+                  {{ t('settings.copilotExpiresIn', { time: copilotRemaining() }) }}
+                </p>
+                <p class="small faint" data-testid="copilot-device-polling">
+                  <span class="spinner" aria-hidden="true"></span>{{ t('settings.copilotWaiting') }}
+                </p>
+                <div class="actions">
+                  <button type="button" data-testid="copilot-device-cancel" (click)="cancelCopilotDevice()">
+                    {{ t('settings.copilotCancel') }}
+                  </button>
+                </div>
+              </div>
+            }
+
             @if (copilotAuth(); as auth) {
               <p class="small faint">{{ t('settings.copilotAuthorizeHint') }}</p>
               <p class="small faint">

@@ -60,7 +60,9 @@ impl CommandRegistry {
 /// One GitHub Copilot web-OAuth login (in memory, engine-wide).
 ///
 /// `AwaitingCode` holds the CSRF `oauth_state` sent to GitHub; it is never
-/// serialised to clients. `Exchanging` is the single-use claim: a callback or
+/// serialised to clients. `AwaitingDevice` holds the device-flow `device_code`
+/// (never shown to clients either); a background task polls GitHub until the
+/// user approves. `Exchanging` is the single-use claim: a callback or
 /// paste has taken the login and the token exchange is in flight, so polls see
 /// `pending` instead of a 404. The OAuth token itself never lives here: it is
 /// written straight to the config database when the login reaches `Done`.
@@ -73,6 +75,14 @@ pub enum CopilotLoginState {
         redirect_uri: String,
         /// Unix seconds after which the login is refused.
         expires_at: u64,
+    },
+    AwaitingDevice {
+        /// Device code polled against GitHub's OAuth token endpoint.
+        device_code: String,
+        /// Unix seconds after which the login is refused.
+        expires_at: u64,
+        /// Seconds between polls (grows by 5 on `slow_down`).
+        interval_secs: u64,
     },
     Exchanging,
     Done {
