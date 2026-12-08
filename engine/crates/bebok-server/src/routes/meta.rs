@@ -78,10 +78,21 @@ pub async fn list_models(
         ApiError::not_found(format!("unknown provider '{}'", q.provider)).into_response()
     })?;
 
-    let models = bebok_llm::list_models(&spec).await.map_err(|e| {
-        ApiError::bad_gateway(format!("failed to list models for '{}': {e}", q.provider))
-            .into_response()
-    })?;
+    // A CLI provider has no `/models` endpoint: ask the CLI itself (Copilot
+    // lists what the account may use today), falling back to the entry.
+    let models = if spec.kind == bebok_llm::ProviderKind::Cli {
+        bebok_cli_agents::list_cli_models(&spec)
+            .await
+            .map_err(|e| {
+                ApiError::bad_gateway(format!("failed to list models for '{}': {e}", q.provider))
+                    .into_response()
+            })?
+    } else {
+        bebok_llm::list_models(&spec).await.map_err(|e| {
+            ApiError::bad_gateway(format!("failed to list models for '{}': {e}", q.provider))
+                .into_response()
+        })?
+    };
 
     // Persist the fetched models into the global providers list, then reload
     // every instance (they all inherit it) so `GET /config` reflects them.

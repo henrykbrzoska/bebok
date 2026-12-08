@@ -440,7 +440,10 @@ pub async fn spawn_cli(
 
 /// Resolve the executable: explicit config, then the backend's env override,
 /// then the first binary name found on `PATH`.
-fn resolve_program(backend: &dyn CliBackend, spec: &CliSpec) -> Result<PathBuf, CliError> {
+pub(crate) fn resolve_program(
+    backend: &dyn CliBackend,
+    spec: &CliSpec,
+) -> Result<PathBuf, CliError> {
     if let Some(command) = spec
         .command
         .as_deref()

@@ -580,6 +580,42 @@ pub fn build_provider_for_turn(
     ))
 }
 
+/// How long the model-listing command may take before the fallback is used.
+const LIST_MODELS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Model ids for a CLI provider (the GUI's "check available models" button).
+///
+/// Asks the CLI itself when its backend has a listing command
+/// ([`CliBackend::models_args`]); otherwise - or when that fails or prints
+/// nothing usable - keeps the provider entry's models, then the backend's
+/// defaults. The CLI's own list is what it accepts *today*: a hardcoded list
+/// goes stale as soon as the vendor retires a model.
+pub async fn list_cli_models(spec: &bebok_llm::ProviderSpec) -> Result<Vec<String>, String> {
+    let cli_spec = CliSpec::from_extra(&spec.extra).map_err(|e| e.to_string())?;
+    let backend = crate::backends::backend_for(&cli_spec.backend)
+        .ok_or_else(|| CliError::UnknownBackend(cli_spec.backend.clone()).to_string())?;
+
+    if let Some(args) = backend.models_args()
+        && let Ok(binary) = runner::resolve_program(backend.as_ref(), &cli_spec)
+        && let Some(out) = runner::capture_stdout(&binary, args, LIST_MODELS_TIMEOUT).await
+    {
+        let models = backend.parse_models(&out);
+        if !models.is_empty() {
+            return Ok(models);
+        }
+        tracing::debug!(
+            backend = backend.id(),
+            "CLI model listing printed no models"
+        );
+    }
+
+    if spec.models.is_empty() {
+        Ok(backend.default_models())
+    } else {
+        Ok(spec.models.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

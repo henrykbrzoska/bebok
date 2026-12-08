@@ -463,6 +463,16 @@ pub trait CliBackend: Send + Sync {
     fn probe_args(&self) -> &'static [&'static str] {
         &["--version"]
     }
+    /// Args that make the CLI print the model ids it accepts, or `None` when
+    /// it has no such command (the "check available models" button then
+    /// falls back to the provider entry / [`Self::default_models`]).
+    fn models_args(&self) -> Option<&'static [&'static str]> {
+        None
+    }
+    /// Parse the output of [`Self::models_args`]; empty = unknown.
+    fn parse_models(&self, _stdout: &str) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 #[cfg(test)]
