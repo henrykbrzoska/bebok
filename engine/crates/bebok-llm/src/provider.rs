@@ -542,6 +542,9 @@ pub enum Transport {
     AgenticCli {
         bebok_tools: bool,
         native_tools: bool,
+        /// Prefix on Bebok tool names inside the CLI. Claude Code uses
+        /// `mcp__bebok__`; Grok uses `bebok__`.
+        mcp_name_prefix: &'static str,
     },
 }
 

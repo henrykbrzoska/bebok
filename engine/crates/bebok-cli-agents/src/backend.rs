@@ -363,6 +363,10 @@ pub trait CliBackend: Send + Sync {
     /// Human label for the settings card.
     fn label(&self) -> &'static str;
     fn capabilities(&self) -> CliCapabilities;
+    /// Prefix on Bebok tool names in this CLI. Claude Code is `mcp__bebok__`.
+    fn mcp_name_prefix(&self) -> &'static str {
+        "mcp__bebok__"
+    }
     /// Model ids offered when a provider entry lists none.
     fn default_models(&self) -> Vec<String>;
     /// Executable names to look up on `PATH`.

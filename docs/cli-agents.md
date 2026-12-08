@@ -247,11 +247,11 @@ Differences:
 | | Claude | Grok |
 |---|---|---|
 | Prompt | stdin stream-json | `--prompt-file` (temp file, no argv limit) |
-| System prompt | `--append-system-prompt[-file]` / profile | `--rules` (argv, 100 KB cap) |
+| System prompt | `--append-system-prompt[-file]` / profile | `--rules` when it fits on argv; otherwise `--system-prompt-file` |
 | Read-only | `plan` + `--disallowedTools` | `plan` + `--disallowed-tools run_terminal_command,search_replace,write` |
 | `allow_write` | `acceptEdits` + tool list | `acceptEdits` + `--allow Bash/Edit/Write` |
 | Managed profile, permission hooks | yes | **no** (Grok uses its own `.grok/config.toml`) |
-| Images, MCP bridge | yes | no |
+| Images, MCP bridge | yes | MCP yes (per-turn `--plugin-dir`, grok ≥ 1.0.104), images no |
 
 `--always-approve` / `bypassPermissions` is never emitted. In a headless run Grok cannot ask,
 so a shell command with a file redirect (`echo x > f`) is cancelled even with `allow_write`;
@@ -333,10 +333,11 @@ when `allow_write` is off, so the mutating tools are not even listed).
   policy and change tracking (`write_file`, `edit_file`, `append_file`, `sed`)
   apply as they do for the in-process agent. The `cli:` rules do not.
 - **Prompt.** `CliProvider::transport()` reports `bebok_tools: true`, so
-  `tool_ref` names the tools `mcp__bebok__<tool>` in the system prompt.
+  `tool_ref` names the tools `mcp__bebok__<tool>` in the system prompt (`CliBackend::mcp_name_prefix`; Grok overrides it with `bebok_turn__<tool>`).
 
-The bridge is off in `user` mode (no hooks would gate it) and for Grok, which
-cannot mount an MCP server headlessly. Set `extra.bebok_tools: false` to give
+The bridge is off in `user` mode (no hooks would gate it). Grok (1.0.104 or
+newer) mounts it as a per-turn plugin passed with `--plugin-dir`, under the
+server name `bebok_turn`. Set `extra.bebok_tools: false` to give
 the CLI its own tools only.
 
 ## Security

@@ -343,6 +343,7 @@ impl Provider for CliProvider {
             // backend can mount one and the managed profile gates it.
             bebok_tools: self.backend.capabilities().mcp && self.spec.bebok_mcp_active(),
             native_tools: true,
+            mcp_name_prefix: self.backend.mcp_name_prefix(),
         }
     }
 

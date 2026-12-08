@@ -118,6 +118,7 @@ mod tests {
         let cli = bebok_llm::Transport::AgenticCli {
             bebok_tools: true,
             native_tools: true,
+            mcp_name_prefix: "mcp__bebok__",
         };
         let section = index_section_with_config(root, &cfg(true), cli).unwrap();
         assert!(section.contains("`mcp__bebok__code_index_search`"));
