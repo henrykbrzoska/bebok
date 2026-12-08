@@ -921,12 +921,14 @@ mod image_tests {
         let transport = bebok_llm::Transport::AgenticCli {
             bebok_tools: false,
             native_tools: true,
+            mcp_name_prefix: "mcp__bebok__",
         };
         assert!(transport.is_cli());
         assert!(!transport.bebok_tools());
         let transport2 = bebok_llm::Transport::AgenticCli {
             bebok_tools: true,
             native_tools: true,
+            mcp_name_prefix: "mcp__bebok__",
         };
         assert!(transport2.bebok_tools());
         assert!(!bebok_llm::Transport::Http.is_cli());

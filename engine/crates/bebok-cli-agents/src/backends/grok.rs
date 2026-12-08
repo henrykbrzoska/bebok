@@ -151,6 +151,12 @@ impl CliBackend for GrokBackend {
         }
     }
 
+    /// Bebok's tools arrive through the per-turn [`BEBOK_TURN_SERVER`]
+    /// plugin, which Grok names `bebok_turn__<tool>`.
+    fn mcp_name_prefix(&self) -> &'static str {
+        "bebok_turn__"
+    }
+
     fn default_models(&self) -> Vec<String> {
         vec![
             "grok-4.7".to_string(),
@@ -253,14 +259,18 @@ impl CliBackend for GrokBackend {
             (text, false) => text.map(str::to_string),
         };
         if let Some(system) = system {
-            if system.len() > ARGV_TEXT_BUDGET {
-                return Err(CliError::Config(format!(
-                    "{} bytes of system prompt do not fit on the command line (limit {ARGV_TEXT_BUDGET})",
-                    system.len()
-                )));
+            // `--rules` appends to Grok's agent prompt but travels on argv,
+            // and Windows rejects a command line around 32 KB. A prompt that
+            // fits still appends; a longer one goes through
+            // `--system-prompt-file`, which replaces the agent prompt.
+            if system.len() <= ARGV_TEXT_BUDGET {
+                args.push("--rules".to_string());
+                args.push(system);
+            } else {
+                let path = scratch.write_file("system.md", &system)?;
+                args.push("--system-prompt-file".to_string());
+                args.push(path.to_string_lossy().into_owned());
             }
-            args.push("--rules".to_string());
-            args.push(system);
         }
 
         if let Some(turns) = req.max_turns {
@@ -390,6 +400,21 @@ mod tests {
             )
             .unwrap()
             .1
+    }
+
+    #[test]
+    fn long_system_prompt_goes_through_a_file() {
+        let mut req = request(false);
+        req.system = Some("x".repeat(ARGV_TEXT_BUDGET + 1));
+        let mut scratch = TurnScratch::default();
+        let a = GrokBackend
+            .build_command(&spec(), &req, &CliProbe::new(String::new()), &mut scratch)
+            .unwrap()
+            .1;
+        assert!(!a.contains(&"--rules".to_string()));
+        let i = a.iter().position(|x| x == "--system-prompt-file").unwrap();
+        let body = std::fs::read_to_string(&a[i + 1]).unwrap();
+        assert_eq!(body.len(), ARGV_TEXT_BUDGET + 1);
     }
 
     #[test]

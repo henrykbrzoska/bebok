@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- Parallel tool calls in one Grok or Claude message all show up in the turn.
+  Previously only the first call in the message was rendered, so two
+  subagents started together looked like one.
+- A Grok CLI turn no longer fails when Bebok's system prompt is larger than
+  the Windows command line. The short prompt still goes through `--rules`.
+  A longer one is written to a file and passed as `--system-prompt-file`.
+- A Grok CLI turn now names Bebok's tools the way Grok sees them
+  (`bebok_turn__<tool>`) in the system prompt, instead of Claude's
+  `mcp__bebok__<tool>`.
+
 ## 1.16.3 — 2026-12-07
 
 ### Features

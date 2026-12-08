@@ -555,16 +555,14 @@ impl CliBackend for ClaudeBackend {
     }
 }
 
-/// Collapse one `assistant` message into the single event the client renders.
+/// Collapse one `assistant` message into the event the client renders first.
 ///
 /// A message carries an ordered `content` array. Blocks already shown from
 /// partial deltas are skipped (see [`stream_event`]), so text is never rendered
-/// twice; tool use in the same message is still processed. Among the rest we
-/// pick the first block that yields a non-empty event, preferring prose over
-/// reasoning over tool use (text → thinking → tool_use): prose is what the user
-/// reads, and when a message holds both, the tool row belongs after it. In
-/// practice Claude emits one block per message, so the preference rarely
-/// decides anything.
+/// twice; tool use in the same message is still processed. Prose is preferred
+/// over reasoning over tool use. Every tool call in the message is shown:
+/// the first is the returned event (or queued after the prose), and the rest
+/// go to `st.pending`, because Grok emits parallel calls in one message.
 ///
 /// The message's usage is the prompt size of this API call, so it is kept as
 /// the latest context size (the `result` line sums the whole turn instead).
@@ -601,17 +599,11 @@ fn assistant_event(value: &Value, st: &mut CliStreamState) -> Option<CliEvent> {
         .iter()
         .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
         .find_map(|b| non_empty(b.get("text").and_then(Value::as_str)));
-    if let Some(text) = text {
-        return Some(CliEvent::Text(text.to_string()));
-    }
 
     let thinking = blocks
         .iter()
         .filter(|b| b.get("type").and_then(Value::as_str) == Some("thinking"))
         .find_map(|b| non_empty(b.get("thinking").and_then(Value::as_str)));
-    if let Some(thinking) = thinking {
-        return Some(CliEvent::Thinking(thinking.to_string()));
-    }
 
     // Record tool_use for fallback pairing with tool_result
     for block in content
@@ -628,18 +620,37 @@ fn assistant_event(value: &Value, st: &mut CliStreamState) -> Option<CliEvent> {
             st.pending_tools.insert(id.to_string(), (name, input));
         }
     }
-    blocks
+    let mut tools = blocks
         .iter()
-        .find(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
-        .map(|block| {
-            let name = block
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("tool")
-                .to_string();
-            let detail = tool_detail(&name, block.get("input"));
-            CliEvent::ToolActivity { name, detail }
-        })
+        .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"));
+    let first_tool = tools.next().map(|block| tool_activity(block));
+    for block in tools {
+        st.pending.push_back(tool_activity(block));
+    }
+
+    if let Some(text) = text {
+        if let Some(tool) = first_tool {
+            st.pending.push_front(tool);
+        }
+        return Some(CliEvent::Text(text.to_string()));
+    }
+    if let Some(thinking) = thinking {
+        if let Some(tool) = first_tool {
+            st.pending.push_front(tool);
+        }
+        return Some(CliEvent::Thinking(thinking.to_string()));
+    }
+    first_tool
+}
+
+fn tool_activity(block: &Value) -> CliEvent {
+    let name = block
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("tool")
+        .to_string();
+    let detail = tool_detail(&name, block.get("input"));
+    CliEvent::ToolActivity { name, detail }
 }
 
 /// One-line summary of a tool call: the argument a human would recognise.
@@ -653,7 +664,7 @@ fn tool_detail(name: &str, input: Option<&Value>) -> String {
         "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => "file_path",
         "Grep" | "Glob" => "pattern",
         "WebFetch" => "url",
-        "Task" => "description",
+        "Task" | "spawn_subagent" => "description",
         _ => "",
     };
 
@@ -1331,6 +1342,20 @@ mod tests {
             .parse_line(ASSISTANT_BASH_LINE, &mut st)
             .unwrap();
         assert!(matches!(event, Some(CliEvent::ToolActivity { .. })));
+    }
+
+    #[test]
+    fn parallel_tool_calls_in_one_message_are_all_shown() {
+        let mut st = CliStreamState::default();
+        let line = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"spawn_subagent","input":{"description":"one"}},{"type":"tool_use","id":"b","name":"spawn_subagent","input":{"description":"two"}}]}}"#;
+        let first = ClaudeBackend.parse_line(line, &mut st).unwrap();
+        assert!(
+            matches!(first, Some(CliEvent::ToolActivity { detail, .. }) if detail.contains("one"))
+        );
+        let second = st.pending.pop_front();
+        assert!(
+            matches!(second, Some(CliEvent::ToolActivity { detail, .. }) if detail.contains("two"))
+        );
     }
 
     #[test]

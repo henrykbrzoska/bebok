@@ -15,9 +15,11 @@
 pub fn tool_ref(name: &str, transport: bebok_llm::Transport) -> String {
     match transport {
         bebok_llm::Transport::AgenticCli {
-            bebok_tools: true, ..
+            bebok_tools: true,
+            mcp_name_prefix,
+            ..
         } => {
-            format!("mcp__bebok__{name}")
+            format!("{mcp_name_prefix}{name}")
         }
         _ => name.to_string(),
     }
@@ -120,6 +122,7 @@ mod tests {
     const CLI: bebok_llm::Transport = bebok_llm::Transport::AgenticCli {
         bebok_tools: true,
         native_tools: true,
+        mcp_name_prefix: "mcp__bebok__",
     };
 
     #[test]
@@ -146,6 +149,7 @@ mod tests {
         let off = bebok_llm::Transport::AgenticCli {
             bebok_tools: false,
             native_tools: true,
+            mcp_name_prefix: "mcp__bebok__",
         };
         assert_eq!(qualify_tool_refs(text, &known, off), text);
     }
