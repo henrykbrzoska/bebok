@@ -110,8 +110,9 @@ engine/                      Rust workspace (virtual; edition 2024; rust ≥ 1.8
                              processes (registry), ssh/ (persistent sessions + `ssh` tool),
                              browser/ (driver, page, remote, discovery, settings, args, frames, console,
                              tools, verify_tools), pathguard, explorer, runtimes, docker, fetch
-  crates/bebok-llm/          provider (Provider trait, error kinds, retry-after), spec (12 built-ins:
+  crates/bebok-llm/          provider (Provider trait, error kinds, retry-after), spec (13 built-ins:
                              zai, openai, anthropic, xai, deepseek, google, mistralai, groq, qwen,
+                             openrouter, opencode, ollama, copilot), openai, anthropic, openai_responses, wire,
                              openrouter, opencode, ollama), openai, anthropic, openai_responses, wire,
                              protocols/ (openai_chat, anthropic_messages), kind ProviderKind::{Openai,Anthropic,Cli},
                              providers/ (xai, deepseek, groq, qwen, openrouter, openrouter_batch, opencode,
@@ -222,7 +223,11 @@ under `<data dir>/bebok/cli-profiles/<project-key>/<backend>/` (`profile.rs`, wi
 → `ProviderSpec {name, kind: openai|anthropic, endpoint, api_key, models, extra}`.
 `opencode` (OpenCode Zen) speaks the OpenAI *Responses* protocol
 (`openai_responses.rs`) and mimics the official CLI headers (free tier is gated
-on them); `wire.rs` holds the tool/content mapping shared by all protocols.
+on them); `copilot` authenticates through the GitHub device flow instead of an
+API key (`auth: "github-device"` in `GET /providers/catalog`, backend `copilot`;
+routes `POST /providers/copilot/login`, `GET /providers/copilot/login/{id}`,
+`GET /providers/copilot/status`, `POST /providers/copilot/logout` — see
+[docs/cli-agents.md](docs/cli-agents.md)); `wire.rs` holds the tool/content mapping shared by all protocols.
 Key precedence: config entry → `<NAME>_API_KEY` → top-level `api_key`.
 Effective model per turn (`services/turn.rs`): prompt-body → agent preset →
 session → `models.<agent>` → `model`. `model_catalog.rs` loads the vendored

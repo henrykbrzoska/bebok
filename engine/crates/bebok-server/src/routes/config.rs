@@ -397,6 +397,32 @@ mod tests {
         assert!(incoming["providers"][2]["api_key"].is_null());
     }
 
+    /// The copilot OAuth client secret is a `_secret` key under `extra`: it must
+    /// never leave the engine, and the null placeholder a client echoes back on
+    /// `PUT /config` must restore the stored value instead of wiping it.
+    #[test]
+    fn copilot_client_secret_is_redacted_and_restored() {
+        let old = serde_json::json!({"providers": [{
+            "name": "copilot",
+            "extra": {"oauth_client_id": "Iv1.test", "oauth_client_secret": "gh-secret-443"}
+        }]});
+        let mut shown = old.clone();
+        redact_secrets(&mut shown);
+        assert!(shown["providers"][0]["extra"]["oauth_client_secret"].is_null());
+        assert_eq!(
+            shown["providers"][0]["extra"]["oauth_client_id"],
+            "Iv1.test"
+        );
+        assert!(!shown.to_string().contains("gh-secret-443"));
+
+        let mut incoming = shown.clone();
+        restore_secrets(&mut incoming, &old);
+        assert_eq!(
+            incoming["providers"][0]["extra"]["oauth_client_secret"],
+            "gh-secret-443"
+        );
+    }
+
     #[tokio::test]
     async fn config_route_never_returns_api_keys() {
         let base = std::env::temp_dir().join(format!("bebok-config-http-{}", uuid::Uuid::new_v4()));
@@ -410,6 +436,7 @@ mod tests {
             llm_trace: Arc::new(bebok_core::LlmTrace::new(2)),
             remote_extensions: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             command_queue: Arc::new(tokio::sync::Mutex::new(crate::state::CommandRegistry::new())),
+            copilot_logins: Default::default(),
             batches: Arc::new(bebok_core::BatchStore::new()),
         };
         bebok_core::config::store::write_delta_at(

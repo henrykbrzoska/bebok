@@ -124,6 +124,28 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/docker", get(meta::check_docker_endpoint))
         .route("/models", get(meta::list_models))
         .route("/providers/catalog", get(providers::provider_catalog))
+        // GitHub Copilot web-OAuth login (token stored as providers[copilot].api_key).
+        // `callback` is the browser redirect target: exempt from the token in
+        // auth.rs (GET + this path only) and also served by the dedicated
+        // loopback listener in copilot_server.rs.
+        .route(
+            "/providers/copilot/authorize",
+            post(providers::copilot_authorize),
+        )
+        .route(
+            "/providers/copilot/exchange",
+            post(providers::copilot_exchange),
+        )
+        .route(
+            "/providers/copilot/callback",
+            get(providers::copilot_callback),
+        )
+        .route(
+            "/providers/copilot/login/{id}",
+            get(providers::copilot_login_status),
+        )
+        .route("/providers/copilot/logout", post(providers::copilot_logout))
+        .route("/providers/copilot/status", get(providers::copilot_status))
         // CLI agents (Claude Code and friends) as providers: the Settings card
         // reads install state from the engine (only it can spawn a probe) and
         // the "Test" button bypasses the listing cache.

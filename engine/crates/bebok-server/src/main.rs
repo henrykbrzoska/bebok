@@ -18,6 +18,7 @@
 
 mod auth;
 mod cli;
+mod copilot_server;
 mod cors;
 mod error;
 mod mcp_server;

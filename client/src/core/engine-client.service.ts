@@ -30,6 +30,11 @@ import {
   CliDeployResult,
   CliProbeResult,
   CliProfilePreview,
+  CopilotAuthorizeStart,
+  CopilotExchangeBody,
+  CopilotExchangeResult,
+  CopilotLoginPoll,
+  CopilotStatus,
   CompactPreviewResponse,
   CompactResponse,
   ConfigResponse,
@@ -1203,6 +1208,52 @@ export class EngineClient {
       }
       throw err;
     }
+  }
+
+  // ---------------------------------------------------------------------------
+  // GitHub Copilot web OAuth flow (`/providers/copilot/*`)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * `POST /providers/copilot/authorize` -> start a GitHub web-OAuth login
+   * (`loginId`, `authorizeUrl`, `redirectUri`, `mode`, `expiresIn`).
+   */
+  authorizeCopilot(redirectUri?: string): Promise<CopilotAuthorizeStart> {
+    return this.request<CopilotAuthorizeStart>('POST', '/providers/copilot/authorize', {
+      redirectUri,
+    });
+  }
+
+  /**
+   * `GET /providers/copilot/login/{id}` -> `pending` | `done` | `failed`.
+   * The wait-for-callback poll, used only in `loopback` mode.
+   */
+  pollCopilotLogin(loginId: string): Promise<CopilotLoginPoll> {
+    return this.request<CopilotLoginPoll>(
+      'GET',
+      `/providers/copilot/login/${encodeURIComponent(loginId)}`,
+    );
+  }
+
+  /**
+   * `POST /providers/copilot/exchange` -> trade the OAuth code (or the whole
+   * pasted redirect URL) for a stored token.
+   */
+  exchangeCopilot(loginId: string, code: string): Promise<CopilotExchangeResult> {
+    return this.request<CopilotExchangeResult>('POST', '/providers/copilot/exchange', {
+      loginId,
+      code,
+    } satisfies CopilotExchangeBody);
+  }
+
+  /** `GET /providers/copilot/status` -> whether Copilot is logged in. */
+  copilotStatus(): Promise<CopilotStatus> {
+    return this.request<CopilotStatus>('GET', '/providers/copilot/status');
+  }
+
+  /** `POST /providers/copilot/logout` -> forget the stored Copilot token. */
+  logoutCopilot(): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>('POST', '/providers/copilot/logout');
   }
 
   // ---------------------------------------------------------------------------

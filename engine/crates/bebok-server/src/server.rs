@@ -81,6 +81,7 @@ pub fn build_app() -> (Router, AppState) {
         llm_trace,
         remote_extensions: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         command_queue: Arc::new(tokio::sync::Mutex::new(crate::state::CommandRegistry::new())),
+        copilot_logins: Default::default(),
         batches: Arc::new(match bebok_core::BatchStore::open_default() {
             Ok(store) => store,
             Err(e) => {
@@ -197,6 +198,8 @@ pub async fn serve(bind: BindSpec) -> anyhow::Result<()> {
     // provider and need a URL to call back to; the desktop sidecar binds a
     // random port, so this is only knowable here.
     crate::routes::cli_hook::set_engine_base_url(format!("http://{actual}"));
+    // The Copilot callback URL follows the real port (`--port 0` = random).
+    crate::routes::providers::set_engine_base_url(format!("http://{actual}"));
 
     // Apply CORS *after* binding so the actual port (random or custom) is
     // included in the allowed origins.

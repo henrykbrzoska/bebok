@@ -36,6 +36,7 @@ function configResponse(): ConfigResponse {
       { name: 'openai', kind: 'openai', endpoint: null, api_key: null, models: [], has_key: true },
       { name: 'mycorp', kind: 'openai', endpoint: null, api_key: null, models: [], has_key: false },
       { name: 'claude-cli', kind: 'cli', endpoint: null, models: [], has_key: false },
+      { name: 'copilot', kind: 'openai', endpoint: null, api_key: null, models: [], has_key: false },
     ],
     skills: [],
     mcp: [],
@@ -314,5 +315,71 @@ describe('ProvidersTab', () => {
     component.store.directory.set(null);
     await component.deployBackend(component.backends()[0]);
     expect(engine.deployCliBackend).not.toHaveBeenCalled();
+  });
+
+  describe('Copilot web OAuth flow', () => {
+    beforeEach(() => {
+      (engine as unknown as Record<string, jasmine.Spy>)['authorizeCopilot'] = jasmine
+        .createSpy('authorizeCopilot')
+        .and.returnValue(
+          Promise.resolve({
+            loginId: 'abc',
+            authorizeUrl: 'https://github.com/login/oauth/authorize?x=1',
+            redirectUri: 'http://127.0.0.1:8787/providers/copilot/callback',
+            mode: 'paste',
+            expiresIn: 600,
+          }),
+        );
+      (engine as unknown as Record<string, jasmine.Spy>)['exchangeCopilot'] = jasmine
+        .createSpy('exchangeCopilot')
+        .and.returnValue(Promise.resolve({ ok: true, login: 'octocat' }));
+      (engine as unknown as Record<string, jasmine.Spy>)['pollCopilotLogin'] = jasmine
+        .createSpy('pollCopilotLogin')
+        .and.returnValue(Promise.resolve({ status: 'pending' }));
+      (engine as unknown as Record<string, jasmine.Spy>)['copilotStatus'] = jasmine
+        .createSpy('copilotStatus')
+        .and.returnValue(Promise.resolve({ configured: true, login: 'octocat' }));
+      (engine as unknown as Record<string, jasmine.Spy>)['logoutCopilot'] = jasmine
+        .createSpy('logoutCopilot')
+        .and.returnValue(Promise.resolve({ ok: true }));
+    });
+
+    it('authorize -> paste -> exchange -> status refresh', async () => {
+      component.select('copilot');
+      await component.startCopilotOAuth();
+      const eng = engine as unknown as Record<string, jasmine.Spy>;
+      expect(eng['authorizeCopilot']).toHaveBeenCalled();
+      expect(component.copilotAuth()?.mode).toBe('paste');
+      // Paste mode does not poll: it waits for the user's submit.
+      expect(component.copilotPolling()).toBeFalse();
+
+      component.pastedCode.set('the-code');
+      await component.submitCopilotCode();
+      expect(eng['exchangeCopilot']).toHaveBeenCalledWith('abc', 'the-code');
+      expect(eng['copilotStatus']).toHaveBeenCalled();
+      expect(component.copilotAuth()).toBeNull();
+    });
+
+    it('loopback mode polls until done', async () => {
+      const eng = engine as unknown as Record<string, jasmine.Spy>;
+      eng['authorizeCopilot'].and.returnValue(
+        Promise.resolve({
+          loginId: 'abc',
+          authorizeUrl: 'https://github.com/login/oauth/authorize?x=1',
+          redirectUri: 'http://127.0.0.1:8787/providers/copilot/callback',
+          mode: 'loopback',
+          expiresIn: 600,
+        }),
+      );
+      eng['pollCopilotLogin'].and.returnValue(Promise.resolve({ status: 'done', login: 'octocat' }));
+
+      component.select('copilot');
+      await component.startCopilotOAuth();
+      expect(component.copilotPolling()).toBeTrue();
+
+      await (component as unknown as { pollCopilotOnce(id: string): Promise<void> }).pollCopilotOnce('abc');
+      expect(eng['copilotStatus']).toHaveBeenCalled();
+      expect(component.copilotPolling()).toBeFalse();
+    });
   });
 });

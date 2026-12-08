@@ -346,6 +346,7 @@ name = "bebok-llm"
 version = "1.16.4"
 dependencies = [
  "async-trait",
+ "blake3",
  "bytes",
  "futures",
  "reqwest 0.12.28",

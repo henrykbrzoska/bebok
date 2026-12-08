@@ -1,5 +1,6 @@
 //! Thin vendor configuration layered over protocol adapters.
 
+pub(crate) mod copilot;
 mod deepseek;
 mod groq;
 mod ollama;

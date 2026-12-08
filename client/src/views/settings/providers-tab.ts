@@ -19,6 +19,8 @@ import {
   CliDeployResult,
   CliProbeResult,
   CliProfilePreview,
+  CopilotAuthorizeStart,
+  CopilotStatus,
   ProviderKind,
 } from '../../core/engine.dtos';
 import { ProviderCatalog, ProviderDraft, ProviderExtraField } from './provider-catalog';
@@ -63,6 +65,25 @@ export class ProvidersTab {
   readonly deploying = signal<string | null>(null);
   /** Last deploy check per backend id (`POST /cli/backends/{id}/deploy`). */
   readonly deployResults = signal<Record<string, CliDeployResult>>({});
+
+  // --- GitHub Copilot web OAuth flow ---------------------------------------
+
+  /** `GET /providers/copilot/status` snapshot for the selected provider. */
+  readonly copilotStatus = signal<CopilotStatus | null>(null);
+  /** Authorize session from `POST /providers/copilot/authorize`. */
+  readonly copilotAuth = signal<CopilotAuthorizeStart | null>(null);
+  /** Login request in flight. */
+  readonly copilotStarting = signal(false);
+  /** Polling the login id until done/failed/timeout (loopback mode only). */
+  readonly copilotPolling = signal(false);
+  /** Code (or pasted redirect URL) the user submits in paste mode. */
+  readonly pastedCode = signal('');
+  /** Exchange request in flight. */
+  readonly exchanging = signal(false);
+  /** Inline error of the last login/logout attempt. */
+  readonly copilotError = signal<string | null>(null);
+  private copilotTimer: ReturnType<typeof setInterval> | null = null;
+  private copilotDeadline = 0;
 
   constructor() {
     // The card is the entry point for CLI providers, so it loads with the tab
@@ -124,6 +145,15 @@ export class ProvidersTab {
   select(name: string): void {
     this.store.selectedProvider.set(name);
     this.store.providerModelsError.set(null);
+    this.stopCopilotPolling();
+    this.copilotAuth.set(null);
+    this.copilotError.set(null);
+    this.pastedCode.set('');
+    if (this.catalog.needsOAuthLogin(name)) {
+      void this.refreshCopilotStatus();
+    } else {
+      this.copilotStatus.set(null);
+    }
   }
 
   /**
@@ -133,6 +163,11 @@ export class ProvidersTab {
    */
   isCli(provider: ProviderDraft): boolean {
     return provider.kind === 'cli';
+  }
+
+  /** True when the provider logs in through the GitHub web OAuth flow. */
+  isOAuthLogin(provider: ProviderDraft): boolean {
+    return this.catalog.needsOAuthLogin(provider.name);
   }
 
   /** True when the provider is usable: CLI, keyless, or a key is resolvable. */
@@ -147,12 +182,197 @@ export class ProvidersTab {
     if (this.isCli(provider)) {
       return this.t('settings.providerCli');
     }
+    if (this.isOAuthLogin(provider)) {
+      const login = this.copilotStatus()?.login;
+      return login
+        ? this.t('settings.copilotLoggedInAs', { login })
+        : this.t('settings.providerNoKey');
+    }
     if (!this.catalog.needsApiKey(provider.name)) {
       return this.t('settings.providerKeyless');
     }
     return this.isConfigured(provider)
       ? this.t('settings.providerConfigured')
       : this.t('settings.providerNoKey');
+  }
+
+  // --- GitHub Copilot web OAuth flow ---------------------------------------
+
+  /** `GET /providers/copilot/status` -> refresh the logged-in badge. */
+  async refreshCopilotStatus(): Promise<void> {
+    try {
+      this.copilotStatus.set(await this.engine.copilotStatus());
+    } catch (err) {
+      // Old engine without the route: stay silent, the login button shows the error.
+      this.copilotStatus.set(null);
+    }
+  }
+
+  /** `mode` of the current authorize session (`loopback` polls, `paste` waits). */
+  loginMode(): 'loopback' | 'paste' | null {
+    return this.copilotAuth()?.mode ?? null;
+  }
+
+  /** True after the redirect URI was copied (inline feedback). */
+  readonly copilotRedirectCopied = signal(false);
+
+  /**
+   * The exact `redirect_uri` the engine will send to GitHub: the configured
+   * `extra.oauth_redirect_uri`, else the catalog default (which mirrors the
+   * engine's own fallback). GitHub answers "The redirect_uri is not associated
+   * with this application" unless this string matches the OAuth App's
+   * registered callback URL character for character, so the form shows it
+   * verbatim with a copy button instead of asking the user to retype it.
+   */
+  copilotRedirectUri(provider: ProviderDraft): string {
+    // The engine's own answer wins: it knows the port it actually bound.
+    const fromEngine = this.copilotStatus()?.redirectUri?.trim();
+    if (fromEngine) {
+      return fromEngine;
+    }
+    const configured = this.extraValue(provider, 'oauth_redirect_uri').trim();
+    if (configured) {
+      return configured;
+    }
+    const field = this.catalog
+      .extraFields(provider.name)
+      .find((f) => f.key === 'oauth_redirect_uri');
+    return field?.placeholder ?? '';
+  }
+
+  /**
+   * Copy the redirect URI so it can be pasted into the OAuth App's
+   * "Authorization callback URL" field without a typo.
+   */
+  async copyCopilotRedirect(uri: string): Promise<void> {
+    try {
+      await navigator.clipboard?.writeText(uri);
+      this.copilotRedirectCopied.set(true);
+    } catch {
+      this.copilotError.set(this.t('settings.copilotCopyFailed'));
+    }
+  }
+
+  /**
+   * Start a web-OAuth login: the engine returns an authorize URL, which is
+   * opened in the system browser. In `loopback` mode the engine waits for the
+   * GitHub callback and this polls `GET .../login/{id}` every 2 s until the
+   * user approves (done), denies (failed) or the session expires (timeout).
+   * In `paste` mode the user pastes the code (or the whole redirect URL)
+   * back into the form instead.
+   */
+  async startCopilotOAuth(): Promise<void> {
+    if (this.copilotStarting() || this.copilotPolling() || this.exchanging()) {
+      return;
+    }
+    this.copilotStarting.set(true);
+    this.copilotError.set(null);
+    this.pastedCode.set('');
+    try {
+      const started = await this.engine.authorizeCopilot();
+      this.copilotAuth.set(started);
+      await this.openUrl(started.authorizeUrl);
+      if (started.mode === 'loopback') {
+        this.copilotPolling.set(true);
+        this.copilotDeadline = Date.now() + started.expiresIn * 1000;
+        this.stopCopilotPolling();
+        this.copilotTimer = setInterval(() => void this.pollCopilotOnce(started.loginId), 2000);
+      }
+    } catch (err) {
+      this.copilotError.set(this.store.describe(err));
+      this.copilotPolling.set(false);
+    } finally {
+      this.copilotStarting.set(false);
+    }
+  }
+
+  private async pollCopilotOnce(loginId: string): Promise<void> {
+    if (Date.now() >= this.copilotDeadline) {
+      this.stopCopilotPolling();
+      this.copilotPolling.set(false);
+      this.copilotError.set(this.t('settings.copilotStateExpired'));
+      return;
+    }
+    try {
+      const poll = await this.engine.pollCopilotLogin(loginId);
+      if (poll.status === 'done') {
+        this.stopCopilotPolling();
+        this.copilotPolling.set(false);
+        this.copilotAuth.set(null);
+        await this.refreshCopilotStatus();
+      } else if (poll.status === 'failed') {
+        this.stopCopilotPolling();
+        this.copilotPolling.set(false);
+        this.copilotError.set(poll.error ?? this.t('settings.copilotFailed'));
+      }
+      // `pending` keeps polling until the deadline.
+    } catch (err) {
+      this.stopCopilotPolling();
+      this.copilotPolling.set(false);
+      this.copilotError.set(this.store.describe(err));
+    }
+  }
+
+  private stopCopilotPolling(): void {
+    if (this.copilotTimer !== null) {
+      clearInterval(this.copilotTimer);
+      this.copilotTimer = null;
+    }
+  }
+
+  /** Trade the pasted code (or redirect URL) for a stored token. */
+  async submitCopilotCode(): Promise<void> {
+    const auth = this.copilotAuth();
+    const code = this.pastedCode().trim();
+    if (!auth || !code || this.exchanging()) {
+      if (!code) {
+        this.copilotError.set(this.t('settings.copilotBadCode'));
+      }
+      return;
+    }
+    this.exchanging.set(true);
+    this.copilotError.set(null);
+    try {
+      const result = await this.engine.exchangeCopilot(auth.loginId, code);
+      if (result.ok) {
+        this.stopCopilotPolling();
+        this.copilotPolling.set(false);
+        this.copilotAuth.set(null);
+        this.pastedCode.set('');
+        await this.refreshCopilotStatus();
+      }
+    } catch (err) {
+      this.copilotError.set(this.store.describe(err));
+    } finally {
+      this.exchanging.set(false);
+    }
+  }
+
+  /** Open a URL in the system browser (Tauri shell plugin, else a new tab). */
+  private async openUrl(url: string): Promise<void> {
+    try {
+      if (this.engine.isTauri()) {
+        const { open } = await import('@tauri-apps/plugin-shell');
+        await open(url);
+        return;
+      }
+    } catch {
+      // Fall through to window.open below.
+    }
+    window.open(url, '_blank', 'noopener');
+  }
+
+  /** `POST /providers/copilot/logout` -> forget the stored token. */
+  async logoutCopilot(): Promise<void> {
+    this.copilotError.set(null);
+    try {
+      await this.engine.logoutCopilot();
+      this.copilotStatus.set(null);
+      this.copilotAuth.set(null);
+      this.pastedCode.set('');
+    } catch (err) {
+      this.copilotError.set(this.store.describe(err));
+    }
   }
 
   /** Placeholder for the endpoint field: the catalog's default base URL. */
