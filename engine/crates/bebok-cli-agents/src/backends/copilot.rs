@@ -77,13 +77,24 @@ impl CliBackend for CopilotBackend {
         "bebok_turn__"
     }
 
+    /// `auto` lets Copilot pick a model the account can use; the rest is a
+    /// seed only - "check available models" asks the CLI for its real list
+    /// (`copilot help config`), because Copilot retires models quickly.
     fn default_models(&self) -> Vec<String> {
         vec![
-            "claude-sonnet-4.5".to_string(),
+            AUTO_MODEL.to_string(),
+            "claude-sonnet-4.6".to_string(),
             "claude-haiku-4.5".to_string(),
-            "gpt-5.1".to_string(),
-            "gpt-5-mini".to_string(),
+            "gpt-5.3-codex".to_string(),
         ]
+    }
+
+    fn models_args(&self) -> Option<&'static [&'static str]> {
+        Some(&["help", "config"])
+    }
+
+    fn parse_models(&self, stdout: &str) -> Vec<String> {
+        parse_config_models(stdout)
     }
 
     fn binary_names(&self) -> &'static [&'static str] {
@@ -452,6 +463,46 @@ impl CliBackend for CopilotBackend {
     }
 }
 
+/// Copilot's own "pick for me" model id (not listed by `help config`).
+const AUTO_MODEL: &str = "auto";
+
+/// Model ids from `copilot help config`: the quoted bullet list under the
+/// `` `model`: `` entry, e.g.
+///
+/// ```text
+///   `model`: AI model to use for Copilot CLI, ...
+///     - "claude-sonnet-5.5"
+///     - "gpt-5.3-codex"
+/// ```
+///
+/// `auto` goes first. Empty when the section is missing (older CLI).
+fn parse_config_models(help: &str) -> Vec<String> {
+    let mut lines = help
+        .lines()
+        .map(str::trim)
+        .skip_while(|l| !l.starts_with("`model`:"));
+    if lines.next().is_none() {
+        return Vec::new();
+    }
+    let mut models = vec![AUTO_MODEL.to_string()];
+    for line in lines {
+        let Some(id) = line
+            .strip_prefix("- ")
+            .map(|rest| rest.trim().trim_matches('"').trim())
+        else {
+            break;
+        };
+        if !id.is_empty() && !models.iter().any(|m| m == id) {
+            models.push(id.to_string());
+        }
+    }
+    if models.len() == 1 {
+        Vec::new()
+    } else {
+        models
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -624,5 +675,40 @@ Options:
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn models_come_from_help_config_with_auto_first() {
+        let help = "  `logLevel`: log level.
+    - \"debug\"
+
+  `model`: AI model to use for Copilot CLI, including custom and local models.
+    - \"claude-sonnet-5.5\"
+    - \"gpt-5.3-codex\"
+    - \"mai-code-2-flash\"
+
+  `contextTier`: context window tier.
+    - When unset, a model starts on the default tier
+";
+        assert_eq!(
+            parse_config_models(help),
+            vec![
+                "auto",
+                "claude-sonnet-5.5",
+                "gpt-5.3-codex",
+                "mai-code-2-flash"
+            ]
+        );
+        assert!(parse_config_models("no model section here").is_empty());
+        assert!(
+            parse_config_models(
+                "  `model`: x
+
+  `mouse`: y"
+            )
+            .is_empty()
+        );
+        assert_eq!(CopilotBackend.default_models()[0], "auto");
+        assert_eq!(CopilotBackend.models_args(), Some(&["help", "config"][..]));
     }
 }

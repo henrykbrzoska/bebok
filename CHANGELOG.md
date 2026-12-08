@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- Copilot CLI provider: "check available models" now asks the installed
+  `copilot` for the models your account can use today, with `auto` (let
+  Copilot pick) first. The old built-in list offered retired models such as
+  `gpt-5-mini`, which failed with "Model is not available". New Copilot CLI
+  providers start with `auto` selected.
+
 ## 1.16.5 — 2026-12-08
 
 ### Fixes
