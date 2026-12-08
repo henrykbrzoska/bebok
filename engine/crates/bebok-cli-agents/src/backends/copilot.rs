@@ -535,12 +535,12 @@ Options:
         assert!(a.contains(&"--additional-mcp-config".to_string()));
         assert!(a.contains(&"--no-color".to_string()));
         assert!(a.windows(2).any(|w| w == ["--prompt", "hello"]));
-        // Read-only MCP server carries --read-only.
+        // Read-only MCP server carries --read-only (JSON passed inline).
         let i = a
             .iter()
             .position(|x| x == "--additional-mcp-config")
             .unwrap();
-        let mcp = std::fs::read_to_string(&a[i + 1]).unwrap();
+        let mcp = &a[i + 1];
         assert!(mcp.contains("bebok_turn"));
         assert!(mcp.contains("--read-only"));
     }
@@ -556,7 +556,7 @@ Options:
             .iter()
             .position(|x| x == "--additional-mcp-config")
             .unwrap();
-        let mcp = std::fs::read_to_string(&a[i + 1]).unwrap();
+        let mcp = &a[i + 1];
         assert!(!mcp.contains("--read-only"));
     }
 
