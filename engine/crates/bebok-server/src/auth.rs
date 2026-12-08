@@ -40,6 +40,11 @@
 //!   PTY ticket issued by the token-protected `POST /pty/{id}/ticket`.
 //! - `POST /cli-hook/{session}/{event}` — the CLI hook bridge, authenticated
 //!   per turn by a short-lived turn token (see `bebok_core::cli_turn_token`).
+//! - `GET /providers/copilot/callback` — the browser redirect from GitHub. A
+//!   browser cannot attach the Bearer header to a redirect, so this exact
+//!   method + path is exempt. Its protection is the single-use OAuth `state`
+//!   and a loopback-peer check in the handler. Nothing else under
+//!   `/providers/` is exempt.
 //! - `OPTIONS` — CORS preflight never carries credentials (it is answered by
 //!   the CORS layer wrapped around this one; the check here only matters when
 //!   the router is used without it, e.g. in tests).
@@ -249,8 +254,13 @@ fn is_exempt(req: &Request) -> bool {
     // (`bebok_core::cli_turn_token`) scoped to one session instead of the
     // engine capability token. The route validates it itself and refuses
     // non-loopback peers.
+    //
+    // `GET /providers/copilot/callback`: the GitHub OAuth redirect. Exempt for
+    // this method and path only; the handler checks the single-use `state`.
     let path = req.uri().path();
-    (path.starts_with("/pty/") && path.ends_with("/connect")) || path.starts_with("/cli-hook/")
+    (path.starts_with("/pty/") && path.ends_with("/connect"))
+        || path.starts_with("/cli-hook/")
+        || (req.method() == Method::GET && path.starts_with("/providers/copilot/callback"))
 }
 
 /// Extract the presented token from the `Authorization` header or `?token=`.
@@ -375,6 +385,7 @@ pub(crate) mod tests {
             llm_trace: bebok_core::LLM_TRACE.clone(),
             remote_extensions: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
             command_queue: Arc::new(tokio::sync::Mutex::new(crate::state::CommandRegistry::new())),
+            copilot_logins: Default::default(),
             batches: Arc::new(bebok_core::BatchStore::new()),
         };
         build_api_router().with_state(state)
@@ -526,6 +537,35 @@ pub(crate) mod tests {
             "/cli-hooks/x/pre",
         ] {
             let req = HttpRequest::builder().uri(uri).body(Body::empty()).unwrap();
+            assert!(!is_authorized(&req), "{uri} must still require the token");
+        }
+    }
+
+    /// The GitHub OAuth redirect is exempt for GET on its exact path only; the
+    /// rest of `/providers/` (and the callback under any other method) keeps the token.
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn only_the_copilot_callback_get_is_exempt() {
+        let _env = env_guard();
+        let callback = HttpRequest::builder()
+            .uri("/providers/copilot/callback?code=x&state=y")
+            .body(Body::empty())
+            .unwrap();
+        assert!(
+            is_authorized(&callback),
+            "OAuth redirect must skip the token"
+        );
+
+        for (method, uri) in [
+            (Method::GET, "/providers/copilot/status"),
+            (Method::POST, "/providers/copilot/callback"),
+            (Method::POST, "/providers/copilot/exchange"),
+        ] {
+            let req = HttpRequest::builder()
+                .method(method)
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap();
             assert!(!is_authorized(&req), "{uri} must still require the token");
         }
     }

@@ -147,7 +147,7 @@ impl SymbolIndex {
 
     fn due(&self) -> bool {
         let st = self.state.lock().unwrap();
-        !st.refreshed_at.is_some_and(|t| t.elapsed() < REFRESH_EVERY)
+        st.refreshed_at.is_none_or(|t| t.elapsed() >= REFRESH_EVERY)
     }
 
     /// Schedule a walk on a background thread when one is due; returns

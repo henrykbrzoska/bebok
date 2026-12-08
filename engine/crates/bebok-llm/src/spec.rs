@@ -168,6 +168,7 @@ fn default_endpoint(name: &str, kind: ProviderKind) -> &'static str {
             "groq" => "https://api.groq.com/openai/v1",
             "qwen" => "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
             "openai" => "https://api.openai.com/v1",
+            "copilot" => "https://api.githubcopilot.com",
             _ => "https://api.openai.com/v1",
         },
         // No HTTP endpoint: everything happens in a child process.
@@ -283,6 +284,18 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
             models: Vec::new(),
             extra: Map::new(),
         },
+        // GitHub Copilot: OpenAI-compatible chat, but the stored credential is
+        // a GitHub OAuth token (web flow). The chat host is resolved per
+        // account at runtime (see `providers/copilot.rs`); this endpoint is
+        // only the fallback.
+        ProviderSpec {
+            name: "copilot".into(),
+            kind: ProviderKind::Openai,
+            endpoint: Some("https://api.githubcopilot.com".into()),
+            api_key: None,
+            models: Vec::new(),
+            extra: Map::new(),
+        },
     ]
 }
 
@@ -300,15 +313,20 @@ pub enum ProviderAuth {
     /// No credentials at all (local servers such as Ollama). A GUI must not
     /// render an API-key field for these.
     None,
+    /// GitHub OAuth token obtained through the web OAuth flow; exchanged for a
+    /// short-lived Copilot token before every chat request.
+    #[serde(rename = "github-oauth")]
+    GithubOAuth,
 }
 
 impl ProviderAuth {
-    /// Lowercase wire name (`bearer` / `x-api-key` / `none`).
+    /// Lowercase wire name (`bearer` / `x-api-key` / `none` / `github-oauth`).
     pub fn as_str(&self) -> &'static str {
         match self {
             ProviderAuth::Bearer => "bearer",
             ProviderAuth::XApiKey => "x-api-key",
             ProviderAuth::None => "none",
+            ProviderAuth::GithubOAuth => "github-oauth",
         }
     }
 
@@ -344,14 +362,31 @@ pub struct ProviderExtraField {
 }
 
 impl ProviderExtraField {
-    fn text(key: &str, label: &str, placeholder: &str) -> Self {
+    fn of_type(key: &str, label: &str, placeholder: &str, field_type: ProviderFieldType) -> Self {
         Self {
             key: key.to_string(),
             label: label.to_string(),
-            field_type: ProviderFieldType::Text,
+            field_type,
             required: false,
             placeholder: (!placeholder.is_empty()).then(|| placeholder.to_string()),
         }
+    }
+
+    fn text(key: &str, label: &str, placeholder: &str) -> Self {
+        Self::of_type(key, label, placeholder, ProviderFieldType::Text)
+    }
+
+    fn password(key: &str, label: &str, placeholder: &str) -> Self {
+        Self::of_type(key, label, placeholder, ProviderFieldType::Password)
+    }
+
+    fn url(key: &str, label: &str, placeholder: &str) -> Self {
+        Self::of_type(key, label, placeholder, ProviderFieldType::Url)
+    }
+
+    fn required(mut self) -> Self {
+        self.required = true;
+        self
     }
 }
 
@@ -406,6 +441,27 @@ fn builtin_extra_fields(name: &str) -> Vec<ProviderExtraField> {
             ),
             ProviderExtraField::text("x_opencode_project", "X-Opencode-Project", "bebok"),
         ],
+        "copilot" => vec![
+            ProviderExtraField::text(
+                "oauth_client_id",
+                "OAuth client ID",
+                "GitHub OAuth App client ID (web flow)",
+            )
+            .required(),
+            ProviderExtraField::password(
+                "oauth_client_secret",
+                "OAuth client secret",
+                "GitHub OAuth App client secret",
+            )
+            .required(),
+            ProviderExtraField::url(
+                "oauth_redirect_uri",
+                "Redirect URI",
+                "http://127.0.0.1:8787/providers/copilot/callback",
+            ),
+            ProviderExtraField::text("editor_version", "Editor-Version", "vscode/1.99.3"),
+            ProviderExtraField::text("integration_id", "Copilot-Integration-Id", "vscode-chat"),
+        ],
         _ => Vec::new(),
     }
 }
@@ -426,6 +482,7 @@ fn provider_label(name: &str) -> String {
         "openrouter" => "OpenRouter",
         "opencode" => "OpenCode Zen",
         "ollama" => "Ollama",
+        "copilot" => "GitHub Copilot",
         other => return other.to_string(),
     }
     .to_string()
@@ -436,6 +493,7 @@ fn provider_label(name: &str) -> String {
 fn provider_auth(name: &str, kind: ProviderKind) -> ProviderAuth {
     match name {
         "ollama" => ProviderAuth::None,
+        "copilot" => ProviderAuth::GithubOAuth,
         _ => match kind {
             ProviderKind::Anthropic => ProviderAuth::XApiKey,
             ProviderKind::Openai => ProviderAuth::Bearer,
@@ -543,6 +601,11 @@ pub async fn list_models(spec: &ProviderSpec) -> Result<Vec<String>, LlmError> {
     if spec.kind == ProviderKind::Cli {
         return Ok(spec.models.clone());
     }
+    // Copilot lists models behind a per-account host and needs a token
+    // exchange first, so it has its own fetcher (chat models only).
+    if spec.name == "copilot" {
+        return crate::providers::copilot::list_models(spec).await;
+    }
     let client = reqwest::Client::new();
     let url = format!("{}/models", spec.models_url());
     let mut req = client.get(&url);
@@ -550,7 +613,9 @@ pub async fn list_models(spec: &ProviderSpec) -> Result<Vec<String>, LlmError> {
     // Keyless providers (Ollama) get no credential header at all, so a stray
     // `OLLAMA_API_KEY` in the environment cannot make a local server 401.
     match spec.auth() {
-        ProviderAuth::None => {}
+        // GitHub tokens are never sent to the Copilot API directly: the
+        // Copilot provider exchanges them first (handled before this match).
+        ProviderAuth::GithubOAuth | ProviderAuth::None => {}
         ProviderAuth::Bearer => {
             if let Some(key) = resolve_api_key(spec) {
                 req = req.header("authorization", format!("Bearer {key}"));
@@ -663,7 +728,7 @@ mod catalog_tests {
         let specs = builtin_provider_specs();
         let catalog = provider_catalog();
         assert_eq!(catalog.len(), specs.len());
-        assert_eq!(catalog.len(), 12, "12 built-in providers today");
+        assert_eq!(catalog.len(), 13, "13 built-in providers today");
         let ids: Vec<&str> = catalog.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(
             ids,
@@ -680,6 +745,7 @@ mod catalog_tests {
                 "openrouter",
                 "opencode",
                 "ollama",
+                "copilot",
             ]
         );
     }
@@ -693,6 +759,38 @@ mod catalog_tests {
             assert_eq!(entry.kind, spec.kind);
             assert_eq!(entry.base_url_default, spec.models_url());
         }
+    }
+
+    #[test]
+    fn copilot_uses_github_oauth_with_web_flow_fields() {
+        let catalog = provider_catalog();
+        let copilot = catalog.iter().find(|p| p.id == "copilot").unwrap();
+        assert_eq!(copilot.auth, ProviderAuth::GithubOAuth);
+        assert_eq!(copilot.auth.as_str(), "github-oauth");
+        assert_eq!(
+            serde_json::to_string(&ProviderAuth::GithubOAuth).unwrap(),
+            "\"github-oauth\""
+        );
+        assert!(ProviderAuth::GithubOAuth.needs_api_key());
+        let fields: Vec<(&str, ProviderFieldType, bool)> = copilot
+            .extra_fields
+            .iter()
+            .map(|f| (f.key.as_str(), f.field_type, f.required))
+            .collect();
+        assert_eq!(
+            fields,
+            vec![
+                ("oauth_client_id", ProviderFieldType::Text, true),
+                ("oauth_client_secret", ProviderFieldType::Password, true),
+                ("oauth_redirect_uri", ProviderFieldType::Url, false),
+                ("editor_version", ProviderFieldType::Text, false),
+                ("integration_id", ProviderFieldType::Text, false),
+            ]
+        );
+        assert_eq!(
+            copilot.extra_fields[0].placeholder.as_deref(),
+            Some("GitHub OAuth App client ID (web flow)")
+        );
     }
 
     #[test]

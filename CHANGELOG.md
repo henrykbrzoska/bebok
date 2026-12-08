@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- Copilot login failures now show the full reason GitHub returned instead of
+  the bare error code, and every failed token poll is written to the Debug tab
+  with the client id prefix and the raw GitHub response, so a rejected login
+  can be diagnosed without engine logs.
+- Copilot login now uses the GitHub web OAuth flow: the Providers tab opens
+  the GitHub authorize page in the browser and either waits for the callback
+  or asks for the code back, replacing the broken device flow. Fill in the
+  OAuth App client id AND client secret in the provider fields, save, then
+  log in.
+
+### Features
+
+- GitHub Copilot provider with a device-flow login. The Providers tab shows a
+  "Log in with GitHub" button instead of an API-key field: it shows a code,
+  opens the GitHub verification page, and polls until approval. The login
+  state shows as "Logged in as X" with a logout button.
+
 ## 1.16.4 — 2026-12-08
 
 ### Fixes

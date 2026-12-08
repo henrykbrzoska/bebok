@@ -406,3 +406,26 @@ and a stray log line on stdout must not fail a turn.
 - `POST /cli-hook/{session}/{pre|post|stop}` — internal. Called by
   `bebok-server cli-hook`; authenticated by the per-turn token, not the engine's
   capability token.
+
+## GitHub Copilot device flow
+
+The `copilot` provider (`auth: "github-device"` in `GET /providers/catalog`)
+has no API key field: it authenticates with a GitHub device-flow login whose
+token the engine stores server-side. The settings Providers tab shows a
+"Log in with GitHub" button instead of the key input.
+
+- `POST /providers/copilot/login` — starts one login: answers `{ loginId,
+  verificationUri, userCode, expiresIn, interval }`. The client shows the
+  `userCode` (monospace, with a copy button) and opens `verificationUri` in a
+  new tab; the user types the code at GitHub.
+- `GET /providers/copilot/login/{id}` — poll state: `{ status: pending | done
+  | failed, login?, error? }`. The client polls every `interval` seconds until
+  `done` (refresh `status`), `failed` (show `error`), or `expiresIn` elapses
+  (timeout — start over).
+- `GET /providers/copilot/status` — `{ configured, login? }`: whether a token
+  is stored and which GitHub user it belongs to. Shown as "Logged in as X".
+- `POST /providers/copilot/logout` — forgets the stored token (`{ ok: true }`).
+
+The provider entry itself stays an ordinary `providers[]` row (`name:
+"copilot"`); only the credential comes from the device flow, never from the
+config file.

@@ -175,11 +175,15 @@ impl CliSpec {
         if let Some(bad) = args.iter().find(|arg| {
             arg.contains("bypassPermissions")
                 || arg.contains("danger-full-access")
+                || arg.contains("allow-all-tools")
+                || arg.contains("allow-all-paths")
                 || matches!(
                     arg.as_str(),
                     "--dangerously-skip-permissions"
                         | "--dangerously-bypass-approvals-and-sandbox"
                         | "--yolo"
+                        | "--allow-all-tools"
+                        | "--allow-all-paths"
                 )
         }) {
             return Err(CliError::Config(format!(
@@ -295,6 +299,8 @@ mod tests {
             json!({ "backend": "codex", "args": ["--yolo"] }),
             json!({ "backend": "codex", "args": ["--sandbox", "danger-full-access"] }),
             json!({ "backend": "codex", "args": ["--sandbox=danger-full-access"] }),
+            json!({ "backend": "copilot", "args": ["--allow-all-tools"] }),
+            json!({ "backend": "copilot", "args": ["--allow-all-paths"] }),
         ] {
             let err = CliSpec::from_extra(&extra(bad.clone())).unwrap_err();
             assert!(matches!(err, CliError::Config(_)), "{bad}: {err:?}");

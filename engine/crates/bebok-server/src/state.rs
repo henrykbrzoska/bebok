@@ -57,6 +57,33 @@ impl CommandRegistry {
     }
 }
 
+/// One GitHub Copilot web-OAuth login (in memory, engine-wide).
+///
+/// `AwaitingCode` holds the CSRF `oauth_state` sent to GitHub; it is never
+/// serialised to clients. `Exchanging` is the single-use claim: a callback or
+/// paste has taken the login and the token exchange is in flight, so polls see
+/// `pending` instead of a 404. The OAuth token itself never lives here: it is
+/// written straight to the config database when the login reaches `Done`.
+#[derive(Clone)]
+pub enum CopilotLoginState {
+    AwaitingCode {
+        /// CSRF value sent to GitHub; the redirect must echo it back.
+        oauth_state: String,
+        /// Redirect URI the authorize URL was built with; the exchange reuses it.
+        redirect_uri: String,
+        /// Unix seconds after which the login is refused.
+        expires_at: u64,
+    },
+    Exchanging,
+    Done {
+        /// GitHub login of the authorised account.
+        login: String,
+    },
+    Failed {
+        error: String,
+    },
+}
+
 /// Shared application state.
 #[derive(Clone)]
 pub struct AppState {
@@ -69,4 +96,6 @@ pub struct AppState {
     pub command_queue: Arc<tokio::sync::Mutex<CommandRegistry>>,
     /// In-memory batch records (OpenRouter Batch API); global, engine-wide.
     pub batches: Arc<BatchStore>,
+    /// GitHub Copilot web-OAuth logins keyed by login id (`routes/providers.rs`).
+    pub copilot_logins: Arc<tokio::sync::Mutex<HashMap<String, CopilotLoginState>>>,
 }

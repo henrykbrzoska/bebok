@@ -48,6 +48,9 @@ pub fn build_provider(
     fallback_api_key: Option<String>,
 ) -> Result<Arc<dyn Provider>, String> {
     let api_key = crate::resolve_api_key(spec).or(fallback_api_key);
+    if spec.name == "copilot" {
+        return crate::providers::copilot::build(spec, api_key);
+    }
     let config = crate::adapter_config(spec, api_key);
     let adapter = adapter_for(spec.kind)?;
     adapter.build(config)

@@ -11,6 +11,7 @@ use crate::backend::CliBackend;
 
 pub mod claude;
 pub mod codex;
+pub mod copilot;
 pub mod grok;
 
 /// Every registered backend, in a stable order (the settings card renders them
@@ -19,6 +20,7 @@ pub fn all_backends() -> Vec<Arc<dyn CliBackend>> {
     vec![
         Arc::new(claude::ClaudeBackend),
         Arc::new(codex::CodexBackend),
+        Arc::new(copilot::CopilotBackend),
         Arc::new(grok::GrokBackend),
     ]
 }

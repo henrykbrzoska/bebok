@@ -1034,6 +1034,42 @@ export interface CliProfilePreview {
   version: string | null;
 }
 
+/** `POST /providers/copilot/authorize` answer: one GitHub web-OAuth session. */
+export interface CopilotAuthorizeStart {
+  loginId: string;
+  authorizeUrl: string;
+  redirectUri: string;
+  mode: 'loopback' | 'paste';
+  expiresIn: number;
+}
+
+/** `GET /providers/copilot/login/{id}` answer: poll state of one login. */
+export interface CopilotLoginPoll {
+  status: 'pending' | 'done' | 'failed';
+  login?: string | null;
+  error?: string | null;
+}
+
+/** `POST /providers/copilot/exchange` body: trade the OAuth code for a token. */
+export interface CopilotExchangeBody {
+  loginId: string;
+  code: string;
+}
+
+/** `POST /providers/copilot/exchange` answer. */
+export interface CopilotExchangeResult {
+  ok: boolean;
+  login: string;
+}
+
+/** `GET /providers/copilot/status` answer: whether Copilot is logged in. */
+export interface CopilotStatus {
+  configured: boolean;
+  login?: string | null;
+  /** Exact callback URL to register on GitHub (engine's own bind address). */
+  redirectUri?: string;
+}
+
 /** Executable paths for language runtimes (resolved with defaults). */
 export interface Runtimes {
   python: string;

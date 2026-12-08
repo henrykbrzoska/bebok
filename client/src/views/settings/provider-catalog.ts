@@ -37,7 +37,7 @@ export interface ProviderUiSpec {
   id: string;
   label: string;
   kind: ProviderKind;
-  auth: 'bearer' | 'x-api-key' | 'none';
+  auth: 'bearer' | 'x-api-key' | 'none' | 'github-oauth';
   envVar: string;
   baseUrlDefault: string;
   extraFields: ProviderExtraField[];
@@ -68,6 +68,7 @@ export const BUILTIN_PROVIDER_IDS: readonly string[] = [
   'openrouter',
   'opencode',
   'ollama',
+  'copilot',
 ];
 
 @Injectable({ providedIn: 'root' })
@@ -133,7 +134,21 @@ export class ProviderCatalog {
   /** True when the provider needs no credential at all (`auth: "none"`). */
   needsApiKey(id: string): boolean {
     const entry = this.find(id);
-    return entry ? entry.auth !== 'none' : true;
+    return entry ? entry.auth !== 'none' && entry.auth !== 'github-oauth' : true;
+  }
+
+  /**
+   * True when the provider authenticates through the GitHub web OAuth flow
+   * (`auth: "github-oauth"`, e.g. the `copilot` provider) instead of an API
+   * key: the settings form shows a "Log in with GitHub" button, not a key
+   * field. Falls back to the static id list when the catalog is unavailable.
+   */
+  needsOAuthLogin(id: string): boolean {
+    const entry = this.find(id);
+    if (entry) {
+      return entry.auth === 'github-oauth';
+    }
+    return id === 'copilot';
   }
 
   private async fetchCatalog(): Promise<void> {

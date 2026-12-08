@@ -104,6 +104,7 @@ mod tests {
             command_queue: std::sync::Arc::new(tokio::sync::Mutex::new(
                 crate::state::CommandRegistry::new(),
             )),
+            copilot_logins: Default::default(),
             batches: std::sync::Arc::new(bebok_core::BatchStore::new()),
         }
     }
