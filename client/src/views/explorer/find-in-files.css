@@ -7,6 +7,11 @@
   justify-content: center;
   padding-top: 8vh;
   background: rgba(0, 0, 0, 0.5);
+  /* Own compositor layer: the editor's highlight layer is composited
+     (`will-change: transform`), and WebKitGTK briefly showed its stale tiles
+     (caret / indent guides) through a non-composited overlay on open. */
+  will-change: transform;
+  isolation: isolate;
 }
 
 .fif-dialog {
@@ -157,6 +162,63 @@
   background: var(--accent);
   border-color: var(--accent);
   color: var(--bg);
+}
+
+.fif-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0 var(--space-12) var(--space-8);
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+}
+
+.fif-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 280px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  padding: 0 2px 0 6px;
+}
+
+.fif-chip.is-project {
+  font-family: inherit;
+  padding: 0 6px;
+  color: var(--text-muted);
+}
+
+.fif-chip-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fif-chip-x,
+.fif-scope-clear {
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-control-sm);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: var(--fs-12);
+  line-height: 1;
+  padding: 2px 4px;
+}
+
+.fif-chip-x:hover,
+.fif-scope-clear:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.fif-scope-clear {
+  text-decoration: underline;
 }
 
 .fif-status {

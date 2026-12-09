@@ -35,6 +35,7 @@ type ActionId =
   | 'openExplorer'
   | 'openTerminal'
   | 'openSchedules'
+  | 'joinShare'
   | 'openAbout'
   | 'startTutorial'
   | 'settingsMcp'
@@ -51,6 +52,7 @@ interface PaletteAction {
     | 'palette.openExplorer'
     | 'palette.openTerminal'
     | 'palette.openSchedules'
+    | 'palette.joinShare'
     | 'palette.openAbout'
     | 'palette.startTutorial'
     | 'palette.settingsMcp'
@@ -67,6 +69,7 @@ const ACTIONS: PaletteAction[] = [
   { id: 'openExplorer', labelKey: 'palette.openExplorer' },
   { id: 'openTerminal', labelKey: 'palette.openTerminal' },
   { id: 'openSchedules', labelKey: 'palette.openSchedules' },
+  { id: 'joinShare', labelKey: 'palette.joinShare' },
   { id: 'openAbout', labelKey: 'palette.openAbout' },
   { id: 'startTutorial', labelKey: 'palette.startTutorial' },
   { id: 'settingsMcp', labelKey: 'palette.settingsMcp' },
@@ -172,6 +175,9 @@ export class CommandPalette {
         return;
       case 'openSchedules':
         await this.router.navigate(['/schedules'], { queryParams });
+        return;
+      case 'joinShare':
+        await this.router.navigate(['/join']);
         return;
       case 'openAbout':
         await this.router.navigate(['/about']);

@@ -28,7 +28,8 @@ export type Screen =
   | 'schedules'
   | 'settings'
   | 'about'
-  | 'updates';
+  | 'updates'
+  | 'join';
 
 interface RouteSnapshot {
   screen: Screen;
@@ -158,6 +159,7 @@ const SCREENS: readonly string[] = [
   'settings',
   'about',
   'updates',
+  'join',
 ];
 
 function isScreen(value: unknown): value is Screen {

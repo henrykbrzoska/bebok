@@ -28,6 +28,10 @@ pub const AUTHORIZE_URL: &str = "https://github.com/login/oauth/authorize";
 pub const COPILOT_SCOPE: &str = "read:user copilot";
 const TOKEN_EXCHANGE_URL: &str = "https://api.github.com/copilot_internal/v2/token";
 const DEFAULT_API_BASE: &str = "https://api.githubcopilot.com";
+/// Account info incl. `endpoints.api`; works for any token with Copilot access.
+const USER_INFO_URL: &str = "https://api.github.com/copilot_internal/user";
+/// How long a direct-mode entry (GitHub token + resolved host) stays cached.
+const DIRECT_TTL_SECS: u64 = 1800;
 /// Refresh a Copilot token this many seconds before it expires.
 const REFRESH_MARGIN_SECS: u64 = 120;
 const RELOGIN: &str = "GitHub Copilot: zaloguj się ponownie (token GitHub został odrzucony)";
@@ -276,22 +280,64 @@ async fn exchange(gho: &str, editor_version: &str, now: u64) -> Result<CopilotTo
         .await
         .map_err(LlmError::Request)?;
     if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
-        return Err(LlmError::Http {
-            status: 401,
-            body: RELOGIN.to_string(),
-            retry_after: None,
-        });
+        return Err(relogin());
+    }
+    if uses_direct_token(resp.status()) {
+        // The internal exchange only serves tokens of GitHub's own OAuth
+        // clients; a token from the user's OAuth App gets 403 here, but
+        // the Copilot API accepts it directly as a Bearer token.
+        return direct(gho, now).await;
     }
     let v = read_json(resp).await?;
     Ok(CopilotToken {
         token: str_field(&v, "token")?,
         expires_at: v["expires_at"].as_u64().unwrap_or(now + 300),
-        api_base: v["endpoints"]["api"]
-            .as_str()
-            .unwrap_or(DEFAULT_API_BASE)
-            .trim_end_matches('/')
-            .to_string(),
+        api_base: api_base_of(&v),
     })
+}
+
+/// Exchange statuses that mean "use the GitHub token directly".
+fn uses_direct_token(status: reqwest::StatusCode) -> bool {
+    matches!(
+        status,
+        reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::NOT_FOUND
+    )
+}
+
+/// Direct mode: the GitHub token itself is the Bearer credential; the
+/// account's API host comes from `copilot_internal/user` (default on failure).
+async fn direct(gho: &str, now: u64) -> Result<CopilotToken, LlmError> {
+    let resp = reqwest::Client::new()
+        .get(USER_INFO_URL)
+        .header("authorization", format!("token {gho}"))
+        .header("accept", "application/json")
+        .header("user-agent", bebok_version())
+        .send()
+        .await
+        .map_err(LlmError::Request)?;
+    if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(relogin());
+    }
+    let api_base = match read_json(resp).await {
+        Ok(v) => api_base_of(&v),
+        Err(e) => {
+            tracing::warn!(error = %e, "copilot_internal/user failed; using default API host");
+            DEFAULT_API_BASE.to_string()
+        }
+    };
+    Ok(CopilotToken {
+        token: gho.to_string(),
+        expires_at: now + DIRECT_TTL_SECS,
+        api_base,
+    })
+}
+
+fn api_base_of(v: &Value) -> String {
+    v["endpoints"]["api"]
+        .as_str()
+        .unwrap_or(DEFAULT_API_BASE)
+        .trim_end_matches('/')
+        .to_string()
 }
 
 /// Chat provider for `copilot/<model>`.
@@ -382,17 +428,52 @@ pub(crate) async fn list_models(spec: &ProviderSpec) -> Result<Vec<String>, LlmE
         .await
         .map_err(LlmError::Request)?;
     let v = read_json(resp).await?;
-    let ids: Vec<String> = v["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|m| {
-            m["model_picker_enabled"].as_bool() == Some(true)
-                && m["capabilities"]["type"].as_str() == Some("chat")
-        })
-        .filter_map(|m| m["id"].as_str().map(str::to_string))
-        .collect();
-    Ok(ids)
+    Ok(chat_model_ids(&v))
+}
+
+/// Chat-capable model ids from a `/models` payload, one per family.
+///
+/// `model_picker_enabled` is a UI hint for the official client's picker, not
+/// an entitlement flag: an individual/free plan reports *every* chat model
+/// with it `false`, and filtering on it returned an empty list even though
+/// all of those models answer. So the flag only orders the result — the
+/// filter is `capabilities.type == "chat"`. Dated snapshots collapse into
+/// their undated alias (`gpt-4o-mini` over `gpt-4o-mini-2024-07-18`).
+fn chat_model_ids(v: &Value) -> Vec<String> {
+    let mut rows: Vec<(bool, String, String)> = Vec::new();
+    for m in v["data"].as_array().into_iter().flatten() {
+        let caps = &m["capabilities"];
+        if caps["type"].as_str() != Some("chat") {
+            continue;
+        }
+        let Some(id) = m["id"].as_str().filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let family = caps["family"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id)
+            .to_string();
+        let picker = m["model_picker_enabled"].as_bool() == Some(true);
+        rows.push((picker, family, id.to_string()));
+    }
+    rows.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| is_dated_snapshot(&a.2).cmp(&is_dated_snapshot(&b.2)))
+            .then_with(|| a.2.len().cmp(&b.2.len()))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    let mut seen = std::collections::HashSet::new();
+    rows.into_iter()
+        .filter(|(_, family, _)| seen.insert(family.clone()))
+        .map(|(_, _, id)| id)
+        .collect()
+}
+
+/// True for a `-YYYY-MM-DD` snapshot suffix.
+fn is_dated_snapshot(id: &str) -> bool {
+    let b = id.as_bytes();
+    b.len() >= 11 && b[b.len() - 11] == b'-' && b[b.len() - 6] == b'-' && b[b.len() - 3] == b'-'
 }
 
 fn relogin() -> LlmError {
@@ -648,6 +729,56 @@ mod tests {
     fn device_start_surfaces_oauth_error_body() {
         let v = serde_json::json!({ "error": "incorrect_client_credentials" });
         assert!(parse_device_start(&v).is_err());
+    }
+
+    #[test]
+    fn forbidden_exchange_falls_back_to_direct_token() {
+        assert!(uses_direct_token(reqwest::StatusCode::FORBIDDEN));
+        assert!(uses_direct_token(reqwest::StatusCode::NOT_FOUND));
+        assert!(!uses_direct_token(reqwest::StatusCode::OK));
+        assert!(!uses_direct_token(reqwest::StatusCode::UNAUTHORIZED));
+    }
+
+    #[test]
+    fn api_base_reads_endpoints_or_defaults() {
+        let v = serde_json::json!({
+            "endpoints": { "api": "https://api.individual.githubcopilot.com/" }
+        });
+        assert_eq!(api_base_of(&v), "https://api.individual.githubcopilot.com");
+        assert_eq!(api_base_of(&serde_json::json!({})), DEFAULT_API_BASE);
+    }
+
+    #[test]
+    fn chat_models_ignore_the_picker_flag_but_prefer_it() {
+        // Shape taken from a live `api.*.githubcopilot.com/models` response on
+        // an individual plan: every chat model reports picker=false.
+        let payload = serde_json::json!({ "data": [
+            { "id": "gpt-4o-mini-2024-07-18", "model_picker_enabled": false,
+              "capabilities": { "type": "chat", "family": "gpt-4o-mini" } },
+            { "id": "gpt-4o-mini", "model_picker_enabled": false,
+              "capabilities": { "type": "chat", "family": "gpt-4o-mini" } },
+            { "id": "gpt-4o", "model_picker_enabled": false,
+              "capabilities": { "type": "chat", "family": "gpt-4o" } },
+            { "id": "text-embedding-3-small", "model_picker_enabled": false,
+              "capabilities": { "type": "embeddings", "family": "text-embedding-3-small" } },
+            { "id": "picker-model", "model_picker_enabled": true,
+              "capabilities": { "type": "chat", "family": "picker-model" } }
+        ]});
+        let ids = chat_model_ids(&payload);
+        // Non-chat models are dropped, and no family is listed twice.
+        assert!(!ids.iter().any(|m| m.contains("embedding")));
+        assert_eq!(ids.iter().filter(|m| *m == "gpt-4o-mini").count(), 1);
+        assert!(!ids.contains(&"gpt-4o-mini-2024-07-18".to_string()));
+        // The picker-visible model still sorts first.
+        assert_eq!(ids.first().map(String::as_str), Some("picker-model"));
+        assert!(ids.contains(&"gpt-4o".to_string()));
+    }
+
+    #[test]
+    fn dated_snapshots_are_recognised() {
+        assert!(is_dated_snapshot("gpt-4o-2024-11-20"));
+        assert!(!is_dated_snapshot("gpt-4o"));
+        assert!(!is_dated_snapshot("gpt-3.5-turbo"));
     }
 
     #[test]

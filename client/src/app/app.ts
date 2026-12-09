@@ -13,6 +13,7 @@ import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterOutlet } from '@angular/router';
 
 import { CustomCssService } from '../core/custom-css.service';
+import { DeepLinkService } from '../core/deep-link.service';
 import { EngineClient } from '../core/engine-client.service';
 import { EventsStore } from '../core/events.store';
 import { ToolSafetyStore } from '../core/tool-safety.store';
@@ -32,6 +33,7 @@ export class App implements OnInit, OnDestroy {
   private readonly customCss = inject(CustomCssService);
   private readonly toolSafety = inject(ToolSafetyStore);
   private readonly updates = inject(UpdateStore);
+  private readonly deepLinks = inject(DeepLinkService);
 
   /**
    * WP-BROWSER2 (F7-6): routes flagged `data.bare` (the browser viewer
@@ -67,6 +69,8 @@ export class App implements OnInit, OnDestroy {
     // Update checks belong to the main window only; viewer windows are bare.
     if (!this.bare()) {
       this.updates.start();
+      // `bebok://join/...` links from the OS (desktop shell only).
+      void this.deepLinks.start();
     }
   }
 

@@ -175,13 +175,20 @@ pub async fn get_config(
 /// configuration is shared by every project.
 const GLOBAL_ONLY_KEYS: [&str; 2] = ["providers", "api_key"];
 
+/// Global-only model-selection keys: a project-scope write of these is
+/// redirected to the `global` scope instead of being rejected, so pickers that
+/// still send them per project keep working (project values are ignored on
+/// load anyway, see `bebok_core::config::GLOBAL_ONLY_KEYS`).
+const REDIRECT_TO_GLOBAL_KEYS: [&str; 4] = ["model", "models", "fleet", "delegation"];
+
 /// `share.*` keys that only the `global` scope may hold: the tunnel binary
 /// and the master toggle are machine-wide settings.
 const GLOBAL_ONLY_SHARE_KEYS: [&str; 2] = ["share.enabled", "share.ngrok_authtoken"];
 
 /// `PUT /config?directory=[&scope=global][&replace=true]` -> write a config
 /// delta to a scope in `bebok.db` and reload. `providers` / `api_key` are
-/// accepted only with `scope=global` (400 otherwise). Returns the resolved
+/// accepted only with `scope=global` (400 otherwise); `model` / `models` /
+/// `fleet` / `delegation` sent to a project scope are written to `global`. Returns the resolved
 /// config view (same shape as `GET /config`).
 pub async fn put_config(
     State(state): State<AppState>,
@@ -231,6 +238,37 @@ pub async fn put_config(
         }
     }
     let db = instance.config_db_path().to_path_buf();
+
+    // Model selection is global-only: move those keys out of a project delta
+    // and write them to the `global` scope (`models` merges per agent).
+    let mut redirected = false;
+    if !scope_global && let Some(obj) = delta.as_object_mut() {
+        let mut global_delta = serde_json::Map::new();
+        for key in REDIRECT_TO_GLOBAL_KEYS {
+            if let Some(v) = obj.remove(key) {
+                global_delta.insert(key.to_string(), v);
+            }
+        }
+        if !global_delta.is_empty() {
+            if let Some(incoming) = global_delta.get("models").and_then(|m| m.as_object()) {
+                let mut merged = config::store::read_scope_at(&db, config::GLOBAL_SCOPE)
+                    .and_then(|g| g.get("models").and_then(|m| m.as_object().cloned()))
+                    .unwrap_or_default();
+                for (k, v) in incoming {
+                    if v.is_null() {
+                        merged.remove(k);
+                    } else {
+                        merged.insert(k.clone(), v.clone());
+                    }
+                }
+                global_delta.insert("models".to_string(), serde_json::Value::Object(merged));
+            }
+            config::write_global_delta_at(&db, &serde_json::Value::Object(global_delta))
+                .map_err(|e| err_response(&CoreError::Other(e)))?;
+            redirected = true;
+        }
+    }
+
     let scope_id = if scope_global {
         config::GLOBAL_SCOPE.to_string()
     } else {
@@ -291,6 +329,27 @@ pub async fn put_config(
         }
     }
 
+    // `share` is split across scopes (`enabled` / `ngrok_authtoken` global,
+    // the rest per project): merge per field so toggling `enabled` does not
+    // wipe the stored authtoken (and a project patch keeps its other keys).
+    // A null field removes it.
+    if !replace && let Some(incoming) = delta.get("share").and_then(|s| s.as_object()) {
+        let mut merged = previous
+            .get("share")
+            .and_then(|s| s.as_object().cloned())
+            .unwrap_or_default();
+        for (k, v) in incoming {
+            if v.is_null() {
+                merged.remove(k);
+            } else {
+                merged.insert(k.clone(), v.clone());
+            }
+        }
+        if let Some(obj) = delta.as_object_mut() {
+            obj.insert("share".to_string(), serde_json::Value::Object(merged));
+        }
+    }
+
     let write = if replace {
         if scope_global {
             config::write_full_global_at(&db, &delta)
@@ -305,7 +364,7 @@ pub async fn put_config(
     write.map_err(|e| err_response(&CoreError::Other(e)))?;
 
     // Every project inherits the global scope: refresh the other instances.
-    if scope_global {
+    if scope_global || redirected {
         state.store.reload_all_instances().await;
     }
     let instance = state

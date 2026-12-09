@@ -191,7 +191,9 @@ no config files. Layers: defaults → `global` scope → `project:<dir>` scope
 `api_key` are read from `global` only (`loader.rs::apply_layer`, `Layer::Project`
 skips them), `PUT /config` answers 400 when a project scope gets them, and
 `GET /models` saves fetched models to `global` (then reloads every instance);
-a project may still pick its own `model` / `models.<agent>`. Providers merge by
+`model`, `models`, `fleet` and `delegation` are global-only too
+(`loader.rs::GLOBAL_ONLY_KEYS`; a project-scope `PUT /config` of them is written
+to `global`; schema migration v4 folded old project values into `global`). Providers merge by
 name over the built-ins; `models`, `tool_safety`, `delegation` merge per key;
 `fleet` replaces. Writers (`writer.rs` → `store.rs`): `write_project_delta` /
 `write_global_delta` / `write_full_project` / `write_full_global`. Sections: `model`, `models`, `providers`,

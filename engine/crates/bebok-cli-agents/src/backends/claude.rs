@@ -45,6 +45,22 @@ const MUTATING_TOOLS: [&str; 3] = ["Edit", "Write", "Bash"];
 /// so the model cannot quietly read the project around Bebok's engine.
 const NATIVE_READ_TOOLS: [&str; 4] = ["Read", "Grep", "Glob", "LS"];
 
+/// The CLI's own write and shell tools, withheld in a write turn once Bebok's
+/// tools are mounted: `mcp__bebok__write_file` / `edit_file` / `bash` replace
+/// them and run through Bebok's permission engine and change tracking. A
+/// native `Bash` left in place is how the model slipped back to `grep -rn` /
+/// `rg` / `cat` instead of the code index.
+const NATIVE_WRITE_TOOLS: [&str; 8] = [
+    "Bash",
+    "BashOutput",
+    "KillShell",
+    "KillBash",
+    "Edit",
+    "MultiEdit",
+    "Write",
+    "NotebookEdit",
+];
+
 /// Whether this turn mounts Bebok's tools: the profile gates them (see
 /// [`CliSpec::bebok_mcp_active`]) and the binary can read the `mcp.json` that
 /// carries them. Both the argv and the managed-profile paths use this one check.
@@ -72,12 +88,16 @@ fn turn_system(
 
 /// Appended to the system prompt when Bebok's tools are mounted. Core already
 /// renames the preset's tool mentions to `mcp__bebok__*`; this line states the
-/// preference outright, since the CLI's own tools are otherwise still offered.
-pub(crate) const BEBOK_TOOLS_PREFERENCE: &str = "Project files, search and shell: use the `bebok` MCP tools \
+/// preference outright; the CLI's own file and shell tools are withheld too.
+pub(crate) const BEBOK_TOOLS_PREFERENCE: &str = "Project files, search and shell: use ONLY the `bebok` MCP tools \
     (`mcp__bebok__read_file`, `mcp__bebok__grep`, `mcp__bebok__glob`, `mcp__bebok__list_dir`, \
-    `mcp__bebok__bash`, `mcp__bebok__code_index_search`, ...) instead of any built-in Read, Grep, \
-    Glob or LS tool. If a `mcp__bebok__` tool is listed as deferred, load its schema first \
-    (ToolSearch with `select:<name>`) before calling it.";
+    `mcp__bebok__edit_file`, `mcp__bebok__write_file`, `mcp__bebok__bash`, \
+    `mcp__bebok__code_index_search`, ...); the built-in Read, Grep, Glob, LS, Edit, Write and Bash \
+    tools are unavailable. To find code, call `mcp__bebok__code_index_search` FIRST (1-3 distinctive \
+    words) and read only the top hits; fall back to `mcp__bebok__grep` only when the index returns \
+    nothing. Never search through `mcp__bebok__bash` (`grep`, `rg`, `find`, `cat`). If a \
+    `mcp__bebok__` tool is listed as deferred, load its schema first (ToolSearch with \
+    `select:<name>`) before calling it.";
 
 /// Pre-granted tool list for a write-enabled turn (`extra.allow_write`).
 ///
@@ -300,9 +320,12 @@ impl CliBackend for ClaudeBackend {
             args.push("--permission-mode".to_string());
             args.push("acceptEdits".to_string());
             args.push("--allowedTools".to_string());
-            args.extend(WRITE_TOOLS.iter().map(|t| (*t).to_string()));
             if bebok_mcp {
+                // Bebok's own write/shell tools replace the native ones.
                 args.push(BEBOK_MCP_ALLOW.to_string());
+                args.push("TodoWrite".to_string());
+            } else {
+                args.extend(WRITE_TOOLS.iter().map(|t| (*t).to_string()));
             }
         } else {
             args.push("--permission-mode".to_string());
@@ -317,13 +340,13 @@ impl CliBackend for ClaudeBackend {
                 args.extend(NATIVE_READ_TOOLS.iter().map(|t| (*t).to_string()));
             }
         }
-        // With Bebok's tools mounted, the CLI's own read/search tools are
-        // withheld so the model reaches the project through `mcp__bebok__*`,
-        // which runs through Bebok's engine and permission hook. Edit / Write /
-        // Bash keep their write-mode grant: Bebok's tools do not replace them.
+        // With Bebok's tools mounted, every native file and shell tool is
+        // withheld so the model reaches the project only through
+        // `mcp__bebok__*` (code index, permission hook, change tracking).
         if req.write && bebok_mcp {
             args.push("--disallowedTools".to_string());
             args.extend(NATIVE_READ_TOOLS.iter().map(|t| (*t).to_string()));
+            args.extend(NATIVE_WRITE_TOOLS.iter().map(|t| (*t).to_string()));
         }
 
         // User flags last, so they can override our defaults (their own
@@ -916,12 +939,32 @@ pub(crate) fn bebok_mcp_server(project: &Path, write: bool) -> Value {
 }
 
 /// `settings.json` values Bebok puts under its own control for a managed
-/// profile. `write` selects the permission posture; the rest is fixed.
-fn managed_base(write: bool) -> Value {
-    let (default_mode, allow, deny) = if write {
-        ("acceptEdits", json!(WRITE_TOOLS), json!([]))
-    } else {
-        ("plan", json!([]), json!(MUTATING_TOOLS))
+/// profile. `write` selects the permission posture; `bebok_mcp` (Bebok's tools
+/// mounted) withholds every native file/shell tool; the rest is fixed.
+fn managed_base(write: bool, bebok_mcp: bool) -> Value {
+    let (default_mode, allow, deny) = match (write, bebok_mcp) {
+        (true, false) => ("acceptEdits", json!(WRITE_TOOLS), json!([])),
+        (true, true) => (
+            "acceptEdits",
+            json!([BEBOK_MCP_ALLOW, "TodoWrite"]),
+            json!(
+                NATIVE_READ_TOOLS
+                    .iter()
+                    .chain(NATIVE_WRITE_TOOLS.iter())
+                    .collect::<Vec<_>>()
+            ),
+        ),
+        (false, false) => ("plan", json!([]), json!(MUTATING_TOOLS)),
+        (false, true) => (
+            "plan",
+            json!([BEBOK_MCP_ALLOW]),
+            json!(
+                MUTATING_TOOLS
+                    .iter()
+                    .chain(NATIVE_READ_TOOLS.iter())
+                    .collect::<Vec<_>>()
+            ),
+        ),
     };
     json!({
         "permissions": { "defaultMode": default_mode, "allow": allow, "deny": deny },
@@ -976,7 +1019,9 @@ impl ProfileWriter for ClaudeBackend {
 
         let base = match spec.profile {
             ProfileMode::User => json!({}),
-            ProfileMode::Bebok | ProfileMode::Isolated => managed_base(req.write),
+            ProfileMode::Bebok | ProfileMode::Isolated => {
+                managed_base(req.write, bebok_mcp_mounted(spec, probe))
+            }
         };
         let mut settings = base.clone();
         if let Some(overrides) = &spec.profile_overrides {
@@ -1873,8 +1918,8 @@ mod tests {
             ["Edit", "Write", "Bash", "Read", "Grep", "Glob", "LS"]
         );
 
-        // Write mode keeps Edit / Write / Bash granted and still withholds
-        // the native read and search tools.
+        // Write mode grants only Bebok's tools and withholds every native
+        // file and shell tool: Bebok's write_file / edit_file / bash replace them.
         let write = CliRequest {
             write: true,
             ..request()
@@ -1882,11 +1927,38 @@ mod tests {
         let writable = args_with(&spec, &write, &probe);
         let allowed = position(&writable, "--allowedTools");
         let denied = position(&writable, "--disallowedTools");
-        assert!(writable[allowed..denied].iter().any(|a| a == "Bash"));
-        assert!(writable[allowed..denied].iter().any(|a| a == "Edit"));
+        assert_eq!(&writable[allowed + 1..denied], ["mcp__bebok", "TodoWrite"]);
         assert_eq!(
-            &writable[denied + 1..denied + 5],
-            ["Read", "Grep", "Glob", "LS"]
+            &writable[denied + 1..denied + 13],
+            [
+                "Read",
+                "Grep",
+                "Glob",
+                "LS",
+                "Bash",
+                "BashOutput",
+                "KillShell",
+                "KillBash",
+                "Edit",
+                "MultiEdit",
+                "Write",
+                "NotebookEdit"
+            ]
+        );
+        // The managed profile's settings.json carries the same posture.
+        let rendered = render_with(&spec, &write, &probe_with(&PROFILE_FLAGS)).expect("renders");
+        let settings: Value =
+            serde_json::from_str(file_of(&rendered, "settings.json")).expect("json");
+        assert_eq!(
+            settings["permissions"]["allow"],
+            json!(["mcp__bebok", "TodoWrite"])
+        );
+        assert!(
+            settings["permissions"]["deny"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == "Bash")
         );
 
         // Without mounted Bebok tools, the native tools stay as they were.
@@ -2133,7 +2205,7 @@ mod tests {
 
     #[test]
     fn managed_hooks_gate_every_tool_call() {
-        let base = managed_base(false);
+        let base = managed_base(false, false);
         let hooks = &base["hooks"];
         for event in ["PreToolUse", "PostToolUse"] {
             let entry = &hooks[event][0];

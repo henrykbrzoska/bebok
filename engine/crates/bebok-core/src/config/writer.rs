@@ -99,10 +99,10 @@ mod tests {
         .unwrap();
 
         // The project scope wins over the global one on reload, except for
-        // provider configuration: `api_key` is global-only.
+        // the global-only keys (`api_key`, `model`, ...).
         let cfg = store::load_scoped(&db, &project_dir).unwrap();
         assert_eq!(cfg.api_key.as_deref(), Some(k_global.as_str()));
-        assert_eq!(cfg.model, "zai/glm-5.3");
+        assert_ne!(cfg.model, "zai/glm-5.3");
         assert_eq!(cfg.skills["commit-helper"], false);
 
         std::fs::remove_dir_all(&base).ok();

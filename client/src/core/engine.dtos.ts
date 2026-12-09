@@ -825,6 +825,11 @@ export interface ResolvedConfig {
     enabled?: boolean;
     /** Public path the tunnel proxies (`/` by default). */
     path?: string;
+    /**
+     * ngrok authtoken (global scope). GET /config always returns `null`
+     * (redacted); sending `null` back keeps the stored value.
+     */
+    ngrok_authtoken?: string | null;
   };
 }
 
@@ -1205,6 +1210,8 @@ export interface FsSearchOptions {
   regex?: boolean;
   /** File-name globs, e.g. `*.rs, !*.min.js`. */
   mask?: string;
+  /** Project-relative folders / files to search in; empty = whole project. */
+  scopes?: string[];
   limit?: number;
 }
 
@@ -2193,6 +2200,8 @@ export interface ShareInvite {
   code?: string;
   /** Public link (tunnel URL + invite) the guest opens. */
   url?: string;
+  /** Secret invite token (the `#fragment` of the join link), when known. */
+  token?: string;
   /** Unix ms (or ISO string, both normalised to ms by `parseShareInvite`). */
   expiresAt?: number;
   /** True when a guest joining through this invite needs an explicit approval. */
@@ -2235,6 +2244,8 @@ export interface ShareProbeResponse {
   tunnelState: ShareTunnelState;
   publicUrl?: string;
   tunnelMessage?: string;
+  /** Where the ngrok authtoken comes from (`null` = not configured). */
+  tokenSource?: 'config' | 'env' | null;
 }
 
 /** A guest asking to join a shared session (`share.join.asked`). */
@@ -2287,7 +2298,9 @@ export function parseShareInvite(raw: unknown): ShareInvite | null {
     return null;
   }
   const obj = raw as Record<string, unknown>;
-  const invite = pickString(obj, 'invite', 'id', 'token', 'code') ?? '';
+  // The engine answers `invite_id` (+ `invite_token`); `invite_id` is what
+  // `DELETE /share/{id}`, the QR route and the `/j/{id}` join link use.
+  const invite = pickString(obj, 'invite', 'invite_id', 'inviteId', 'id', 'token', 'code') ?? '';
   if (!invite) {
     return null;
   }
@@ -2295,6 +2308,7 @@ export function parseShareInvite(raw: unknown): ShareInvite | null {
     invite,
     code: pickString(obj, 'code', 'short_code', 'shortCode'),
     url: pickString(obj, 'url', 'link'),
+    token: pickString(obj, 'invite_token', 'inviteToken'),
     expiresAt: toMillis(obj['expiresAt'] ?? obj['expires_at']),
     requireApproval:
       typeof obj['requireApproval'] === 'boolean'
@@ -2342,4 +2356,33 @@ export function parseTunnelState(value: unknown): ShareTunnelState {
     return 'off';
   }
   return 'unknown';
+}
+
+// ---------------------------------------------------------------------------
+// Guest side of sharing: sessions this engine joined on ANOTHER Bebok
+// (`/share/remote/*`, the engine proxies the foreign tunnel).
+// ---------------------------------------------------------------------------
+
+/** One shared session this engine joined as a guest. */
+export interface RemoteShare {
+  /** Local id of the joined session (path segment for `/share/remote/{id}`). */
+  id: string;
+  /** Host tunnel base, e.g. `https://abcd.ngrok-free.app`. */
+  base: string;
+  invite_id: string;
+  nick: string;
+  /** `collaborator` may send prompts, `viewer` only watches. */
+  role: string;
+  /** Host-side session id. */
+  session_id: string;
+}
+
+/** One message of the host transcript, as served by `/share/remote/{id}/messages`. */
+export interface RemoteShareMessage {
+  role: string;
+  parts?: Array<Record<string, unknown> & { type?: string }>;
+  meta?: Record<string, unknown> & {
+    author?: { kind?: string; nick?: string } | null;
+    model?: string;
+  };
 }

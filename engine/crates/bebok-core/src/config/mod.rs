@@ -2,8 +2,9 @@
 //!
 //! Precedence: defaults -> `global` scope -> `project:<dir>` scope -> request
 //! args. An empty database resolves to the defaults. Provider configuration
-//! (`providers`, top-level `api_key`) is global-only: project scopes may pick
-//! a different `model` / `models.<agent>`, but never define providers.
+//! (`providers`, top-level `api_key`) and model selection (`model`, `models`,
+//! `fleet`, `delegation`) are global-only (`GLOBAL_ONLY_KEYS`): project scopes
+//! carrying them are ignored.
 //!
 //! `model` + provider selection are consumed here; `permission` rules are
 //! parsed by `crate::permission` straight from the per-scope rows (it needs the
@@ -34,8 +35,8 @@ pub use model::{
 
 // --- loader (load/apply/merge_providers/parse_thinking/provider_from_model) ---
 pub use loader::{
-    Layer, apply, apply_code_graph, apply_code_index, apply_code_map, apply_delegation,
-    apply_layer, apply_share, apply_ssh, load, merge_providers, parse_thinking,
+    GLOBAL_ONLY_KEYS, Layer, apply, apply_code_graph, apply_code_index, apply_code_map,
+    apply_delegation, apply_layer, apply_share, apply_ssh, load, merge_providers, parse_thinking,
     provider_from_model,
 };
 

@@ -32,6 +32,53 @@
     <span>{{ t('settings.shareEnabled') }}</span>
   </label>
 
+  <label class="field share-token">
+    <span class="micro-label">{{ t('settings.shareTokenLabel') }}</span>
+    <input
+      type="password"
+      autocomplete="off"
+      spellcheck="false"
+      [value]="shareToken()"
+      (input)="shareToken.set($any($event.target).value)"
+      (keydown.enter)="saveShareToken()"
+      [placeholder]="shareProbe()?.tokenSource === 'config'
+        ? t('settings.shareTokenPlaceholderSet')
+        : t('settings.shareTokenPlaceholder')"
+      [disabled]="shareTokenSaving()"
+      data-testid="share-ngrok-token"
+    />
+  </label>
+  <div class="share-status">
+    <span
+      class="dot {{ shareProbe()?.tokenSource ? 'ok' : 'warn' }}"
+      aria-hidden="true"
+    ></span>
+    <span class="small" data-testid="share-token-status">{{ shareTokenStatusText() }}</span>
+    <button
+      type="button"
+      class="btn"
+      (click)="saveShareToken()"
+      [disabled]="shareTokenSaving() || !shareToken().trim()"
+      data-testid="share-token-save"
+    >{{ t('settings.shareTokenSave') }}</button>
+    @if (shareProbe()?.tokenSource === 'config') {
+      <button
+        type="button"
+        class="btn btn-text"
+        (click)="saveShareToken(true)"
+        [disabled]="shareTokenSaving()"
+        data-testid="share-token-clear"
+      >{{ t('settings.shareTokenClear') }}</button>
+    }
+    <button
+      type="button"
+      class="btn btn-text"
+      (click)="openNgrokDashboard()"
+      data-testid="share-token-get"
+    >{{ t('settings.shareTokenGet') }} ↗</button>
+  </div>
+  <p class="faint small">{{ t('settings.shareTokenHint') }}</p>
+
   <label class="field share-path">
     <span class="micro-label">{{ t('settings.sharePath') }}</span>
     <input

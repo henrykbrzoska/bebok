@@ -92,6 +92,8 @@ export class Topbar {
         return this.t('topbar.about');
       case 'updates':
         return this.t('updates.title');
+      case 'join':
+        return this.t('join.title');
       default:
         return null;
     }

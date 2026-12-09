@@ -88,6 +88,15 @@ export class GeneralTab implements OnDestroy {
   readonly shareEnabled = signal(false);
   readonly sharePath = signal('');
   readonly shareSaving = signal(false);
+  /**
+   * Draft of `share.ngrok_authtoken` (global scope). Always starts empty:
+   * GET /config redacts the stored value, so the field only ever holds a
+   * new token the user is about to save.
+   */
+  readonly shareToken = signal('');
+  readonly shareTokenSaving = signal(false);
+  /** ngrok dashboard page that shows the account's authtoken. */
+  readonly ngrokTokenUrl = 'https://dashboard.ngrok.com/get-started/your-authtoken';
   /** Last `GET /share/probe` reply (null = not probed yet). */
   readonly shareProbe = signal<ShareProbeResponse | null>(null);
   readonly shareProbing = signal(false);
@@ -163,8 +172,16 @@ export class GeneralTab implements OnDestroy {
     }
     this.shareSaving.set(true);
     try {
+      // `share.enabled` is global-only on the engine (a project-scope write is
+      // rejected with 400), so the master toggle goes to the global scope and
+      // only the per-project keys stay in the project scope.
+      await this.engine.putConfig(
+        dir,
+        { share: { enabled: this.shareEnabled() } },
+        { scope: 'global' },
+      );
       await this.engine.putConfig(dir, {
-        share: { enabled: this.shareEnabled(), path: this.sharePath().trim() },
+        share: { path: this.sharePath().trim() },
       });
       this.toasts.show(this.t('settings.shareSaved'), { kind: 'success' });
       await this.store.reload();
@@ -177,6 +194,66 @@ export class GeneralTab implements OnDestroy {
     } finally {
       this.shareSaving.set(false);
     }
+  }
+
+  /**
+   * Save (or, with `clear`, remove) the ngrok authtoken in the global scope.
+   * An empty string clears it (`null` would mean "keep the stored secret").
+   */
+  async saveShareToken(clear = false): Promise<void> {
+    const dir = this.store.directory();
+    const token = clear ? '' : this.shareToken().trim();
+    if (!dir || this.shareTokenSaving() || (!clear && !token)) {
+      return;
+    }
+    this.shareTokenSaving.set(true);
+    try {
+      await this.engine.putConfig(
+        dir,
+        { share: { ngrok_authtoken: token } },
+        { scope: 'global' },
+      );
+      this.shareToken.set('');
+      this.toasts.show(
+        this.t(clear ? 'settings.shareTokenRemoved' : 'settings.shareTokenSaved'),
+        { kind: 'success' },
+      );
+      await this.store.reload();
+      await this.probeShare();
+    } catch (err) {
+      console.error('ngrok token save failed', err);
+      this.toasts.show(this.t('settings.shareError', { msg: describeError(err) }), {
+        kind: 'danger',
+      });
+    } finally {
+      this.shareTokenSaving.set(false);
+    }
+  }
+
+  /** Where the ngrok token currently comes from, as a localised line. */
+  shareTokenStatusText(): string {
+    switch (this.shareProbe()?.tokenSource) {
+      case 'config':
+        return this.t('settings.shareTokenFromConfig');
+      case 'env':
+        return this.t('settings.shareTokenFromEnv');
+      default:
+        return this.t('settings.shareTokenMissing');
+    }
+  }
+
+  /** Open the ngrok dashboard (system browser in Tauri, else a new tab). */
+  async openNgrokDashboard(): Promise<void> {
+    try {
+      if (this.engine.isTauri()) {
+        const { open } = await import('@tauri-apps/plugin-shell');
+        await open(this.ngrokTokenUrl);
+        return;
+      }
+    } catch {
+      // Fall through to window.open below.
+    }
+    window.open(this.ngrokTokenUrl, '_blank', 'noopener');
   }
 
   /** Toggle `share.enabled` and save it immediately (like the code cards). */

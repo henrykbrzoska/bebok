@@ -39,6 +39,7 @@ pub mod question;
 pub mod schedules;
 pub mod session;
 pub mod share;
+pub mod share_remote;
 pub mod ssh;
 pub mod stats;
 pub mod tools;
@@ -343,6 +344,16 @@ pub fn build_api_router() -> Router<AppState> {
             delete(share::drop_guest).patch(share::patch_guest),
         )
         .route("/share/probe", get(share::probe))
+        // Guest side: this engine joins a session shared by another Bebok.
+        .route("/share/remote", get(share_remote::list))
+        .route("/share/remote/join", post(share_remote::join))
+        .route(
+            "/share/remote/{id}",
+            get(share_remote::get_one).delete(share_remote::leave),
+        )
+        .route("/share/remote/{id}/messages", get(share_remote::messages))
+        .route("/share/remote/{id}/event", get(share_remote::event))
+        .route("/share/remote/{id}/prompt", post(share_remote::prompt))
         .route("/event", get(events::event_stream))
         .route(
             "/debug/log",

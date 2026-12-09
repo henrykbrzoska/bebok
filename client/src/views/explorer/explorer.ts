@@ -32,6 +32,7 @@ import {
   FsEntry,
   FsExtractResponse,
   FileDiffHunk,
+  GitFileStatus,
   GitLogEntry,
 } from '../../core/engine.dtos';
 import { ToastStore } from '../../ui/toast/toast.store';
@@ -234,6 +235,26 @@ export class ExplorerView implements OnInit {
         untracked(() => this.debugDockOpen.set(true));
       }
     });
+    // The tree selection follows the opened file (Go to, tabs, Find in
+    // Files) unless that file is already part of a multi-selection.
+    effect(() => {
+      const path = this.activePath();
+      untracked(() => {
+        if (path && !this.treeSelection().has(path)) {
+          this.treeSelection.set(new Set([path]));
+          this.treeAnchor = path;
+        }
+      });
+    });
+    // Project switch: a selection never carries over.
+    effect(() => {
+      this.directory();
+      untracked(() => {
+        const path = this.activePath();
+        this.treeSelection.set(path ? new Set([path]) : new Set());
+        this.treeAnchor = path;
+      });
+    });
     // While the preview column is open it follows the opened file (the
     // panel's own Pin still keeps a document in place).
     effect(() => {
@@ -381,6 +402,14 @@ export class ExplorerView implements OnInit {
   /** Ctrl/Cmd+Shift+F "Find in Files" dialog (prefill = editor selection). */
   readonly findInFilesOpen = signal(false);
   readonly findInFilesQuery = signal('');
+  /** Folders / files the dialog searches in (empty = whole project). */
+  readonly findInFilesScopes = signal<string[]>([]);
+  /** Tree selection (files and folders), separate from expand state:
+   *  click selects, Ctrl/Cmd+click toggles, Shift+click selects a range;
+   *  the twisty / double-click expands. */
+  readonly treeSelection = signal<ReadonlySet<string>>(new Set());
+  /** Anchor row of a Shift+click range. */
+  private treeAnchor: string | null = null;
   /** IntelliJ "Go to" popup: Ctrl/Cmd+Shift+N files, Ctrl/Cmd+N classes,
    *  Ctrl/Cmd+Alt+Shift+N symbols, Shift Shift everything. */
   readonly gotoOpen = signal(false);
@@ -466,6 +495,8 @@ export class ExplorerView implements OnInit {
   /** Drop the tree + file state of the previous project on a switch. */
   private resetState(): void {
     this.flushTabs();
+    this.changedFiles.set(null);
+    if (this.sideMode() === 'changes') queueMicrotask(() => void this.reloadChangedFiles());
     this.restoredDir = null;
     this.openTabs.set([]);
     this.buffers.clear();
@@ -584,6 +615,88 @@ export class ExplorerView implements OnInit {
   readonly gutterOn = signal<boolean>(this.readGutterPref());
   private gitUnsub: (() => void) | null = null;
   private gitSeq = 0;
+
+  /** Sidebar mode above the tree: the project tree or the git changes list. */
+  readonly sideMode = signal<'project' | 'changes'>('project');
+  /** Changed files (`git status`) for the Changes mode; `null` = not loaded. */
+  readonly changedFiles = signal<GitFileStatus[] | null>(null);
+  readonly changesLoading = signal(false);
+  /** The directory is not inside a known git project. */
+  readonly changesNoRepo = signal(false);
+  private changesSeq = 0;
+
+  setSideMode(mode: 'project' | 'changes'): void {
+    this.sideMode.set(mode);
+    if (mode === 'changes') {
+      void this.reloadChangedFiles();
+    }
+  }
+
+  async reloadChangedFiles(): Promise<void> {
+    const seq = ++this.changesSeq;
+    const id = this.matchProjectId(this.directory());
+    if (!id) {
+      this.changesNoRepo.set(true);
+      this.changedFiles.set([]);
+      return;
+    }
+    this.changesNoRepo.set(false);
+    this.changesLoading.set(true);
+    try {
+      const st = await this.engine.gitStatus(id);
+      if (seq !== this.changesSeq) return;
+      const seen = new Set<string>();
+      this.changedFiles.set(
+        st.files.filter((f) => (seen.has(f.path) ? false : (seen.add(f.path), true))),
+      );
+    } catch (err) {
+      if (seq !== this.changesSeq) return;
+      this.changedFiles.set([]);
+      this.error.set(this.describe(err));
+    } finally {
+      if (seq === this.changesSeq) this.changesLoading.set(false);
+    }
+  }
+
+  /** One-letter git status badge for a changed file. */
+  changeCode(f: GitFileStatus): string {
+    if (f.untracked) return 'U';
+    const c = (f.y && f.y !== ' ' ? f.y : f.x).trim();
+    return c || 'M';
+  }
+
+  changeName(path: string): string {
+    const i = path.lastIndexOf('/');
+    return i >= 0 ? path.slice(i + 1) : path;
+  }
+
+  changeDir(path: string): string {
+    const i = path.lastIndexOf('/');
+    return i >= 0 ? path.slice(0, i) : '';
+  }
+
+  openChanged(f: GitFileStatus): void {
+    if (f.x === 'D' || f.y === 'D') return;
+    void this.requestOpen({ path: f.path });
+  }
+
+  /** Crosshair: switch to the project tree and reveal + scroll to the file. */
+  async locateInTree(path: string): Promise<void> {
+    this.sideMode.set('project');
+    await this.revealPath(path);
+    if (this.selectedPath() !== path) void this.requestOpen({ path });
+    setTimeout(() => {
+      const rows = document.querySelectorAll<HTMLElement>('.explorer .tree-row[data-path]');
+      for (const el of Array.from(rows)) {
+        if (el.dataset['path'] === path) {
+          el.scrollIntoView({ block: 'center' });
+          el.classList.add('is-located');
+          setTimeout(() => el.classList.remove('is-located'), 1200);
+          break;
+        }
+      }
+    }, 0);
+  }
 
   private readGutterPref(): boolean {
     try {
@@ -874,6 +987,7 @@ export class ExplorerView implements OnInit {
     this.gitUnsub = this.events.onEvent((ev) => {
       if (ev.type === 'git.changed') {
         void this.reloadChangedLines();
+        if (this.sideMode() === 'changes') void this.reloadChangedFiles();
       }
     });
     this.events.start();
@@ -1056,6 +1170,76 @@ export class ExplorerView implements OnInit {
     void this.reloadChangedLines();
   }
 
+  /**
+   * Click on a tree row. Selection is separate from expansion:
+   * - plain click selects the row (a file also opens, a folder does NOT expand),
+   * - Ctrl/Cmd+click adds / removes the row from the selection,
+   * - Shift+click selects the visible range from the anchor row.
+   * Folders expand through the twisty or a double-click.
+   */
+  onRowClick(event: MouseEvent, node: FsNode): void {
+    if (event.shiftKey && this.treeAnchor) {
+      const rows = this.rows();
+      const a = rows.findIndex((r) => r.path === this.treeAnchor);
+      const b = rows.findIndex((r) => r.path === node.path);
+      if (a >= 0 && b >= 0) {
+        const [from, to] = a <= b ? [a, b] : [b, a];
+        const range = rows.slice(from, to + 1).map((r) => r.path);
+        const base = event.ctrlKey || event.metaKey ? [...this.treeSelection()] : [];
+        this.treeSelection.set(new Set([...base, ...range]));
+        return;
+      }
+    }
+    if (event.ctrlKey || event.metaKey) {
+      const next = new Set(this.treeSelection());
+      if (next.has(node.path)) {
+        next.delete(node.path);
+      } else {
+        next.add(node.path);
+      }
+      this.treeSelection.set(next);
+      this.treeAnchor = node.path;
+      return;
+    }
+    this.treeSelection.set(new Set([node.path]));
+    this.treeAnchor = node.path;
+    if (!node.is_dir) {
+      void this.requestOpen({ path: node.path });
+    }
+  }
+
+  /** Twisty click: expand / collapse only, the selection stays as it is. */
+  onTwistyClick(event: MouseEvent, node: FsNode): void {
+    if (!node.is_dir) {
+      return;
+    }
+    event.stopPropagation();
+    void this.toggle(node);
+  }
+
+  /** Double-click a folder row: expand / collapse it. */
+  onRowDblClick(node: FsNode): void {
+    if (node.is_dir) {
+      void this.toggle(node);
+    }
+  }
+
+  /**
+   * Find in Files scope from the tree selection: every selected folder, plus
+   * selected files when more than one row is selected (a lone selected file
+   * is just the open editor, not a request to search inside it). A folder
+   * swallows its own selected descendants.
+   */
+  treeSearchScopes(): string[] {
+    const sel = [...this.treeSelection()];
+    const dirs = new Set(this.rows().filter((r) => r.is_dir).map((r) => r.path));
+    const isDir = (p: string): boolean => dirs.has(p) || this.dirs()[p] !== undefined;
+    const picked = sel.filter((p) => isDir(p) || sel.length > 1);
+    return picked
+      .filter((p) => !picked.some((q) => q !== p && p.startsWith(`${q}/`)))
+      .sort();
+  }
+
   /** Right-click a row: `.html` files open a sandboxed preview. */
   onRowContextMenu(event: MouseEvent, node: FsNode): void {
     if (node.is_dir || !/\.html?$/i.test(node.path)) {
@@ -1102,6 +1286,16 @@ export class ExplorerView implements OnInit {
         newFolder: () => this.beginInline('folder', node.is_dir ? node.path : parentOf(node.path)),
         startRename: () => this.beginInline('rename', parentOf(node.path), node.path),
         requestDelete: () => this.requestDelete(node),
+        findInPath: node.is_dir
+          ? () => {
+              // Right-click inside a multi-selection searches all of it,
+              // outside it just this folder (IntelliJ "Find in Path").
+              const scopes = this.treeSelection().has(node.path)
+                ? this.treeSearchScopes()
+                : [node.path];
+              this.openFindInFiles(undefined, scopes);
+            }
+          : undefined,
       },
     };
   }
@@ -1613,10 +1807,11 @@ export class ExplorerView implements OnInit {
 
   // --- IDE: Find in Files (Ctrl/Cmd+Shift+F) -----------------------------------
 
-  openFindInFiles(query?: string): void {
+  openFindInFiles(query?: string, scopes: string[] = this.treeSearchScopes()): void {
     if (!this.directory()) {
       return;
     }
+    this.findInFilesScopes.set(scopes);
     const area = this.editorArea()?.nativeElement;
     let prefill = '';
     if (query) {
@@ -2053,7 +2248,7 @@ export class ExplorerView implements OnInit {
       });
       if (res.on_declaration) {
         // IntelliJ: Ctrl+click on a declaration shows its usages.
-        this.openFindInFiles(symbol);
+        this.openFindInFiles(symbol, []);
         return;
       }
       const here = lineOf(text, offset);

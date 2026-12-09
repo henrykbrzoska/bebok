@@ -7,8 +7,9 @@
 //! `config_history` records every key change. An empty database simply
 //! resolves to [`ResolvedConfig::default`].
 //!
-//! Provider configuration (`providers`, top-level `api_key`) is global-only:
-//! it is read from the `global` scope and ignored in project scopes.
+//! Provider configuration (`providers`, top-level `api_key`) and model
+//! selection (`model`, `models`, `fleet`, `delegation`) are global-only: they
+//! are read from the `global` scope and ignored in project scopes.
 
 use rusqlite::Connection;
 use serde_json::Value;
@@ -250,7 +251,7 @@ mod tests {
         )
         .unwrap();
         let cfg = load_scoped(&db, &project).unwrap();
-        assert_eq!(cfg.model, "zai/glm-4.6");
+        assert_eq!(cfg.model, "zai/glm-4.5", "a project model is ignored");
         assert_eq!(cfg.provider, "zai");
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -310,7 +311,7 @@ mod tests {
         assert_eq!(cfg.api_key.as_deref(), Some("g-key"));
         assert!(cfg.providers.iter().any(|p| p.name == "shared"));
         assert!(!cfg.providers.iter().any(|p| p.name == "local-only"));
-        assert_eq!(cfg.model, "shared/m", "model stays per project");
+        assert_ne!(cfg.model, "shared/m", "model is global-only");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

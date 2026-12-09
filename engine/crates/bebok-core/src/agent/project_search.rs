@@ -36,6 +36,39 @@ pub struct TextSearchOptions {
     pub limit: usize,
     /// Max files walked.
     pub max_files: usize,
+    /// Project-relative directories / files to search in ("Find in Path"
+    /// scope from the Explorer tree selection); empty = the whole project.
+    pub scopes: Vec<String>,
+}
+
+/// Normalise scope entries: `/` separators, no leading `./` or `/`, no
+/// trailing `/`; empty and `.` entries (= the project root) drop the scope.
+pub fn normalize_scopes<I: IntoIterator<Item = S>, S: AsRef<str>>(raw: I) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for s in raw {
+        let s = s.as_ref().trim().replace('\\', "/");
+        let s = s.trim_start_matches("./").trim_matches('/');
+        if s.is_empty() || s == "." {
+            // The root is selected: the whole project is in scope.
+            return Vec::new();
+        }
+        if !out.iter().any(|o| o == s) {
+            out.push(s.to_string());
+        }
+    }
+    out
+}
+
+/// Whether project-relative `rel` lies inside one of `scopes` (a scope is a
+/// file itself or a directory prefix). Empty `scopes` accepts everything.
+pub fn in_scope(rel: &str, scopes: &[String]) -> bool {
+    scopes.is_empty()
+        || scopes.iter().any(|s| {
+            rel == s
+                || (rel.len() > s.len()
+                    && rel.starts_with(s.as_str())
+                    && rel.as_bytes()[s.len()] == b'/')
+        })
 }
 
 /// One matching line.
@@ -169,7 +202,7 @@ pub fn search_text(
     };
     let limit = opts.limit.max(1);
     'files: for rel in order {
-        if !mask.accepts(rel) {
+        if !in_scope(rel, &opts.scopes) || !mask.accepts(rel) {
             continue;
         }
         let Ok(bytes) = std::fs::read(root.join(rel)) else {
@@ -299,5 +332,35 @@ mod tests {
         let r = search_text(&d.0, "needle", &o, &["z.txt".into(), "nope.txt".into()]).unwrap();
         assert_eq!(r.results[0].path, "z.txt");
         assert!(r.truncated);
+    }
+
+    #[test]
+    fn scopes_narrow_the_search_to_dirs_and_files() {
+        let d = TempDir::new();
+        write(&d.0, "src/a.rs", "needle\n");
+        write(&d.0, "src2/b.rs", "needle\n");
+        write(&d.0, "lib/c.rs", "needle\n");
+        write(&d.0, "top.rs", "needle\n");
+        let paths = |scopes: Vec<String>| {
+            let mut o = opts();
+            o.scopes = scopes;
+            let mut p: Vec<String> = search_text(&d.0, "needle", &o, &[])
+                .unwrap()
+                .results
+                .into_iter()
+                .map(|h| h.path)
+                .collect();
+            p.sort();
+            p
+        };
+        // `src` must not match the sibling `src2`.
+        assert_eq!(paths(normalize_scopes(["./src/"])), ["src/a.rs"]);
+        assert_eq!(
+            paths(normalize_scopes(["src", "top.rs"])),
+            ["src/a.rs", "top.rs"]
+        );
+        // The root (or nothing) selected = the whole project.
+        assert_eq!(paths(normalize_scopes(["lib", "."])).len(), 4);
+        assert_eq!(paths(Vec::new()).len(), 4);
     }
 }

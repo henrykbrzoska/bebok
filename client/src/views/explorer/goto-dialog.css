@@ -7,6 +7,9 @@
   justify-content: center;
   padding-top: 10vh;
   background: rgba(0, 0, 0, 0.35);
+  /* Own compositor layer, see find-in-files.css (.fif-overlay). */
+  will-change: transform;
+  isolation: isolate;
 }
 
 .goto-dialog {

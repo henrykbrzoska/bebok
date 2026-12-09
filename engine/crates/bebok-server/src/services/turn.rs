@@ -640,7 +640,7 @@ mod tests {
         let store = bebok_core::InstanceStore::with_data_dir(base.join("data"));
         bebok_core::config::store::write_delta_at(
             &store.config_db_path(),
-            &bebok_core::config::project_scope(&project),
+            bebok_core::config::GLOBAL_SCOPE,
             &serde_json::from_str::<serde_json::Value>(r#"{
                  "delegation": { "mode": "auto" },
                  "fleet": { "enabled": true, "members": [

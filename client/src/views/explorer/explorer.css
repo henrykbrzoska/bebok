@@ -47,6 +47,115 @@
   font-size: var(--fs-12-5);
 }
 
+/* Mode buttons above the tree (Project / Changes). */
+.side-modes {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 var(--space-8);
+  padding-bottom: var(--space-8);
+  border-bottom: 1px solid var(--border);
+}
+
+.side-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control-sm);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.side-mode:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.side-mode.is-active {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.side-mode-count {
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-faint);
+  font-size: var(--fs-11);
+}
+
+.side-mode-refresh {
+  margin-left: auto;
+  padding: 2px 6px;
+  border: none;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.side-mode-refresh:hover {
+  color: var(--text);
+}
+
+.change-row .change-code {
+  width: 14px;
+  flex: none;
+  text-align: center;
+  font-family: var(--font-mono, monospace);
+  font-size: var(--fs-11);
+  color: var(--accent);
+}
+
+.change-row .change-code[data-code='U'],
+.change-row .change-code[data-code='A'],
+.change-row .change-code[data-code='?'] {
+  color: var(--success, #3fb950);
+}
+
+.change-row .change-code[data-code='D'] {
+  color: var(--danger, #f85149);
+}
+
+.change-row .change-dir {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-faint);
+  font-size: var(--fs-11);
+}
+
+.change-row .name {
+  flex: none;
+  max-width: 60%;
+}
+
+.locate-btn {
+  flex: none;
+  display: inline-flex;
+  margin-left: auto;
+  padding: 2px;
+  border: none;
+  border-radius: var(--radius-control-sm);
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.locate-btn:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.tree-row.is-located {
+  outline: 1px solid var(--accent);
+}
+
 .tree-note {
   margin: 0;
   padding: var(--space-8);
@@ -84,10 +193,25 @@
   color: var(--text);
 }
 
-.tree-row.is-selected {
+.tree-row.is-selected,
+.tree-row.is-dir.is-selected {
   background: var(--surface-3);
   border-color: var(--border-strong);
   color: var(--text);
+}
+
+/* The file open in the editor, when the selection is elsewhere. */
+.tree-row.is-current:not(.is-selected) .name {
+  color: var(--accent);
+}
+
+/* Shift+click range selection must not select the row text. */
+.tree-list {
+  user-select: none;
+}
+
+.tree-row.is-dir .twisty {
+  cursor: pointer;
 }
 
 .tree-row .twisty {

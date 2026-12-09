@@ -46,6 +46,8 @@ export interface AnsweredQuestion {
   questions: QuestionItem[];
   /** `null` when the user skipped the prompt. */
   answers: Record<string, string | string[]> | null;
+  /** Transcript message the record is rendered after (set by the chat view). */
+  anchorID?: string | null;
 }
 
 /** Per-question form state: selected option labels and free-text answer, by index. */

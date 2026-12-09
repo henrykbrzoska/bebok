@@ -29,10 +29,21 @@ pub fn load(directory: &Path) -> ResolvedConfig {
 pub enum Layer {
     /// The `global` scope: every key applies.
     Global,
-    /// A `project:<dir>` scope: provider configuration (`providers`,
-    /// `api_key`) is global-only and ignored here.
+    /// A `project:<dir>` scope: the [`GLOBAL_ONLY_KEYS`] are ignored here.
     Project,
 }
+
+/// Top-level keys honoured only in the `global` scope: provider
+/// configuration and model / fleet / delegation selection are shared by
+/// every project. A project scope carrying them is ignored on load.
+pub const GLOBAL_ONLY_KEYS: [&str; 6] = [
+    "providers",
+    "api_key",
+    "model",
+    "models",
+    "fleet",
+    "delegation",
+];
 
 /// Apply a global config layer on top of the current value.
 /// Shorthand for [`apply_layer`] with [`Layer::Global`].
@@ -41,9 +52,20 @@ pub fn apply(cfg: &mut ResolvedConfig, v: &Value) {
 }
 
 /// Apply a config layer on top of the current value (project wins over
-/// global). `providers` and `api_key` are honoured only for [`Layer::Global`].
+/// global). The [`GLOBAL_ONLY_KEYS`] are honoured only for [`Layer::Global`].
 pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
     let global = layer == Layer::Global;
+    let stripped;
+    let v = if global {
+        v
+    } else {
+        let mut obj = v.as_object().cloned().unwrap_or_default();
+        for key in GLOBAL_ONLY_KEYS {
+            obj.remove(key);
+        }
+        stripped = Value::Object(obj);
+        &stripped
+    };
     if let Some(model) = v.get("model").and_then(|x| x.as_str()) {
         cfg.model = model.to_string();
     }
@@ -74,7 +96,7 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
             .filter_map(|p| p.as_str().map(str::to_string))
             .collect();
     }
-    // Per-agent-type model overrides (project layer wins per key).
+    // Per-agent-type model overrides (global-only; merged per key).
     if let Some(models) = v.get("models").and_then(|x| x.as_object()) {
         if let Some(existing) = cfg.models.as_object_mut() {
             for (k, val) in models {
@@ -160,12 +182,12 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
     if let Some(ui) = v.get("ui") {
         apply_ui(&mut cfg.ui, ui);
     }
-    // Fleet section: project layer fully replaces global when present.
+    // Fleet section (global-only): replaces the defaults when present.
     if let Some(fleet) = v.get("fleet") {
         cfg.fleet = parse_fleet(fleet);
     }
     // `delegation` carries `max_concurrent` + watchdog knobs
-    // (`max_restarts`, `watchdog_secs`); project overrides global.
+    // (`max_restarts`, `watchdog_secs`); global-only.
     if let Some(d) = v.get("delegation") {
         apply_delegation(&mut cfg.delegation, d);
     }
@@ -538,17 +560,14 @@ mod tests {
         assert_eq!(cfg.model, "zai/glm-4.5");
         assert_eq!(cfg.terminal["shell"], "bash");
 
-        // 3. Project scope overrides global.
+        // 3. Project scope overrides global (but `model` is global-only).
         project(
             &db,
             &project_dir,
             json!({ "model": "zai/glm-4.6", "permission": { "edit": "allow" } }),
         );
         let cfg = resolve(&db, &project_dir);
-        assert_eq!(
-            cfg.model, "zai/glm-4.6",
-            "project config must override global"
-        );
+        assert_eq!(cfg.model, "zai/glm-4.5", "a project model is ignored");
         assert_eq!(cfg.permission["edit"], "allow");
         // Global terminal survives (shallow merge per top-level key).
         assert_eq!(cfg.terminal["shell"], "bash");
@@ -649,7 +668,7 @@ mod tests {
     }
 
     #[test]
-    fn fleet_project_replaces_global() {
+    fn fleet_is_global_only() {
         let (base, project_dir, db) = tmp("fleet");
         global(
             &db,
@@ -660,15 +679,15 @@ mod tests {
         assert_eq!(cfg.fleet_members().len(), 1);
         assert_eq!(cfg.fleet_members()[0].name, "a");
 
-        // Project fleet fully replaces global.
+        // A project fleet is ignored.
         project(
             &db,
             &project_dir,
             json!({ "fleet": { "enabled": false, "members": [] } }),
         );
         let cfg = resolve(&db, &project_dir);
-        assert!(!cfg.is_fleet_enabled());
-        assert!(cfg.fleet_members().is_empty());
+        assert!(cfg.is_fleet_enabled());
+        assert_eq!(cfg.fleet_members().len(), 1);
 
         std::fs::remove_dir_all(&base).ok();
     }
@@ -713,14 +732,14 @@ mod tests {
         let cfg = resolve(&db, &project_dir);
         assert_eq!(cfg.delegation.max_concurrent, 5);
 
-        // Project max_concurrent overrides the global one.
+        // A project delegation section is ignored (global-only).
         project(
             &db,
             &project_dir,
             json!({ "delegation": { "max_concurrent": 7 } }),
         );
         let cfg = resolve(&db, &project_dir);
-        assert_eq!(cfg.delegation.max_concurrent, 7);
+        assert_eq!(cfg.delegation.max_concurrent, 5);
         let _ = std::fs::remove_dir_all(&base);
     }
 
