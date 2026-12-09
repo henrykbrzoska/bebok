@@ -4,7 +4,10 @@
 //! [`ShareManager`] owns one tunnel per engine. The tunnel is started when the
 //! first invite is needed and stopped once no unexpired invite remains.
 
+pub mod chat;
+pub mod collab;
 pub mod grants;
+pub mod locks;
 pub mod tunnel;
 
 use std::net::SocketAddr;
@@ -14,6 +17,7 @@ use std::sync::{Arc, OnceLock};
 use tokio::sync::Mutex;
 
 pub use grants::{DecidedJoin, Guest, Invite, JoinRequestView, Lease, Role, ShareRegistry};
+pub use locks::{FileLock, FileLockRegistry, LockKind, Party};
 pub use tunnel::{CfTunnel, TunnelState, TunnelStatus, missing_token_status, resolve_token};
 
 #[derive(Debug, thiserror::Error)]

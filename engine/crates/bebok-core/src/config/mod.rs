@@ -28,9 +28,10 @@ pub use model::{
     BuildTestMode, CodeGraphConfig, CodeIndexConfig, CodeMapConfig, DEFAULT_CODE_GRAPH_MAX_FILES,
     DEFAULT_CODE_INDEX_MAX_FILES, DEFAULT_CODE_MAP_MAX_DEPTH, DEFAULT_CODE_MAP_MAX_TOKENS,
     DEFAULT_CONTEXT_BUDGET, DEFAULT_DELEGATION_MAX_CONCURRENT, DEFAULT_MAX_TOKENS, DEFAULT_MODEL,
-    DEFAULT_TOOL_OUTPUT_CAP, DelegationConfig, FleetConfig, FleetMember, MAX_CUSTOM_CSS_FILES,
-    MAX_CUSTOM_CSS_LEN, MAX_DELEGATION_MAX_CONCURRENT, ResolvedConfig, ResolvedConfigBuilder,
-    ShareConfig, SshConfig, UiConfig,
+    DEFAULT_TOOL_OUTPUT_CAP, DelegationConfig, FleetConfig, FleetMember, GuestPolicy,
+    MAX_CUSTOM_CSS_FILES, MAX_CUSTOM_CSS_LEN, MAX_DELEGATION_MAX_CONCURRENT, ResolvedConfig,
+    ResolvedConfigBuilder, ShareChatPolicy, ShareConfig, ShareLocksPolicy, ShareNegotiationPolicy,
+    SshConfig, UiConfig,
 };
 
 // --- loader (load/apply/merge_providers/parse_thinking/provider_from_model) ---

@@ -364,6 +364,62 @@ pub fn apply_share(cfg: &mut ShareConfig, v: &Value, layer: Layer) {
             .filter_map(|t| t.as_str().map(str::to_string))
             .collect();
     }
+    if let Some(policy) = v.get("guest_policy") {
+        apply_guest_policy(&mut cfg.guest_policy, policy, layer);
+    }
+}
+
+/// Apply `share.guest_policy` field by field. The master `enabled` switch
+/// is honoured only for [`Layer::Global`] (same scope as `share.enabled`);
+/// the rest applies on any layer. Numbers are clamped: `manual_ttl_secs` to
+/// `60..=86400`, `timeout_secs` to `10..=900`, `max_patch_bytes` to
+/// `1024..=1_000_000`.
+pub fn apply_guest_policy(cfg: &mut super::model::GuestPolicy, v: &Value, layer: Layer) {
+    let flag = |obj: &Value, key: &str| obj.get(key).and_then(Value::as_bool);
+    if layer == Layer::Global
+        && let Some(b) = flag(v, "enabled")
+    {
+        cfg.enabled = b;
+    }
+    if let Some(locks) = v.get("locks") {
+        if let Some(b) = flag(locks, "enabled") {
+            cfg.locks.enabled = b;
+        }
+        if let Some(b) = flag(locks, "auto_lock_on_write") {
+            cfg.locks.auto_lock_on_write = b;
+        }
+        if let Some(n) = locks.get("manual_ttl_secs").and_then(Value::as_u64) {
+            cfg.locks.manual_ttl_secs = n.clamp(60, 86_400);
+        }
+        if let Some(b) = flag(locks, "guest_can_lock") {
+            cfg.locks.guest_can_lock = b;
+        }
+    }
+    if let Some(neg) = v.get("negotiation") {
+        if let Some(b) = flag(neg, "enabled") {
+            cfg.negotiation.enabled = b;
+        }
+        if let Some(n) = neg.get("timeout_secs").and_then(Value::as_u64) {
+            cfg.negotiation.timeout_secs = n.clamp(10, 900);
+        }
+        if let Some(n) = neg.get("max_patch_bytes").and_then(Value::as_u64) {
+            cfg.negotiation.max_patch_bytes = (n as usize).clamp(1024, 1_000_000);
+        }
+    }
+    if let Some(chat) = v.get("chat") {
+        if let Some(b) = flag(chat, "enabled") {
+            cfg.chat.enabled = b;
+        }
+        if let Some(b) = flag(chat, "to_model_default") {
+            cfg.chat.to_model_default = b;
+        }
+    }
+    if let Some(b) = flag(v, "expose_changes") {
+        cfg.expose_changes = b;
+    }
+    if let Some(b) = flag(v, "expose_files") {
+        cfg.expose_files = b;
+    }
 }
 
 /// Apply one layer's `delegation` section on top of the current value.

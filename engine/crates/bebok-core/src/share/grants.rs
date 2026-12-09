@@ -471,6 +471,52 @@ impl ShareRegistry {
         (invites, guests)
     }
 
+    /// Admitted guests of one session (through any of its live invites).
+    pub fn session_guests(&self, session_id: &str) -> Vec<Guest> {
+        self.session_view(session_id).1
+    }
+
+    /// True when at least one guest is admitted to `session_id`.
+    pub fn session_has_guests(&self, session_id: &str) -> bool {
+        !self.session_guests(session_id).is_empty()
+    }
+
+    /// True when any session of `directory` has an admitted guest (file locks
+    /// and stale checks are only enforced then).
+    pub fn directory_has_guests(&self, directory: &str) -> bool {
+        let norm = |d: &str| {
+            let d = d.replace('\\', "/");
+            let d = d.trim_end_matches('/').to_string();
+            if cfg!(windows) { d.to_lowercase() } else { d }
+        };
+        let want = norm(directory);
+        let now = Utc::now();
+        let invites = self.invites.read().expect("share invites lock poisoned");
+        let ids: Vec<&String> = invites
+            .values()
+            .filter(|i| i.expires_at > now && norm(&i.directory) == want)
+            .map(|i| &i.id)
+            .collect();
+        if ids.is_empty() {
+            return false;
+        }
+        self.guests
+            .read()
+            .expect("share guests lock poisoned")
+            .values()
+            .any(|g| ids.contains(&&g.invite_id))
+    }
+
+    /// The guest currently holding a turn lease on `session_id`, if any.
+    pub fn lease_holder(&self, session_id: &str) -> Option<(String, String)> {
+        self.leases
+            .read()
+            .expect("share leases lock poisoned")
+            .values()
+            .find(|l| l.session_id == session_id && !l.cancel.is_cancelled())
+            .map(|l| (l.guest_id.clone(), l.nick.clone()))
+    }
+
     /// Find an invite by id (host `GET /share/{invite}/qr.svg`).
     pub fn find_invite(&self, id: &str) -> Option<Invite> {
         self.invites

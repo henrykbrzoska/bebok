@@ -341,6 +341,12 @@ pub async fn put_config(
         for (k, v) in incoming {
             if v.is_null() {
                 merged.remove(k);
+            } else if k == "guest_policy" {
+                // Nested sections (`locks`, `negotiation`, `chat`) merge per
+                // field too, so one toggle does not reset its siblings.
+                let mut base = merged.remove(k).unwrap_or(serde_json::json!({}));
+                deep_merge(&mut base, v);
+                merged.insert(k.clone(), base);
             } else {
                 merged.insert(k.clone(), v.clone());
             }
@@ -396,6 +402,28 @@ pub async fn put_config(
     }
 
     Ok(Json(config_response(&instance)))
+}
+
+/// Recursive object merge: `patch` keys overwrite `base`, nested objects
+/// merge, a `null` removes the key. Non-objects replace wholesale.
+fn deep_merge(base: &mut serde_json::Value, patch: &serde_json::Value) {
+    match (base.as_object_mut(), patch.as_object()) {
+        (Some(b), Some(p)) => {
+            for (k, v) in p {
+                if v.is_null() {
+                    b.remove(k);
+                } else if let Some(existing) = b.get_mut(k)
+                    && existing.is_object()
+                    && v.is_object()
+                {
+                    deep_merge(existing, v);
+                } else {
+                    b.insert(k.clone(), v.clone());
+                }
+            }
+        }
+        _ => *base = patch.clone(),
+    }
 }
 
 /// Diff two `skills` config sections and produce "skill X enabled/disabled"
