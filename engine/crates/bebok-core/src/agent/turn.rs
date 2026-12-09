@@ -1319,7 +1319,9 @@ mod parallel_tests {
         let mk = |name: &'static str, fails: bool| -> Arc<dyn Tool> {
             Arc::new(SlowRead {
                 name,
-                delay: Duration::from_millis(50),
+                // Long enough to outlast the per-call persist on a slow
+                // Windows runner (50 ms was not: the calls ran back to back).
+                delay: Duration::from_millis(300),
                 fails,
                 live: live.clone(),
                 peak: peak.clone(),
@@ -1337,9 +1339,9 @@ mod parallel_tests {
         .await;
 
         // Concurrency itself is proven by `three_read_only_calls_run_concurrently`
-        // (200 ms delay); with only 50 ms here, full three-way overlap is
-        // timing-dependent on a loaded runner (each call persists to disk
-        // before executing), so only require *some* overlap — sequential
+        // (200 ms delay); full three-way overlap is still timing-dependent
+        // on a loaded runner (each call persists to disk before executing),
+        // so only require *some* overlap — sequential
         // execution would leave peak at exactly 1.
         assert!(
             peak.load(Ordering::SeqCst) >= 2,
