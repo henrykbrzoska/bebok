@@ -32,6 +32,8 @@ export interface ExplorerFilePayload {
     startRename: () => void;
     requestDelete: () => void;
     revealInTree?: () => void;
+    /** Find in Files scoped to this folder (and the rest of the tree selection). */
+    findInPath?: () => void;
   };
 }
 
@@ -99,6 +101,16 @@ export const EXPLORER_FILE_PROVIDER: ContextMenuProvider<ExplorerFilePayload> = 
         icon: '+',
         run: () => data.actions.newFolder(),
       });
+      const findInPath = data.actions.findInPath;
+      if (findInPath) {
+        items.push({
+          id: 'find-in-path',
+          labelKey: 'findInFiles.findInPath',
+          icon: '🔍',
+          separated: true,
+          run: () => findInPath(),
+        });
+      }
       items.push({
         id: 'copy-path',
         labelKey: 'ctx.copyPath',

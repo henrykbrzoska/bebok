@@ -824,7 +824,7 @@ mod tests {
         // leak a `models.code` into the assertions below.
         bebok_core::config::store::write_delta_at(
             &store.config_db_path(),
-            &bebok_core::config::project_scope(&project),
+            bebok_core::config::GLOBAL_SCOPE,
             &serde_json::json!({
                 "model": "openai/gpt-5.6-luna",
                 "models": { "ask": "zai/glm-5.3-flash" }

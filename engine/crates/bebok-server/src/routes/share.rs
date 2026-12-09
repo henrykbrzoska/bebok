@@ -10,14 +10,15 @@
 //! - `DELETE /share/guest/{id}` -> drop a guest (its turn lease is released)
 //! - `PATCH /share/guest/{id}` body `{ role?, nick? }` -> change role
 //!   (`viewer` | `collaborator`) and/or nickname
-//! - `GET /share/probe` -> `{ found, version }` (ngrok credential + SDK)
+//! - `GET /share/probe?directory=` -> `{ enabled, found, tokenSource,
+//!   tunnelState, publicUrl?, tunnelMessage?, version }`
 //!
 //! All routes sit behind the engine capability token (`require_token` layer
 //! in `routes/mod.rs`). Sharing itself is gated on `share.enabled`
 //! (global-only); a disabled engine answers 403.
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
@@ -104,11 +105,7 @@ pub async fn create_share(
     let token = bebok_core::share::resolve_token(Some(cfg.share.ngrok_authtoken.clone()));
     let status = manager.start_if_needed(token).await;
     let base = status.url.unwrap_or_default();
-    let url = if base.is_empty() {
-        format!("/j/{}", invite.id)
-    } else {
-        format!("{}/j/{}", base.trim_end_matches('/'), invite.id)
-    };
+    let url = join_url(&base, &invite.id, &invite.token);
     Ok(Json(serde_json::json!({
         "invite_id": invite.id,
         "invite_token": invite.token,
@@ -141,9 +138,11 @@ pub async fn share_status(
             url: None,
             error: None,
         });
+    let base = tunnel.url.clone().unwrap_or_default();
     Ok(Json(serde_json::json!({
         "invites": invites.iter().map(|i| serde_json::json!({
             "invite_id": i.id,
+            "url": join_url(&base, &i.id, &i.token),
             "session_id": i.session_id,
             "role": i.role,
             "expires_at": i.expires_at.to_rfc3339(),
@@ -206,11 +205,7 @@ pub async fn invite_qr(
     };
     let tunnel = manager.tunnel_status().await;
     let base = tunnel.and_then(|t| t.url).unwrap_or_default();
-    let url = if base.is_empty() {
-        format!("/j/{}", found.id)
-    } else {
-        format!("{}/j/{}", base.trim_end_matches('/'), found.id)
-    };
+    let url = join_url(&base, &found.id, &found.token);
     let code = QrCode::new(url.as_bytes())
         .map_err(|e| ApiError::internal(e.to_string()).into_response())?;
     let svg = code.render::<svg::Color>().min_dimensions(200, 200).build();
@@ -338,13 +333,72 @@ pub async fn patch_guest(
     })))
 }
 
-/// `GET /share/probe` — ngrok credential presence + SDK version.
-pub async fn probe(State(state): State<AppState>) -> Result<Json<serde_json::Value>, Response> {
-    let _ = share_manager(&state)?;
-    let token = bebok_core::share::resolve_token(None);
+/// `GET /share/probe` query: `?directory=` selects the instance whose
+/// resolved config is read (optional so a bare probe still answers).
+#[derive(Debug, Default, Deserialize)]
+pub struct ProbeQuery {
+    #[serde(default)]
+    pub directory: Option<String>,
+}
+
+/// `GET /share/probe` — is sharing usable here: `share.enabled`, where the
+/// ngrok authtoken comes from (`config` | `env` | none), and the current
+/// tunnel state/URL. The token itself is never returned.
+pub async fn probe(
+    State(state): State<AppState>,
+    Query(q): Query<ProbeQuery>,
+) -> Result<Json<serde_json::Value>, Response> {
+    let manager = share_manager(&state)?;
+    let share_cfg = match q.directory.as_deref().filter(|d| !d.trim().is_empty()) {
+        Some(dir) => state
+            .store
+            .get_or_create_instance(dir)
+            .await
+            .map_err(|e| crate::error::err_response(&e))?
+            .config_snapshot()
+            .share
+            .clone(),
+        None => bebok_core::config::ShareConfig::default(),
+    };
+    let token_source = if !share_cfg.ngrok_authtoken.trim().is_empty() {
+        Some("config")
+    } else if bebok_core::share::resolve_token(None).is_some() {
+        Some("env")
+    } else {
+        None
+    };
+    let tunnel = manager.tunnel_status().await;
+    let (tunnel_state, url, message) = match (&tunnel, token_source) {
+        (Some(t), _) => (
+            serde_json::to_value(t.state).unwrap_or(serde_json::Value::Null),
+            t.url.clone(),
+            t.error.clone(),
+        ),
+        (None, None) => (
+            serde_json::json!("unavailable"),
+            None,
+            Some("ngrok authtoken is not configured".to_string()),
+        ),
+        (None, Some(_)) => (serde_json::json!("off"), None, None),
+    };
     Ok(Json(serde_json::json!({
-        "found": token.is_some(),
+        "enabled": share_cfg.enabled,
+        "found": token_source.is_some(),
+        "tokenSource": token_source,
+        "tunnelState": tunnel_state,
+        "publicUrl": url,
+        "tunnelMessage": message,
         "version": format!("ngrok-rust {}", env!("CARGO_PKG_VERSION")),
-        "hint": "set share.ngrok_authtoken (?scope=global) or NGROK_AUTHTOKEN env",
     })))
+}
+
+/// Public join link: `<tunnel>/j/<invite_id>#<invite_token>`. The secret token
+/// rides in the URL fragment, which browsers never send to the server, so it
+/// stays out of the tunnel's and the engine's access logs; the landing page
+/// (and a guest's Bebok, `POST /share/remote/join`) reads it from there.
+pub fn join_url(base: &str, invite_id: &str, invite_token: &str) -> String {
+    format!(
+        "{}/j/{invite_id}#{invite_token}",
+        base.trim_end_matches('/')
+    )
 }

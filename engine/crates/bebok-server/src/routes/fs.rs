@@ -535,6 +535,10 @@ pub struct FsSearchQuery {
     /// File-name globs, `*.rs, !*.min.js`.
     #[serde(default)]
     pub mask: String,
+    /// Newline-separated project-relative dirs / files to search in (the
+    /// Explorer tree selection); empty = the whole project.
+    #[serde(default)]
+    pub scope: String,
     #[serde(default)]
     pub limit: Option<usize>,
 }
@@ -561,6 +565,9 @@ pub async fn fs_search(
         bebok_core::agent::code_index_tools::index_ranked_paths(&root, &q.q, 200).await
     };
     let indexed = !priority.is_empty();
+    let scopes = bebok_core::agent::project_search::normalize_scopes(
+        q.scope.split('\n').filter(|s| !s.trim().is_empty()),
+    );
     let opts = bebok_core::agent::project_search::TextSearchOptions {
         case_sensitive: q.case,
         whole_word: q.word,
@@ -568,13 +575,14 @@ pub async fn fs_search(
         file_mask: q.mask.clone(),
         limit,
         max_files: 50_000,
+        scopes: scopes.clone(),
     };
     let query = q.q.clone();
     let want_symbols = !q.regex;
     let (text, symbols) = tokio::task::spawn_blocking(move || {
         let text = bebok_core::agent::project_search::search_text(&root, &query, &opts, &priority);
         let symbols = if want_symbols {
-            bebok_core::agent::goto_definition::find_symbols(&root, &query, 100, 20_000)
+            bebok_core::agent::goto_definition::find_symbols(&root, &query, 100, 20_000, &scopes)
         } else {
             Vec::new()
         };

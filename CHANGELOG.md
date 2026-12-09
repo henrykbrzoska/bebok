@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Explorer: the sidebar has Project and Changes buttons above the file tree.
+  Changes lists the files modified in the git working tree; click a file to
+  open it, or its crosshair icon to jump to it in the project tree.
+- Explorer: Find in Files can search just the folders you pick. Select one or
+  more folders in the tree (Ctrl/Cmd+click adds to the selection,
+  Shift+click picks a range) and press Ctrl/Cmd+Shift+F, or right-click a
+  folder and choose Find in Path. The dialog shows the folders as chips you
+  can remove one by one. Clicking a folder now only selects it: expand it
+  with the arrow or a double-click.
+- Claude Code with Bebok tools: once Bebok's tools are mounted, Claude
+  reads, searches, edits and runs commands only through them (code index
+  first). Its built-in file and shell tools are switched off, so it no longer
+  slips back to its own grep.
+- Join a shared session from inside Bebok: paste the share link (or open a
+  `bebok://join/…` link, which now launches the desktop app or hands the link
+  to the window that is already open) to follow the host's transcript live
+  and, as a collaborator, send prompts. The link's guest page also shows the
+  transcript live and has an "Open in Bebok" button.
+
+### Fixes
+
+- Session sharing: leaving a shared session now frees your place on the
+  host, so leaving and joining again no longer counts as an extra guest
+  toward the invite's limit.
+- Session sharing: share links always include the secret part after `#`, and
+  the guest page escapes the session text it shows.
+
+- Answered questions from the agent now stay where they were asked in the
+  chat instead of moving to the bottom of the conversation.
+- Session sharing can be turned on again: the "Allow sharing sessions"
+  switch in Settings → General no longer fails with a "global-only" error,
+  and toggling it keeps your saved ngrok token.
+- Settings → General → Session sharing has a field for your ngrok authtoken,
+  with a link to get a free one, and shows whether a token is set (from
+  settings or the `NGROK_AUTHTOKEN` variable). The card also explains how
+  sharing works, and its status now reflects the real tunnel state.
+
 ## 1.16.7 — 2026-12-08
 
 ### Features
@@ -13,6 +54,19 @@
 ### Fixes
 
 - With Parallel fleet enabled, sub-agents can no longer silently run on a model outside the fleet roster (for example the global default model when none of the fleet models is configured). Bebok now always picks a fleet model, and if it cannot, it refuses to start the sub-agent with a clear error naming the allowed fleet models.
+- GitHub Copilot: a token from your own OAuth App (which GitHub's internal
+  token exchange rejects) is now used directly against the Copilot API, and
+  "check available models" lists each chat model once, without embedding
+  models or dated snapshots.
+
+### Other
+
+- The default model, per-agent models, fleet and delegation settings are now
+  shared by all projects: they live in the global settings only. Existing
+  per-project values are merged into the global settings on first start
+  (an existing global value wins, otherwise the most recently changed
+  project's value), and changing them from any project updates the global
+  setting.
 
 ## 1.16.6 — 2026-12-08
 

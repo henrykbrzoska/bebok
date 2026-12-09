@@ -103,6 +103,37 @@
       />
     </div>
 
+    <div class="fif-scope" data-testid="find-in-files-scope">
+      <span class="fif-scope-label">{{ t('findInFiles.scopeIn') }}</span>
+      @if (scopes().length === 0) {
+        <span class="fif-chip is-project">{{ t('findInFiles.scopeProject') }}</span>
+      } @else {
+        @for (s of scopes(); track s) {
+          <span class="fif-chip" [title]="s">
+            <span class="fif-chip-path">{{ s }}</span>
+            <button
+              class="fif-chip-x"
+              type="button"
+              [attr.data-testid]="'find-in-files-scope-remove-' + s"
+              [attr.aria-label]="t('findInFiles.scopeRemove')"
+              [title]="t('findInFiles.scopeRemove')"
+              (click)="removeScope(s)"
+            >
+              ×
+            </button>
+          </span>
+        }
+        <button
+          class="fif-scope-clear"
+          type="button"
+          data-testid="find-in-files-scope-clear"
+          (click)="clearScopes()"
+        >
+          {{ t('findInFiles.scopeProject') }}
+        </button>
+      }
+    </div>
+
     <div class="fif-status">
       @if (loading()) {
         <span>{{ t('findInFiles.searching') }}</span>

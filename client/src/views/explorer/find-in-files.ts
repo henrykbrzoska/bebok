@@ -97,6 +97,8 @@ export class FindInFilesComponent {
   readonly directory = input.required<string>();
   /** Prefill (the editor selection). */
   readonly initialQuery = input('');
+  /** Folders / files selected in the tree when the dialog opened. */
+  readonly initialScopes = input<string[]>([]);
 
   readonly opened = output<FindInFilesTarget>();
   readonly closed = output<void>();
@@ -106,6 +108,8 @@ export class FindInFilesComponent {
   readonly wholeWord = signal(false);
   readonly regex = signal(false);
   readonly mask = signal('');
+  /** Search scope ("In: src/, lib/"); empty = the whole project. */
+  readonly scopes = signal<string[]>([]);
   readonly tab = signal<'text' | 'symbols'>('text');
 
   readonly loading = signal(false);
@@ -191,6 +195,10 @@ export class FindInFilesComponent {
 
   constructor() {
     effect(() => {
+      const s = this.initialScopes();
+      untracked(() => this.scopes.set([...s]));
+    });
+    effect(() => {
       const q = this.initialQuery();
       untracked(() => {
         if (q && !this.query()) {
@@ -204,6 +212,7 @@ export class FindInFilesComponent {
       this.caseSensitive();
       this.wholeWord();
       this.regex();
+      this.scopes();
       untracked(() => this.schedule(0));
     });
     effect(() => {
@@ -226,6 +235,15 @@ export class FindInFilesComponent {
   onMask(value: string): void {
     this.mask.set(value);
     this.schedule();
+  }
+
+  /** Drop one folder from the scope (the last one gone = whole project). */
+  removeScope(path: string): void {
+    this.scopes.update((s) => s.filter((p) => p !== path));
+  }
+
+  clearScopes(): void {
+    this.scopes.set([]);
   }
 
   setTab(tab: 'text' | 'symbols'): void {
@@ -255,6 +273,7 @@ export class FindInFilesComponent {
         wholeWord: this.wholeWord(),
         regex: this.regex(),
         mask: this.mask().trim(),
+        scopes: this.scopes(),
       });
       if (seq !== this.seq) {
         return;

@@ -5,6 +5,7 @@
 //! - `GET /s/api/invite/{invite}` — invite metadata (no token)
 //! - `POST /s/api/join` `{ invite, nick }` — redeem an invite; with
 //!   `require_approval` it waits up to [`JOIN_DECISION_TIMEOUT`] for the host
+//! - `POST /s/api/leave` — the guest drops itself (frees its `max_guests` slot)
 //! - `GET /s/api/session` — session metadata (guest-authenticated)
 //! - `GET /s/api/messages` — transcript (guest-authenticated)
 //! - `GET /s/api/event` — session-filtered SSE (guest-authenticated)
@@ -189,6 +190,7 @@ pub fn build_share_router(state: AppState) -> Router {
         .route("/j/{invite}", get(landing))
         .route("/s/api/invite/{invite}", get(invite_info))
         .route("/s/api/join", post(join))
+        .route("/s/api/leave", post(guest_leave))
         .route("/s/api/session", get(guest_session))
         .route("/s/api/messages", get(guest_messages))
         .route("/s/api/event", get(guest_event))
@@ -372,11 +374,18 @@ async fn emit_message(state: &AppState, ctx: &GuestCtx, kind: &str, idx: usize) 
 
 /// `GET /j/{invite}` — landing page.
 pub async fn landing(Path(invite): Path<String>) -> Html<String> {
-    Html(
-        LANDING_HTML
-            .replace("{{INVITE}}", &invite)
-            .replace("{INVITE}", &invite),
-    )
+    // The id lands in HTML and a JS string literal: keep only id characters
+    // so a crafted path cannot inject markup or script.
+    let invite = sanitize_invite_id(&invite);
+    Html(LANDING_HTML.replace("{{INVITE}}", &invite))
+}
+
+/// Invite ids are UUIDs; anything else is reduced to `[A-Za-z0-9-]` (max 64).
+fn sanitize_invite_id(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .take(64)
+        .collect()
 }
 
 /// `GET /s/api/invite/{invite}` — public invite metadata (no token).
@@ -469,6 +478,28 @@ pub async fn join(
         "nick": guest.nick,
         "role": guest.role,
     })))
+}
+
+/// `POST /s/api/leave` — the guest leaves: it is removed from the registry
+/// (its leases are cancelled and its `max_guests` slot is freed) and the host
+/// gets `share.guest.left`. Without this a guest who left stayed admitted
+/// until the invite expired and was counted again on revoke.
+pub async fn guest_leave(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, Response> {
+    let guest = require_guest(&state, &headers)?;
+    let manager = manager(&state)?;
+    let invite = manager.registry.find_invite(&guest.invite_id);
+    let removed = manager.registry.revoke_guest(&guest.id).is_some();
+    if removed && let Some(invite) = invite {
+        state.store.bus().publish(Event::share_guest_left(
+            &invite.directory,
+            &invite.session_id,
+            &guest.id,
+        ));
+    }
+    Ok(Json(serde_json::json!({ "ok": removed })))
 }
 
 // ---- read-only guest views ----------------------------------------------
@@ -801,6 +832,16 @@ mod tests {
 
     fn defaults() -> Vec<String> {
         effective_guest_tools(&[])
+    }
+
+    #[tokio::test]
+    async fn landing_strips_markup_from_the_invite_id() {
+        let Html(page) = landing(Path("abc\"</script><script>alert(1)//".to_string())).await;
+        assert!(!page.contains("<script>alert"));
+        assert!(page.contains("const INVITE = \"abcscriptscriptalert1\";"));
+        let id = "8c167d71-c57d-438a-b65a-25f46fa54b92";
+        let Html(page) = landing(Path(id.to_string())).await;
+        assert!(page.contains(&format!("const INVITE = \"{id}\";")));
     }
 
     #[test]

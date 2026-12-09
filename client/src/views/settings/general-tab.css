@@ -72,8 +72,13 @@
   margin-bottom: var(--space-12);
 }
 
-.share-path {
+.share-path,
+.share-token {
   max-width: 420px;
+}
+
+.share-path {
+  margin-top: var(--space-12);
 }
 
 .share-status {

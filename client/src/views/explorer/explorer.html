@@ -22,6 +22,82 @@
       [appContextMenu]="'explorer.tree'"
       [appContextMenuData]="treeMenuData()"
     >
+      <div class="side-modes" role="tablist" data-testid="explorer-side-modes">
+        <button
+          type="button"
+          role="tab"
+          class="side-mode"
+          [class.is-active]="sideMode() === 'project'"
+          [attr.aria-selected]="sideMode() === 'project'"
+          (click)="setSideMode('project')"
+          data-testid="explorer-mode-project"
+        >
+          {{ t('explorer.modeProject') }}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="side-mode"
+          [class.is-active]="sideMode() === 'changes'"
+          [attr.aria-selected]="sideMode() === 'changes'"
+          (click)="setSideMode('changes')"
+          data-testid="explorer-mode-changes"
+        >
+          {{ t('explorer.modeChanges') }}
+          @if (changedFiles()?.length) {
+            <span class="side-mode-count">{{ changedFiles()!.length }}</span>
+          }
+        </button>
+        @if (sideMode() === 'changes') {
+          <button
+            type="button"
+            class="side-mode-refresh"
+            [title]="t('explorer.changesRefresh')"
+            [attr.aria-label]="t('explorer.changesRefresh')"
+            (click)="reloadChangedFiles()"
+            data-testid="explorer-changes-refresh"
+          >
+            ⟳
+          </button>
+        }
+      </div>
+      @if (sideMode() === 'changes') {
+        @if (changesNoRepo()) {
+          <p class="tree-note">{{ t('explorer.changesNoRepo') }}</p>
+        } @else if (changesLoading() && !changedFiles()?.length) {
+          <p class="tree-note">{{ t('explorer.loading') }}</p>
+        } @else if (changedFiles()?.length === 0) {
+          <p class="tree-note">{{ t('explorer.changesEmpty') }}</p>
+        }
+        <ul class="tree-list" data-testid="explorer-changes-list">
+          @for (f of changedFiles() ?? []; track f.path) {
+            <li
+              class="tree-row change-row"
+              [class.is-selected]="selectedPath() === f.path"
+              [title]="f.path"
+              (click)="openChanged(f)"
+            >
+              <span class="change-code" [attr.data-code]="changeCode(f)">{{ changeCode(f) }}</span>
+              <span class="name">{{ changeName(f.path) }}</span>
+              <span class="change-dir">{{ changeDir(f.path) }}</span>
+              <button
+                type="button"
+                class="locate-btn"
+                [title]="t('explorer.locateInTree')"
+                [attr.aria-label]="t('explorer.locateInTree')"
+                (click)="$event.stopPropagation(); locateInTree(f.path)"
+                data-testid="explorer-locate"
+              >
+                <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+                  <circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.4" />
+                  <circle cx="8" cy="8" r="1.4" fill="currentColor" />
+                  <path d="M8 0.5v3M8 12.5v3M0.5 8h3M12.5 8h3" stroke="currentColor" stroke-width="1.4" />
+                </svg>
+              </button>
+            </li>
+          }
+        </ul>
+      } @else {
       @if (loading() && rows().length === 0) {
         <p class="tree-note">{{ t('explorer.loading') }}</p>
       } @else if (rows().length === 0) {
@@ -33,19 +109,29 @@
             class="tree-row"
             [class.is-dir]="row.is_dir"
             [class.is-open]="row.is_dir && row.expanded"
-            [class.is-selected]="!row.is_dir && selectedPath() === row.path"
+            [class.is-selected]="treeSelection().has(row.path)"
+            [class.is-current]="!row.is_dir && selectedPath() === row.path"
             [style.padding-left.px]="8 + row.depth * 14"
+            [attr.data-path]="row.path"
+            [attr.data-testid]="'tree-row-' + row.path"
             [attr.aria-expanded]="row.is_dir ? row.expanded : null"
+            [attr.aria-selected]="treeSelection().has(row.path)"
             [attr.aria-current]="!row.is_dir && selectedPath() === row.path ? 'true' : null"
-            (click)="toggle(row)"
+            (click)="onRowClick($event, row)"
+            (dblclick)="onRowDblClick(row)"
+            (mousedown)="$event.shiftKey && $event.preventDefault()"
             (contextmenu)="onRowContextMenu($event, row)"
             [appContextMenu]="'explorer.file'"
             [appContextMenuData]="fileMenuData(row)"
             [title]="row.path"
           >
-            <span class="twisty" aria-hidden="true">{{
-              row.is_dir ? (row.expanded ? '▾' : '▸') : '📄'
-            }}</span>
+            <span
+              class="twisty"
+              aria-hidden="true"
+              (click)="onTwistyClick($event, row)"
+              (dblclick)="$event.stopPropagation()"
+              >{{ row.is_dir ? (row.expanded ? '▾' : '▸') : '📄' }}</span
+            >
             @if (inlineMode() === 'rename' && inlineTarget() === row.path) {
               <input
                 class="inline-input"
@@ -112,6 +198,7 @@
       </ul>
       @if (inlineError()) {
         <p class="inline-error">{{ inlineError() }}</p>
+      }
       }
     </aside>
 
@@ -601,6 +688,7 @@
     <app-find-in-files
       [directory]="directory()!"
       [initialQuery]="findInFilesQuery()"
+      [initialScopes]="findInFilesScopes()"
       (opened)="onFindInFilesOpen($event)"
       (closed)="findInFilesOpen.set(false)"
     />

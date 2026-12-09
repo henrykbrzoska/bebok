@@ -14,6 +14,11 @@
 //!    from Rust rather than the JS plugin API so the sidecar can be killed in
 //!    `on_before_exit` - the plugin's default hook skips `RunEvent::Exit`, and
 //!    the Windows installer cannot overwrite a locked `bebok-server.exe`.
+//! 6. `bebok://` deep links (`tauri-plugin-deep-link`, desktop only): URLs the
+//!    OS hands over - at cold start, or forwarded from a second launch by
+//!    `tauri-plugin-single-instance` - are queued in [`DeepLinks`] and
+//!    announced with `deep-link://pending`; the webview drains the queue with
+//!    `deep_link_take`, so a link that arrives before Angular listens is kept.
 //!
 //! The directory picker and every REST/SSE call happen in the Angular client;
 //! the shell only owns process plumbing. State lives in the engine, so
@@ -85,6 +90,43 @@ impl EngineState {
             let _ = child.kill();
         }
     }
+}
+
+/// `bebok://` URLs not yet picked up by the webview.
+#[derive(Default)]
+struct DeepLinks(Mutex<Vec<String>>);
+
+/// Scheme registered for deep links (see `plugins.deep-link` in tauri.conf.json).
+const DEEP_LINK_SCHEME: &str = "bebok";
+
+/// Event telling the webview that `deep_link_take` has something.
+const DEEP_LINK_EVENT: &str = "deep-link://pending";
+
+/// Keep only our own scheme; queue the rest and tell the webview.
+#[cfg(desktop)]
+fn queue_deep_links<I: IntoIterator<Item = String>>(app: &tauri::AppHandle, urls: I) {
+    let accepted: Vec<String> = urls.into_iter().filter(|u| is_bebok_link(u)).collect();
+    if accepted.is_empty() {
+        return;
+    }
+    app.state::<DeepLinks>().0.lock().unwrap().extend(accepted);
+    let _ = app.emit(DEEP_LINK_EVENT, ());
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+    }
+}
+
+/// `bebok:...` (case-insensitive scheme).
+fn is_bebok_link(url: &str) -> bool {
+    url.split_once(':')
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(DEEP_LINK_SCHEME))
+}
+
+/// Webview command: hand over (and forget) the queued `bebok://` URLs.
+#[tauri::command]
+fn deep_link_take(links: tauri::State<'_, DeepLinks>) -> Vec<String> {
+    std::mem::take(&mut *links.0.lock().unwrap())
 }
 
 /// Webview command: block (up to a few seconds) until the sidecar engine has
@@ -287,7 +329,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
         desktop_info,
         relaunch_after_update,
         update_check,
-        update_install
+        update_install,
+        deep_link_take
     ]
 }
 
@@ -297,7 +340,8 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
         engine_info,
         open_browser_viewer,
         desktop_info,
-        relaunch_after_update
+        relaunch_after_update,
+        deep_link_take
     ]
 }
 
@@ -312,8 +356,22 @@ fn parse_ready(line: &[u8]) -> Option<String> {
 pub fn run() {
     let engine_state = Arc::new(EngineState::default());
 
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    // Must be the first plugin: a second launch (e.g. the OS opening a
+    // `bebok://` link) exits early and forwards its URL to this instance's
+    // deep-link handler instead of spawning a second engine.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.unminimize();
+            let _ = main.set_focus();
+        }
+    }));
+
+    let builder = builder
         .manage(engine_state.clone())
+        .manage(DeepLinks::default())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init());
@@ -321,10 +379,29 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .manage(PendingUpdate::default())
-        .plugin(tauri_plugin_updater::Builder::new().build());
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_deep_link::init());
 
     builder
         .setup(move |app| {
+            #[cfg(desktop)]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                // Installers register the scheme; this covers dev runs and
+                // AppImage on Linux and the per-user registry on Windows.
+                #[cfg(any(windows, target_os = "linux"))]
+                if let Err(err) = app.deep_link().register_all() {
+                    tracing_log_to_stderr(&format!("deep link: cannot register bebok:// ({err})"));
+                }
+                let handle = app.handle().clone();
+                app.deep_link().on_open_url(move |event| {
+                    queue_deep_links(&handle, event.urls().into_iter().map(|u| u.to_string()));
+                });
+                if let Ok(Some(urls)) = app.deep_link().get_current() {
+                    queue_deep_links(app.handle(), urls.into_iter().map(|u| u.to_string()));
+                }
+            }
+
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let sidecar = match handle.shell().sidecar("bebok-server") {
@@ -436,6 +513,15 @@ mod tests {
             Some("http://127.0.0.1:8787/?token=abc".to_string())
         );
         assert_eq!(parse_ready(b"something else"), None);
+    }
+
+    #[test]
+    fn only_bebok_scheme_is_a_deep_link() {
+        assert!(is_bebok_link("bebok://join/https%3A%2F%2Fx%2Fj%2Fa%23b"));
+        assert!(is_bebok_link("BEBOK://join/x"));
+        assert!(!is_bebok_link("https://example.com"));
+        assert!(!is_bebok_link("bebokx://join"));
+        assert!(!is_bebok_link("no-scheme"));
     }
 
     #[test]

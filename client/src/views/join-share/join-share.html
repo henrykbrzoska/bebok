@@ -1,0 +1,162 @@
+<div class="join-page">
+  @if (active(); as share) {
+    <header class="session-head">
+      <button type="button" class="btn btn-text" data-testid="join-back" (click)="close()">
+        ← {{ t('join.back') }}
+      </button>
+      <div class="session-info">
+        <strong>{{ share.base }}</strong>
+        <span class="muted">
+          {{ t('join.joinedAs', { nick: share.nick }) }} ·
+          {{ share.role === 'collaborator' ? t('join.roleCollaborator') : t('join.roleViewer') }}
+        </span>
+      </div>
+      <span class="stream" [class.live]="stream() === 'live'" data-testid="join-stream-state">
+        <span class="dot"></span>
+        @switch (stream()) {
+          @case ('live') { {{ t('join.live') }} }
+          @case ('reconnecting') { {{ t('join.reconnecting') }} }
+          @case ('ended') { {{ t('join.ended') }} }
+          @default { {{ t('join.connecting') }} }
+        }
+      </span>
+      <button type="button" class="btn btn-danger" data-testid="join-leave-active" (click)="leave(share)">
+        {{ t('join.leave') }}
+      </button>
+    </header>
+
+    @if (stream() === 'ended') {
+      <p class="error" data-testid="join-ended">{{ t('join.endedHint') }}</p>
+    }
+    @if (loadError(); as err) {
+      <p class="error">{{ err }}</p>
+    }
+
+    <div class="transcript" data-testid="join-transcript">
+      @for (row of rows(); track $index) {
+        <div class="msg" [class.user]="row.role === 'user'">
+          <div class="who">
+            @if (row.role === 'user') {
+              {{ row.guestNick ? t('join.guestAuthor', { nick: row.guestNick }) : t('join.host') }}
+            } @else {
+              {{ t('join.assistant') }}{{ row.guestNick ? ' · ' + t('join.guestAuthor', { nick: row.guestNick }) : row.model ? ' · ' + row.model : '' }}
+            }
+          </div>
+          @for (line of row.lines; track $index) {
+            @switch (line.kind) {
+              @case ('text') { <app-markdown-view [source]="line.text" /> }
+              @case ('thinking') { <div class="thinking">{{ line.text }}</div> }
+              @case ('tool') { <div class="tool" [class.error]="$any(line).error">{{ line.text }}</div> }
+              @default { <div class="tool">• {{ line.text }}</div> }
+            }
+          }
+        </div>
+      } @empty {
+        <p class="muted empty">{{ t('join.empty') }}</p>
+      }
+    </div>
+
+    @if (canPrompt() && stream() !== 'ended') {
+      <div class="composer">
+        <textarea
+          rows="3"
+          data-testid="join-prompt"
+          [placeholder]="t('join.promptPlaceholder')"
+          [ngModel]="draft()"
+          (ngModelChange)="draft.set($event)"
+          (keydown)="onDraftKeydown($event)"
+        ></textarea>
+        <div class="composer-row">
+          <span class="muted">{{ t('join.promptHint') }}</span>
+          <button
+            type="button"
+            class="btn btn-primary"
+            data-testid="join-send"
+            [disabled]="sending() || !draft().trim()"
+            (click)="send()"
+          >
+            {{ sending() ? t('join.sending') : t('join.send') }}
+          </button>
+        </div>
+        @if (sendError(); as err) {
+          <p class="error">{{ err }}</p>
+        }
+      </div>
+    } @else if (!canPrompt()) {
+      <p class="muted">{{ t('join.viewerHint') }}</p>
+    }
+  } @else {
+    <h1>{{ t('join.title') }}</h1>
+    <p class="muted">{{ t('join.intro') }}</p>
+
+    <form class="card join-form" (ngSubmit)="join()">
+      <label>
+        <span>{{ t('join.linkLabel') }}</span>
+        <input
+          type="text"
+          name="link"
+          autocomplete="off"
+          spellcheck="false"
+          data-testid="join-link"
+          placeholder="https://….ngrok-free.app/j/…#…"
+          [ngModel]="link()"
+          (ngModelChange)="link.set($event)"
+        />
+      </label>
+      @if (linkIncomplete()) {
+        <p class="error" data-testid="join-link-incomplete">{{ t('join.linkIncomplete') }}</p>
+      }
+      <label>
+        <span>{{ t('join.nickLabel') }}</span>
+        <input
+          type="text"
+          name="nick"
+          maxlength="40"
+          placeholder="guest"
+          data-testid="join-nick"
+          [ngModel]="nick()"
+          (ngModelChange)="nick.set($event)"
+        />
+      </label>
+      <div class="row">
+        <button
+          type="submit"
+          class="btn btn-primary"
+          data-testid="join-submit"
+          [disabled]="joining() || !link().trim() || linkIncomplete()"
+        >
+          {{ joining() ? t('join.joining') : t('join.submit') }}
+        </button>
+        @if (joining()) {
+          <span class="muted">{{ t('join.waitApproval') }}</span>
+        }
+      </div>
+      @if (joinError(); as err) {
+        <p class="error" data-testid="join-error">{{ err }}</p>
+      }
+    </form>
+
+    @if (joined().length) {
+      <h2>{{ t('join.joinedList') }}</h2>
+      <ul class="joined">
+        @for (s of joined(); track s.id) {
+          <li>
+            <div>
+              <strong>{{ s.base }}</strong>
+              <span class="muted">
+                {{ t('join.joinedAs', { nick: s.nick }) }} ·
+                {{ s.role === 'collaborator' ? t('join.roleCollaborator') : t('join.roleViewer') }}
+              </span>
+            </div>
+            <button type="button" class="btn btn-primary" [attr.data-testid]="'join-open-' + s.id" (click)="open(s)">
+              {{ t('join.open') }}
+            </button>
+            <button type="button" class="btn btn-text" [attr.data-testid]="'join-leave-' + s.id" (click)="leave(s)">
+              {{ t('join.leave') }}
+            </button>
+          </li>
+        }
+      </ul>
+    }
+  }
+</div>

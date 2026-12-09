@@ -426,8 +426,41 @@ export class ChatView implements OnInit, OnDestroy {
    * that is expected, not a bug (see `groupMessageRuns`).
    */
   readonly transcriptRows = computed<TranscriptRow[]>(() =>
-    groupMessageRuns(this.windowedMessages()),
+    groupMessageRuns(this.windowedMessages(), this.questionAnchors()),
   );
+
+  /** Message ids an answered question is anchored after. */
+  private readonly questionAnchors = computed(
+    () =>
+      new Set(
+        this.visibleQuestionRecords()
+          .map((r) => r.anchorID)
+          .filter((id): id is string => !!id),
+      ),
+  );
+
+  /** Answered questions rendered right after a transcript row (by the row's last message id). */
+  readonly questionRecordsByAnchor = computed(() => {
+    const out = new Map<string, AnsweredQuestion[]>();
+    for (const rec of this.visibleQuestionRecords()) {
+      if (!rec.anchorID) continue;
+      const list = out.get(rec.anchorID) ?? [];
+      list.push(rec);
+      out.set(rec.anchorID, list);
+    }
+    return out;
+  });
+
+  /** Answered questions without an anchor in the transcript: shown at the end. */
+  readonly trailingQuestionRecords = computed(() => {
+    const ids = new Set(this.filteredMessages().map((m) => m.id));
+    return this.visibleQuestionRecords().filter((r) => !r.anchorID || !ids.has(r.anchorID));
+  });
+
+  /** Last message id of a transcript row (where anchored question records go). */
+  rowLastId(row: TranscriptRow): string {
+    return row.kind === 'run' ? row.messages[row.messages.length - 1].id : row.message.id;
+  }
 
   /** Show the "jump to last user message" button when user has scrolled up
    *  and there is at least one user message in the conversation. */
@@ -1069,7 +1102,11 @@ export class ChatView implements OnInit, OnDestroy {
 
   /** Answer callback from the question dialog: keep the Q&A in the transcript. */
   onQuestionAnswered(record: AnsweredQuestion): void {
-    this.questionRecords.update((list) => [...list, record]);
+    // Anchor the record to the turn it was asked in (the last message right
+    // now), so later turns render below it rather than above it.
+    const msgs = this.messages();
+    const anchorID = record.anchorID ?? msgs[msgs.length - 1]?.id ?? null;
+    this.questionRecords.update((list) => [...list, { ...record, anchorID }]);
   }
 
   async sendPrompt(): Promise<void> {
@@ -1919,7 +1956,10 @@ export type TranscriptRow = SingleMessageRow | ToolRunRow;
  * `SingleMessageRow`, rendered exactly as before merging existed; so does
  * every user message and every assistant turn that carries a text part.
  */
-export function groupMessageRuns(messages: readonly Message[]): TranscriptRow[] {
+export function groupMessageRuns(
+  messages: readonly Message[],
+  breakAfter: ReadonlySet<string> = new Set(),
+): TranscriptRow[] {
   const rows: TranscriptRow[] = [];
   let run: Message[] = [];
 
@@ -1935,6 +1975,9 @@ export function groupMessageRuns(messages: readonly Message[]): TranscriptRow[] 
   for (const message of messages) {
     if (isToolOnlyTurn(message)) {
       run.push(message);
+      // An answered question is anchored after this turn: end the run here so
+      // the Q&A record stays in place instead of sliding below later turns.
+      if (breakAfter.has(message.id)) flush();
       continue;
     }
     flush();

@@ -11,6 +11,7 @@ import { SchedulesView } from '../views/schedules/schedules';
 import { BrowserView } from '../views/browser-view/browser-view';
 import { AboutView } from '../views/about/about';
 import { UpdatesView } from '../views/updates/updates';
+import { JoinShareView } from '../views/join-share/join-share';
 
 /**
  * Flat routes rendered inside `AppShell` (WP-SHELL / F1-11). Each route
@@ -31,6 +32,8 @@ export const routes: Routes = [
   // F8-4: static, localized "What is Bebok?" explainer page.
   { path: 'about', component: AboutView, data: { screen: 'about' } },
   { path: 'updates', component: UpdatesView, data: { screen: 'updates' } },
+  // Join a session shared by another Bebok (paste link or `bebok://join/...`).
+  { path: 'join', component: JoinShareView, data: { screen: 'join' } },
   // WP-BROWSER2 (F7-6): the browser viewer window. `bare: true` makes `App`
   // render it without the shell (own window, no sidebar/topbar/drawer).
   {

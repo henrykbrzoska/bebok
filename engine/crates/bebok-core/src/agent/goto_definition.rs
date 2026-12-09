@@ -852,8 +852,15 @@ pub struct SymbolHit {
 /// Project-wide symbol search (Find in Files dialog, "Symbols" tab):
 /// every definition whose name contains `query` (case-insensitive) across
 /// all supported languages. Ranking: exact name → prefix → substring, then
-/// shorter names, then path.
-pub fn find_symbols(root: &Path, query: &str, limit: usize, max_files: usize) -> Vec<SymbolHit> {
+/// shorter names, then path. `scopes` (project-relative dirs / files) narrows
+/// the search; empty = the whole project.
+pub fn find_symbols(
+    root: &Path,
+    query: &str,
+    limit: usize,
+    max_files: usize,
+    scopes: &[String],
+) -> Vec<SymbolHit> {
     let query = query.trim().trim_start_matches('$');
     if !is_valid_symbol(query) {
         return Vec::new();
@@ -862,6 +869,9 @@ pub fn find_symbols(root: &Path, query: &str, limit: usize, max_files: usize) ->
     let (files, _) = source_files(root, &source_exts(), max_files);
     let mut out: Vec<SymbolHit> = Vec::new();
     for (path, rel) in &files {
+        if !super::project_search::in_scope(rel, scopes) {
+            continue;
+        }
         let Ok(content) = std::fs::read_to_string(path) else {
             continue;
         };
@@ -1061,7 +1071,7 @@ mod tests {
             "fn user_load() {}\nstruct User;\nfn current_user() {}\n",
         );
         write(dir.path(), "web/b.ts", "export class UserService {}\n");
-        let names: Vec<String> = find_symbols(dir.path(), "user", 10, 1000)
+        let names: Vec<String> = find_symbols(dir.path(), "user", 10, 1000, &[])
             .into_iter()
             .map(|h| h.name)
             .collect();
@@ -1069,6 +1079,6 @@ mod tests {
         assert!(names.contains(&"UserService".to_string()));
         assert!(names.contains(&"current_user".to_string()));
         assert_eq!(names.last().map(String::as_str), Some("current_user"));
-        assert!(find_symbols(dir.path(), "a b", 10, 1000).is_empty());
+        assert!(find_symbols(dir.path(), "a b", 10, 1000, &[]).is_empty());
     }
 }

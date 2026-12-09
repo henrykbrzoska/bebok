@@ -127,6 +127,8 @@ import {
   FileBlameResponse,
   BlameLine,
   CreateShareBody,
+  RemoteShare,
+  RemoteShareMessage,
   ShareGuest,
   ShareInvite,
   ShareProbeResponse,
@@ -1102,6 +1104,7 @@ export class EngineClient {
     if (opts.wholeWord) p.set('word', 'true');
     if (opts.regex) p.set('regex', 'true');
     if (opts.mask) p.set('mask', opts.mask);
+    if (opts.scopes?.length) p.set('scope', opts.scopes.join('\n'));
     if (opts.limit) p.set('limit', String(opts.limit));
     return this.request<FsSearchResponse>('GET', `/fs/search?${p.toString()}`);
   }
@@ -2171,7 +2174,55 @@ export class EngineClient {
             : typeof obj['error'] === 'string'
               ? obj['error']
               : undefined,
+      tokenSource:
+        obj['tokenSource'] === 'config' || obj['tokenSource'] === 'env'
+          ? obj['tokenSource']
+          : null,
     };
+  }
+
+  // --- guest side: sessions joined on another Bebok (`/share/remote/*`) ---
+
+  /** `POST /share/remote/join` -> redeem a join link (`.../j/<id>#<token>`). */
+  joinRemoteShare(link: string, nick: string): Promise<RemoteShare> {
+    return this.request<RemoteShare>('POST', '/share/remote/join', { link, nick });
+  }
+
+  /** `GET /share/remote` -> sessions joined as a guest (engine memory only). */
+  async listRemoteShares(): Promise<RemoteShare[]> {
+    const reply = await this.request<{ sessions?: RemoteShare[] }>('GET', '/share/remote');
+    return Array.isArray(reply?.sessions) ? reply.sessions : [];
+  }
+
+  /** `GET /share/remote/{id}/messages` -> the host transcript. */
+  async remoteShareMessages(id: string): Promise<RemoteShareMessage[]> {
+    const reply = await this.request<{ messages?: RemoteShareMessage[] }>(
+      'GET',
+      `/share/remote/${encodeURIComponent(id)}/messages`,
+    );
+    return Array.isArray(reply?.messages) ? reply.messages : [];
+  }
+
+  /**
+   * `POST /share/remote/{id}/prompt` -> post a prompt into the host session;
+   * the reply is produced by the local model and streamed over there.
+   */
+  promptRemoteShare(id: string, text: string, directory: string, model?: string): Promise<unknown> {
+    return this.request<unknown>('POST', `/share/remote/${encodeURIComponent(id)}/prompt`, {
+      text,
+      directory,
+      model: model ?? '',
+    });
+  }
+
+  /** `DELETE /share/remote/{id}` -> forget a joined session. */
+  leaveRemoteShare(id: string): Promise<unknown> {
+    return this.request<unknown>('DELETE', `/share/remote/${encodeURIComponent(id)}`);
+  }
+
+  /** Absolute URL of the proxied host SSE stream (read with `authFetch`). */
+  remoteShareEventUrl(id: string): string {
+    return `${this.requireConnection().baseUrl}/share/remote/${encodeURIComponent(id)}/event`;
   }
 
   /** Add `?directory=` to a share route (the engine resolves the instance by it). */

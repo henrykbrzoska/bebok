@@ -123,9 +123,12 @@
                     [taskLinks]="taskLinks()"
                   />
                 }
+                @for (rec of questionRecordsByAnchor().get(rowLastId(row)) ?? []; track rec.requestID) {
+                  <app-question-record [record]="rec" />
+                }
               }
             </div>
-            @for (rec of visibleQuestionRecords(); track rec.requestID) {
+            @for (rec of trailingQuestionRecords(); track rec.requestID) {
               <app-question-record [record]="rec" />
             }
             @for (p of pending(); track p.id) {

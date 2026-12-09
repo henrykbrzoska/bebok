@@ -109,16 +109,29 @@ export class ShareDialog implements OnDestroy {
     return list.find((i) => i.invite === picked) ?? list[0] ?? null;
   }
 
-  /** Public link for an invite (falls back to the tunnel URL when absent). */
-  linkOf(invite: { url?: string; invite: string; code?: string }): string {
-    if (invite.url) {
-      return invite.url;
-    }
+  /**
+   * Public join link for an invite. The engine's `url` is authoritative
+   * (`<tunnel>/j/<id>#<token>`); when it was built before the tunnel came up
+   * it is relative, so it gets the current tunnel base prepended. Without a
+   * secret token (`#...`) there is no usable link - the id alone cannot join.
+   */
+  linkOf(invite: { url?: string; invite: string; token?: string }): string {
     const base = (this.store.publicUrl() ?? '').replace(/\/+$/, '');
+    const url = invite.url ?? '';
+    if (/^https?:\/\//i.test(url) && url.includes('#')) {
+      return url;
+    }
     if (!base) {
       return '';
     }
-    return invite.code ? `${base}/join/${invite.code}` : `${base}/join/${invite.invite}`;
+    if (url.startsWith('/') && url.includes('#')) {
+      return `${base}${url}`;
+    }
+    if (invite.token) {
+      // The guest listener serves the landing page at `/j/{invite_id}`.
+      return `${base}/j/${invite.invite}#${invite.token}`;
+    }
+    return '';
   }
 
   qrUrl(invite: string): string {
