@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.16.7 — 2026-12-08
 
 ### Features
 
