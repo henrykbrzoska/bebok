@@ -50,8 +50,37 @@ pub struct RemoteShare {
     pub nick: String,
     pub role: String,
     pub session_id: String,
+    /// The host has session sharing cz. 2 on (`policy.enabled` of
+    /// `/s/api/session`); the client shows the collaboration UI only then.
+    #[serde(default)]
+    pub collab: bool,
     #[serde(skip)]
     token: String,
+}
+
+/// Host guest-API paths (under `/s/api/`) the collaboration proxy forwards.
+/// Anything else answers 404 without touching the host.
+pub fn collab_path_allowed(path: &str) -> bool {
+    const EXACT: &[&str] = &[
+        "presence",
+        "locks",
+        "chat",
+        "questions",
+        "changes",
+        "changes/diff",
+        "files",
+        "file",
+    ];
+    if EXACT.contains(&path) {
+        return true;
+    }
+    // `question/{rid}/answer`, one plain id segment.
+    let mut parts = path.split('/');
+    matches!(
+        (parts.next(), parts.next(), parts.next(), parts.next()),
+        (Some("question"), Some(rid), Some("answer"), None)
+            if !rid.is_empty() && rid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    )
 }
 
 fn registry() -> &'static Mutex<HashMap<String, RemoteShare>> {
@@ -195,6 +224,7 @@ pub async fn join(Json(body): Json<JoinBody>) -> Result<Json<Value>, Response> {
             .as_str()
             .unwrap_or_default()
             .to_string(),
+        collab: session["policy"]["enabled"] == true,
         token,
     };
     registry()
@@ -202,6 +232,27 @@ pub async fn join(Json(body): Json<JoinBody>) -> Result<Json<Value>, Response> {
         .expect("remote share lock poisoned")
         .insert(share.id.clone(), share.clone());
     Ok(Json(json!(share)))
+}
+
+/// Register a joined session without a real join (tests only).
+#[cfg(test)]
+pub(crate) fn insert_for_test(base: &str, token: &str, session_id: &str) -> String {
+    let share = RemoteShare {
+        id: uuid::Uuid::new_v4().to_string(),
+        base: base.to_string(),
+        invite_id: String::new(),
+        nick: "Ala".into(),
+        role: "collaborator".into(),
+        session_id: session_id.to_string(),
+        collab: false,
+        token: token.to_string(),
+    };
+    let id = share.id.clone();
+    registry()
+        .lock()
+        .expect("remote share lock poisoned")
+        .insert(id.clone(), share);
+    id
 }
 
 /// `GET /share/remote` — sessions joined as a guest.
@@ -215,9 +266,79 @@ pub async fn list() -> Json<Value> {
     Json(json!({ "sessions": all }))
 }
 
-/// `GET /share/remote/{id}`.
+/// `GET /share/remote/{id}` — refreshes `collab` from the host (the host may
+/// have switched collaboration on or off since the join) and adds the
+/// host's session metadata as `remote` when reachable.
 pub async fn get_one(Path(id): Path<String>) -> Result<Json<Value>, Response> {
-    Ok(Json(json!(find(&id)?)))
+    let mut share = find(&id)?;
+    let remote = remote_json(
+        http()
+            .get(format!("{}/s/api/session", share.base))
+            .bearer_auth(&share.token)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await,
+    )
+    .await
+    .ok();
+    if let Some(session) = &remote {
+        share.collab = session["policy"]["enabled"] == true;
+        if let Some(entry) = registry()
+            .lock()
+            .expect("remote share lock poisoned")
+            .get_mut(&id)
+        {
+            entry.collab = share.collab;
+        }
+    }
+    let mut out = json!(share);
+    out["remote"] = remote.unwrap_or(Value::Null);
+    Ok(Json(out))
+}
+
+/// `GET|POST|DELETE /share/remote/{id}/collab/{*path}` — forward one
+/// collaboration call (locks, chat, presence, conflicts, changes, files) to
+/// the host's `/s/api/{path}` with the guest token, query and JSON body
+/// unchanged. The host's status code is passed through (404 = collaboration
+/// off there); only [`collab_path_allowed`] paths are forwarded.
+pub async fn collab_proxy(
+    Path((id, path)): Path<(String, String)>,
+    method: axum::http::Method,
+    uri: axum::http::Uri,
+    body: axum::body::Bytes,
+) -> Result<Response, Response> {
+    let share = find(&id)?;
+    if !collab_path_allowed(&path) {
+        return Err(ApiError::not_found("not found").into_response());
+    }
+    let mut url = format!("{}/s/api/{path}", share.base);
+    if let Some(q) = uri.query() {
+        url.push('?');
+        url.push_str(q);
+    }
+    let method = reqwest::Method::from_bytes(method.as_str().as_bytes())
+        .map_err(|_| ApiError::bad_request("bad method").into_response())?;
+    let mut req = http()
+        .request(method, url)
+        .bearer_auth(&share.token)
+        .timeout(Duration::from_secs(30));
+    if !body.is_empty() {
+        req = req
+            .header("content-type", "application/json")
+            .body(body.to_vec());
+    }
+    let resp = req.send().await.map_err(|e| {
+        ApiError::bad_gateway(format!("shared session unreachable: {e}")).into_response()
+    })?;
+    let status = axum::http::StatusCode::from_u16(resp.status().as_u16())
+        .unwrap_or(axum::http::StatusCode::BAD_GATEWAY);
+    let bytes = resp.bytes().await.unwrap_or_default();
+    Ok((
+        status,
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        bytes,
+    )
+        .into_response())
 }
 
 /// `DELETE /share/remote/{id}` — leave a joined session: tell the host
@@ -633,6 +754,36 @@ pub fn transcript_to_chat(messages: &Value) -> Vec<bebok_llm::ChatMessage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collab_proxy_forwards_only_collaboration_paths() {
+        for ok in [
+            "presence",
+            "locks",
+            "chat",
+            "questions",
+            "changes",
+            "changes/diff",
+            "files",
+            "file",
+            "question/abc-123/answer",
+        ] {
+            assert!(collab_path_allowed(ok), "{ok}");
+        }
+        for bad in [
+            "mcp",
+            "join",
+            "turn/begin",
+            "session",
+            "question//answer",
+            "question/../answer",
+            "question/a/answer/x",
+            "../config",
+            "locks/../mcp",
+        ] {
+            assert!(!collab_path_allowed(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn parses_full_join_link() {

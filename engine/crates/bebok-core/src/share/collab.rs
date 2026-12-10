@@ -474,13 +474,20 @@ pub async fn run_share_tool(
         err("this project is not shared with anyone right now")
     } else {
         match name {
-            FILE_LOCK => file_lock(store, session, &party, &args),
-            FILE_UNLOCK => file_unlock(store, session, &party, &args),
+            FILE_LOCK => file_lock(&store.bus(), session, &party, &args),
+            FILE_UNLOCK => file_unlock(&store.bus(), session, &party, &args, false),
             FILE_LOCKS => json!({
                 "ok": true,
                 "locks": locks::for_directory(session.directory()).list(),
             }),
-            SHARE_MESSAGE => share_message(store, session, &party, &args),
+            SHARE_MESSAGE => {
+                let text = args.get("text").and_then(Value::as_str).unwrap_or("");
+                let to_model = args
+                    .get("to_model")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                post_chat(&store.bus(), session, &party, text, to_model, true)
+            }
             SHARE_NEGOTIATE => negotiate(store, session, &party, &args, abort).await,
             _ => err(format!("unknown share tool {name}")),
         }
@@ -502,7 +509,9 @@ fn target_path(args: &Value, party: &Party) -> Result<String, String> {
     Ok(rel)
 }
 
-fn file_lock(store: &InstanceStore, session: &SessionState, party: &Party, args: &Value) -> Value {
+/// Take a manual lock on `args.path` for `party` (agent tool and the
+/// `POST .../locks` routes). Returns the tool-style JSON answer.
+pub fn file_lock(bus: &EventBus, session: &SessionState, party: &Party, args: &Value) -> Value {
     let policy = session.share_config().guest_policy.locks;
     if !policy.enabled {
         return err("file locks are disabled in this project");
@@ -526,36 +535,31 @@ fn file_lock(store: &InstanceStore, session: &SessionState, party: &Party, args:
         Some(ttl),
     ) {
         Ok((lock, _)) => {
-            publish_lock(
-                &store.bus(),
-                session.directory(),
-                &sid,
-                "locked",
-                &lock,
-                party,
-                true,
-            );
+            publish_lock(bus, session.directory(), &sid, "locked", &lock, party, true);
             json!({ "ok": true, "lock": lock })
         }
         Err(conflict) => conflict.to_json(),
     }
 }
 
-fn file_unlock(
-    store: &InstanceStore,
+/// Release the lock on `args.path`; `force` lets the host drop anyone's
+/// lock (ignored for guests by the registry).
+pub fn file_unlock(
+    bus: &EventBus,
     session: &SessionState,
     party: &Party,
     args: &Value,
+    force: bool,
 ) -> Value {
     let rel = match target_path(args, party) {
         Ok(r) => r,
         Err(e) => return err(e),
     };
     let sid = session.id().to_string();
-    match locks::for_directory(session.directory()).release(party, &rel, false) {
+    match locks::for_directory(session.directory()).release(party, &rel, force) {
         Ok(lock) => {
             publish_lock(
-                &store.bus(),
+                bus,
                 session.directory(),
                 &sid,
                 "unlocked",
@@ -574,25 +578,24 @@ fn file_unlock(
     }
 }
 
-fn share_message(
-    store: &InstanceStore,
+/// Post one chat message (`agent` = written by a model via `share_message`)
+/// and publish `share.chat.message`.
+pub fn post_chat(
+    bus: &EventBus,
     session: &SessionState,
     party: &Party,
-    args: &Value,
+    text: &str,
+    to_model: bool,
+    agent: bool,
 ) -> Value {
     if !session.share_config().guest_policy.chat.enabled {
         return err("the shared-session chat is disabled in this project");
     }
-    let text = args.get("text").and_then(Value::as_str).unwrap_or("");
-    let to_model = args
-        .get("to_model")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     let sid = session.id().to_string();
-    match chat::post(&sid, party.clone(), text, to_model, true) {
+    match chat::post(&sid, party.clone(), text, to_model, agent) {
         Ok(message) => {
-            publish_chat(&store.bus(), session.directory(), &message);
-            json!({ "ok": true, "id": message.id })
+            publish_chat(bus, session.directory(), &message);
+            json!({ "ok": true, "id": message.id, "message": message })
         }
         Err(e) => err(e),
     }

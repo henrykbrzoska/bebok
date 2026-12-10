@@ -150,13 +150,13 @@ fn guest_invite(state: &AppState, guest: &Guest) -> Result<Invite, Response> {
 }
 
 /// The authenticated guest, their invite and the host session they share.
-struct GuestCtx {
-    guest: Guest,
-    invite: Invite,
-    session: Arc<SessionState>,
+pub(crate) struct GuestCtx {
+    pub(crate) guest: Guest,
+    pub(crate) invite: Invite,
+    pub(crate) session: Arc<SessionState>,
 }
 
-async fn guest_ctx(state: &AppState, headers: &HeaderMap) -> Result<GuestCtx, Response> {
+pub(crate) async fn guest_ctx(state: &AppState, headers: &HeaderMap) -> Result<GuestCtx, Response> {
     let guest = require_guest(state, headers)?;
     let invite = guest_invite(state, &guest)?;
     let session_id: uuid::Uuid = invite
@@ -202,6 +202,7 @@ pub fn build_share_router(state: AppState) -> Router {
         .route("/s/api/turn/{lease}/end", post(turn_end))
         .route("/s/api/turn/{lease}/abort", post(turn_abort))
         .route("/s/api/mcp", post(guest_mcp))
+        .merge(crate::share_guest_api::routes())
         .with_state(state)
 }
 
@@ -290,7 +291,7 @@ fn same_directory(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
-fn guest_party(guest: &Guest) -> Party {
+pub(crate) fn guest_party(guest: &Guest) -> Party {
     Party::guest(&guest.id, &guest.nick)
 }
 
