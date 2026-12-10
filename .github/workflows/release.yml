@@ -210,9 +210,17 @@ jobs:
             bundles: app,dmg
     runs-on: ${{ matrix.os }}
     env:
+      CARGO_INCREMENTAL: 0
       VERSION: ${{ needs.preflight.outputs.version }}
       TARGET: ${{ matrix.target }}
       PLATFORM: ${{ matrix.platform }}
+      # sccache compiler cache (binary via mozilla-actions/sccache-action below):
+      # 1G fits the GHA cache limits; rust-cache (target/) stays as-is.
+      # RUSTC_WRAPPER is set explicitly (not left to the action) so every
+      # cargo step is guaranteed to go through the cache.
+      SCCACHE_CACHE_SIZE: 1G
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
       # Secrets mapped to env so steps can test for presence with `env.*`.
       WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
       WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
@@ -239,6 +247,11 @@ jobs:
           workspaces: |
             engine -> target
             client/src-tauri -> target
+
+      # Compiler-object cache (second layer next to rust-cache's target/):
+      # warms dependency objects (chromiumoxide, reqwest/rustls, tree-sitter*).
+      # CARGO_INCREMENTAL: 0 (job env above) is required for sccache hits.
+      - uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Node
         uses: actions/setup-node@v7
@@ -466,6 +479,10 @@ jobs:
             shasum -a 256 -- * > "SHA256SUMS-$PLATFORM.txt"
           fi
           cat "SHA256SUMS-$PLATFORM.txt"
+
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
