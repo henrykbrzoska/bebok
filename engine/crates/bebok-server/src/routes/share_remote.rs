@@ -29,6 +29,9 @@ use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use bebok_core::config::provider_from_model;
+use bebok_llm::ProviderKind;
+
 use crate::error::ApiError;
 use crate::share_server::DEFAULT_GUEST_TOOLS;
 use crate::state::AppState;
@@ -54,8 +57,45 @@ pub struct RemoteShare {
     /// `/s/api/session`); the client shows the collaboration UI only then.
     #[serde(default)]
     pub collab: bool,
+    /// The host session's project directory (sent to collaborators only).
+    /// When it exists on this machine too, a CLI agent answers from inside it.
+    #[serde(default)]
+    pub host_directory: Option<String>,
+    /// The host's tool allowlist in force for this guest (from `/s/api/session`).
+    /// Collaborators get it so their agent knows which host tools it may call.
+    #[serde(default)]
+    pub host_tools: Vec<String>,
+    /// Local session (in `host_directory`) that owns the CLI hook token and
+    /// change tracking of guest CLI replies; created on the first such reply.
+    #[serde(skip)]
+    local_session: Option<uuid::Uuid>,
     #[serde(skip)]
     token: String,
+}
+
+/// The host's directory from `/s/api/session`, when non-empty.
+fn host_directory_of(session: &Value) -> Option<String> {
+    session["directory"]
+        .as_str()
+        .map(str::trim)
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+}
+
+/// The host's tool allowlist from `/s/api/session` (collaborators only).
+fn host_tools_of(session: &Value) -> Vec<String> {
+    session["guest_tools"]
+        .as_array()
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Host guest-API paths (under `/s/api/`) the collaboration proxy forwards.
@@ -225,6 +265,9 @@ pub async fn join(Json(body): Json<JoinBody>) -> Result<Json<Value>, Response> {
             .unwrap_or_default()
             .to_string(),
         collab: session["policy"]["enabled"] == true,
+        host_directory: host_directory_of(&session),
+        host_tools: host_tools_of(&session),
+        local_session: None,
         token,
     };
     registry()
@@ -245,6 +288,9 @@ pub(crate) fn insert_for_test(base: &str, token: &str, session_id: &str) -> Stri
         role: "collaborator".into(),
         session_id: session_id.to_string(),
         collab: false,
+        host_directory: None,
+        host_tools: Vec::new(),
+        local_session: None,
         token: token.to_string(),
     };
     let id = share.id.clone();
@@ -283,12 +329,16 @@ pub async fn get_one(Path(id): Path<String>) -> Result<Json<Value>, Response> {
     .ok();
     if let Some(session) = &remote {
         share.collab = session["policy"]["enabled"] == true;
+        share.host_directory = host_directory_of(session);
+        share.host_tools = host_tools_of(session);
         if let Some(entry) = registry()
             .lock()
             .expect("remote share lock poisoned")
             .get_mut(&id)
         {
             entry.collab = share.collab;
+            entry.host_directory = share.host_directory.clone();
+            entry.host_tools = share.host_tools.clone();
         }
     }
     let mut out = json!(share);
@@ -461,14 +511,52 @@ pub async fn prompt(
     if model.trim().is_empty() {
         return Err(ApiError::bad_request("no model configured for guest replies").into_response());
     }
-    let ctx = bebok_core::provider::ProviderCtx {
-        project_root: Some(directory.clone().into()),
-        ..Default::default()
-    };
-    let provider = bebok_core::provider::build_provider_for(&cfg, &model, &ctx)
-        .map_err(|e| crate::error::err_response(&e))?;
+    let is_cli = matches!(
+        cfg.provider_spec(&provider_from_model(&model))
+            .map(|spec| spec.kind),
+        Some(ProviderKind::Cli)
+    );
+    // An agentic CLI works on a real tree. The host's project is the one being
+    // discussed, so when its directory exists here too (same machine or a
+    // shared mount) the CLI runs there; otherwise it falls back to the local
+    // project. Its tool calls go through this engine's hooks, owned by a local
+    // session in that directory (permission gate + change tracking).
+    let mut hook_guard = HookTokenGuard(None);
+    let mut in_host_tree = false;
+    let provider = if is_cli {
+        let host_dir = share
+            .host_directory
+            .clone()
+            .filter(|d| std::path::Path::new(d).is_dir());
+        in_host_tree = host_dir.is_some();
+        let run_dir = host_dir.unwrap_or_else(|| directory.clone());
+        let session = local_cli_session(&state, &share, &run_dir, &model).await?;
+        let run_instance = state
+            .store
+            .get_or_create_instance(session.directory())
+            .await
+            .map_err(|e| crate::error::err_response(&e))?;
+        let agent = run_instance.resolve_agent("code");
+        let mut ctx = bebok_core::provider::ProviderCtx::root(&run_instance.root)
+            .with_cli_allow_write(agent.cli_allow_write());
+        if let Some((token, env)) =
+            crate::routes::cli_hook::issue_hook_env(&session.id().to_string())
+        {
+            hook_guard.0 = Some(token);
+            ctx = ctx.with_hook_env(env);
+        }
+        bebok_core::provider::build_provider_for(&cfg, &model, &ctx)
+    } else {
+        bebok_core::provider::build_provider_for(
+            &cfg,
+            &model,
+            &bebok_core::provider::ProviderCtx::root(&directory),
+        )
+    }
+    .map_err(|e| crate::error::err_response(&e))?;
     // HTTP providers get the host's guest tools; an agentic CLI brings its own
     // (local!) tools, so it gets none and answers from the transcript only.
+    // Both learn the host's allowlist from the system prompt (see `run`).
     let tools: Vec<bebok_llm::ToolDef> = if provider.transport() == bebok_llm::Transport::Http {
         DEFAULT_GUEST_TOOLS
             .iter()
@@ -482,6 +570,7 @@ pub async fn prompt(
     } else {
         Vec::new()
     };
+    let host_tools = share.host_tools.clone();
 
     let client = http();
     let begun = remote_json(
@@ -516,10 +605,14 @@ pub async fn prompt(
     let max_tokens = cfg.max_tokens;
     let lease_bg = lease.clone();
     tokio::spawn(async move {
+        // Revokes the CLI hook token once the reply is over.
+        let _hook_guard = hook_guard;
         let turn = GuestTurn {
             client,
             share,
             lease: lease_bg,
+            in_host_tree,
+            host_tools,
         };
         let outcome = turn.run(provider, model, tools, max_tokens).await;
         turn.finish(outcome).await;
@@ -527,11 +620,61 @@ pub async fn prompt(
     Ok(Json(json!({ "ok": true, "lease_id": lease })))
 }
 
+/// Revokes a CLI hook token when dropped (end of the guest reply, or an early
+/// error before the reply started).
+struct HookTokenGuard(Option<String>);
+
+impl Drop for HookTokenGuard {
+    fn drop(&mut self) {
+        if let Some(token) = self.0.take() {
+            crate::routes::cli_hook::revoke_hook_token(&token);
+        }
+    }
+}
+
+/// The local session that owns guest CLI replies in `dir`: reused while it
+/// still exists and sits in the same directory, created otherwise.
+async fn local_cli_session(
+    state: &AppState,
+    share: &RemoteShare,
+    dir: &str,
+    model: &str,
+) -> Result<std::sync::Arc<bebok_core::SessionState>, Response> {
+    let instance = state
+        .store
+        .get_or_create_instance(dir)
+        .await
+        .map_err(|e| crate::error::err_response(&e))?;
+    if let Some(id) = share.local_session
+        && let Ok(session) = state.store.open_session(id).await
+        && session.directory() == instance.directory
+    {
+        return Ok(session);
+    }
+    let session = state
+        .store
+        .create_session(&instance.directory, "code", Some(model))
+        .await
+        .map_err(|e| crate::error::err_response(&e))?;
+    if let Some(entry) = registry()
+        .lock()
+        .expect("remote share lock poisoned")
+        .get_mut(&share.id)
+    {
+        entry.local_session = Some(session.id());
+    }
+    Ok(session)
+}
+
 /// One reply being produced locally and streamed into the host session.
 struct GuestTurn {
     client: reqwest::Client,
     share: RemoteShare,
     lease: String,
+    /// A CLI agent answers from inside the host's project directory.
+    in_host_tree: bool,
+    /// The host's tool allowlist, told to the agent so it knows what it may call.
+    host_tools: Vec<String>,
 }
 
 impl GuestTurn {
@@ -617,12 +760,26 @@ impl GuestTurn {
         max_tokens: u32,
     ) -> Result<(), String> {
         let mut messages = self.history().await?;
+        // The host's tool allowlist, so the agent knows which host tools it
+        // may call (HTTP providers get them as real tools; a CLI agent calls
+        // them through its own local tools or asks the host in prose).
+        let host_tools = if self.host_tools.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " The host shares these tools with you: {}.",
+                self.host_tools.join(", ")
+            )
+        };
         let system = format!(
             "You are an AI coding assistant taking part in a shared Bebok session as the \
              guest \"{}\". The conversation so far belongs to the host's session; answer \
-             the last user message. {}",
+             the last user message.{host_tools} {}",
             self.share.nick,
-            if tools.is_empty() {
+            if self.in_host_tree {
+                "You are working directly in the HOST's project directory; your file \
+                 changes land in the host's tree."
+            } else if tools.is_empty() {
                 "You have no access to the host's files in this reply."
             } else {
                 "The tools operate on the HOST's project (paths relative to its root); \

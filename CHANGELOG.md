@@ -4,6 +4,9 @@
 
 ### Features
 
+- A collaborator's agent now learns the host's tool allowlist (sent with the
+  session info and repeated in its system prompt), so it knows which host
+  tools it may call instead of guessing.
 - A "Shared sessions" button appears in the top bar, next to the version
   number, while you are joined to a session shared from another Bebok; it
   opens the list of your joined sessions.

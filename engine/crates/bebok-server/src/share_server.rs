@@ -582,11 +582,20 @@ pub async fn guest_session(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
+    // A collaborator sharing this machine (or a mount of it) runs its CLI
+    // agent in the host's tree, so it needs the full path; viewers only see
+    // the folder name. Collaborators also get the tool allowlist in force,
+    // so their agent knows which host tools it may call.
+    let directory = (ctx.guest.role == Role::Collaborator).then(|| ctx.session.directory());
+    let guest_tools =
+        (ctx.guest.role == Role::Collaborator).then(|| effective_guest_tools(&share.guest_tools));
     Ok(Json(serde_json::json!({
         "session_id": ctx.invite.session_id,
         "agent": meta.agent,
         "title": meta.title,
         "project": project,
+        "directory": directory,
+        "guest_tools": guest_tools,
         "nick": ctx.guest.nick,
         "role": ctx.guest.role,
         "running": ctx.session.is_running(),
