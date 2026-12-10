@@ -26,6 +26,7 @@ mod middleware;
 mod routes;
 mod server;
 mod services;
+mod share_guest_api;
 pub mod share_server;
 mod state;
 

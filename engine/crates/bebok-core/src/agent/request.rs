@@ -45,6 +45,15 @@ pub const DELEGATION_TOOLS: &[&str] = ORCHESTRATOR_DELEGATION_TOOLS;
 /// whatever preset they were spawned with.
 pub const DELEGATING_AGENTS: &[&str] = &[super::delegation_policy::FLEET_AGENT, "hub"];
 
+/// System-prompt section while the session is shared with a guest.
+pub const SHARED_SESSION_SECTION: &str = "## Shared session\n\n\
+This session is shared with other people (guests) who may edit the same project at the same time. \
+A write to a file the other side has locked fails with `{\"locked\": true, ...}`: work on something \
+else, or ask with `share_negotiate`. A write that fails with `{\"stale\": true, ...}` means the file \
+changed since you read it: read it again and redo the change. Lock a file with `file_lock` before \
+a larger change, release it with `file_unlock` when done, and tell the other side with \
+`share_message`.";
+
 /// Builder for provider requests (transcript + system prompt + tool defs).
 pub struct RequestBuilder<'a> {
     pub state: &'a SessionState,
@@ -237,6 +246,12 @@ impl<'a> RequestBuilder<'a> {
         // its request advertises fan-out it cannot do.
         let is_subagent = self.state.meta_snapshot().await.subagent;
         let is_cli = self.transport.is_cli();
+        let session_id = self.state.id().to_string();
+        // Master switch first; the guest lookup only runs when it is on.
+        let shared = self.state.collab_enabled()
+            && crate::share::ShareManager::global()
+                .registry
+                .session_has_guests(&session_id);
         let delegation_owner =
             !is_cli && !is_subagent && DELEGATING_AGENTS.contains(&self.agent.name.as_str());
         let tool_defs: Vec<ToolDef> = self
@@ -261,6 +276,15 @@ impl<'a> RequestBuilder<'a> {
                     return false;
                 }
                 if !delegation_owner && (t.name() == "task" || DELEGATION_TOOLS.contains(&t.name()))
+                {
+                    return false;
+                }
+                // Collaboration tools exist only while a guest is in the
+                // session (a sub-agent may use the lock tools, not the
+                // negotiation that blocks on a human).
+                if crate::share::collab::is_share_tool(t.name())
+                    && (!shared
+                        || (is_subagent && t.name() == crate::share::collab::SHARE_NEGOTIATE))
                 {
                     return false;
                 }
@@ -304,6 +328,14 @@ impl<'a> RequestBuilder<'a> {
         if let Some(section) = super::question_prompt::question_section(has_question_tool) {
             system.push_str("\n\n");
             system.push_str(section);
+        }
+        if shared {
+            system.push_str("\n\n");
+            system.push_str(SHARED_SESSION_SECTION);
+            if let Some(notes) = crate::share::chat::model_section(&session_id) {
+                system.push_str("\n\n");
+                system.push_str(&notes);
+            }
         }
 
         let mut chat = prune_for_budget(chat, &system, budget);

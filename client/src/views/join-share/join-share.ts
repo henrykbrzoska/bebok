@@ -28,6 +28,7 @@ import { DeepLinkService } from '../../core/deep-link.service';
 import { EngineClient } from '../../core/engine-client.service';
 import type { RemoteShare, RemoteShareMessage } from '../../core/engine.dtos';
 import { I18nService } from '../../i18n/i18n.service';
+import { CollabPanel } from '../../ui/collab-panel/collab-panel';
 import { MarkdownViewComponent } from '../../ui/markdown-view/markdown-view';
 import { ProjectSessionsStore } from '../../ui/shell/project-sessions.store';
 
@@ -52,7 +53,7 @@ type StreamState = 'off' | 'live' | 'reconnecting' | 'ended';
 @Component({
   selector: 'app-join-share',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule, MarkdownViewComponent],
+  imports: [FormsModule, MarkdownViewComponent, CollabPanel],
   templateUrl: './join-share.html',
   styleUrl: './join-share.css',
 })
@@ -150,6 +151,15 @@ export class JoinShareView implements OnInit, OnDestroy {
   async open(share: RemoteShare): Promise<void> {
     this.stopStream();
     this.active.set(share);
+    // Whether the host has collaboration on may have changed since the join.
+    try {
+      const fresh = await this.engine.getRemoteShare(share.id);
+      if (!this.destroyed && this.active()?.id === share.id) {
+        this.active.set({ ...share, collab: fresh.collab === true });
+      }
+    } catch {
+      /* keep the joined snapshot */
+    }
     this.rows.set([]);
     this.loadError.set(null);
     this.sendError.set(null);

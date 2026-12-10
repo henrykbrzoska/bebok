@@ -410,6 +410,14 @@ pub async fn prompt_turn(
         release.disarm();
         task_state.clear_abort().await;
         task_state.end_turn();
+        // Session sharing: the files this turn wrote are free again.
+        if task_state.collab_enabled() {
+            bebok_core::share::collab::release_turn_locks(
+                &bus,
+                task_state.directory(),
+                &id.to_string(),
+            );
+        }
         // The CLI is gone (the provider stream owns the child and kills it on
         // drop), so its hook token has no further use.
         if let Some(token) = &hook_token {

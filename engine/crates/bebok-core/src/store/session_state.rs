@@ -227,6 +227,24 @@ impl SessionState {
         self.config.clone()
     }
 
+    /// Session sharing cz. 2 master switch, read from the live config (so a
+    /// `PUT /config` toggles it without a restart). Two bools under a read
+    /// lock: cheap enough for every tool call.
+    pub fn collab_enabled(&self) -> bool {
+        match &self.live_config {
+            Some(live) => crate::share::collab::enabled(&live.read().unwrap().share),
+            None => crate::share::collab::enabled(&self.config.share),
+        }
+    }
+
+    /// The current `share` section (live config when attached).
+    pub fn share_config(&self) -> crate::config::ShareConfig {
+        match &self.live_config {
+            Some(live) => live.read().unwrap().share.clone(),
+            None => self.config.share.clone(),
+        }
+    }
+
     /// Attach the owning instance's live config (see `live_config`).
     pub(crate) fn with_live_config(
         mut self,

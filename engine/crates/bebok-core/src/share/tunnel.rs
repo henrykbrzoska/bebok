@@ -205,9 +205,11 @@ pub fn missing_token_status() -> TunnelStatus {
 mod tests {
     use super::*;
 
+    /// One test for everything touching `NGROK_AUTHTOKEN`: two tests that
+    /// set and remove it raced when cargo ran them in parallel.
     #[test]
-    fn blank_config_falls_back_to_env() {
-        // SAFETY: tests run single-threaded here (no parallel env access in this module).
+    fn token_resolution_from_config_and_env() {
+        // SAFETY: the only test in this crate that touches this variable.
         unsafe { std::env::remove_var("NGROK_AUTHTOKEN") };
         assert_eq!(resolve_token(None), None);
         assert_eq!(resolve_token(Some("   ".into())), None);
@@ -215,10 +217,7 @@ mod tests {
             resolve_token(Some("tok-abc".into())).as_deref(),
             Some("tok-abc")
         );
-    }
 
-    #[test]
-    fn config_beats_env() {
         // SAFETY: see above.
         unsafe { std::env::set_var("NGROK_AUTHTOKEN", "env-tok") };
         assert_eq!(

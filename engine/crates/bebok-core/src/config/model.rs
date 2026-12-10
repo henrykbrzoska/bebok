@@ -283,6 +283,10 @@ pub struct ShareConfig {
     pub max_guests: u32,
     /// Tools the guest router exposes via `POST /s/api/mcp`.
     pub guest_tools: Vec<String>,
+    /// What guests may do besides calling tools ("Co mogą goście"): file
+    /// locks, conflict negotiation, the host <-> guest chat and the read-only
+    /// views of changes and files. Per project.
+    pub guest_policy: GuestPolicy,
 }
 
 impl Default for ShareConfig {
@@ -293,6 +297,102 @@ impl Default for ShareConfig {
             default_ttl_minutes: 60,
             max_guests: 4,
             guest_tools: Vec::new(),
+            guest_policy: GuestPolicy::default(),
+        }
+    }
+}
+
+/// `share.guest_policy`: collaboration features of a shared session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GuestPolicy {
+    /// Master switch for all of session sharing cz. 2 (locks, stale-read
+    /// check, negotiation, chat, presence, guest views of changes/files).
+    /// Off by default; global only, like `share.enabled`. The nested
+    /// `enabled` flags below act only while this one is on.
+    pub enabled: bool,
+    pub locks: ShareLocksPolicy,
+    pub negotiation: ShareNegotiationPolicy,
+    pub chat: ShareChatPolicy,
+    /// Guests may list the session's changes and their diffs.
+    pub expose_changes: bool,
+    /// Guests may browse the project tree and read files.
+    pub expose_files: bool,
+}
+
+impl Default for GuestPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            locks: ShareLocksPolicy::default(),
+            negotiation: ShareNegotiationPolicy::default(),
+            chat: ShareChatPolicy::default(),
+            expose_changes: true,
+            expose_files: true,
+        }
+    }
+}
+
+/// `share.guest_policy.locks`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShareLocksPolicy {
+    /// Master toggle: no lock checks, no lock tools when false.
+    pub enabled: bool,
+    /// The first write of a file in a turn takes a `turn` lock on it.
+    pub auto_lock_on_write: bool,
+    /// Lifetime of a manual lock (extended by activity), seconds.
+    pub manual_ttl_secs: u64,
+    /// Guests may take manual locks (they always get turn locks).
+    pub guest_can_lock: bool,
+}
+
+impl Default for ShareLocksPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            auto_lock_on_write: true,
+            manual_ttl_secs: 1800,
+            guest_can_lock: true,
+        }
+    }
+}
+
+/// `share.guest_policy.negotiation`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShareNegotiationPolicy {
+    pub enabled: bool,
+    /// How long `share_negotiate` waits for the other side; silence = reject.
+    pub timeout_secs: u64,
+    /// Largest `proposed_patch` accepted, bytes.
+    pub max_patch_bytes: usize,
+}
+
+impl Default for ShareNegotiationPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            timeout_secs: 300,
+            max_patch_bytes: 200_000,
+        }
+    }
+}
+
+/// `share.guest_policy.chat`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShareChatPolicy {
+    pub enabled: bool,
+    /// Default of the "add to the model's context" switch for new messages.
+    pub to_model_default: bool,
+}
+
+impl Default for ShareChatPolicy {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            to_model_default: false,
         }
     }
 }

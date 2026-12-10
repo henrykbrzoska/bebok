@@ -306,6 +306,15 @@ child per connection so `cd`/env persist between calls (`connect` / `run` /
 (`ui/ssh-prompt/`); `GET /ssh`, `POST /ssh/{id}/close`. `ssh.enabled = false`
 unregisters the tool.
 
+**Share collaboration** (`bebok-core/src/share/{locks,chat,collab}.rs`,
+`bebok-server/src/share_guest_api.rs`, `routes/share_collab.rs`): everything
+sits behind `share.guest_policy.enabled` (global only, off by default); while
+it is off every collaboration route answers 404 and no lock is taken. Guest
+routes `/s/api/{presence,locks,chat,questions,question/{rid}/answer,changes,files,file}`,
+host routes `/session/{id}/locks` and `/session/{id}/share/{chat,presence,conflicts}`,
+and the guest-side engine proxies `/share/remote/{id}/collab/*` (allowlist in
+`share_remote::collab_path_allowed`). Locks are per project directory, in memory.
+
 **Remote browser**: with `browser.remote.enabled` the `browser_*` tools drive a
 tab in the user's own Chrome via `client/chrome-extension` (`RemotePage` in
 `browser/remote.rs`) instead of the built-in Chromium. Pull protocol: the

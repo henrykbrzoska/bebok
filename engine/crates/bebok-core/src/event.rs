@@ -57,6 +57,14 @@
 //! one of `approved` / `rejected`), `share.guest.joined` (`properties`:
 //! `{ guestID, nick, inviteID }`) and `share.guest.left` (`properties`:
 //! `{ guestID, nick? }`).
+//!
+//! Session sharing cz.2 (collaboration): `share.lock.changed`
+//! (`{ action, path, by, lock? }`), `share.chat.message` (the chat message),
+//! `share.presence` (`{ action, guestID?, nick? }`), `share.conflict.asked` /
+//! `share.conflict.resolved` (`share_negotiate`), and on the guest side
+//! `share.remote.changed` (`{ shareID, state, ... }`) plus
+//! `share.remote.event` (`{ shareID, event }`, a host event re-published
+//! locally). See the constructors below for the payloads.
 
 use tokio::sync::broadcast;
 
@@ -315,6 +323,108 @@ impl Event {
             properties["outcome"] = serde_json::json!(outcome);
         }
         Self::new(kind, directory, session_id).with_properties(properties)
+    }
+
+    /// A file lock changed: `share.lock.changed` with
+    /// `{ action, path, by, lock? }` (`action` one of `locked` / `unlocked` /
+    /// `transferred` / `expired`; `lock` is the lock after the change, absent
+    /// once it is gone). Guests of every shared session of `directory` get it.
+    pub fn share_lock_changed(
+        directory: &str,
+        session_id: &str,
+        action: &str,
+        path: &str,
+        by: &str,
+        lock: Option<serde_json::Value>,
+    ) -> Self {
+        let mut properties = serde_json::json!({ "action": action, "path": path, "by": by });
+        if let Some(lock) = lock {
+            properties["lock"] = lock;
+        }
+        Self::new("share.lock.changed", directory, session_id).with_properties(properties)
+    }
+
+    /// A chat message of a shared session: `share.chat.message` with the
+    /// message (`{ id, sessionID, at, author, agent, text, to_model }`).
+    pub fn share_chat_message(
+        directory: &str,
+        session_id: &str,
+        message: serde_json::Value,
+    ) -> Self {
+        Self::new("share.chat.message", directory, session_id).with_properties(message)
+    }
+
+    /// Who is in a shared session changed: `share.presence` with
+    /// `{ action, guestID?, nick? }`, `action` one of `joined` / `left` /
+    /// `turn.started` / `turn.ended`. Clients refetch the participant list.
+    pub fn share_presence(
+        directory: &str,
+        session_id: &str,
+        action: &str,
+        guest_id: Option<&str>,
+        nick: Option<&str>,
+    ) -> Self {
+        Self::new("share.presence", directory, session_id).with_properties(serde_json::json!({
+            "action": action,
+            "guestID": guest_id,
+            "nick": nick,
+        }))
+    }
+
+    /// `share_negotiate` asks the other side: `share.conflict.asked` with
+    /// `{ requestID, kind: "conflict", path, intent, question, from, to,
+    /// toGuestID?, diff, options, questions, timeoutSecs }`. Answer with
+    /// `POST /session/{id}/question/{requestID}` (host) or
+    /// `POST /s/api/question/{requestID}/answer` (guest), `{ answers:
+    /// { decision, note? } }`.
+    pub fn share_conflict_asked(
+        directory: &str,
+        session_id: &str,
+        properties: serde_json::Value,
+    ) -> Self {
+        Self::new("share.conflict.asked", directory, session_id).with_properties(properties)
+    }
+
+    /// A negotiation ended: `share.conflict.resolved` with
+    /// `{ requestID, outcome, decision? }`, `outcome` one of `answered` /
+    /// `timeout` / `aborted`.
+    pub fn share_conflict_resolved(
+        directory: &str,
+        session_id: &str,
+        request_id: &str,
+        outcome: &str,
+        decision: Option<&str>,
+    ) -> Self {
+        Self::new("share.conflict.resolved", directory, session_id).with_properties(
+            serde_json::json!({
+                "requestID": request_id,
+                "outcome": outcome,
+                "decision": decision,
+            }),
+        )
+    }
+
+    /// Guest side: a joined remote session changed: `share.remote.changed`
+    /// with `{ shareID, state, turn? }`, `state` one of `joined` / `left` /
+    /// `connected` / `disconnected` / `busy` / `idle`. Local only; `sessionID`
+    /// is empty.
+    pub fn share_remote_changed(share_id: &str, state: &str, extra: serde_json::Value) -> Self {
+        let mut properties = serde_json::json!({ "shareID": share_id, "state": state });
+        if let (Some(obj), Some(more)) = (properties.as_object_mut(), extra.as_object()) {
+            for (k, v) in more {
+                obj.insert(k.clone(), v.clone());
+            }
+        }
+        Self::new("share.remote.changed", "", "").with_properties(properties)
+    }
+
+    /// Guest side: an event of a joined remote session, re-published on the
+    /// local bus as `share.remote.event` with `{ shareID, event }` (`event`
+    /// is the host's envelope). Lets the GUI see conflicts, chat, locks and
+    /// presence without holding the remote SSE open.
+    pub fn share_remote_event(share_id: &str, event: serde_json::Value) -> Self {
+        Self::new("share.remote.event", "", "")
+            .with_properties(serde_json::json!({ "shareID": share_id, "event": event }))
     }
 }
 

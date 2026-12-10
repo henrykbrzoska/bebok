@@ -43,7 +43,9 @@ use bebok_core::agent::exec::ToolOutcome;
 use bebok_core::agent::gate::{GateCtx, resolve_permission_with};
 use bebok_core::event::{Event, EventBus};
 use bebok_core::session::{Message, MessageAuthor};
-use bebok_core::share::{Guest, Invite, Lease, Role, ShareError, ShareManager, ShareRegistry};
+use bebok_core::share::{
+    Guest, Invite, Lease, Party, Role, ShareError, ShareManager, ShareRegistry,
+};
 use bebok_core::store::SessionState;
 
 use crate::error::ApiError;
@@ -148,13 +150,13 @@ fn guest_invite(state: &AppState, guest: &Guest) -> Result<Invite, Response> {
 }
 
 /// The authenticated guest, their invite and the host session they share.
-struct GuestCtx {
-    guest: Guest,
-    invite: Invite,
-    session: Arc<SessionState>,
+pub(crate) struct GuestCtx {
+    pub(crate) guest: Guest,
+    pub(crate) invite: Invite,
+    pub(crate) session: Arc<SessionState>,
 }
 
-async fn guest_ctx(state: &AppState, headers: &HeaderMap) -> Result<GuestCtx, Response> {
+pub(crate) async fn guest_ctx(state: &AppState, headers: &HeaderMap) -> Result<GuestCtx, Response> {
     let guest = require_guest(state, headers)?;
     let invite = guest_invite(state, &guest)?;
     let session_id: uuid::Uuid = invite
@@ -200,6 +202,7 @@ pub fn build_share_router(state: AppState) -> Router {
         .route("/s/api/turn/{lease}/end", post(turn_end))
         .route("/s/api/turn/{lease}/abort", post(turn_abort))
         .route("/s/api/mcp", post(guest_mcp))
+        .merge(crate::share_guest_api::routes())
         .with_state(state)
 }
 
@@ -228,20 +231,9 @@ pub fn effective_guest_tools(configured: &[String]) -> Vec<String> {
     }
 }
 
-/// True for one path component a guest must never touch. Case-insensitive;
-/// glob characters are ignored so `.git*` or `**/*.env` are caught too.
-pub fn is_forbidden_component(component: &str) -> bool {
-    let c: String = component
-        .chars()
-        .filter(|ch| !matches!(ch, '*' | '?' | '[' | ']' | '{' | '}' | '!'))
-        .collect::<String>()
-        .to_lowercase();
-    c == ".bebok"
-        || c == ".git"
-        || c.starts_with(".env")
-        || c.ends_with(".env")
-        || c.contains("secret")
-}
+/// True for one path component a guest must never touch (shared with the
+/// collaboration tools in `bebok-core`).
+pub use bebok_core::share::collab::is_forbidden_component;
 
 /// First forbidden path found among the string arguments, if any. Content
 /// keys ([`CONTENT_KEYS`]) are not scanned.
@@ -282,9 +274,25 @@ pub fn event_for_session(ev: &Event, session_id: &str) -> bool {
     ev.session_id == session_id
 }
 
-/// Author label written into change tracking, e.g. `guest:Ala`.
-fn change_author(guest: &Guest) -> String {
-    format!("guest:{}", guest.nick)
+/// What a guest's SSE stream carries: the shared session's events, plus file
+/// lock changes of the same project (locks are per directory, so a lock taken
+/// in another session of the project matters too).
+pub fn guest_sees(ev: &Event, session_id: &str, directory: &str) -> bool {
+    event_for_session(ev, session_id)
+        || (ev.kind == "share.lock.changed" && same_directory(&ev.directory, directory))
+}
+
+fn same_directory(a: &str, b: &str) -> bool {
+    let norm = |d: &str| {
+        let d = d.replace('\\', "/");
+        let d = d.trim_end_matches('/').to_string();
+        if cfg!(windows) { d.to_lowercase() } else { d }
+    };
+    norm(a) == norm(b)
+}
+
+pub(crate) fn guest_party(guest: &Guest) -> Party {
+    Party::guest(&guest.id, &guest.nick)
 }
 
 // ---- lease bookkeeping ---------------------------------------------------
@@ -304,6 +312,16 @@ fn release_lease(
     };
     lease.cancel.cancel();
     session.end_turn();
+    if session.collab_enabled() {
+        bebok_core::share::collab::release_turn_locks(bus, session.directory(), &lease.session_id);
+        bus.publish(Event::share_presence(
+            session.directory(),
+            &lease.session_id,
+            "turn.ended",
+            Some(&lease.guest_id),
+            Some(&lease.nick),
+        ));
+    }
     bus.publish(Event::share_turn(
         "share.turn.ended",
         session.directory(),
@@ -472,6 +490,15 @@ pub async fn join(
         &guest.nick,
         &invite.id,
     ));
+    if collab_on(&state, &invite.directory).await {
+        bus.publish(Event::share_presence(
+            &invite.directory,
+            &invite.session_id,
+            "joined",
+            Some(&guest.id),
+            Some(&guest.nick),
+        ));
+    }
     Ok(Json(serde_json::json!({
         "guest_id": guest.id,
         "token": guest.token,
@@ -493,13 +520,46 @@ pub async fn guest_leave(
     let invite = manager.registry.find_invite(&guest.invite_id);
     let removed = manager.registry.revoke_guest(&guest.id).is_some();
     if removed && let Some(invite) = invite {
-        state.store.bus().publish(Event::share_guest_left(
-            &invite.directory,
-            &invite.session_id,
-            &guest.id,
-        ));
+        let collab = collab_on(&state, &invite.directory).await;
+        announce_guest_left(&state.store.bus(), &invite, &guest, collab);
     }
     Ok(Json(serde_json::json!({ "ok": removed })))
+}
+
+/// The session sharing cz. 2 master switch for the project `directory`.
+async fn collab_on(state: &AppState, directory: &str) -> bool {
+    match state.store.get_or_create_instance(directory).await {
+        Ok(instance) => instance.collab_enabled(),
+        Err(_) => false,
+    }
+}
+
+/// A guest is gone (left, dropped, revoked): tell the session
+/// (`share.guest.left`); with collaboration on (`collab`) also free its
+/// locks and publish `share.presence`.
+pub fn announce_guest_left(bus: &EventBus, invite: &Invite, guest: &Guest, collab: bool) {
+    if collab {
+        bebok_core::share::collab::release_party_locks(
+            bus,
+            &invite.directory,
+            &invite.session_id,
+            &guest_party(guest),
+        );
+    }
+    bus.publish(Event::share_guest_left(
+        &invite.directory,
+        &invite.session_id,
+        &guest.id,
+    ));
+    if collab {
+        bus.publish(Event::share_presence(
+            &invite.directory,
+            &invite.session_id,
+            "left",
+            Some(&guest.id),
+            Some(&guest.nick),
+        ));
+    }
 }
 
 // ---- read-only guest views ----------------------------------------------
@@ -511,11 +571,26 @@ pub async fn guest_session(
 ) -> Result<Json<serde_json::Value>, Response> {
     let ctx = guest_ctx(&state, &headers).await?;
     let meta = ctx.session.meta_snapshot().await;
+    // Collaboration off: only `{enabled: false}`, nothing about the feature.
+    let share = ctx.session.share_config();
+    let policy = if bebok_core::share::collab::enabled(&share) {
+        serde_json::to_value(&share.guest_policy).unwrap_or_default()
+    } else {
+        serde_json::json!({ "enabled": false })
+    };
+    let project = std::path::Path::new(ctx.session.directory())
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     Ok(Json(serde_json::json!({
         "session_id": ctx.invite.session_id,
         "agent": meta.agent,
+        "title": meta.title,
+        "project": project,
         "nick": ctx.guest.nick,
         "role": ctx.guest.role,
+        "running": ctx.session.is_running(),
+        "policy": policy,
     })))
 }
 
@@ -538,19 +613,19 @@ pub async fn guest_event(
     use futures::stream;
     let guest = require_guest(&state, &headers)?;
     let invite = guest_invite(&state, &guest)?;
-    let session_id = invite.session_id.clone();
+    let scope = (invite.session_id.clone(), invite.directory.clone());
     let rx = state.store.bus().subscribe();
-    let stream = stream::unfold((rx, session_id), |(mut rx, session_id)| async move {
+    let stream = stream::unfold((rx, scope), |(mut rx, scope)| async move {
         loop {
             match rx.recv().await {
                 Ok(ev) => {
-                    if !event_for_session(&ev, &session_id) {
+                    if !guest_sees(&ev, &scope.0, &scope.1) {
                         continue;
                     }
                     let data = serde_json::to_string(&ev).unwrap_or_else(|_| "{}".to_string());
                     return Some((
                         Ok::<_, std::convert::Infallible>(SseEvent::default().data(data)),
-                        (rx, session_id),
+                        (rx, scope),
                     ));
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
@@ -599,6 +674,15 @@ pub async fn turn_begin(
         return Err(ApiError::forbidden("guest access was revoked").into_response());
     }
     let bus = state.store.bus();
+    if ctx.session.collab_enabled() {
+        bus.publish(Event::share_presence(
+            &ctx.invite.directory,
+            &ctx.invite.session_id,
+            "turn.started",
+            Some(&ctx.guest.id),
+            Some(&ctx.guest.nick),
+        ));
+    }
     bus.publish(Event::share_turn(
         "share.turn.started",
         &ctx.invite.directory,
@@ -740,7 +824,32 @@ pub async fn guest_mcp(
     Json(body): Json<McpBody>,
 ) -> Result<Json<Value>, Response> {
     let ctx = guest_ctx(&state, &headers).await?;
-    let allowed = effective_guest_tools(&ctx.session.config_snapshot().share.guest_tools);
+    let share_cfg = ctx.session.share_config();
+    let collab = bebok_core::share::collab::enabled(&share_cfg);
+    // Collaboration tools (locks, negotiation, chat note) are not file tools:
+    // they run on the guest's behalf in `bebok-core`, inside its lease. With
+    // collaboration off they fall through to the allowlist and are refused
+    // like any unknown tool.
+    if collab && bebok_core::share::collab::is_share_tool(&body.name) {
+        if !bebok_core::share::collab::tool_is_read_only(&body.name) {
+            require_collaborator(&ctx.guest)?;
+        }
+        let lease = lease_of(&ctx, &state, &body.lease)?;
+        let output = bebok_core::share::collab::run_share_tool(
+            &state.store,
+            &ctx.session,
+            guest_party(&ctx.guest),
+            &body.name,
+            body.arguments.clone(),
+            lease.cancel.clone(),
+        )
+        .await;
+        return Ok(Json(serde_json::json!({
+            "content": [{ "type": "text", "text": output.text }],
+            "isError": false,
+        })));
+    }
+    let allowed = effective_guest_tools(&share_cfg.guest_tools);
     if let Err(denial) = check_guest_tool(&allowed, &body.name, &body.arguments) {
         let msg = match denial {
             GuestDenial::NotInAllowlist => format!("tool {} is not shared with guests", body.name),
@@ -785,6 +894,25 @@ pub async fn guest_mcp(
         }
     }
 
+    // File locks + stale-read check: the same gate the host's turns pass.
+    let party = guest_party(&ctx.guest);
+    if collab
+        && let Err(refusal) = bebok_core::share::collab::before_tool(
+            &bus,
+            &share_cfg,
+            ctx.session.directory(),
+            &ctx.invite.session_id,
+            &party,
+            &body.name,
+            &body.arguments,
+        )
+    {
+        return Ok(Json(serde_json::json!({
+            "content": [{ "type": "text", "text": refusal.to_string() }],
+            "isError": true,
+        })));
+    }
+
     if bebok_core::change_tracking::is_tracked_tool(&body.name)
         && let Some(path) = body.arguments.get("path").and_then(Value::as_str)
     {
@@ -793,9 +921,10 @@ pub async fn guest_mcp(
             ctx.session.disk_dir(),
         );
         let path = path.to_string();
-        let author = change_author(&ctx.guest);
+        // `guest:<nick>`, the same label `share_negotiate` writes.
+        let author = party.change_author();
         let snapshot = tokio::task::spawn_blocking(move || {
-            tracker.snapshot_before_write_by(&path, Some(&author))
+            tracker.snapshot_before_write_by(&path, author.as_deref())
         })
         .await;
         match snapshot {
@@ -815,6 +944,16 @@ pub async fn guest_mcp(
             body.arguments.clone(),
         )
         .await;
+    if collab {
+        bebok_core::share::collab::after_tool(
+            &share_cfg,
+            ctx.session.directory(),
+            &party,
+            &body.name,
+            &body.arguments,
+            !output.text.trim_start().starts_with("error:"),
+        );
+    }
     Ok(Json(serde_json::json!({
         "content": [{
             "type": "text",

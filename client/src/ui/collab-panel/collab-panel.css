@@ -1,0 +1,117 @@
+.collab {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  padding-top: 12px;
+  margin-top: 12px;
+}
+
+.collab-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.collab-head h4 {
+  margin: 0;
+}
+
+.badge {
+  font-size: 12px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-2, rgba(127, 127, 127, 0.15));
+}
+
+.collab-error {
+  color: var(--danger, #d33);
+  margin: 0;
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.row input[type='text'] {
+  flex: 1;
+  min-width: 140px;
+}
+
+.people,
+.locks,
+.chat {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.locks li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.chat li.to-model {
+  border-left: 2px solid var(--accent, #5b8def);
+  padding-left: 6px;
+}
+
+.chat .who {
+  font-weight: 600;
+  margin-right: 6px;
+}
+
+.chat .text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+textarea {
+  width: 100%;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.conflict {
+  border: 1px solid var(--warn, #d9a400);
+  border-radius: 8px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.conflict-title {
+  font-weight: 600;
+}
+
+.conflict .diff {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  padding: 6px;
+  background: var(--surface-2, rgba(127, 127, 127, 0.12));
+}
+
+.conflict .note {
+  width: 100%;
+  box-sizing: border-box;
+}

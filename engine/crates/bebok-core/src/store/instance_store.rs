@@ -554,6 +554,12 @@ impl InstanceStore {
             instance
                 .tools
                 .register_tool(Arc::new(crate::agent::AskUserTool::new(weak.clone())));
+            // Session-sharing collaboration tools (file locks, negotiation,
+            // chat). Always registered; `request.rs` advertises them only
+            // while the session has a guest.
+            for tool in crate::share::collab::ShareTool::all(weak.clone()) {
+                instance.tools.register_tool(tool);
+            }
             // Built-in code-index tools: gated on code_index.enabled (and the
             // BEBOK_NO_INDEX kill-switch).
             sync_code_index_tools(&instance, &instance.config_snapshot());
@@ -643,7 +649,17 @@ impl InstanceStore {
             tracing::warn!("failed to read config of {}: {e}", instance.root.display());
             config::store::load(&instance.root)
         });
+        let collab_was_on = instance.collab_enabled();
         *instance.config.write().unwrap() = config.clone();
+        // Session sharing cz. 2 switched off: free every lock of the project
+        // and abort open negotiations, so nothing is left blocking.
+        if collab_was_on && !crate::share::collab::enabled(&config.share) {
+            let dir = &instance.directory;
+            let (locks, talks) = crate::share::collab::shutdown(&self.bus(), dir);
+            tracing::info!(
+                "share: collaboration off for {dir}: released {locks} lock(s), aborted {talks} negotiation(s)"
+            );
+        }
         instance.permission.reload();
         instance.permission.set_yolo(config.yolo);
         instance

@@ -43,6 +43,12 @@ impl Instance {
         self.config.read().unwrap().clone()
     }
 
+    /// Session sharing cz. 2 master switch (`share.enabled` +
+    /// `share.guest_policy.enabled`), read without cloning the config.
+    pub fn collab_enabled(&self) -> bool {
+        crate::share::collab::enabled(&self.config.read().unwrap().share)
+    }
+
     /// Resolve an agent preset by name (falls back to `code`).
     pub fn resolve_agent(&self, name: &str) -> Agent {
         self.agents.read().unwrap().resolve(name)

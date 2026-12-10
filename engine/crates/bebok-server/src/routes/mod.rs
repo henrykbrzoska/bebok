@@ -39,6 +39,7 @@ pub mod question;
 pub mod schedules;
 pub mod session;
 pub mod share;
+pub mod share_collab;
 pub mod share_remote;
 pub mod ssh;
 pub mod stats;
@@ -344,6 +345,22 @@ pub fn build_api_router() -> Router<AppState> {
             delete(share::drop_guest).patch(share::patch_guest),
         )
         .route("/share/probe", get(share::probe))
+        // Session sharing cz. 2 (404 unless share.guest_policy.enabled).
+        .route(
+            "/session/{id}/locks",
+            get(share_collab::list_locks)
+                .post(share_collab::take_lock)
+                .delete(share_collab::drop_lock),
+        )
+        .route(
+            "/session/{id}/share/chat",
+            get(share_collab::chat_list).post(share_collab::chat_post),
+        )
+        .route("/session/{id}/share/presence", get(share_collab::presence))
+        .route(
+            "/session/{id}/share/conflicts",
+            get(share_collab::conflicts),
+        )
         // Guest side: this engine joins a session shared by another Bebok.
         .route("/share/remote", get(share_remote::list))
         .route("/share/remote/join", post(share_remote::join))
@@ -354,6 +371,12 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/share/remote/{id}/messages", get(share_remote::messages))
         .route("/share/remote/{id}/event", get(share_remote::event))
         .route("/share/remote/{id}/prompt", post(share_remote::prompt))
+        .route(
+            "/share/remote/{id}/collab/{*path}",
+            get(share_remote::collab_proxy)
+                .post(share_remote::collab_proxy)
+                .delete(share_remote::collab_proxy),
+        )
         .route("/event", get(events::event_stream))
         .route(
             "/debug/log",

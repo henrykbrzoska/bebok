@@ -160,13 +160,70 @@ pub fn parse_answers(value: &Value) -> Result<Map<String, Value>, String> {
 // Pending registry (process-wide)
 // ---------------------------------------------------------------------------
 
-type Answers = Map<String, Value>;
+pub(crate) type Answers = Map<String, Value>;
+
+/// Who may answer a pending question. `ask_user` always asks the host's
+/// human; `share_negotiate` (session sharing) asks the other side, which may
+/// be a guest (`Guest(None)` = any guest of the session).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Audience {
+    Host,
+    Guest(Option<String>),
+}
+
+impl Audience {
+    fn admits(&self, who: &Audience) -> bool {
+        match (self, who) {
+            (Audience::Host, Audience::Host) => true,
+            (Audience::Guest(None), Audience::Guest(_)) => true,
+            (Audience::Guest(Some(a)), Audience::Guest(Some(b))) => a == b,
+            _ => false,
+        }
+    }
+}
 
 struct PendingQuestion {
     session_id: String,
     sender: oneshot::Sender<Answers>,
     /// `{requestID, sessionID, messageIndex, questions}` as published.
     properties: Value,
+    audience: Audience,
+}
+
+/// Register a pending question for another tool (`share_negotiate`). The
+/// receiver yields the answers; drop the entry with [`drop_pending`].
+pub(crate) fn register_pending(
+    request_id: &str,
+    session_id: &str,
+    audience: Audience,
+    properties: Value,
+) -> oneshot::Receiver<Answers> {
+    let (tx, rx) = oneshot::channel();
+    registry().insert(
+        request_id.to_string(),
+        PendingQuestion {
+            session_id: session_id.to_string(),
+            sender: tx,
+            properties,
+            audience,
+        },
+    );
+    rx
+}
+
+/// Remove a pending entry (timeout / abort); a delivered answer already did.
+pub(crate) fn drop_pending(request_id: &str) {
+    registry().remove(request_id);
+}
+
+/// Pending share conflicts of a session the given side may answer.
+pub fn pending_conflicts(session_id: &str, who: &Audience) -> Vec<Value> {
+    registry()
+        .values()
+        .filter(|p| p.session_id == session_id && p.audience.admits(who))
+        .filter(|p| p.properties["kind"] == "conflict")
+        .map(|p| p.properties.clone())
+        .collect()
 }
 
 /// Why an answer was refused.
@@ -192,7 +249,8 @@ fn registry() -> MutexGuard<'static, HashMap<String, PendingQuestion>> {
 pub fn pending_questions(session_id: &str) -> Vec<Value> {
     registry()
         .values()
-        .filter(|p| p.session_id == session_id)
+        .filter(|p| p.session_id == session_id && p.audience == Audience::Host)
+        .filter(|p| p.properties["kind"] != "conflict")
         .map(|p| p.properties.clone())
         .collect()
 }
@@ -204,10 +262,21 @@ pub fn answer_question(
     request_id: &str,
     answers: &Value,
 ) -> Result<(), AnswerError> {
+    answer_question_as(session_id, request_id, answers, &Audience::Host)
+}
+
+/// [`answer_question`] on behalf of `who`; a question addressed to another
+/// side answers [`AnswerError::NotFound`] (no hint that it exists).
+pub fn answer_question_as(
+    session_id: &str,
+    request_id: &str,
+    answers: &Value,
+    who: &Audience,
+) -> Result<(), AnswerError> {
     let answers = parse_answers(answers).map_err(AnswerError::Invalid)?;
     let mut pending = registry();
     let entry = match pending.get(request_id) {
-        Some(p) if p.session_id == session_id => p,
+        Some(p) if p.session_id == session_id && p.audience.admits(who) => p,
         _ => return Err(AnswerError::NotFound),
     };
     let known: Vec<&str> = entry
@@ -358,14 +427,11 @@ impl Tool for AskUserTool {
             "messageIndex": message_index,
             "questions": questions_value,
         });
-        let (tx, mut rx) = oneshot::channel();
-        registry().insert(
-            request_id.clone(),
-            PendingQuestion {
-                session_id: ctx.session_id.clone(),
-                sender: tx,
-                properties: properties.clone(),
-            },
+        let mut rx = register_pending(
+            &request_id,
+            &ctx.session_id,
+            Audience::Host,
+            properties.clone(),
         );
 
         let bus: EventBus = store.bus();
@@ -507,6 +573,7 @@ mod tests {
                 session_id: "session-a".into(),
                 sender: tx,
                 properties,
+                audience: Audience::Host,
             },
         );
         assert_eq!(pending_questions("session-a").len(), 1);
@@ -532,5 +599,50 @@ mod tests {
                 .iter()
                 .all(|p| p["requestID"] != json!(request_id))
         );
+    }
+
+    #[tokio::test]
+    async fn guest_audience_is_not_answerable_by_the_host() {
+        let request_id = Uuid::new_v4().to_string();
+        let properties = json!({
+            "requestID": request_id,
+            "kind": "conflict",
+            "questions": [{"id": "decision"}],
+        });
+        let rx = register_pending(
+            &request_id,
+            "session-c",
+            Audience::Guest(Some("g1".into())),
+            properties,
+        );
+        assert!(pending_questions("session-c").is_empty());
+        assert_eq!(
+            pending_conflicts("session-c", &Audience::Guest(Some("g1".into()))).len(),
+            1
+        );
+        let body = json!({"decision": "wait"});
+        assert_eq!(
+            answer_question("session-c", &request_id, &body),
+            Err(AnswerError::NotFound)
+        );
+        assert_eq!(
+            answer_question_as(
+                "session-c",
+                &request_id,
+                &body,
+                &Audience::Guest(Some("g2".into()))
+            ),
+            Err(AnswerError::NotFound)
+        );
+        assert_eq!(
+            answer_question_as(
+                "session-c",
+                &request_id,
+                &body,
+                &Audience::Guest(Some("g1".into()))
+            ),
+            Ok(())
+        );
+        assert_eq!(rx.await.unwrap().get("decision"), Some(&json!("wait")));
     }
 }

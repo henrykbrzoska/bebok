@@ -126,6 +126,35 @@ pub async fn exec_gated_call(
         }
     }
 
+    // Session sharing: file locks + stale-read check, the same gate guest
+    // tool calls pass (`share_server::guest_mcp`). A no-op unless a guest is
+    // admitted to a session of this project. The refusal is a structured
+    // JSON error (`{locked|stale: true, ...}`) the model can act on.
+    // Behind the `share.guest_policy.enabled` master switch: when off, this
+    // is one read-locked bool check and nothing else.
+    let share_cfg = ctx.state.collab_enabled().then(|| ctx.state.share_config());
+    if let Some(cfg) = &share_cfg
+        && let Err(refusal) = crate::share::collab::before_tool(
+            ctx.bus,
+            cfg,
+            ctx.state.directory(),
+            &ctx.state.id().to_string(),
+            &crate::share::Party::Host,
+            tool_name,
+            input,
+        )
+    {
+        fail_tool(
+            ctx.state,
+            ctx.bus,
+            ctx.assistant_idx,
+            call_id,
+            &refusal.to_string(),
+        )
+        .await;
+        return true;
+    }
+
     // Allowed: mark running, persist, execute, complete.
     let Some(tool) = ctx.tools.get(tool_name) else {
         // The model called a tool that is not registered: note it in the
@@ -223,6 +252,16 @@ pub async fn exec_gated_call(
         .await;
     if !ok {
         tracing::warn!("tool part {call_id} vanished during execution");
+    }
+    if let Some(cfg) = &share_cfg {
+        crate::share::collab::after_tool(
+            cfg,
+            ctx.state.directory(),
+            &crate::share::Party::Host,
+            tool_name,
+            input,
+            ok && !output.text.trim_start().starts_with("error:"),
+        );
     }
 
     // Plugin hook: observe the completed tool call (output is the

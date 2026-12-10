@@ -253,6 +253,47 @@ pub fn scrub_secrets(text: &str) -> String {
     out
 }
 
+/// Stricter scrub for text that leaves the host (session sharing: guest file
+/// reads, diffs, chat). On top of [`scrub_secrets`] it masks:
+/// - any `<name>=<value>` / `<name>: <value>` assignment whose name contains
+///   `password`, `passwd`, `secret`, `token`, `private_key`, `access_key`,
+///   `client_secret` or `api_key` (value replaced, name kept),
+/// - `Bearer <token>` / `Basic <token>` credentials,
+/// - PEM private-key blocks.
+pub fn scrub_secrets_strict(text: &str) -> String {
+    let mut out = scrub_secrets(text);
+    if let Ok(re) = regex::Regex::new(
+        r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+    ) {
+        out = re.replace_all(&out, SECRET_PLACEHOLDER).into_owned();
+    }
+    if let Ok(re) = regex::Regex::new(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}") {
+        out = re
+            .replace_all(&out, |caps: &regex::Captures| {
+                format!("{} {SECRET_PLACEHOLDER}", &caps[1])
+            })
+            .into_owned();
+    }
+    if let Ok(re) = regex::Regex::new(
+        r#"(?i)(["']?[A-Za-z0-9_.-]*(?:password|passwd|secret|token|private_key|access_key|api_key|apikey)[A-Za-z0-9_.-]*["']?\s*[:=]\s*)("(?:[^"\\]|\\.)*"|'[^']*'|[^\s,}\]]+)"#,
+    ) {
+        out = re
+            .replace_all(&out, |caps: &regex::Captures| {
+                let value = &caps[2];
+                if value.contains(SECRET_PLACEHOLDER) {
+                    return format!("{}{value}", &caps[1]);
+                }
+                let quote = match value.chars().next() {
+                    Some(q @ ('"' | '\'')) => q.to_string(),
+                    _ => String::new(),
+                };
+                format!("{}{quote}{SECRET_PLACEHOLDER}{quote}", &caps[1])
+            })
+            .into_owned();
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Tool output truncation (smart head+tail)
 // ---------------------------------------------------------------------------
@@ -420,6 +461,17 @@ mod tests {
         // Static cap keeps full output; old dynamic cap would have truncated.
         assert_eq!(persist_result, long_output);
         assert!(old_result.len() < long_output.len());
+    }
+
+    #[test]
+    fn strict_scrub_masks_generic_credentials() {
+        let text = "DB_PASSWORD=hunter2\n\"auth_token\": \"abc.def\"\nAuthorization: Bearer eyJhbGciOiJIUzI1NiJ9\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\nname = bebok";
+        let out = scrub_secrets_strict(text);
+        for leak in ["hunter2", "abc.def", "eyJhbGciOiJIUzI1NiJ9", "MIIE"] {
+            assert!(!out.contains(leak), "leaked {leak}: {out}");
+        }
+        assert!(out.contains("DB_PASSWORD="), "{out}");
+        assert!(out.contains("name = bebok"), "{out}");
     }
 
     #[test]

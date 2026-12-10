@@ -191,6 +191,8 @@
       }
     </div>
 
+    <app-collab-panel [directory]="directory()" [sessionID]="sessionID()" />
+
     <div class="share-actions">
       <button type="button" class="ghost" (click)="close()" data-testid="share-done">
         {{ t('share.done') }}
