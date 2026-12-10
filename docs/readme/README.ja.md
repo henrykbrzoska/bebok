@@ -56,6 +56,10 @@ Rust 製のヘッドレスエンジン（axum + tokio、HTTP + SSE + WebSocket�
 
 ![設定 > General: ngrok トンネルによるセッション共有とゲストとの共同作業](../screenshots/settings-sharing.png)
 
+![チャットの Share ダイアログ: 招待の有効期限、ゲスト承認、招待とゲスト](../screenshots/share-dialog.png)
+
+![Explorer のフォルダーの右クリックメニュー](../screenshots/context-menu-explorer.png)
+
 ## 機能
 
 ### チャット

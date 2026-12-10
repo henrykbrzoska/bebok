@@ -59,6 +59,10 @@ no hay nada publicado.
 
 ![Ajustes > General: compartir sesiones mediante un túnel ngrok y colaboración con invitados](../screenshots/settings-sharing.png)
 
+![Diálogo Share en el chat: caducidad de la invitación, aprobación de invitados, invitaciones e invitados](../screenshots/share-dialog.png)
+
+![Menú contextual de una carpeta en el Explorer](../screenshots/context-menu-explorer.png)
+
 ## Funciones
 
 ### Chat

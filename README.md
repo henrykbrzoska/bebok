@@ -54,7 +54,9 @@ yet and nothing is released.
 
 ![Settings > General: session sharing through an ngrok tunnel and guest collaboration](docs/screenshots/settings-sharing.png)
 
-![Right-click context menu on an Explorer file](docs/screenshots/context-menu-explorer.png)
+![Share dialog in a chat: invite lifetime, guest approval, invites and guests](docs/screenshots/share-dialog.png)
+
+![Right-click context menu on an Explorer folder](docs/screenshots/context-menu-explorer.png)
 
 ## Features
 

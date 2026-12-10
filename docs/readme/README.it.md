@@ -58,6 +58,10 @@ Roadmap: app Android (chat + follow remoto) in sviluppo - ancora nulla di rilasc
 
 ![Impostazioni > General: condivisione della sessione tramite tunnel ngrok e collaborazione con gli ospiti](../screenshots/settings-sharing.png)
 
+![Finestra Share nella chat: durata dell'invito, approvazione degli ospiti, inviti e ospiti](../screenshots/share-dialog.png)
+
+![Menu contestuale di una cartella nell'Explorer](../screenshots/context-menu-explorer.png)
+
 ## Funzionalità
 
 ### Chat

@@ -62,6 +62,10 @@ rien n'est encore publié.
 
 ![Paramètres > General : partage de session via un tunnel ngrok et collaboration avec les invités](../screenshots/settings-sharing.png)
 
+![Fenêtre Share dans le chat : durée de l'invitation, approbation des invités, invitations et invités](../screenshots/share-dialog.png)
+
+![Menu contextuel d'un dossier dans l'Explorer](../screenshots/context-menu-explorer.png)
+
 ## Fonctionnalités
 
 ### Chat

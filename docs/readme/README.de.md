@@ -57,6 +57,10 @@ Roadmap: Android-App (Chat + Remote-Follow) in Arbeit - noch nichts veröffentli
 
 ![Einstellungen > General: Sitzungsfreigabe über einen ngrok-Tunnel und Gast-Zusammenarbeit](../screenshots/settings-sharing.png)
 
+![Share-Dialog im Chat: Gültigkeit der Einladung, Gastfreigabe, Einladungen und Gäste](../screenshots/share-dialog.png)
+
+![Kontextmenü eines Ordners im Explorer](../screenshots/context-menu-explorer.png)
+
 ## Funktionen
 
 ### Chat
