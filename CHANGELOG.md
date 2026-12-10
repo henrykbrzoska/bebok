@@ -8,6 +8,12 @@
   number, while you are joined to a session shared from another Bebok; it
   opens the list of your joined sessions.
 
+### Fixes
+
+- Changing a guest's role in the share dialog no longer fails with an
+  "unknown variant `driver`" error; "Can drive" now grants the collaborator
+  role, and a guest's current role is shown correctly.
+
 ## 1.17.2 — 2026-12-10
 
 ### Other
