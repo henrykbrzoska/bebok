@@ -190,8 +190,15 @@ impl FleetContext {
             "The fleet is available for this project, so prefer `fleet` for independent \
              parallel subtasks and use heterogeneous `tasks` when the \
              subtasks differ. Only fall back to `task` calls when the subtasks are sequential \
-             (B needs A's output), when the selection would exceed the requested count, or when \
-             no configured member fits the work.\n",
+             (B needs A's output), when the fleet is unavailable, or when \
+             no configured member fits the work.\n\
+             For N independent tasks of the same type pass N heterogeneous `tasks` entries \
+             with that `agent` (no `member` needed): the engine deals them round-robin onto \
+             different members/models, so siblings never share one model when another is \
+             configured — do NOT trim an oversized broadcast selection with solo `task` calls. \
+             `name` is only a task's display label; `member` is the field that selects a \
+             roster member (a `name` equal to a member name is honoured as that member, but \
+             prefer an explicit `member`).\n",
         );
         note
     }

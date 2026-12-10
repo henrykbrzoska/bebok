@@ -146,6 +146,21 @@ fn clean_tasks(raw: Option<Vec<FleetTask>>) -> Vec<CleanTask> {
         .collect()
 }
 
+/// Normalised model key for dedup comparisons within one fleet call
+/// (trimmed, lowercased; `~` prefix and `:batch` suffix ignored, matching
+/// `ResolvedConfig::is_model_in_fleet`). Empty model maps to `""` and is
+/// treated as "no model" — never deduped against a real model.
+fn model_key(m: &str) -> String {
+    let s = m.trim();
+    let s = s.strip_prefix('~').unwrap_or(s);
+    let s = if s.len() >= 6 && s[s.len() - 6..].eq_ignore_ascii_case(":batch") {
+        &s[..s.len() - 6]
+    } else {
+        s
+    };
+    s.trim().to_ascii_lowercase()
+}
+
 /// Resolve heterogeneous tasks to `(synthetic member, prompt)` pairs.
 ///
 /// Execution agent: `task.agent` if given, else the configured member's
@@ -159,6 +174,18 @@ fn clean_tasks(raw: Option<Vec<FleetTask>>) -> Vec<CleanTask> {
 /// 3rd -> ask-1, …), so sibling tasks spread across the roster instead of
 /// all landing on one model. The model always comes from the orchestrator's
 /// fleet config — never from the user's own models.
+///
+/// Member selection niceties (models are still resolved/deduped later, in
+/// `resolve_fleet_models`):
+/// * `task.name` equal to a configured member name counts as that member
+///   (the orchestrator often writes the member label into `name`); an
+///   explicit `task.member` still wins. A `name` that is not a member stays
+///   a plain display label.
+/// * An explicit member repeated within one call is dealt onwards to the
+///   next member of the same agent with a different model, when one exists
+///   (a repeated explicit member with no alternative stays as-is).
+/// * Round-robin dealing prefers members whose model was not already used
+///   by an earlier task in this call.
 fn resolve_hetero_members(
     configured: &[crate::config::FleetMember],
     tasks: &[CleanTask],
@@ -166,6 +193,8 @@ fn resolve_hetero_members(
     let mut out = Vec::with_capacity(tasks.len());
     // Per-agent round-robin cursor for member-less tasks.
     let mut cursor: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    // Models already dealt in this call (normalised keys; empty excluded).
+    let mut used_models: std::collections::HashSet<String> = std::collections::HashSet::new();
     for t in tasks {
         let matched = t
             .member
@@ -181,6 +210,13 @@ fn resolve_hetero_members(
                 valid.join(", ")
             ));
         }
+        // `name` naming a configured member counts as that member when no
+        // explicit `member` was given (display label otherwise).
+        let matched = matched.or_else(|| {
+            t.name
+                .as_ref()
+                .and_then(|n| configured.iter().find(|c| &c.name == n))
+        });
         let agent = t
             .agent
             .clone()
@@ -190,7 +226,26 @@ fn resolve_hetero_members(
                     .filter(|a| !a.is_empty())
             })
             .unwrap_or_else(|| "code".to_string());
-        // Member-less task: deal the next roster member of this agent.
+        // Explicit member repeated in this call: deal onwards to the next
+        // member of the same agent with a different model, if one exists.
+        let matched = matched.and_then(|m| {
+            let key = model_key(&m.model);
+            if !key.is_empty() && used_models.contains(&key) {
+                configured
+                    .iter()
+                    .find(|c| {
+                        c.agent.trim().eq_ignore_ascii_case(&agent)
+                            && c.name != m.name
+                            && !model_key(&c.model).is_empty()
+                            && !used_models.contains(&model_key(&c.model))
+                    })
+                    .or(Some(m))
+            } else {
+                Some(m)
+            }
+        });
+        // Member-less task: deal the next roster member of this agent,
+        // preferring one whose model is not used yet in this call.
         let dealt = if matched.is_none() {
             let pool: Vec<&crate::config::FleetMember> = configured
                 .iter()
@@ -200,8 +255,17 @@ fn resolve_hetero_members(
                 None
             } else {
                 let next = cursor.entry(agent.to_lowercase()).or_insert(0);
-                let pick = pool[*next % pool.len()];
+                let start = *next % pool.len();
                 *next += 1;
+                // Scan from the cursor for a member with an unused model;
+                // fall back to the plain cursor pick when all are used.
+                let pick = (0..pool.len())
+                    .map(|i| pool[(start + i) % pool.len()])
+                    .find(|c| {
+                        let k = model_key(&c.model);
+                        k.is_empty() || !used_models.contains(&k)
+                    })
+                    .unwrap_or(pool[start]);
                 Some(pick)
             }
         } else {
@@ -215,6 +279,10 @@ fn resolve_hetero_members(
             .or_else(|| member_ref.map(|m| m.name.clone()))
             .unwrap_or_else(|| agent.clone());
         let model = member_ref.map(|m| m.model.clone()).unwrap_or_default();
+        let key = model_key(&model);
+        if !key.is_empty() {
+            used_models.insert(key);
+        }
         out.push((
             crate::config::FleetMember {
                 name: display,
@@ -226,6 +294,128 @@ fn resolve_hetero_members(
         ));
     }
     Ok(out)
+}
+
+/// Effective models for one fleet call, deduped within the call.
+///
+/// Sequential (before the concurrent fan-out) so sibling tasks never land
+/// on the same model when another usable model exists for their agent:
+///
+/// * explicit member model usable (`is_model_available_or_in_fleet`) and
+///   not yet used in this call -> kept;
+/// * explicit member model already used in this call -> next unused
+///   candidate from [`super::model_policy::subagent_model_candidates`]
+///   (same-agent roster first), when one exists;
+/// * member model empty/unusable -> least-used candidate via
+///   `pick` (the parent session's `pick_subagent_model`, as in `task`),
+///   preferring candidates not yet used in this call;
+/// * `"heavy"` -> parent model via `resolve_subagent_model` (unchanged
+///   semantics; exempt from dedup — the caller asked for the parent).
+///
+/// `pick` is injected so the logic is unit-testable without a session.
+/// Returns one model per member, in input order.
+fn resolve_fleet_models(
+    cfg: &crate::config::ResolvedConfig,
+    parent_model: &str,
+    members: &[crate::config::FleetMember],
+    mut pick: impl FnMut(&str, &[String]) -> Option<String>,
+) -> Vec<String> {
+    let mut used: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(members.len());
+    for member in members {
+        let agent_name = {
+            let a = member.agent.trim();
+            if a.is_empty() { "code" } else { a }
+        };
+        let requested = member.model.trim();
+        let model = if requested.is_empty() {
+            let chosen = crate::agent::resolve_subagent_model(
+                cfg,
+                parent_model,
+                agent_name,
+                |_| String::new(),
+                None,
+            );
+            let candidates = crate::agent::model_policy::subagent_model_candidates(
+                cfg, &chosen, agent_name, None,
+            );
+            fleet_pick_unused(&candidates, &used)
+                .or_else(|| pick(agent_name, &candidates))
+                .unwrap_or(chosen)
+        } else if requested.eq_ignore_ascii_case(crate::agent::model_policy::HEAVY) {
+            crate::agent::resolve_subagent_model(
+                cfg,
+                parent_model,
+                agent_name,
+                |_| String::new(),
+                Some(requested),
+            )
+        } else if cfg.is_model_available_or_in_fleet(requested) {
+            let key = model_key(requested);
+            if used.contains(&key) {
+                let candidates = crate::agent::model_policy::subagent_model_candidates(
+                    cfg,
+                    requested,
+                    agent_name,
+                    Some(requested),
+                );
+                match fleet_pick_unused(&candidates, &used) {
+                    Some(alt) => {
+                        tracing::warn!(
+                            "fleet member '{}' model '{}' already used by a sibling in this call; using '{}' instead",
+                            member.name,
+                            requested,
+                            alt
+                        );
+                        alt
+                    }
+                    None => requested.to_string(),
+                }
+            } else {
+                requested.to_string()
+            }
+        } else {
+            tracing::warn!(
+                "fleet member '{}' model '{}' not in providers[].models or fleet roster; picking another fleet model for '{}'",
+                member.name,
+                requested,
+                agent_name
+            );
+            let chosen = crate::agent::resolve_subagent_model(
+                cfg,
+                parent_model,
+                agent_name,
+                |_| String::new(),
+                None,
+            );
+            let candidates = crate::agent::model_policy::subagent_model_candidates(
+                cfg,
+                &chosen,
+                agent_name,
+                Some(requested),
+            );
+            fleet_pick_unused(&candidates, &used)
+                .or_else(|| pick(agent_name, &candidates))
+                .unwrap_or(chosen)
+        };
+        let key = model_key(&model);
+        if !key.is_empty() {
+            used.insert(key);
+        }
+        out.push(model);
+    }
+    out
+}
+
+/// First candidate whose model was not used yet in this fleet call.
+fn fleet_pick_unused(
+    candidates: &[String],
+    used: &std::collections::HashSet<String>,
+) -> Option<String> {
+    candidates
+        .iter()
+        .find(|c| !used.contains(&model_key(c)))
+        .cloned()
 }
 
 /// Cleaned `names`/`agents` filter values (trimmed; agents lowercased;
@@ -358,12 +548,19 @@ impl Tool for FleetTool {
          (`fleet: unknown member(s)`), so never invent one. WARNING: omitting both filters runs \
          EVERY configured member — never do that when the user asked for a specific type or \
          count. \
-         If the filtered selection is bigger than the count the user asked for, use N parallel \
-         `task` calls with agent=<type> instead. Heterogeneous mode: pass `tasks` with per-task \
+         If the filtered selection is bigger than the count the user asked for, do NOT broadcast \
+         to all of them: use heterogeneous `tasks` with exactly N entries (one per task), \
+         dealing each onto a different member/model. Heterogeneous mode: pass `tasks` with per-task \
          prompts for independent tasks, e.g. {\"tasks\": [{\"prompt\": \"research auth\", \
          \"agent\": \"ask\"}, {\"prompt\": \"research db\", \"agent\": \"ask\"}]} — each entry \
          is {prompt (required), agent?, name?, member?, images?} and runs concurrently in its own \
-         isolated session; `task.member` must match a configured member name. A task \
+         isolated session; `task.member` must match a configured member name. \
+         `task.name` is only the display label of the result section — it does NOT select \
+         a member (a `name` equal to a member name is honoured as that member, but prefer \
+         an explicit `member`). For N independent tasks of the same type pass N `tasks` \
+         entries with that `agent` (no `member`): the engine deals them round-robin onto \
+         different members/models, so siblings never share one model when another is \
+         configured. A task \
          with `agent` but no `member` is dealt the next roster member of that agent \
          (round-robin: three `ask` tasks run as ask-1, ask-2, ask-1). Use fleet whenever \
          the fleet is configured as \
@@ -568,16 +765,34 @@ impl Tool for FleetTool {
                 .with_properties(event_props),
         );
 
+        // Resolve effective models once, sequentially, before the fan-out:
+        // siblings in one call are spread over different models instead of
+        // collapsing onto the first usable fleet model (see
+        // `resolve_fleet_models`).
+        let parent_model = crate::store::parent_model_for_delegation(
+            &parent.meta_snapshot().await,
+            &instance,
+            &cfg,
+        );
+        let members_only: Vec<crate::config::FleetMember> =
+            work.iter().map(|(m, _, _)| m.clone()).collect();
+        let effective_models =
+            resolve_fleet_models(&cfg, &parent_model, &members_only, |agent, cands| {
+                parent.pick_subagent_model(agent, cands)
+            });
+
         // Fan out concurrently; each task owns an isolated child session.
         let futures: Vec<_> = work
             .iter()
-            .map(|(member, task_prompt, images)| {
+            .zip(effective_models.iter())
+            .map(|((member, task_prompt, images), model)| {
                 run_member(
                     &store,
                     &instance,
                     &parent,
                     &cfg,
                     member,
+                    model,
                     task_prompt,
                     images.clone(),
                     &ctx,
@@ -642,6 +857,7 @@ async fn run_member(
     parent: &Arc<crate::store::SessionState>,
     cfg: &crate::config::ResolvedConfig,
     member: &crate::config::FleetMember,
+    model: &str,
     prompt: &str,
     images: Vec<crate::session::Part>,
     ctx: &ToolCtx,
@@ -661,47 +877,10 @@ async fn run_member(
     };
     let mut agent = instance.resolve_agent(agent_name);
 
-    // Effective model for fleet: member.model wins (the roster is the only
-    // source — never the user's own models). Only models listed in
-    // providers[].models are allowed; anything else falls back to the first
-    // usable fleet member of the same agent.
-    let parent_model =
-        crate::store::parent_model_for_delegation(&parent.meta_snapshot().await, instance, cfg);
-    let requested = member.model.trim();
-    let model = if requested.is_empty() {
-        crate::agent::resolve_subagent_model(
-            cfg,
-            &parent_model,
-            agent_name,
-            |_| String::new(),
-            None,
-        )
-    } else if requested.eq_ignore_ascii_case(crate::agent::model_policy::HEAVY) {
-        // "heavy" -> parent/global (validated inside)
-        crate::agent::resolve_subagent_model(
-            cfg,
-            &parent_model,
-            agent_name,
-            |_| String::new(),
-            Some(requested),
-        )
-    } else if cfg.is_model_available(requested) {
-        requested.to_string()
-    } else {
-        tracing::warn!(
-            "fleet member '{}' model '{}' not in providers[].models; falling back to fleet member of '{}'",
-            member.name,
-            requested,
-            agent_name
-        );
-        crate::agent::resolve_subagent_model(
-            cfg,
-            &parent_model,
-            agent_name,
-            |_| String::new(),
-            None,
-        )
-    };
+    // Effective model: resolved once per fleet call in `execute` (deduped
+    // across siblings — see `resolve_fleet_models`); `run_member` just uses
+    // it. The roster is the only source — never the user's own models.
+    let model = model.to_string();
 
     assemble_prompt(instance, &mut agent, cfg);
 
@@ -1093,6 +1272,157 @@ mod tests {
         let resolved = resolve_hetero_members(&members(), &cleaned).unwrap();
         assert_eq!(resolved[0].0.name, "2");
         assert_eq!(resolved[1].0.name, "1");
+    }
+
+    // --- model dedup within one fleet call (regression: sessions where two
+    // siblings collapsed onto code-1's model) ---
+
+    fn cfg_with(members: Vec<FleetMember>) -> crate::config::ResolvedConfig {
+        use bebok_llm::ProviderSpec;
+        let spec = |name: &str, models: &[&str]| ProviderSpec {
+            name: name.to_string(),
+            kind: bebok_llm::ProviderKind::Openai,
+            models: models.iter().map(|m| m.to_string()).collect(),
+            ..Default::default()
+        };
+        let mut cfg = crate::config::ResolvedConfig {
+            model: "openai/o3".to_string(),
+            providers: vec![
+                spec("openai", &["o3", "o4"]),
+                spec("deepseek", &["deepseek-flash"]), // NOTE: no deepseek-v4-flash
+                spec("x", &["parent"]),
+            ],
+            ..Default::default()
+        };
+        cfg.fleet.enabled = true;
+        cfg.fleet.members = members;
+        cfg
+    }
+
+    fn member(name: &str, agent: &str, model: &str) -> FleetMember {
+        FleetMember {
+            name: name.into(),
+            agent: agent.into(),
+            model: model.into(),
+        }
+    }
+
+    #[test]
+    fn fleet_models_unavailable_member_model_does_not_collapse_to_first() {
+        // Regression (session 50355103): code-2's model is not in
+        // providers[deepseek].models. The old path rejected it and fell back
+        // to the first fleet model of the agent — code-1's model — so both
+        // siblings ran on claude-cli/opus. The roster is an explicit user
+        // choice, so a rostered model is kept as-is (second sibling gets its
+        // own model, never the first member's).
+        let cfg = cfg_with(vec![
+            member("code-1", "code", "openai/o3"),
+            member("code-2", "code", "deepseek/deepseek-v4-flash"), // not in providers
+            member("code-3", "code", "openai/o4"),
+        ]);
+        let work = vec![
+            member("code-1", "code", "openai/o3"),
+            member("code-2", "code", "deepseek/deepseek-v4-flash"),
+        ];
+        let models = resolve_fleet_models(&cfg, "x/parent", &work, |_, c| c.first().cloned());
+        assert_eq!(models[0], "openai/o3");
+        assert_ne!(
+            models[1], models[0],
+            "siblings must not share a model: {models:?}"
+        );
+        assert_eq!(models[1], "deepseek/deepseek-v4-flash");
+    }
+
+    #[test]
+    fn fleet_models_model_outside_roster_and_providers_falls_back_without_collapse() {
+        // Model neither in providers nor in the roster: rejected, and the
+        // replacement must not be the sibling's already-used model.
+        let cfg = cfg_with(vec![
+            member("code-1", "code", "openai/o3"),
+            member("code-3", "code", "openai/o4"),
+        ]);
+        let work = vec![
+            member("code-1", "code", "openai/o3"),
+            member("code-2", "code", "deepseek/deepseek-v4-flash"),
+        ];
+        let models = resolve_fleet_models(&cfg, "x/parent", &work, |_, c| c.first().cloned());
+        assert_eq!(models[0], "openai/o3");
+        assert_ne!(
+            models[1], models[0],
+            "siblings must not share a model: {models:?}"
+        );
+        assert_eq!(models[1], "openai/o4");
+    }
+
+    #[test]
+    fn fleet_models_duplicate_explicit_model_is_deduped() {
+        let cfg = cfg_with(vec![
+            member("code-1", "code", "openai/o3"),
+            member("code-2", "code", "openai/o3"),
+            member("code-3", "code", "openai/o4"),
+        ]);
+        let work = vec![
+            member("code-1", "code", "openai/o3"),
+            member("code-2", "code", "openai/o3"),
+        ];
+        let models = resolve_fleet_models(&cfg, "x/parent", &work, |_, c| c.first().cloned());
+        assert_eq!(models, vec!["openai/o3", "openai/o4"]);
+    }
+
+    #[test]
+    fn fleet_models_rostered_model_missing_from_providers_is_kept() {
+        // is_model_available_or_in_fleet: a rostered model stays even when
+        // providers[].models is stale.
+        let cfg = cfg_with(vec![member("code-9", "code", "deepseek/deepseek-v4-flash")]);
+        assert!(!cfg.is_model_available("deepseek/deepseek-v4-flash"));
+        assert!(cfg.is_model_available_or_in_fleet("deepseek/deepseek-v4-flash"));
+        let work = vec![member("code-9", "code", "deepseek/deepseek-v4-flash")];
+        let models = resolve_fleet_models(&cfg, "x/parent", &work, |_, c| c.first().cloned());
+        assert_eq!(models, vec!["deepseek/deepseek-v4-flash"]);
+    }
+
+    #[test]
+    fn hetero_name_matching_member_counts_as_member() {
+        let raw = Some(vec![FleetTask {
+            prompt: "x".into(),
+            agent: None,
+            name: Some("3".into()), // member "3" is code; no explicit member
+            member: None,
+            images: None,
+        }]);
+        let cleaned = clean_tasks(raw);
+        let resolved = resolve_hetero_members(&members(), &cleaned).unwrap();
+        assert_eq!(resolved[0].0.name, "3");
+        assert_eq!(resolved[0].0.agent, "code");
+    }
+
+    #[test]
+    fn hetero_repeated_explicit_member_deals_onwards_to_other_model() {
+        let configured = vec![
+            member("code-1", "code", "openai/o3"),
+            member("code-2", "code", "openai/o4"),
+        ];
+        let raw = Some(vec![
+            FleetTask {
+                prompt: "a".into(),
+                agent: None,
+                name: None,
+                member: Some("code-1".into()),
+                images: None,
+            },
+            FleetTask {
+                prompt: "b".into(),
+                agent: None,
+                name: None,
+                member: Some("code-1".into()),
+                images: None,
+            },
+        ]);
+        let cleaned = clean_tasks(raw);
+        let resolved = resolve_hetero_members(&configured, &cleaned).unwrap();
+        assert_eq!(resolved[0].0.model, "openai/o3");
+        assert_eq!(resolved[1].0.model, "openai/o4");
+        assert_ne!(resolved[0].0.model, resolved[1].0.model);
     }
 
     #[test]

@@ -235,6 +235,14 @@ export class SettingsStore {
           }))
         : [],
     );
+    // Surface (do not block on) fleet members whose model is not listed by
+    // any provider - they may fall back to another fleet model at runtime.
+    if (this.fleetNotice() === null) {
+      const warning = this.fleetModelWarning(this.fleetMembers());
+      if (warning) {
+        this.fleetNotice.set(warning);
+      }
+    }
     const ui = (cfg.config.ui ?? {}) as {
       customCss?: string;
       custom_css?: string;
@@ -420,6 +428,29 @@ export class SettingsStore {
     });
   }
 
+  /**
+   * First fleet member whose non-empty, non-`heavy` model is not in
+   * `availableModels()` (`provider/model`), as a localized warning - or null.
+   */
+  private fleetModelWarning(
+    members: readonly { name: string; model: string }[],
+  ): string | null {
+    const available = new Set(this.availableModels());
+    for (const m of members) {
+      const model = m.model.trim();
+      if (!model || model.toLowerCase() === 'heavy') {
+        continue;
+      }
+      if (!available.has(model)) {
+        return this.i18n.t('settings.fleetModelNotInProviders', {
+          name: m.name.trim(),
+          model,
+        });
+      }
+    }
+    return null;
+  }
+
   async toggleFleet(enabled: boolean): Promise<void> {
     this.fleetEnabled.set(enabled);
     await this.saveFleet();
@@ -458,11 +489,14 @@ export class SettingsStore {
         return;
       }
     }
+    // Non-blocking: warn about models missing from every provider's list,
+    // but still save (the engine records the same as a context note).
+    const modelWarning = this.fleetModelWarning(members);
     this.saving.set(true);
     this.error.set(null);
     this.saved.set(null);
     this.fleetError.set(null);
-    this.fleetNotice.set(null);
+    this.fleetNotice.set(modelWarning);
     try {
       await this.engine.putConfig(dir, {
         fleet: { enabled: this.fleetEnabled(), members },

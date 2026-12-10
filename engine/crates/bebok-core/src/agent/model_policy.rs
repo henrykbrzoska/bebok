@@ -168,8 +168,16 @@ pub fn subagent_model_candidates(
         return vec![chosen.to_string()];
     }
     let fleet_enabled = cfg.is_fleet_enabled() && !cfg.fleet_members().is_empty();
-    let usable =
-        |m: &str| cfg.is_model_available(m) && (!fleet_enabled || cfg.is_model_in_fleet(m));
+    // With the fleet on, roster membership is the usability gate: the roster
+    // is an explicit user choice and `providers[].models` lists go stale, so
+    // a rostered model qualifies even when missing from the provider list.
+    let usable = |m: &str| {
+        if fleet_enabled {
+            cfg.is_model_in_fleet(m)
+        } else {
+            cfg.is_model_available(m)
+        }
+    };
 
     let mut raw: Vec<String> = Vec::new();
     raw.push(chosen.to_string());

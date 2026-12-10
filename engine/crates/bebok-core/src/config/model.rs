@@ -714,6 +714,17 @@ impl ResolvedConfig {
         &self.fleet.members
     }
 
+    /// True when `model` is usable for a fleet member: listed in
+    /// `providers[].models` OR present in the fleet roster. The roster is an
+    /// explicit user choice, and `providers[].models` lists go stale (a
+    /// member model can legitimately exist at the provider while missing
+    /// from the configured list) — so a rostered model must not be rejected
+    /// just for that. Use this for member models; keep
+    /// [`Self::is_model_available`] for arbitrary per-call requests.
+    pub fn is_model_available_or_in_fleet(&self, model: &str) -> bool {
+        self.is_model_available(model) || self.is_model_in_fleet(model)
+    }
+
     /// True when `model` is listed among `fleet.members[].model` (case-insensitive,
     /// `~` prefix and `:batch` suffix ignored, same normalisation as
     /// `is_model_available`). Empty fleet → false.
