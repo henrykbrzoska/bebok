@@ -1013,6 +1013,8 @@ export interface CliProbeResult {
   stderr: string;
   /** Null when no binary was found. The engine has no login-status probe. */
   features: CliProbeFeatures | null;
+  /** Models the CLI itself reports (e.g. `codex debug models`); empty when unknown. */
+  models?: string[];
 }
 
 /** One precondition of `POST /cli/backends/{id}/deploy`. */
@@ -1156,6 +1158,12 @@ export interface ConfigResponse {
   runtimes: Runtimes;
   /** Stored scope contents for the raw JSON editor. */
   scopes: { global: ConfigScopeDoc; project: ConfigScopeDoc };
+}
+
+/** Body of `POST /config/copy?directory=<target>`. */
+export interface ConfigCopyRequest {
+  /** Project whose project-scope config is copied into the target. */
+  source_directory: string;
 }
 
 // ---------------------------------------------------------------------------

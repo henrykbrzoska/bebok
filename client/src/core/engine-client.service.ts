@@ -38,6 +38,7 @@ import {
   CopilotStatus,
   CompactPreviewResponse,
   CompactResponse,
+  ConfigCopyRequest,
   ConfigResponse,
   CreatePtyResponse,
   CreateSessionResponse,
@@ -895,6 +896,19 @@ export class EngineClient {
       (opts?.scope ? `&scope=${encodeURIComponent(opts.scope)}` : '') +
       (opts?.replace ? '&replace=true' : '');
     return this.request<ConfigResponse>('PUT', `/config?${query}`, delta);
+  }
+
+  /**
+   * `POST /config/copy?directory=<target>` — the engine copies the source
+   * project's config scope into the target project (secrets stay server-side).
+   */
+  copyConfig(targetDirectory: string, sourceDirectory: string): Promise<ConfigResponse> {
+    const body: ConfigCopyRequest = { source_directory: sourceDirectory };
+    return this.request<ConfigResponse>(
+      'POST',
+      `/config/copy?directory=${encodeURIComponent(targetDirectory)}`,
+      body,
+    );
   }
 
   /**

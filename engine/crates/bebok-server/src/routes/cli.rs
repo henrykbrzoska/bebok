@@ -119,6 +119,9 @@ pub struct CliProbeDto {
     /// What the installed binary advertises (`--version`, `--help`). `None`
     /// when no binary was found.
     pub features: Option<CliFeaturesDto>,
+    /// Models the CLI itself reports (e.g. `codex debug models`). Empty when
+    /// the backend has no listing command or it failed.
+    pub models: Vec<String>,
 }
 
 /// camelCase mirror of [`CliFeatures`] for the settings card.
@@ -237,6 +240,7 @@ pub async fn probe_cli_backend(
     };
 
     let features = probe_features(&binary).await;
+    let models = bebok_cli_agents::query_cli_models(backend.as_ref(), &binary).await;
     let dto = CliProbeDto {
         id: backend.id().to_string(),
         ok: outcome.code == Some(0),
@@ -244,6 +248,7 @@ pub async fn probe_cli_backend(
         stdout: truncate(&outcome.stdout, OUTPUT_CAP),
         stderr: truncate(&outcome.stderr, OUTPUT_CAP),
         features: Some(features_dto(&features)),
+        models,
     };
     // The install state may have changed since the listing was cached (that is
     // the point of a manual probe), so drop it and let the next read rebuild.
@@ -339,6 +344,7 @@ fn missing_binary_probe(backend: &dyn CliBackend) -> CliProbeDto {
             backend.env_override(),
         ),
         features: None,
+        models: Vec::new(),
     }
 }
 
@@ -503,6 +509,7 @@ mod tests {
                 usage: false,
                 images: true,
                 mcp: false,
+                permission_hooks: false,
             }
         }
         fn default_models(&self) -> Vec<String> {
@@ -600,9 +607,10 @@ mod tests {
                 version: Some("1.0".into()),
                 flags: vec!["--settings".into()],
             }),
+            models: vec!["stub-model".into()],
         };
         let json = serde_json::to_value(&dto).expect("serialisable");
-        for key in ["id", "ok", "code", "stdout", "stderr", "features"] {
+        for key in ["id", "ok", "code", "stdout", "stderr", "features", "models"] {
             assert!(json.get(key).is_some(), "{key} missing from {json}");
         }
         assert_eq!(json["ok"], true);

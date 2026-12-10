@@ -556,6 +556,11 @@
                   <span>· {{ t('settings.cliProbeFlags') }}: {{ probeFlagsLine(probe) || '—' }}</span>
                 </div>
               }
+              @if (probe.models?.length) {
+                <div class="small faint" [attr.data-testid]="'cli-probe-models-' + backend.id">
+                  {{ t('settings.cliProbeModels') }}: {{ probe.models!.join(', ') }}
+                </div>
+              }
             </div>
           }
 

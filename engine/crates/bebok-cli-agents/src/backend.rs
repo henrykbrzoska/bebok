@@ -37,6 +37,12 @@ pub struct CliCapabilities {
     pub images: bool,
     /// Can mount MCP servers (phase 4).
     pub mcp: bool,
+    /// Bebok's own permission hooks gate every tool call of this CLI (a
+    /// managed profile with `PreToolUse` → `bebok-server cli-hook`). Only
+    /// Claude Code has them; the other CLIs reach parity without hooks, see
+    /// [`crate::spec::CliSpec::bebok_mcp_active_for`].
+    #[serde(default)]
+    pub permission_hooks: bool,
 }
 
 impl Default for CliCapabilities {
@@ -49,6 +55,7 @@ impl Default for CliCapabilities {
             usage: false,
             images: false,
             mcp: false,
+            permission_hooks: false,
         }
     }
 }
@@ -472,6 +479,17 @@ pub trait CliBackend: Send + Sync {
     /// Parse the output of [`Self::models_args`]; empty = unknown.
     fn parse_models(&self, _stdout: &str) -> Vec<String> {
         Vec::new()
+    }
+    /// Model ids the CLI itself has cached on disk for the signed-in account
+    /// (e.g. Codex's `models_cache.json`); empty = unknown. Wins over the
+    /// provider entry and [`Self::default_models`], which go stale.
+    fn local_models(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Whether a raw stdout line goes to the debug log. Backends skip
+    /// high-volume noise (token deltas) that would push everything else out.
+    fn log_line(&self, _line: &str) -> bool {
+        true
     }
 }
 

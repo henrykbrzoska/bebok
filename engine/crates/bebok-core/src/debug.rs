@@ -8,6 +8,9 @@ use std::sync::{PoisonError, RwLock};
 use serde::Serialize;
 
 /// Total character budget for the debug log (old entries are dropped first).
+/// Raise it (e.g. to 1 000 000) together with the CLI observers in
+/// `bebok-server/src/server.rs`, otherwise a CLI stdin preview evicts
+/// everything else.
 pub const DEBUG_LOG_MAX_CHARS: usize = 10_000;
 
 /// One log line shown in the Debug tab.
@@ -124,9 +127,9 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let log = DebugLog::new(dir.join("debug.log"));
 
-        // "é" is 2 bytes (U+00E9, Latin-1 Supplement). 20 000 of them = 40 000
-        // bytes, well over the 10 000-char cap.
-        let multibyte_detail: String = "é".repeat(20_000);
+        // "é" is 2 bytes (U+00E9, Latin-1 Supplement); twice the cap in
+        // characters is four times the cap in bytes, well over it.
+        let multibyte_detail: String = "é".repeat(DEBUG_LOG_MAX_CHARS * 2);
 
         // Log a large entry so trim truncates the detail.
         log.log("llm", "request", "test-call", &multibyte_detail);

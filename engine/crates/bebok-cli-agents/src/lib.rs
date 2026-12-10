@@ -31,9 +31,12 @@ pub use probe::{CliFeatures, probe_features};
 pub use profile::{ProfilePreview, preview_profile};
 pub use provider::{
     CliInputSlot, CliProvider, CliResume, CliSessionReport, CliSessionSink, build_provider,
-    build_provider_for_turn, build_provider_with_env, list_cli_models,
+    build_provider_for_turn, build_provider_with_env, list_cli_models, query_cli_models,
 };
-pub use runner::{CliRun, LiveInput, ResumePreflight, preflight, spawn_cli};
+pub use runner::{
+    CliCommandInfo, CliOutput, CliOutputKind, CliRun, LiveInput, ResumePreflight, preflight,
+    set_command_observer, set_output_observer, spawn_cli,
+};
 pub use spec::{CliSpec, ProfileMode, SystemPromptMode};
 
 use std::sync::atomic::{AtomicU64, Ordering};

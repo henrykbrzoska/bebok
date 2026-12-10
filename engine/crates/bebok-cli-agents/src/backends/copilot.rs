@@ -5,7 +5,12 @@
 //! `--system-prompt-file` (or inlined in `<system_instructions>` when the
 //! binary does not advertise the flag), and Bebok's tools arrive per turn
 //! through `--additional-mcp-config <file>` mounting `bebok-server mcp` as
-//! `bebok_turn`.
+//! `bebok_turn` (the JSON lives in the turn scratch and is passed as
+//! `@<path>`). Image blocks are written to the scratch and attached with
+//! `--attachment <path>` (non-interactive only, probe-gated).
+//!
+//! The prompt stays on argv: the binary has no `--prompt-file`, and feeding
+//! it on stdin has not been verified against a live binary.
 //!
 //! Permissions are `--deny-tool` / `--allow-tool` rules: read-only turns deny
 //! `shell` and `write`, write turns (`extra.allow_write`) allow them.
@@ -23,7 +28,7 @@ use serde_json::Value;
 
 use crate::backend::{
     CliBackend, CliCapabilities, CliError, CliEvent, CliProbe, CliRequest, CliStreamState,
-    PreparedTurn, ToolReadiness, TurnScratch,
+    PreparedTurn, PromptBlock, ToolReadiness, TurnScratch,
 };
 use crate::backends::claude::bebok_mcp_server;
 use crate::spec::CliSpec;
@@ -65,10 +70,15 @@ impl CliBackend for CopilotBackend {
             streaming: true,
             resume: true,
             system_prompt: true,
-            tool_events: false,
+            // `parse_line` emits `ToolActivity` (presentation only).
+            tool_events: true,
+            // The binary does not report token usage in a usable way.
             usage: false,
-            images: false,
-            mcp: false,
+            // Image blocks travel as `--attachment <path>` (probe-gated).
+            images: true,
+            // Bebok's tools mount per turn via `--additional-mcp-config`.
+            mcp: true,
+            permission_hooks: false,
         }
     }
 
@@ -164,17 +174,42 @@ impl CliBackend for CopilotBackend {
         }
 
         // Per-turn MCP config carrying Bebok's tools. Gated on the profile
-        // (see `CliSpec::bebok_mcp_active`) and on the binary advertising the
+        // (see `CliSpec::bebok_mcp_active_for`) and on the binary advertising the
         // flag; `user` mode never gets it.
-        if spec.bebok_mcp_active() && probe.has("--additional-mcp-config") {
+        if spec.bebok_mcp_active_for(false) && probe.has("--additional-mcp-config") {
             let mcp = serde_json::json!({
                 "mcpServers": { BEBOK_TURN_SERVER: bebok_mcp_server(&req.cwd, req.write) }
             });
-            // The flag takes a JSON *string*, not a path: given a path the CLI
-            // answers `Invalid JSON: expected value at line 1 column 1` and the
-            // turn dies before the model is called (verified on 1.0.122).
+            // The flag takes inline JSON or `@<path>` to a JSON file. A bare
+            // path (without `@`) is parsed as JSON and fails with `Invalid
+            // JSON` (1.0.122); the `@` form keeps the large config off argv.
+            let path = scratch.write_file("mcp-config.json", &mcp.to_string())?;
             args.push("--additional-mcp-config".to_string());
-            args.push(mcp.to_string());
+            args.push(format!("@{}", path.to_string_lossy()));
+        }
+
+        // Images: decoded into the turn scratch and attached by path.
+        // `--attachment` is repeatable and non-interactive only (we always run
+        // with `-p`). Undecodable payloads are skipped (the text prompt still
+        // carries a placeholder for them).
+        if probe.has("--attachment") {
+            let images = req.blocks.iter().filter_map(|b| match b {
+                PromptBlock::Image { media_type, data } => Some((media_type, data)),
+                PromptBlock::Text(_) => None,
+            });
+            for (n, (media_type, data)) in images.enumerate() {
+                let Some(bytes) = decode_base64(data) else {
+                    continue;
+                };
+                let name = format!("image-{n}.{}", image_extension(media_type));
+                // `write_file` creates the file inside this turn's fresh
+                // directory; the bytes then overwrite the empty placeholder.
+                let path = scratch.write_file(&name, "")?;
+                std::fs::write(&path, &bytes)
+                    .map_err(|e| CliError::Scratch(format!("{}: {e}", path.display())))?;
+                args.push("--attachment".to_string());
+                args.push(path.to_string_lossy().into_owned());
+            }
         }
 
         // System prompt: by file when supported, otherwise inlined in front of
@@ -220,8 +255,10 @@ impl CliBackend for CopilotBackend {
             .filter(|k| !k.is_empty())
         {
             if probe.has("--resume") {
-                args.push("--resume".to_string());
-                args.push(key.to_string());
+                // `--resume` takes an *optional* value: the separate-argument
+                // form could be read as "resume without id" followed by a
+                // positional, so the key is glued on with `=`.
+                args.push(format!("--resume={key}"));
             } else if probe.has("--continue") {
                 args.push("--continue".to_string());
             }
@@ -308,7 +345,24 @@ impl CliBackend for CopilotBackend {
         if !v.is_object() {
             return Ok(None);
         }
-        // Session key under several plausible shapes.
+        let kind = v.get("type").and_then(Value::as_str).unwrap_or_default();
+        // Copilot CLI 1.x: `{"type":"session.start","data":{"sessionId":".."}}`
+        // (verified on 1.0.122 / 1.0.124); `session.model_change` may carry it
+        // too. Only re-announced when it changes.
+        if matches!(kind, "session.start" | "session.model_change")
+            && let Some(key) = v
+                .get("data")
+                .and_then(|d| d.get("sessionId").or_else(|| d.get("session_id")))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        {
+            if st.session_key.as_deref() == Some(key) {
+                return Ok(None);
+            }
+            st.session_key = Some(key.to_string());
+            return Ok(Some(CliEvent::SessionKey(key.to_string())));
+        }
+        // Fallback: session key at the top level under older plausible shapes.
         if let Some(key) = v
             .get("session_id")
             .or_else(|| v.get("sessionId"))
@@ -319,7 +373,6 @@ impl CliBackend for CopilotBackend {
             st.session_key = Some(key.to_string());
             return Ok(Some(CliEvent::SessionKey(key.to_string())));
         }
-        let kind = v.get("type").and_then(Value::as_str).unwrap_or_default();
         match kind {
             // Plain assistant text.
             "text" | "message" | "assistant" | "output" | "content" => {
@@ -503,6 +556,57 @@ fn parse_config_models(help: &str) -> Vec<String> {
     }
 }
 
+/// File extension for an image media type (`image/png` -> `png`). Unknown
+/// types fall back to `bin`; the CLI sniffs the content anyway.
+fn image_extension(media_type: &str) -> &'static str {
+    match media_type.trim().to_ascii_lowercase().as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/bmp" => "bmp",
+        "image/svg+xml" => "svg",
+        _ => "bin",
+    }
+}
+
+/// Standard base64 (RFC 4648, `+/`, optional `=` padding, ASCII whitespace
+/// ignored). `None` on any other byte or a dangling 6-bit group. Local
+/// because the crate carries no base64 dependency.
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some(u32::from(c - b'A')),
+            b'a'..=b'z' => Some(u32::from(c - b'a') + 26),
+            b'0'..=b'9' => Some(u32::from(c - b'0') + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let body = input.trim_end_matches(|c: char| c == '=' || c.is_ascii_whitespace());
+    let mut out = Vec::with_capacity(body.len() * 3 / 4);
+    let mut acc: u32 = 0;
+    let mut bits = 0u32;
+    for &c in body.as_bytes() {
+        if c.is_ascii_whitespace() {
+            continue;
+        }
+        acc = (acc << 6) | val(c)?;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    // 6 leftover bits = a lone trailing symbol: not valid base64.
+    if bits >= 6 {
+        return None;
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -581,19 +685,119 @@ Options:
         // JSON mode, model, resume, system file, MCP config, prompt flag.
         assert!(a.windows(2).any(|w| w == ["--output-format", "json"]));
         assert!(a.windows(2).any(|w| w == ["--model", "gpt-5-mini"]));
-        assert!(a.windows(2).any(|w| w == ["--resume", "sess-1"]));
+        // `--resume` has an optional value: always the glued `=` form.
+        assert!(a.contains(&"--resume=sess-1".to_string()));
+        assert!(!a.contains(&"--resume".to_string()));
         assert!(a.contains(&"--system-prompt-file".to_string()));
         assert!(a.contains(&"--additional-mcp-config".to_string()));
         assert!(a.contains(&"--no-color".to_string()));
         assert!(a.windows(2).any(|w| w == ["--prompt", "hello"]));
-        // Read-only MCP server carries --read-only (JSON passed inline).
+        // Read-only MCP server carries --read-only; the JSON lives in a
+        // scratch file passed as `@<path>`, not inline on argv.
+        let mcp = mcp_config(&a);
+        assert!(mcp.contains("bebok_turn"));
+        assert!(mcp.contains("--read-only"));
+    }
+
+    /// Reads the `--additional-mcp-config @<path>` file back.
+    fn mcp_config(a: &[String]) -> String {
         let i = a
             .iter()
             .position(|x| x == "--additional-mcp-config")
             .unwrap();
-        let mcp = &a[i + 1];
-        assert!(mcp.contains("bebok_turn"));
-        assert!(mcp.contains("--read-only"));
+        let path = a[i + 1]
+            .strip_prefix('@')
+            .expect("MCP config passed as @<path>");
+        let raw = std::fs::read_to_string(path).unwrap();
+        serde_json::from_str::<Value>(&raw).expect("valid JSON");
+        raw
+    }
+
+    #[test]
+    fn images_are_attached_from_the_scratch() {
+        let mut req = request(false);
+        // "PNG\0" and "hi" base64-encoded.
+        req.blocks = vec![
+            PromptBlock::Text("look".into()),
+            PromptBlock::Image {
+                media_type: "image/png".into(),
+                data: "UE5HAA==".into(),
+            },
+            PromptBlock::Image {
+                media_type: "image/jpeg".into(),
+                data: "aGk=".into(),
+            },
+            PromptBlock::Image {
+                media_type: "image/png".into(),
+                data: "!!not base64!!".into(),
+            },
+        ];
+        let help = format!("{FULL_HELP}  --attachment <path>               attach\n");
+        let mut scratch = TurnScratch::default();
+        let a = CopilotBackend
+            .build_command(&spec(), &req, &CliProbe::new(help), &mut scratch)
+            .unwrap()
+            .1;
+        let paths: Vec<&String> = a
+            .windows(2)
+            .filter(|w| w[0] == "--attachment")
+            .map(|w| &w[1])
+            .collect();
+        // The undecodable one is skipped.
+        assert_eq!(paths.len(), 2);
+        assert!(paths[0].ends_with(".png"));
+        assert!(paths[1].ends_with(".jpg"));
+        assert_eq!(std::fs::read(paths[0]).unwrap(), b"PNG\0");
+        assert_eq!(std::fs::read(paths[1]).unwrap(), b"hi");
+        // Attachments precede the prompt.
+        let last_attach = a.iter().rposition(|x| x == "--attachment").unwrap();
+        let prompt = a.iter().position(|x| x == "--prompt").unwrap();
+        assert!(last_attach < prompt);
+
+        // Without the flag in the probe: no attachments.
+        let mut scratch = TurnScratch::default();
+        let a = CopilotBackend
+            .build_command(
+                &spec(),
+                &req,
+                &CliProbe::new(FULL_HELP.into()),
+                &mut scratch,
+            )
+            .unwrap()
+            .1;
+        assert!(!a.iter().any(|x| x == "--attachment"));
+    }
+
+    #[test]
+    fn base64_decoder_handles_padding_and_rejects_garbage() {
+        assert_eq!(decode_base64("aGVsbG8=").unwrap(), b"hello");
+        assert_eq!(decode_base64("aGVsbG8").unwrap(), b"hello");
+        assert_eq!(decode_base64("aGVs\nbG8=").unwrap(), b"hello");
+        assert_eq!(decode_base64("").unwrap(), b"");
+        assert!(decode_base64("a").is_none());
+        assert!(decode_base64("a-b_").is_none());
+        assert_eq!(image_extension("IMAGE/WEBP"), "webp");
+        assert_eq!(image_extension("application/x"), "bin");
+    }
+
+    #[test]
+    fn session_key_comes_from_nested_session_start() {
+        let mut st = CliStreamState::default();
+        // Real line shape from copilot 1.0.122 / 1.0.124.
+        let line = r#"{"type":"session.start","data":{"sessionId":"3f2c9a1e-7b4d-4e0a-9c55-0123456789ab","copilotVersion":"1.0.124","startTime":"2026-12-01T10:00:00.000Z"},"id":"evt-1","timestamp":"2026-12-01T10:00:00.000Z"}"#;
+        assert!(matches!(
+            CopilotBackend.parse_line(line, &mut st).unwrap(),
+            Some(CliEvent::SessionKey(k)) if k == "3f2c9a1e-7b4d-4e0a-9c55-0123456789ab"
+        ));
+        // Same key again (e.g. on model change): not re-announced.
+        let again = r#"{"type":"session.model_change","data":{"sessionId":"3f2c9a1e-7b4d-4e0a-9c55-0123456789ab","newModel":"gpt-5-mini"}}"#;
+        assert!(CopilotBackend.parse_line(again, &mut st).unwrap().is_none());
+        // A different key on model change is announced.
+        let changed = r#"{"type":"session.model_change","data":{"sessionId":"other"}}"#;
+        assert!(matches!(
+            CopilotBackend.parse_line(changed, &mut st).unwrap(),
+            Some(CliEvent::SessionKey(k)) if k == "other"
+        ));
     }
 
     #[test]
@@ -603,11 +807,7 @@ Options:
         assert!(a.windows(2).any(|w| w == ["--allow-tool", "shell"]));
         assert!(!a.iter().any(|x| x == "--deny-tool"));
         assert!(no_bypass(&a));
-        let i = a
-            .iter()
-            .position(|x| x == "--additional-mcp-config")
-            .unwrap();
-        let mcp = &a[i + 1];
+        let mcp = mcp_config(&a);
         assert!(!mcp.contains("--read-only"));
     }
 

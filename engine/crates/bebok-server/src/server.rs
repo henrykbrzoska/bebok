@@ -64,6 +64,51 @@ pub fn build_app() -> (Router, AppState) {
         });
     }
 
+    // CLI provider debug logging (spawn command + stdin, stdout/stderr, exit)
+    // is disabled for releases. Uncomment both blocks to trace CLI turns in
+    // the Debug view.
+    //
+    // {
+    //     // Show the exact command a CLI provider was spawned with (argv only,
+    //     // long arguments shortened; the environment with the hook token is
+    //     // never logged).
+    //     let debug = debug.clone();
+    //     bebok_cli_agents::set_command_observer(move |info| {
+    //         let mut detail = format!(
+    //             "{}  (cwd={} stdin_bytes={})",
+    //             info.command_line,
+    //             info.cwd.display(),
+    //             info.stdin_bytes
+    //         );
+    //         if let Some(preview) = &info.stdin_preview {
+    //             detail.push_str("  stdin: ");
+    //             detail.push_str(preview);
+    //         }
+    //         debug.log("cli", "request", format!("cli {}", info.backend), detail);
+    //     });
+    // }
+    // {
+    //     // What the CLI printed (stdout events, stderr) and how it ended.
+    //     let debug = debug.clone();
+    //     bebok_cli_agents::set_output_observer(move |out| {
+    //         use bebok_cli_agents::CliOutputKind;
+    //         let (kind, label) = match out.kind {
+    //             CliOutputKind::Stdout => ("response", "stdout"),
+    //             CliOutputKind::Stderr => ("stderr", "stderr"),
+    //             CliOutputKind::Exit if out.text.starts_with("exit code=0 ") => {
+    //                 ("response", "exit")
+    //             }
+    //             CliOutputKind::Exit => ("error", "exit"),
+    //         };
+    //         debug.log(
+    //             "cli",
+    //             kind,
+    //             format!("cli {} {label} (pid {})", out.backend, out.pid),
+    //             out.text.clone(),
+    //         );
+    //     });
+    // }
+
     // F9-14: republish background-process output/exit on the event bus as
     // `process.output` / `process.exited` (throttled per process).
     crate::routes::processes::spawn_bridge(store.clone());

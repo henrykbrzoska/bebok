@@ -62,10 +62,10 @@ const NATIVE_WRITE_TOOLS: [&str; 8] = [
 ];
 
 /// Whether this turn mounts Bebok's tools: the profile gates them (see
-/// [`CliSpec::bebok_mcp_active`]) and the binary can read the `mcp.json` that
+/// [`CliSpec::bebok_mcp_active_for`]) and the binary can read the `mcp.json` that
 /// carries them. Both the argv and the managed-profile paths use this one check.
 fn bebok_mcp_mounted(spec: &CliSpec, probe: &CliProbe) -> bool {
-    spec.bebok_mcp_active() && probe.has("--mcp-config")
+    spec.bebok_mcp_active_for(true) && probe.has("--mcp-config")
 }
 
 /// The system prompt for one turn: the request's text and the project's
@@ -141,6 +141,7 @@ impl CliBackend for ClaudeBackend {
             // placeholders (see `transcript::render_prompt`).
             images: true,
             mcp: true,
+            permission_hooks: true,
         }
     }
 
@@ -445,6 +446,12 @@ impl CliBackend for ClaudeBackend {
             .filter(|name| name.starts_with(&family))
             .max()
             .map(|name| format!("anthropic/{name}"))
+    }
+
+    /// Token deltas (`--include-partial-messages`) arrive one per token; the
+    /// complete `assistant` / `result` lines carry the same content.
+    fn log_line(&self, line: &str) -> bool {
+        !line.trim_start().starts_with(r#"{"type":"stream_event""#)
     }
 
     fn parse_line(
@@ -1076,7 +1083,7 @@ impl ProfileWriter for ClaudeBackend {
             // (when `extra.bebok_tools` is on). Every call still passes Bebok's
             // `PreToolUse` hook, which maps `mcp__bebok__*` onto the native
             // tool names so the usual permission rules apply.
-            let servers = if spec.bebok_mcp_active() {
+            let servers = if spec.bebok_mcp_active_for(true) {
                 json!({ BEBOK_MCP_SERVER: bebok_mcp_server(project, req.write) })
             } else {
                 json!({})
