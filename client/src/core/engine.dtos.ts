@@ -830,7 +830,25 @@ export interface ResolvedConfig {
      * (redacted); sending `null` back keeps the stored value.
      */
     ngrok_authtoken?: string | null;
+    /** Collaboration with guests (locks, chat, conflicts). */
+    guest_policy?: ShareGuestPolicyDto;
   };
+}
+
+/** `share.guest_policy`: what guests of a shared session can do. */
+export interface ShareGuestPolicyDto {
+  /** Master switch (global only, off by default). */
+  enabled?: boolean;
+  locks?: {
+    enabled?: boolean;
+    auto_lock_on_write?: boolean;
+    manual_ttl_secs?: number;
+    guest_can_lock?: boolean;
+  };
+  negotiation?: { enabled?: boolean; timeout_secs?: number; max_patch_bytes?: number };
+  chat?: { enabled?: boolean; to_model_default?: boolean };
+  expose_changes?: boolean;
+  expose_files?: boolean;
 }
 
 /** `verify` config section (WP-AUTOVERIFY / F8-1). */
@@ -2375,6 +2393,59 @@ export interface RemoteShare {
   role: string;
   /** Host-side session id. */
   session_id: string;
+  /** The host has guest collaboration on (locks, chat, conflicts). */
+  collab?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Collaboration in a shared session (host: `/session/{id}/locks|share/*`,
+// guest: `/share/remote/{id}/collab/*`). All 404 while it is switched off.
+// ---------------------------------------------------------------------------
+
+/** Who did something in a shared session. */
+export type CollabParty = { kind: 'host' } | { kind: 'guest'; id: string; nick: string };
+
+/** One file lock of the project. */
+export interface CollabLock {
+  path: string;
+  owner: CollabParty;
+  kind: 'turn' | 'manual' | string;
+  reason?: string;
+  sessionID?: string;
+  since?: string;
+  /** Absent for turn locks (they end with the turn). */
+  expires?: string;
+}
+
+/** One chat message of the shared session. */
+export interface CollabChatMessage {
+  id: string;
+  sessionID: string;
+  at: string;
+  author: CollabParty;
+  agent: boolean;
+  text: string;
+  to_model: boolean;
+}
+
+/** `presence` answer. */
+export interface CollabPresence {
+  sessionID: string;
+  guests: Array<{ id: string; nick: string; role: string }>;
+  turn: { by: string; guestID?: string } | null;
+  locks: CollabLock[];
+}
+
+/** One open conflict (`share_negotiate`) the caller may answer. */
+export interface CollabConflict {
+  requestID: string;
+  path: string;
+  intent?: string;
+  question?: string;
+  fromLabel?: string;
+  diff?: string | null;
+  options: Array<{ id: string; label: string }>;
+  timeoutSecs?: number;
 }
 
 /** One message of the host transcript, as served by `/share/remote/{id}/messages`. */

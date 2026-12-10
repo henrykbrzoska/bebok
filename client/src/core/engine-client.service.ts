@@ -2194,6 +2194,14 @@ export class EngineClient {
     return Array.isArray(reply?.sessions) ? reply.sessions : [];
   }
 
+  /**
+   * `GET /share/remote/{id}` -> one joined session; `collab` is refreshed
+   * from the host on every call.
+   */
+  getRemoteShare(id: string): Promise<RemoteShare> {
+    return this.request<RemoteShare>('GET', `/share/remote/${encodeURIComponent(id)}`);
+  }
+
   /** `GET /share/remote/{id}/messages` -> the host transcript. */
   async remoteShareMessages(id: string): Promise<RemoteShareMessage[]> {
     const reply = await this.request<{ messages?: RemoteShareMessage[] }>(
@@ -2218,6 +2226,16 @@ export class EngineClient {
   /** `DELETE /share/remote/{id}` -> forget a joined session. */
   leaveRemoteShare(id: string): Promise<unknown> {
     return this.request<unknown>('DELETE', `/share/remote/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * One collaboration call (locks, chat, presence, conflicts) on the host
+   * routes or, for a joined session, through the engine's
+   * `/share/remote/{id}/collab/*` proxy. `path` is the full engine path; see
+   * `core/collab.store.ts` for the mapping. Throws on non-2xx (404 = off).
+   */
+  collabRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
+    return this.request<T>(method, path, body);
   }
 
   /** Absolute URL of the proxied host SSE stream (read with `authFetch`). */

@@ -32,6 +32,32 @@
     <span>{{ t('settings.shareEnabled') }}</span>
   </label>
 
+  <label class="share-toggle" [class.faint]="!shareEnabled()">
+    <input
+      type="checkbox"
+      [checked]="shareCollab()"
+      (change)="toggleShareCollab($any($event.target).checked)"
+      [disabled]="shareSaving() || !shareEnabled()"
+      data-testid="share-collab-enabled"
+    />
+    <span>{{ t('settings.shareCollab') }}</span>
+  </label>
+  <p class="faint small">{{ t('settings.shareCollabHint') }}</p>
+  <div class="share-collab-options" [class.faint]="!shareCollabOn()">
+    @for (opt of shareCollabOptions; track opt.key) {
+      <label class="share-toggle">
+        <input
+          type="checkbox"
+          [checked]="shareCollabOption(opt.key)"
+          (change)="setShareCollabOption(opt.key, $any($event.target).checked)"
+          [disabled]="shareSaving() || !shareCollabOn()"
+          [attr.data-testid]="'share-collab-' + opt.key"
+        />
+        <span>{{ t(opt.label) }}</span>
+      </label>
+    }
+  </div>
+
   <label class="field share-token">
     <span class="micro-label">{{ t('settings.shareTokenLabel') }}</span>
     <input

@@ -17,6 +17,7 @@ import { FormsModule } from '@angular/forms';
 
 import { SHARE_GUEST_ROLES, ShareInvite } from '../../core/engine.dtos';
 import { ShareStore } from '../../core/share.store';
+import { CollabPanel } from '../collab-panel/collab-panel';
 import { MessageKey } from '../../i18n';
 import { I18nService } from '../../i18n/i18n.service';
 
@@ -42,7 +43,7 @@ export function formatExpiry(expiresAt: number | undefined, now: number): string
 
 @Component({
   selector: 'app-share-dialog',
-  imports: [FormsModule],
+  imports: [FormsModule, CollabPanel],
   templateUrl: './share-dialog.html',
   styleUrl: './share-dialog.css',
 })

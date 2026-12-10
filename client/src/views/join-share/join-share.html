@@ -85,6 +85,7 @@
     } @else if (!canPrompt()) {
       <p class="muted">{{ t('join.viewerHint') }}</p>
     }
+    <app-collab-panel [remote]="share" />
   } @else {
     <h1>{{ t('join.title') }}</h1>
     <p class="muted">{{ t('join.intro') }}</p>

@@ -1,0 +1,159 @@
+@if (store.enabled()) {
+  <section class="collab" data-testid="collab-panel">
+    <header class="collab-head">
+      <h4>{{ t('collab.title') }}</h4>
+      <span class="badge" data-testid="collab-participants">
+        {{ t('collab.participants', { n: store.participants() }) }}
+      </span>
+    </header>
+
+    @if (store.error(); as err) {
+      <p class="collab-error" role="alert" data-testid="collab-error">{{ err }}</p>
+    }
+
+    @for (c of store.conflicts(); track c.requestID) {
+      <div class="conflict" role="alertdialog" data-testid="collab-conflict">
+        <div class="conflict-title">
+          {{ t('collab.conflictTitle', { who: c.fromLabel ?? '', path: c.path }) }}
+        </div>
+        @if (c.intent) {
+          <p class="small">{{ c.intent }}</p>
+        }
+        @if (c.question) {
+          <p class="small">{{ c.question }}</p>
+        }
+        @if (c.diff) {
+          <pre class="diff mono small">{{ c.diff }}</pre>
+        }
+        <input
+          type="text"
+          class="note"
+          [placeholder]="t('collab.notePlaceholder')"
+          [value]="noteOf(c.requestID)"
+          (input)="setNote(c.requestID, $any($event.target).value)"
+          data-testid="collab-conflict-note"
+        />
+        <div class="row">
+          @for (o of c.options; track o.id) {
+            <button
+              type="button"
+              class="btn"
+              [class.btn-danger]="o.id === 'reject'"
+              (click)="answer(c, o.id)"
+              [disabled]="store.busy()"
+              [attr.data-testid]="'collab-conflict-' + o.id"
+            >{{ optionLabel(o) }}</button>
+          }
+        </div>
+      </div>
+    }
+
+    <div class="block">
+      <div class="micro-label">{{ t('collab.people') }}</div>
+      <ul class="people" data-testid="collab-people">
+        <li>
+          {{ t('collab.host') }}
+          @if (store.presence()?.turn?.by === 'host') {
+            <span class="faint small">· {{ t('collab.working') }}</span>
+          }
+        </li>
+        @for (g of store.presence()?.guests ?? []; track g.id) {
+          <li>
+            {{ g.nick }} <span class="faint small">({{ g.role }})</span>
+            @if (store.presence()?.turn?.guestID === g.id) {
+              <span class="faint small">· {{ t('collab.working') }}</span>
+            }
+          </li>
+        }
+      </ul>
+    </div>
+
+    <div class="block">
+      <div class="micro-label">{{ t('collab.locks') }}</div>
+      @if (store.locks().length === 0) {
+        <p class="faint small">{{ t('collab.noLocks') }}</p>
+      }
+      <ul class="locks" data-testid="collab-locks">
+        @for (l of store.locks(); track l.path) {
+          <li>
+            <span aria-hidden="true">🔒</span>
+            <code class="mono small">{{ l.path }}</code>
+            <span class="faint small">{{ label(l.owner) }} · {{ lockKindLabel(l) }}</span>
+            @if (canUnlock(l)) {
+              <button
+                type="button"
+                class="btn btn-text"
+                (click)="unlock(l)"
+                [disabled]="store.busy()"
+                data-testid="collab-unlock"
+              >{{ isHost() && l.owner.kind !== 'host' ? t('collab.forceUnlock') : t('collab.unlock') }}</button>
+            }
+          </li>
+        }
+      </ul>
+      <div class="row">
+        <input
+          type="text"
+          [placeholder]="t('collab.lockPlaceholder')"
+          [value]="lockPath()"
+          (input)="lockPath.set($any($event.target).value)"
+          (keydown.enter)="lock()"
+          data-testid="collab-lock-path"
+        />
+        <button
+          type="button"
+          class="btn"
+          (click)="lock()"
+          [disabled]="store.busy() || !lockPath().trim()"
+          data-testid="collab-lock"
+        >{{ t('collab.lock') }}</button>
+      </div>
+    </div>
+
+    @if (store.chatAvailable()) {
+      <div class="block">
+        <div class="micro-label">{{ t('collab.chat') }}</div>
+        <ul class="chat" data-testid="collab-chat">
+          @for (m of store.messages(); track m.id) {
+            <li [class.to-model]="m.to_model">
+              <span class="who">{{ label(m.author) }}@if (m.agent) { · {{ t('collab.agent') }} }</span>
+              <span class="faint small">{{ time(m.at) }}</span>
+              @if (m.to_model) {
+                <span class="faint small" [title]="t('collab.toModelHint')">· {{ t('collab.toModelTag') }}</span>
+              }
+              <div class="text">{{ m.text }}</div>
+            </li>
+          } @empty {
+            <li class="faint small">{{ t('collab.chatEmpty') }}</li>
+          }
+        </ul>
+        <textarea
+          rows="2"
+          [placeholder]="t('collab.chatPlaceholder')"
+          [value]="draft()"
+          (input)="draft.set($any($event.target).value)"
+          (keydown)="onChatKey($event)"
+          data-testid="collab-chat-input"
+        ></textarea>
+        <div class="row">
+          <label class="small" [title]="t('collab.toModelHint')">
+            <input
+              type="checkbox"
+              [checked]="toModel()"
+              (change)="toModel.set($any($event.target).checked)"
+              data-testid="collab-chat-to-model"
+            />
+            {{ t('collab.toModel') }}
+          </label>
+          <button
+            type="button"
+            class="btn"
+            (click)="send()"
+            [disabled]="store.busy() || !draft().trim()"
+            data-testid="collab-chat-send"
+          >{{ t('collab.send') }}</button>
+        </div>
+      </div>
+    }
+  </section>
+}

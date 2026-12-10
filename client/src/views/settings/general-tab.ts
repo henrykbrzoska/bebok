@@ -19,6 +19,7 @@ import {
   DeclaredPlugin,
   IndexStatusResponse,
   RegistryPlugin,
+  ShareGuestPolicyDto,
   ShareProbeResponse,
 } from '../../core/engine.dtos';
 import { EngineClient } from '../../core/engine-client.service';
@@ -87,6 +88,24 @@ export class GeneralTab implements OnDestroy {
   /** PR1 host: `share.enabled` + `share.path` drafts of the Share card. */
   readonly shareEnabled = signal(false);
   readonly sharePath = signal('');
+  /**
+   * `share.guest_policy` draft (global scope): the collaboration master
+   * switch plus the per-feature toggles shown under it.
+   */
+  readonly shareCollab = signal(false);
+  readonly sharePolicy = signal<ShareGuestPolicyDto>({});
+  /** Collaboration really is on: sharing itself + the master switch. */
+  readonly shareCollabOn = computed(() => this.shareEnabled() && this.shareCollab());
+  /** Per-feature toggles (dotted path in `guest_policy`, all default true). */
+  readonly shareCollabOptions: ReadonlyArray<{ key: string; label: MessageKey }> = [
+    { key: 'locks.enabled', label: 'settings.shareCollabLocks' },
+    { key: 'locks.guest_can_lock', label: 'settings.shareCollabGuestLock' },
+    { key: 'negotiation.enabled', label: 'settings.shareCollabNegotiation' },
+    { key: 'chat.enabled', label: 'settings.shareCollabChat' },
+    { key: 'chat.to_model_default', label: 'settings.shareCollabToModel' },
+    { key: 'expose_changes', label: 'settings.shareCollabChanges' },
+    { key: 'expose_files', label: 'settings.shareCollabFiles' },
+  ];
   readonly shareSaving = signal(false);
   /**
    * Draft of `share.ngrok_authtoken` (global scope). Always starts empty:
@@ -143,6 +162,8 @@ export class GeneralTab implements OnDestroy {
       const share = this.store.config()?.config?.share;
       this.shareEnabled.set(share?.enabled === true);
       this.sharePath.set(share?.path ?? '');
+      this.shareCollab.set(share?.guest_policy?.enabled === true);
+      this.sharePolicy.set(share?.guest_policy ?? {});
     });
   }
 
@@ -254,6 +275,55 @@ export class GeneralTab implements OnDestroy {
       // Fall through to window.open below.
     }
     window.open(this.ngrokTokenUrl, '_blank', 'noopener');
+  }
+
+  /** Value of one per-feature toggle (`to_model_default` is off by default). */
+  shareCollabOption(key: string): boolean {
+    let node: unknown = this.sharePolicy();
+    for (const part of key.split('.')) {
+      node = node && typeof node === 'object' ? (node as Record<string, unknown>)[part] : undefined;
+    }
+    return typeof node === 'boolean' ? node : key !== 'chat.to_model_default';
+  }
+
+  /** Toggle the collaboration master switch (global scope) and save. */
+  async toggleShareCollab(enabled: boolean): Promise<void> {
+    this.shareCollab.set(enabled);
+    await this.saveGuestPolicy({ enabled });
+  }
+
+  /** Toggle one per-feature switch of `share.guest_policy` and save. */
+  async setShareCollabOption(key: string, value: boolean): Promise<void> {
+    const delta: Record<string, unknown> = {};
+    const parts = key.split('.');
+    let node = delta;
+    parts.slice(0, -1).forEach((p) => {
+      node = node[p] = {} as Record<string, unknown>;
+    });
+    node[parts[parts.length - 1]] = value;
+    await this.saveGuestPolicy(delta);
+  }
+
+  /** Write a `share.guest_policy` delta to the global scope and reload. */
+  private async saveGuestPolicy(delta: Record<string, unknown>): Promise<void> {
+    const dir = this.store.directory();
+    if (!dir || this.shareSaving()) {
+      return;
+    }
+    this.shareSaving.set(true);
+    try {
+      // `guest_policy.enabled` is honoured only in the global scope.
+      await this.engine.putConfig(dir, { share: { guest_policy: delta } }, { scope: 'global' });
+      this.toasts.show(this.t('settings.shareSaved'), { kind: 'success' });
+      await this.store.reload();
+    } catch (err) {
+      console.error('share guest policy save failed', err);
+      this.toasts.show(this.t('settings.shareError', { msg: describeError(err) }), {
+        kind: 'danger',
+      });
+    } finally {
+      this.shareSaving.set(false);
+    }
   }
 
   /** Toggle `share.enabled` and save it immediately (like the code cards). */
