@@ -17,6 +17,66 @@
 </div>
 
 
+<div class="card" data-testid="copy-config-card">
+  <h3>{{ t('settings.copyConfigTitle') }}</h3>
+  <p class="card-sub">{{ t('settings.copyConfigHint') }}</p>
+
+  @if (copySourceProjects().length === 0) {
+    <p class="small faint" data-testid="copy-config-empty">{{ t('settings.copyConfigNoProjects') }}</p>
+  } @else {
+    <label class="field">
+      <span class="micro-label">{{ t('settings.copyConfigSourceLabel') }}</span>
+      <select
+        data-testid="copy-config-source"
+        [value]="copySourcePath()"
+        (change)="copySourcePath.set($any($event.target).value)"
+        [disabled]="copyBusy()"
+      >
+        <option value="">{{ t('settings.copyConfigSourceLabel') }}</option>
+        @for (p of copySourceProjects(); track p.id) {
+          <option [value]="p.path">{{ copySourceLabel(p.path) }}</option>
+        }
+      </select>
+    </label>
+    <div class="copy-actions">
+      <button
+        type="button"
+        class="btn"
+        data-testid="copy-config-open"
+        [disabled]="copyBusy() || !copySourcePath()"
+        (click)="openCopyConfirm()"
+      >{{ t('settings.copyConfigButton') }}</button>
+    </div>
+  }
+  @if (copyError()) {
+    <p class="inline-error" data-testid="copy-config-error">{{ t('settings.copyConfigError', { msg: copyError() ?? '' }) }}</p>
+  }
+
+  @if (copyConfirmOpen()) {
+    <div class="copy-confirm" data-testid="copy-config-confirm-dialog" role="dialog" aria-modal="true">
+      <p class="copy-confirm-title">{{ t('settings.copyConfigConfirmTitle') }}</p>
+      <p class="small">{{ t('settings.copyConfigConfirmBody', { name: copySourceLabel(copySourcePath()) }) }}</p>
+      <p class="small faint">{{ t('settings.copyConfigGlobalNote') }}</p>
+      <div class="copy-actions">
+        <button
+          type="button"
+          class="btn btn-danger"
+          data-testid="copy-config-confirm"
+          [disabled]="copyBusy()"
+          (click)="confirmCopy()"
+        >{{ copyBusy() ? t('settings.copyConfigCopying') : t('settings.copyConfigConfirmAction') }}</button>
+        <button
+          type="button"
+          class="btn btn-text"
+          data-testid="copy-config-cancel"
+          [disabled]="copyBusy()"
+          (click)="cancelCopy()"
+        >{{ t('settings.copyConfigCancel') }}</button>
+      </div>
+    </div>
+  }
+</div>
+
 <div class="card" data-testid="share-card">
   <h3>{{ t('settings.shareTitle') }}</h3>
   <p class="card-sub">{{ t('settings.shareHint') }}</p>

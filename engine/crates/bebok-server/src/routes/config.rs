@@ -209,6 +209,13 @@ pub async fn put_config(
     // Capture the previous skills/yolo so we can surface what changed.
     let old_cfg = instance.config_snapshot();
 
+    // Capture the incoming fleet/providers before the global-only redirect
+    // below moves `fleet` out of the project delta: the model-availability
+    // check runs against the pre-write config plus any providers carried by
+    // this same (combined global) write.
+    let fleet_delta = delta.get("fleet").cloned();
+    let providers_delta = delta.get("providers").cloned();
+
     // `?scope=global` writes the `global` scope; default (or `project`) writes
     // this directory's `project:<dir>` scope. A full-object body from the raw
     // JSON editor replaces the whole scope (keys absent from the body are
@@ -400,7 +407,108 @@ pub async fn put_config(
             if cfg.yolo { "now" } else { "no longer" }
         ));
     }
+    // Fleet models that are not listed by any provider are saved as-is (the
+    // write is never rejected), but the next prompt gets a note so the
+    // orchestrator knows sub-agents may fall back to another fleet model.
+    // `fleet_delta` was captured before the global-only redirect moved the
+    // key out of a project delta; `providers_delta` covers a combined
+    // global write that adds the model in the same request.
+    if let Some(fleet) = &fleet_delta {
+        for note in fleet_model_warnings(fleet, &old_cfg, providers_delta.as_ref()) {
+            instance.add_context_note(note);
+        }
+    }
 
+    Ok(Json(config_response(&instance)))
+}
+
+/// `POST /config/copy?directory=<target>` with `{ "source_directory": "<source>" }`
+/// -> replace the target's project scope with the source's project scope.
+///
+/// The copy happens server-side so stored secrets travel DB-to-DB and never
+/// pass through the redacted `GET /config` view. Global-only keys
+/// ([`bebok_core::config::GLOBAL_ONLY_KEYS`] and the global-only `share.*`
+/// fields) are stripped from the copied project scope; the model-selection
+/// keys present in the `global` scope are re-written there as a delta. Returns
+/// the target's resolved config view (same shape as `GET /config`).
+pub async fn copy_config(
+    State(state): State<AppState>,
+    Query(q): Query<DirectoryQuery>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<serde_json::Value>, axum::response::Response> {
+    use bebok_core::config;
+    let Some(body) = body.as_object() else {
+        return Err(ApiError::bad_request("body must be a JSON object").into_response());
+    };
+    let source_directory = body
+        .get("source_directory")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            ApiError::bad_request("'source_directory' must be a non-empty string").into_response()
+        })?
+        .to_string();
+
+    let instance = state
+        .store
+        .get_or_create_instance(&q.directory)
+        .await
+        .map_err(|e| err_response(&e))?;
+
+    let source_path = std::path::PathBuf::from(&source_directory);
+    let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if canon(&source_path) == canon(&instance.root) {
+        return Err(
+            ApiError::bad_request("source and target project are the same").into_response(),
+        );
+    }
+
+    let db = instance.config_db_path().to_path_buf();
+    let mut project =
+        config::store::read_scope_at(&db, &config::project_scope(&source_path)).unwrap_or_default();
+    for key in config::GLOBAL_ONLY_KEYS {
+        project.remove(key);
+    }
+    let drop_share = match project.get_mut("share") {
+        Some(serde_json::Value::Object(share)) => {
+            for key in GLOBAL_ONLY_SHARE_KEYS {
+                share.remove(key.strip_prefix("share.").unwrap_or(key));
+            }
+            share.is_empty()
+        }
+        _ => false,
+    };
+    if drop_share {
+        project.remove("share");
+    }
+
+    let global = config::store::read_scope_at(&db, config::GLOBAL_SCOPE).unwrap_or_default();
+    let model_delta: serde_json::Map<String, serde_json::Value> = REDIRECT_TO_GLOBAL_KEYS
+        .iter()
+        .filter_map(|k| global.get(*k).map(|v| (k.to_string(), v.clone())))
+        .collect();
+
+    if project.is_empty() && model_delta.is_empty() {
+        return Err(ApiError::bad_request("source project has no config to copy").into_response());
+    }
+
+    let wrote_global = !model_delta.is_empty();
+    if wrote_global {
+        config::write_global_delta_at(&db, &serde_json::Value::Object(model_delta))
+            .map_err(|e| err_response(&CoreError::Other(e)))?;
+    }
+    config::write_full_project_at(&db, &instance.root, &serde_json::Value::Object(project))
+        .map_err(|e| err_response(&CoreError::Other(e)))?;
+
+    if wrote_global {
+        state.store.reload_all_instances().await;
+    }
+    let instance = state
+        .store
+        .reload_instance(&q.directory)
+        .await
+        .map_err(|e| err_response(&e))?;
     Ok(Json(config_response(&instance)))
 }
 
@@ -424,6 +532,71 @@ fn deep_merge(base: &mut serde_json::Value, patch: &serde_json::Value) {
         }
         _ => *base = patch.clone(),
     }
+}
+
+/// Warn about fleet members whose model is not listed by any provider.
+///
+/// A model counts as available when `old_cfg.is_model_available(model)` holds
+/// (the pre-write resolved config) or when it appears in `providers[].models`
+/// of the incoming delta (a combined global write that adds the provider and
+/// the fleet in one request). Empty models and the `heavy` alias (the
+/// parent's own model) never warn. Pure: no I/O, so it is unit-testable.
+fn fleet_model_warnings(
+    fleet: &serde_json::Value,
+    old_cfg: &bebok_core::config::ResolvedConfig,
+    delta_providers: Option<&serde_json::Value>,
+) -> Vec<String> {
+    let Some(members) = fleet.get("members").and_then(|m| m.as_array()) else {
+        return Vec::new();
+    };
+    // Model ids (`provider/model`) carried by the incoming providers delta.
+    let mut delta_models: Vec<String> = Vec::new();
+    if let Some(providers) = delta_providers.and_then(|p| p.as_array()) {
+        for provider in providers {
+            let Some(name) = provider.get("name").and_then(|n| n.as_str()) else {
+                continue;
+            };
+            let name = name.trim();
+            if name.is_empty() {
+                continue;
+            }
+            if let Some(models) = provider.get("models").and_then(|m| m.as_array()) {
+                for model in models.iter().filter_map(|m| m.as_str()) {
+                    let model = model.trim();
+                    if !model.is_empty() {
+                        delta_models.push(format!("{name}/{model}"));
+                    }
+                }
+            }
+        }
+    }
+    let mut warnings = Vec::new();
+    for member in members {
+        let model = member
+            .get("model")
+            .and_then(|m| m.as_str())
+            .map(str::trim)
+            .unwrap_or("");
+        if model.is_empty() || model.eq_ignore_ascii_case("heavy") {
+            continue;
+        }
+        if old_cfg.is_model_available(model)
+            || delta_models.iter().any(|m| m.eq_ignore_ascii_case(model))
+        {
+            continue;
+        }
+        let name = member
+            .get("name")
+            .and_then(|n| n.as_str())
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .unwrap_or("(unnamed)");
+        warnings.push(format!(
+            "Fleet member '{name}' model '{model}' is not in providers[].models ({model}); \
+             sub-agents may fall back to another fleet model until the provider model list is updated."
+        ));
+    }
+    warnings
 }
 
 /// Diff two `skills` config sections and produce "skill X enabled/disabled"
@@ -482,6 +655,70 @@ mod tests {
         assert_eq!(incoming["providers"][0]["api_key"], "second-secret");
         assert_eq!(incoming["providers"][1]["api_key"], "first-secret");
         assert!(incoming["providers"][2]["api_key"].is_null());
+    }
+
+    fn cfg_with_provider(name: &str, models: &[&str]) -> bebok_core::config::ResolvedConfig {
+        bebok_core::config::ResolvedConfig {
+            providers: vec![bebok_llm::ProviderSpec {
+                name: name.to_string(),
+                models: models.iter().map(|m| m.to_string()).collect(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn fleet_model_warnings_flags_unlisted_model() {
+        let old_cfg = cfg_with_provider("deepseek", &["deepseek-chat"]);
+        let fleet = serde_json::json!({"members": [
+            {"name": "scout", "agent": "code", "model": "deepseek/deepseek-v4-flash"}
+        ]});
+        let warnings = fleet_model_warnings(&fleet, &old_cfg, None);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("'scout'"), "{}", warnings[0]);
+        assert!(
+            warnings[0].contains("'deepseek/deepseek-v4-flash'"),
+            "{}",
+            warnings[0]
+        );
+        assert!(
+            warnings[0].contains("providers[].models"),
+            "{}",
+            warnings[0]
+        );
+    }
+
+    #[test]
+    fn fleet_model_warnings_accepts_old_cfg_and_delta_providers() {
+        let old_cfg = cfg_with_provider("deepseek", &["deepseek-chat"]);
+        let fleet = serde_json::json!({"members": [
+            {"name": "a", "agent": "code", "model": "deepseek/deepseek-chat"},
+            {"name": "b", "agent": "ask", "model": "openai/gpt-4o-mini"}
+        ]});
+        let delta_providers = serde_json::json!([
+            {"name": "openai", "models": ["gpt-4o-mini"]}
+        ]);
+        assert!(fleet_model_warnings(&fleet, &old_cfg, Some(&delta_providers)).is_empty());
+        // Without the delta providers, member b is unlisted.
+        let warnings = fleet_model_warnings(&fleet, &old_cfg, None);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("'b'"), "{}", warnings[0]);
+    }
+
+    #[test]
+    fn fleet_model_warnings_skips_empty_heavy_and_missing_members() {
+        let old_cfg = bebok_core::config::ResolvedConfig::default();
+        let fleet = serde_json::json!({"members": [
+            {"name": "a", "agent": "code", "model": ""},
+            {"name": "b", "agent": "ask", "model": "heavy"},
+            {"name": "c", "agent": "plan", "model": "HEAVY"}
+        ]});
+        assert!(fleet_model_warnings(&fleet, &old_cfg, None).is_empty());
+        assert!(fleet_model_warnings(&serde_json::json!({}), &old_cfg, None).is_empty());
+        assert!(
+            fleet_model_warnings(&serde_json::json!({"members": []}), &old_cfg, None).is_empty()
+        );
     }
 
     /// The copilot OAuth client secret is a `_secret` key under `extra`: it must
