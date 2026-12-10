@@ -1349,6 +1349,8 @@ export const uk: Record<MessageKey, string> = {
   'ctx.openInExplorer': 'Відкрити в Оглядачі Bebok',
   'ctx.showInFileManagerRemote': 'Недоступно з віддаленим рушієм',
   'topbar.tutorial': 'Показати посібник',
+  'topbar.sharedSessions': 'Спільні сесії',
+  'topbar.sharedSessionsTitle': 'Сесії іншого Bebok, до яких ви приєдналися: {n}',
   'palette.startTutorial': 'Показати посібник',
   'tutorial.prev': 'Назад',
   'tutorial.next': 'Далі',

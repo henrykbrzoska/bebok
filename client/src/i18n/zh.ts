@@ -1345,6 +1345,8 @@ export const zh: Record<MessageKey, string> = {
   'ctx.openInExplorer': '在 Bebok 资源管理器中打开',
   'ctx.showInFileManagerRemote': '远程引擎不可用',
   'topbar.tutorial': '显示教程',
+  'topbar.sharedSessions': '共享会话',
+  'topbar.sharedSessionsTitle': '从其他 Bebok 加入的会话：{n}',
   'palette.startTutorial': '显示教程',
   'tutorial.prev': '上一步',
   'tutorial.next': '下一步',

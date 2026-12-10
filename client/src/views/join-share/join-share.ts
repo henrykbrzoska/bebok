@@ -26,6 +26,7 @@ import { FormsModule } from '@angular/forms';
 import { authFetch } from '../../core/auth.interceptor';
 import { DeepLinkService } from '../../core/deep-link.service';
 import { EngineClient } from '../../core/engine-client.service';
+import { JoinedSharesStore } from '../../core/joined-shares.store';
 import type { RemoteShare, RemoteShareMessage } from '../../core/engine.dtos';
 import { I18nService } from '../../i18n/i18n.service';
 import { CollabPanel } from '../../ui/collab-panel/collab-panel';
@@ -62,6 +63,7 @@ export class JoinShareView implements OnInit, OnDestroy {
   private readonly i18n = inject(I18nService);
   private readonly project = inject(ProjectSessionsStore);
   private readonly deepLinks = inject(DeepLinkService);
+  private readonly joinedStore = inject(JoinedSharesStore);
 
   readonly t = this.i18n.t.bind(this.i18n);
 
@@ -121,6 +123,7 @@ export class JoinShareView implements OnInit, OnDestroy {
       // Older engine without `/share/remote`: the form still works or errors.
       this.joined.set([]);
     }
+    this.joinedStore.set(this.joined());
   }
 
   async join(): Promise<void> {

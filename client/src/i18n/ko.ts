@@ -1345,6 +1345,8 @@ export const ko: Record<MessageKey, string> = {
   'ctx.openInExplorer': 'Bebok 탐색기에서 열기',
   'ctx.showInFileManagerRemote': '원격 엔진에서는 사용할 수 없음',
   'topbar.tutorial': '튜토리얼 보기',
+  'topbar.sharedSessions': '공유 세션',
+  'topbar.sharedSessionsTitle': '다른 Bebok에서 참여한 세션: {n}',
   'palette.startTutorial': '튜토리얼 보기',
   'tutorial.prev': '이전',
   'tutorial.next': '다음',

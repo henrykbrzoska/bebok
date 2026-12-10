@@ -93,6 +93,18 @@
   line-height: 1;
 }
 
+.chip.shared {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  text-decoration: none;
+}
+
+.shared-count {
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .chip.version {
   display: inline-flex;
   align-items: center;

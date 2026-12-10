@@ -8,6 +8,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { SessionMeta } from '../../core/engine.dtos';
+import { JoinedSharesStore } from '../../core/joined-shares.store';
 import { TutorialStore } from '../../core/tutorial.store';
 import { ChatSessionStore } from '../../views/chat/chat-session.store';
 import { ProjectSessionsStore } from '../shell/project-sessions.store';
@@ -32,9 +33,11 @@ describe('Topbar (F9-12 sub-agent breadcrumb)', () => {
   let currentSessionId: ReturnType<typeof signal<string | null>>;
   let sessions: ReturnType<typeof signal<SessionMeta[]>>;
   let chat: ChatSessionStore;
+  let joinedCount: ReturnType<typeof signal<number>>;
   let tutorial: { active: ReturnType<typeof signal<boolean>>; start: jasmine.Spy };
 
   beforeEach(() => {
+    joinedCount = signal(0);
     tutorial = { active: signal(false), start: jasmine.createSpy('start') };
     currentSessionId = signal<string | null>('child-1');
     sessions = signal<SessionMeta[]>([]);
@@ -56,6 +59,7 @@ describe('Topbar (F9-12 sub-agent breadcrumb)', () => {
         },
         { provide: ProjectSessionsStore, useValue: { sessions } },
         { provide: TutorialStore, useValue: tutorial },
+        { provide: JoinedSharesStore, useValue: { count: joinedCount } },
       ],
     });
     chat = TestBed.inject(ChatSessionStore);
@@ -109,5 +113,16 @@ describe('Topbar (F9-12 sub-agent breadcrumb)', () => {
     expect(host.querySelector('[data-tour="panels"]')).not.toBeNull();
     btn.click();
     expect(tutorial.start).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the Shared sessions chip only while a remote session is joined', () => {
+    const host = fixture.nativeElement as HTMLElement;
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="shared-sessions-chip"]')).toBeNull();
+    joinedCount.set(2);
+    fixture.detectChanges();
+    const chip = host.querySelector('[data-testid="shared-sessions-chip"]');
+    expect(chip?.getAttribute('href')).toBe('/join');
+    expect(chip?.nextElementSibling?.getAttribute('data-testid')).toBe('version-chip');
   });
 });

@@ -1349,6 +1349,8 @@ export const es: Record<MessageKey, string> = {
   'ctx.openInExplorer': 'Abrir en el Explorador de Bebok',
   'ctx.showInFileManagerRemote': 'No disponible con un motor remoto',
   'topbar.tutorial': 'Mostrar el tutorial',
+  'topbar.sharedSessions': 'Sesiones compartidas',
+  'topbar.sharedSessionsTitle': 'Sesiones de otro Bebok a las que te uniste: {n}',
   'palette.startTutorial': 'Mostrar el tutorial',
   'tutorial.prev': 'Atrás',
   'tutorial.next': 'Siguiente',
