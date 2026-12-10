@@ -113,6 +113,18 @@ const env = {
   [`AR_${TARGET}`]: `${zig} ar`,
 };
 
+// sccache wraps rustc only — the CC_*/CXX_* shims above stay unwrapped
+// (sccache must never wrap the zig shim, which rewrites --target=).
+// Auto-detect: explicit RUSTC_WRAPPER wins; otherwise use sccache from PATH
+// unless BEBOK_SCCACHE=0, so machines without sccache behave identically.
+if (!process.env.RUSTC_WRAPPER && process.env.BEBOK_SCCACHE !== '0') {
+  const probe = spawnSync('sccache', ['--version'], { encoding: 'utf8' });
+  if (!probe.error && probe.status === 0) {
+    env.RUSTC_WRAPPER = 'sccache';
+    console.log('· sccache detected (RUSTC_WRAPPER=sccache)');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // run
 // ---------------------------------------------------------------------------

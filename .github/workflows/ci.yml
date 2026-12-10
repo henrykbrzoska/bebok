@@ -27,6 +27,14 @@ jobs:
             target: x86_64-pc-windows-msvc
             skip_browser: ""
     runs-on: ${{ matrix.os }}
+    env:
+      # sccache compiler cache (binary via mozilla-actions/sccache-action below):
+      # 1G fits the GHA cache limits; rust-cache (target/) stays as-is.
+      # RUSTC_WRAPPER is set explicitly (not left to the action) so every
+      # cargo step is guaranteed to go through the cache.
+      SCCACHE_CACHE_SIZE: 1G
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -41,6 +49,10 @@ jobs:
             engine -> target
             client/src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
+      # Compiler-object cache (second layer next to rust-cache's target/):
+      # warms dependency objects (chromiumoxide, reqwest/rustls, tree-sitter*).
+      # CARGO_INCREMENTAL: 0 (global env above) is required for sccache hits.
+      - uses: mozilla-actions/sccache-action@v0.0.9
       - name: Format
         working-directory: engine
         run: cargo fmt --check
@@ -55,6 +67,9 @@ jobs:
         run: cargo test --workspace
         env:
           BEBOK_SKIP_BROWSER_TESTS: ${{ matrix.skip_browser }}
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats
 
   client:
     name: client (${{ matrix.os }})

@@ -1,0 +1,18 @@
+# Bebok engine workspace cargo config.
+#
+# sccache (compiler cache) is OPT-IN and env-driven: set
+#   RUSTC_WRAPPER=sccache
+# to enable it. Nothing is hardcoded here on purpose — a machine without
+# sccache installed must keep building normally. `scripts/bebok.mjs`
+# auto-detects sccache on PATH (unless BEBOK_SCCACHE=0) and CI enables it
+# via mozilla-actions/sccache-action. Install hint:
+#   cargo binstall sccache   (or a binary from mozilla/sccache releases;
+#   avoid `cargo install sccache` on Windows — compiling it takes long).
+#
+# Notes:
+# - dev/test profiles already use incremental = false + debug =
+#   "line-tables-only" (engine/Cargo.toml), which is what sccache requires.
+# - sccache wraps rustc only; the C compiler for ring/cc-rs (CC_* shims in
+#   scripts/check-windows.mjs) stays unwrapped.
+# - Optional tuning via env: SCCACHE_CACHE_SIZE (e.g. 5G locally, 1G in CI),
+#   SCCACHE_DIR (defaults are fine: ~/.cache/sccache / %LOCALAPPDATA%\Mozilla\sccache).
