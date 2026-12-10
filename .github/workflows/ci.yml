@@ -28,9 +28,13 @@ jobs:
             skip_browser: ""
     runs-on: ${{ matrix.os }}
     env:
-      # sccache compiler cache (via mozilla-actions/sccache-action below):
+      # sccache compiler cache (binary via mozilla-actions/sccache-action below):
       # 1G fits the GHA cache limits; rust-cache (target/) stays as-is.
+      # RUSTC_WRAPPER is set explicitly (not left to the action) so every
+      # cargo step is guaranteed to go through the cache.
       SCCACHE_CACHE_SIZE: 1G
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
