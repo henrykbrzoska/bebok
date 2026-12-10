@@ -151,10 +151,8 @@ export class ShareDialog implements OnDestroy {
 
   roleLabel(role: string): string {
     switch (role) {
-      case 'driver':
+      case 'collaborator':
         return this.t('share.roleDriver');
-      case 'asker':
-        return this.t('share.roleAsker');
       default:
         return this.t('share.roleViewer');
     }

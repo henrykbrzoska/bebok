@@ -2286,8 +2286,8 @@ export interface CreateShareBody {
   requireApproval?: boolean;
 }
 
-/** Roles a guest can be given. */
-export const SHARE_GUEST_ROLES: readonly string[] = ['viewer', 'asker', 'driver'];
+/** Roles a guest can be given (wire names of the engine's `share::Role`). */
+export const SHARE_GUEST_ROLES: readonly string[] = ['viewer', 'collaborator'];
 
 function pickString(source: Record<string, unknown>, ...keys: string[]): string | undefined {
   for (const key of keys) {
