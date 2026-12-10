@@ -58,6 +58,10 @@ foi lançado ainda.
 
 ![Configurações > General: compartilhamento de sessão por túnel ngrok e colaboração com convidados](../screenshots/settings-sharing.png)
 
+![Janela Share no chat: validade do convite, aprovação de convidados, convites e convidados](../screenshots/share-dialog.png)
+
+![Menu de contexto de uma pasta no Explorer](../screenshots/context-menu-explorer.png)
+
 ## Funcionalidades
 
 ### Chat

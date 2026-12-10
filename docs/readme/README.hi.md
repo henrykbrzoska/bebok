@@ -54,6 +54,10 @@ Bebok एक लोकल-फ़र्स्ट AI कोडिंग एजे�
 
 ![सेटिंग्स > General: ngrok टनल से सेशन साझा करना और मेहमानों के साथ सहयोग](../screenshots/settings-sharing.png)
 
+![चैट में Share डायलॉग: आमंत्रण की अवधि, मेहमान स्वीकृति, आमंत्रण और मेहमान](../screenshots/share-dialog.png)
+
+![Explorer में फ़ोल्डर का कॉन्टेक्स्ट मेनू](../screenshots/context-menu-explorer.png)
+
 ## सुविधाएँ
 
 ### चैट

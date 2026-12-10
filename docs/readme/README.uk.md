@@ -56,6 +56,10 @@ Angular лише відображає його. Клієнт працює як �
 
 ![Налаштування > General: спільний доступ до сесії через тунель ngrok і співпраця з гостями](../screenshots/settings-sharing.png)
 
+![Вікно Share у чаті: термін дії запрошення, схвалення гостей, запрошення та гості](../screenshots/share-dialog.png)
+
+![Контекстне меню теки в Explorer](../screenshots/context-menu-explorer.png)
+
 ## Можливості
 
 ### Чат

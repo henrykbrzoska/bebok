@@ -52,6 +52,10 @@ Bebok은 IDE가 내장된 로컬 우선 AI 코딩 에이전트입니다. Rust로
 
 ![설정 > General: ngrok 터널을 통한 세션 공유와 게스트 협업](../screenshots/settings-sharing.png)
 
+![채팅의 Share 대화상자: 초대 유효 기간, 게스트 승인, 초대와 게스트](../screenshots/share-dialog.png)
+
+![Explorer 폴더의 오른쪽 클릭 메뉴](../screenshots/context-menu-explorer.png)
+
 ## 기능
 
 ### 채팅

@@ -59,6 +59,10 @@ jest jeszcze wydane.
 
 ![Ustawienia > General: udostępnianie sesji przez tunel ngrok i współpraca z gośćmi](../screenshots/settings-sharing.png)
 
+![Okno Share w czacie: czas ważności zaproszenia, akceptacja gości, zaproszenia i goście](../screenshots/share-dialog.png)
+
+![Menu kontekstowe folderu w Explorerze](../screenshots/context-menu-explorer.png)
+
 ## Funkcje
 
 ### Czat

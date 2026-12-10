@@ -51,6 +51,10 @@ sidecar 形式打包），也可以在浏览器中连接你自己启动的引擎
 
 ![设置 > General：通过 ngrok 隧道共享会话以及与访客协作](../screenshots/settings-sharing.png)
 
+![聊天中的 Share 对话框：邀请有效期、访客审批、邀请和访客](../screenshots/share-dialog.png)
+
+![Explorer 中文件夹的右键菜单](../screenshots/context-menu-explorer.png)
+
 ## 功能
 
 ### 聊天
