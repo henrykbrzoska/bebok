@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Session sharing: guests can now work together with the host. Turn on
+  "Let guests collaborate" in Settings → General (off by default). When it is
+  on, a "Working together" panel in the Share dialog and in a joined session
+  shows who is there and who is working, which files are locked, and a chat
+  between host and guests whose messages can also go to the model's context.
+  Files being edited are locked automatically, and when two people's agents
+  want the same file, the other side is asked to hand it over, apply the
+  change, wait or reject. Switching it off releases every lock at once.
+
 ## 1.17.0 — 2026-12-09
 
 ### Features
