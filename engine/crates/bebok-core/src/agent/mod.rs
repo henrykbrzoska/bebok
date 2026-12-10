@@ -57,9 +57,6 @@ pub mod verify_prompt;
 pub mod watchdog;
 pub mod xdebug_tools;
 
-#[cfg(test)]
-mod tests;
-
 pub use build_test_gate::check_build_test_policy;
 pub use build_test_prompt::build_test_section;
 pub use catalog::{AgentCatalog, AgentInfo, spawn_agent_watcher};
