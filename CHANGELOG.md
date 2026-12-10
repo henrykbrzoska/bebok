@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Engine builds can now use sccache (`RUSTC_WRAPPER=sccache`, auto-detected
+  by `scripts/bebok.mjs` and `check-windows.mjs`, mandatory in CI via
+  mozilla-actions/sccache-action): faster rebuilds of unchanged
+  dependencies, no behaviour change on machines without sccache.
+
 ## 1.17.1 — 2026-12-10
 
 ### Features

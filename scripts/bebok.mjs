@@ -127,6 +127,30 @@ function cargoBin(name) {
   return findOnPath(name) ?? name;
 }
 
+// sccache (compiler cache) is opt-in and env-driven: nothing is hardcoded in
+// engine/.cargo/config.toml, so machines without sccache build normally.
+// Auto-detect: an explicit RUSTC_WRAPPER wins; otherwise use sccache from
+// PATH unless BEBOK_SCCACHE=0. Install: `cargo binstall sccache`
+// (or a mozilla/sccache release binary).
+function sccacheBin() {
+  return cargoBin('sccache');
+}
+
+function sccacheEnv() {
+  if (process.env.RUSTC_WRAPPER) return { RUSTC_WRAPPER: process.env.RUSTC_WRAPPER };
+  if (process.env.BEBOK_SCCACHE === '0') return {};
+  const bin = sccacheBin();
+  const found = path.isAbsolute(bin) ? existsSync(bin) : !!findOnPath(bin);
+  return found ? { RUSTC_WRAPPER: bin } : {};
+}
+
+async function sccacheStats() {
+  const bin = sccacheBin();
+  const found = path.isAbsolute(bin) ? existsSync(bin) : !!findOnPath(bin);
+  if (!found) return;
+  await runOptional(TAGS.cargo, bin, ['--show-stats']);
+}
+
 // ---------------------------------------------------------------------------
 // Process helpers
 // ---------------------------------------------------------------------------
@@ -387,12 +411,17 @@ async function buildEngine({ release = false, triple = null } = {}) {
   const args = ['build', '-p', 'bebok-server'];
   if (release) args.push('--release');
   if (triple) args.push('--target', triple);
-  await runStep(TAGS.cargo, cargoBin('cargo'), args, { cwd: ENGINE_DIR });
+  const env = sccacheEnv();
+  if (env.RUSTC_WRAPPER) log(`sccache: enabled via RUSTC_WRAPPER=${env.RUSTC_WRAPPER}`);
+  await runStep(TAGS.cargo, cargoBin('cargo'), args, { cwd: ENGINE_DIR, env });
   const bin = engineBinary(release ? 'release' : 'debug', triple);
   if (!existsSync(bin)) fail(`engine binary not found after build: ${bin}`);
   // Best-effort cleanup: drop artifact generations older than the size cap
   // so engine/target stops growing across builds (never fails the build).
+  // Independent layer from sccache (compiler objects in SCCACHE_DIR) —
+  // the sweep never touches the sccache cache.
   await sweepEngine();
+  if (env.RUSTC_WRAPPER) await sccacheStats();
   return bin;
 }
 
@@ -656,6 +685,8 @@ async function cmdDoctor() {
   add('tauri cli', !!tauriVer, tauriVer ?? 'client/node_modules/@tauri-apps/cli missing (npm ci in client/)', false);
   const sweep = probe(cargoBin('cargo-sweep'), ['sweep', '--version']);
   add('cargo-sweep', !!sweep, sweep ?? 'not installed (cargo install cargo-sweep) - engine/target auto-trim disabled', false);
+  const sccache = probe(cargoBin('sccache'), ['--version']);
+  add('sccache', !!sccache, sccache ?? 'not installed (cargo binstall sccache) - RUSTC_WRAPPER disabled', false);
 
   if (isWin) {
     const keys = [
@@ -722,6 +753,9 @@ commands
 
 flags (sweep)
   --dry-run        only report what would be removed
+
+env (engine builds)
+  RUSTC_WRAPPER=sccache   opt-in compiler cache (auto-detected on PATH; BEBOK_SCCACHE=0 to skip)
 
 flags (full-build-dev / engine / client)
   --port <n>          engine port            (default ${DEFAULT_ENGINE_PORT})
