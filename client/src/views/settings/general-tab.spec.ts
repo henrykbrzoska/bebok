@@ -7,11 +7,13 @@
  */
 
 import { provideZonelessChangeDetection } from '@angular/core';
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import { EngineClient } from '../../core/engine-client.service';
 import { I18nService } from '../../i18n/i18n.service';
 import { ToastStore } from '../../ui/toast/toast.store';
+import { ProjectsStore } from '../../core/projects.store';
 import { GeneralTab, pluginUpdateErrorKey } from './general-tab';
 import { SettingsStore } from './settings.store';
 
@@ -72,7 +74,20 @@ describe('GeneralTab plugin update button (Plan B)', () => {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
       imports: [GeneralTab],
-      providers: [provideZonelessChangeDetection(), SettingsStore],
+      providers: [
+        provideZonelessChangeDetection(),
+        SettingsStore,
+        {
+          provide: ProjectsStore,
+          useValue: {
+            projects: signal([
+              { id: 'cur', name: 'Current', path: 'C:/tmp/project', added_at: 1, last_opened_at: 1, pinned: false },
+              { id: 'src', name: 'Source', path: 'C:/tmp/source', added_at: 2, last_opened_at: 2, pinned: false },
+            ]),
+            refresh: jasmine.createSpy('refresh').and.resolveTo(undefined),
+          },
+        },
+      ],
     });
     engine = TestBed.inject(EngineClient);
     i18n = TestBed.inject(I18nService);
@@ -419,5 +434,114 @@ describe('GeneralTab updateLabel registry-target versions', () => {
     expect(component.updateLabel(component.rows()[0])).toBe(
       `${i18n.t('settings.pluginUpdate')} v2.0.0`,
     );
+  });
+});
+
+/**
+ * Copy config from another project: the card lists registry projects minus
+ * the current one, the confirm dialog gates the destructive replace, and
+ * `confirmCopy()` posts to `POST /config/copy`, toasts and reloads.
+ */
+describe('GeneralTab copy config from other project', () => {
+  let fixture: ComponentFixture<GeneralTab>;
+  let component: GeneralTab;
+  let engine: EngineClient;
+  let i18n: I18nService;
+  let toasts: ToastStore;
+
+  async function setupCopy(): Promise<void> {
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({
+      imports: [GeneralTab],
+      providers: [
+        provideZonelessChangeDetection(),
+        SettingsStore,
+        {
+          provide: ProjectsStore,
+          useValue: {
+            projects: signal([
+              { id: 'cur', name: 'Current', path: 'C:/tmp/project', added_at: 1, last_opened_at: 1, pinned: false },
+              { id: 'src', name: 'Source', path: 'C:/tmp/source', added_at: 2, last_opened_at: 2, pinned: false },
+            ]),
+            refresh: jasmine.createSpy('refresh').and.resolveTo(undefined),
+          },
+        },
+      ],
+    });
+    engine = TestBed.inject(EngineClient);
+    i18n = TestBed.inject(I18nService);
+    i18n.setLanguage('en');
+    toasts = TestBed.inject(ToastStore);
+    toasts.clear();
+    spyOn(engine, 'connect').and.returnValue(Promise.resolve({ baseUrl: 'http://x' } as never));
+    spyOn(engine, 'pluginRegistry').and.returnValue(Promise.resolve(REGISTRY as never));
+    spyOn(engine, 'listPlugins').and.returnValue(
+      Promise.resolve({ declared: [] } as never),
+    );
+    spyOn(engine, 'getIndexStatus').and.returnValue(
+      Promise.resolve({ status: 'ready', files: 0, symbols: 0 }),
+    );
+    fixture = TestBed.createComponent(GeneralTab);
+    component = fixture.componentInstance;
+    component.store.directory.set('C:/tmp/project');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+  }
+
+  function host(): HTMLElement {
+    return fixture.nativeElement as HTMLElement;
+  }
+
+  afterEach(() => fixture?.destroy());
+
+  it('lists registry projects minus the current one', async () => {
+    await setupCopy();
+    expect(component.copySourceProjects().map((p) => p.path)).toEqual(['C:/tmp/source']);
+    const options = [...host().querySelectorAll('[data-testid="copy-config-source"] option')]
+      .map((o) => (o as HTMLOptionElement).value)
+      .filter((v) => v !== '');
+    expect(options).toEqual(['C:/tmp/source']);
+  });
+
+  it('cancel closes the dialog without calling the API', async () => {
+    await setupCopy();
+    const spy = spyOn(engine, 'copyConfig').and.returnValue(Promise.resolve({} as never));
+    component.copySourcePath.set('C:/tmp/source');
+    component.openCopyConfirm();
+    expect(component.copyConfirmOpen()).toBeTrue();
+    fixture.detectChanges();
+    expect(host().querySelector('[data-testid="copy-config-confirm-dialog"]')).not.toBeNull();
+    component.cancelCopy();
+    expect(component.copyConfirmOpen()).toBeFalse();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('confirm posts to the engine, toasts success and reloads the store', async () => {
+    await setupCopy();
+    const spy = spyOn(engine, 'copyConfig').and.returnValue(Promise.resolve({} as never));
+    const reload = spyOn(component.store, 'reload').and.returnValue(Promise.resolve());
+    component.copySourcePath.set('C:/tmp/source');
+    await component.confirmCopy();
+    expect(spy).toHaveBeenCalledWith('C:/tmp/project', 'C:/tmp/source');
+    expect(component.copyConfirmOpen()).toBeFalse();
+    expect(reload).toHaveBeenCalled();
+    expect(toasts.toasts()[toasts.toasts().length - 1].kind).toBe('success');
+    expect(toasts.toasts()[toasts.toasts().length - 1].text).toBe(
+      i18n.t('settings.copyConfigDone'),
+    );
+  });
+
+  it('an engine failure keeps the dialog open and shows a danger toast', async () => {
+    await setupCopy();
+    spyOn(engine, 'copyConfig').and.returnValue(Promise.reject(new Error('boom 400')));
+    component.copySourcePath.set('C:/tmp/source');
+    component.copyConfirmOpen.set(true);
+    await component.confirmCopy();
+    expect(component.copyConfirmOpen()).toBeTrue();
+    expect(component.copyError()).toContain('boom 400');
+    const toast = toasts.toasts()[toasts.toasts().length - 1];
+    expect(toast.kind).toBe('danger');
+    expect(toast.text).toBe(i18n.t('settings.copyConfigError', { msg: 'boom 400' }));
   });
 });

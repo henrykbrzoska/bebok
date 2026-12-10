@@ -341,7 +341,10 @@ impl Provider for CliProvider {
         bebok_llm::Transport::AgenticCli {
             // Bebok's tools reach the CLI as the `bebok` MCP server when the
             // backend can mount one and the managed profile gates it.
-            bebok_tools: self.backend.capabilities().mcp && self.spec.bebok_mcp_active(),
+            bebok_tools: {
+                let caps = self.backend.capabilities();
+                caps.mcp && self.spec.bebok_mcp_active_for(caps.permission_hooks)
+            },
             native_tools: true,
             mcp_name_prefix: self.backend.mcp_name_prefix(),
         }
@@ -583,6 +586,26 @@ pub fn build_provider_for_turn(
 /// How long the model-listing command may take before the fallback is used.
 const LIST_MODELS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// Run the backend's own model-listing command ([`CliBackend::models_args`],
+/// e.g. `codex debug models`) with `binary` and parse it. Empty when the
+/// backend has no such command, it fails, times out or prints nothing usable.
+pub async fn query_cli_models(backend: &dyn CliBackend, binary: &std::path::Path) -> Vec<String> {
+    let Some(args) = backend.models_args() else {
+        return Vec::new();
+    };
+    let Some(out) = runner::capture_stdout(binary, args, LIST_MODELS_TIMEOUT).await else {
+        return Vec::new();
+    };
+    let models = backend.parse_models(&out);
+    if models.is_empty() {
+        tracing::debug!(
+            backend = backend.id(),
+            "CLI model listing printed no models"
+        );
+    }
+    models
+}
+
 /// Model ids for a CLI provider (the GUI's "check available models" button).
 ///
 /// Asks the CLI itself when its backend has a listing command
@@ -595,18 +618,16 @@ pub async fn list_cli_models(spec: &bebok_llm::ProviderSpec) -> Result<Vec<Strin
     let backend = crate::backends::backend_for(&cli_spec.backend)
         .ok_or_else(|| CliError::UnknownBackend(cli_spec.backend.clone()).to_string())?;
 
-    if let Some(args) = backend.models_args()
-        && let Ok(binary) = runner::resolve_program(backend.as_ref(), &cli_spec)
-        && let Some(out) = runner::capture_stdout(&binary, args, LIST_MODELS_TIMEOUT).await
-    {
-        let models = backend.parse_models(&out);
+    if let Ok(binary) = runner::resolve_program(backend.as_ref(), &cli_spec) {
+        let models = query_cli_models(backend.as_ref(), &binary).await;
         if !models.is_empty() {
             return Ok(models);
         }
-        tracing::debug!(
-            backend = backend.id(),
-            "CLI model listing printed no models"
-        );
+    }
+
+    let local = backend.local_models();
+    if !local.is_empty() {
+        return Ok(local);
     }
 
     if spec.models.is_empty() {

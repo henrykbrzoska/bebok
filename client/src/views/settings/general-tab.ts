@@ -25,6 +25,7 @@ import {
 import { EngineClient } from '../../core/engine-client.service';
 import { MessageKey } from '../../i18n';
 import { I18nService } from '../../i18n/i18n.service';
+import { ProjectsStore } from '../../core/projects.store';
 import { ToastStore } from '../../ui/toast/toast.store';
 import { SettingsStore } from './settings.store';
 import { CodeFeaturesCard } from './code-features-card';
@@ -57,6 +58,7 @@ export class GeneralTab implements OnDestroy {
   private readonly router = inject(Router);
 
   readonly store = inject(SettingsStore);
+  readonly projectsStore = inject(ProjectsStore);
   readonly chatStore = inject(ChatSessionStore);
   readonly t = this.i18n.t.bind(this.i18n);
 
@@ -139,6 +141,34 @@ export class GeneralTab implements OnDestroy {
     });
   });
 
+  /** Copy-config drafts: selected source path, confirm dialog, busy + error. */
+  readonly copySourcePath = signal('');
+  readonly copyConfirmOpen = signal(false);
+  readonly copyBusy = signal(false);
+  readonly copyError = signal<string | null>(null);
+
+  /**
+   * Registry projects minus the current one (trimmed, case-insensitive —
+   * same normalisation as `ProjectsStore.findByPath`).
+   */
+  readonly copySourceProjects = computed(() => {
+    const current = (this.store.directory() ?? '').trim().toLowerCase();
+    return this.projectsStore
+      .projects()
+      .filter((p) => p.path.trim().toLowerCase() !== current);
+  });
+
+  /** Display label of the selected source (name + path). */
+  copySourceLabel(path: string): string {
+    const entry = this.copySourceProjects().find((p) => p.path === path);
+    if (!entry) {
+      return path;
+    }
+    return entry.name && entry.name !== entry.path
+      ? `${entry.name} (${entry.path})`
+      : entry.path;
+  }
+
   constructor() {
     // A project switch while Settings is open reloads the plugin list and
     // the index card for the new project (otherwise both keep showing the
@@ -150,8 +180,12 @@ export class GeneralTab implements OnDestroy {
           this.indexStatus.set(null);
           this.indexError.set(null);
           this.consecutiveFailures = 0;
+          this.copySourcePath.set('');
+          this.copyConfirmOpen.set(false);
+          this.copyError.set(null);
           void this.refreshPlugins();
           void this.refreshIndexStatus();
+          void this.projectsStore.refresh();
         }
       },
       { allowSignalWrites: true },
@@ -171,6 +205,7 @@ export class GeneralTab implements OnDestroy {
     void this.refreshPlugins();
     void this.refreshIndexStatus();
     void this.probeShare();
+    void this.projectsStore.refresh();
     // Poll while the tab is open so `indexing` flips to `ready` without
     // manual refresh (same on-init + background pattern as the plugin list).
     this.indexPoll = setInterval(() => {
@@ -397,6 +432,51 @@ export class GeneralTab implements OnDestroy {
 
   navigateStats(): void {
     void this.router.navigate(['/stats']);
+  }
+
+  /** Open the copy-config confirm dialog when a source project is selected. */
+  openCopyConfirm(): void {
+    if (this.copyBusy() || !this.copySourcePath()) {
+      return;
+    }
+    this.copyError.set(null);
+    this.copyConfirmOpen.set(true);
+  }
+
+  /** Close the confirm dialog without copying. */
+  cancelCopy(): void {
+    if (this.copyBusy()) {
+      return;
+    }
+    this.copyConfirmOpen.set(false);
+  }
+
+  /**
+   * Copy the source project's config scope into the current project
+   * (`POST /config/copy`): the target scope is fully replaced, model keys
+   * go to the global scope. Secrets travel DB-to-DB on the engine.
+   */
+  async confirmCopy(): Promise<void> {
+    const dir = this.store.directory();
+    const source = this.copySourcePath();
+    if (!dir || !source || this.copyBusy()) {
+      return;
+    }
+    this.copyBusy.set(true);
+    this.copyError.set(null);
+    try {
+      await this.engine.connect();
+      await this.engine.copyConfig(dir, source);
+      this.copyConfirmOpen.set(false);
+      this.toasts.show(this.t('settings.copyConfigDone'), { kind: 'success' });
+      await this.store.reload();
+    } catch (err) {
+      const msg = describeError(err);
+      this.copyError.set(msg);
+      this.toasts.show(this.t('settings.copyConfigError', { msg }), { kind: 'danger' });
+    } finally {
+      this.copyBusy.set(false);
+    }
   }
 
   async refreshPlugins(): Promise<void> {

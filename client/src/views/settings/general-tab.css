@@ -59,6 +59,27 @@
   color: var(--warning);
 }
 
+/* Copy config from another project: source picker + confirm dialog. */
+.copy-actions {
+  display: flex;
+  gap: var(--space-8);
+  align-items: center;
+  margin-top: var(--space-10);
+}
+
+.copy-confirm {
+  margin-top: var(--space-12);
+  padding: var(--space-12);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-control-sm);
+  background: var(--surface-2);
+}
+
+.copy-confirm-title {
+  font-weight: 600;
+  margin: 0 0 var(--space-8);
+}
+
 
 /* PR1 host: session sharing card (invites / guests / tunnel). */
 

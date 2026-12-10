@@ -67,8 +67,9 @@ pub struct CliSpec {
     pub system_prompt_mode: SystemPromptMode,
     /// `extra.bebok_tools` (default **true**): mount Bebok's own tools in the
     /// CLI as the `bebok` MCP server (`bebok-server mcp`). Only takes effect
-    /// in a managed profile (`bebok` / `isolated`), where Bebok's `PreToolUse`
-    /// hook gates every call; see [`CliSpec::bebok_mcp_active`].
+    /// in a managed profile (`bebok` / `isolated`), gated by Bebok's hooks or,
+    /// for a CLI without them, by `allow_write` / the read-only mount; see
+    /// [`CliSpec::bebok_mcp_active_for`].
     pub bebok_tools: bool,
 }
 
@@ -212,13 +213,42 @@ impl CliSpec {
         })
     }
 
-    /// Whether Bebok's tools are mounted as the CLI's `bebok` MCP server.
+    /// Whether Bebok's tools are mounted as the CLI's `bebok` MCP server, for
+    /// a backend that does (`has_hooks = true`) or does not have Bebok's
+    /// permission hooks ([`crate::backend::CliCapabilities::permission_hooks`]).
     ///
-    /// SECURITY: the MCP server runs every call without asking (the client is
-    /// the gatekeeper), so the bridge exists only where Bebok's own hook gates
-    /// the CLI's tool calls: the managed profiles. `user` mode has no hooks.
-    pub fn bebok_mcp_active(&self) -> bool {
-        self.bebok_tools && self.profile != ProfileMode::User
+    /// Rule: `bebok_tools && profile != user && (has_hooks || allow_write ||
+    /// read-only mount)`.
+    ///
+    /// SECURITY: `bebok-server mcp` runs every call without asking (the client
+    /// is the gatekeeper), so mounting it needs *some* gate:
+    /// * `user` profile: never. Bebok does not own the CLI's configuration
+    ///   there, so it cannot vouch for what else is mounted or allowed.
+    /// * hooks (Claude Code): the `PreToolUse` hook gates every MCP call
+    ///   through Bebok's permission engine.
+    /// * no hooks, `allow_write = true`: the user explicitly opted in to
+    ///   ungated writes; the CLI's own edits bypass Bebok the same way, so the
+    ///   bridge adds no new authority.
+    /// * no hooks, `allow_write = false`: the turn runs with `req.write =
+    ///   false` and every backend mounts the server through
+    ///   `backends::claude::bebok_mcp_server(cwd, req.write)`, which adds
+    ///   `--read-only` and drops every mutating Bebok tool
+    ///   ([`Self::bebok_mcp_read_only`]). A new backend MUST mount through
+    ///   that helper (or pass `--read-only` itself) to qualify.
+    ///
+    /// `allow_write` stays false by default and the `extra.args` bypass
+    /// denylist in [`Self::from_extra`] is unchanged.
+    pub fn bebok_mcp_active_for(&self, has_hooks: bool) -> bool {
+        self.bebok_tools
+            && self.profile != ProfileMode::User
+            && (has_hooks || self.allow_write || self.bebok_mcp_read_only())
+    }
+
+    /// Whether the `bebok` MCP server is mounted with `--read-only`: exactly
+    /// when the turn may not write (`req.write` mirrors `allow_write`, see
+    /// `provider.rs`), matching `bebok_mcp_server(cwd, write)`.
+    pub fn bebok_mcp_read_only(&self) -> bool {
+        !self.allow_write
     }
 
     /// The turn timeout.
@@ -249,20 +279,46 @@ mod tests {
         assert_eq!(spec.max_turns, None);
         assert!(spec.args.is_empty());
         assert!(spec.bebok_tools, "Bebok's tools are mounted by default");
-        assert!(spec.bebok_mcp_active());
+        assert!(spec.bebok_mcp_active_for(true));
+        assert!(spec.bebok_mcp_active_for(false), "read-only mount suffices");
+        assert!(spec.bebok_mcp_read_only());
     }
 
     #[test]
     fn bebok_tools_can_be_disabled_and_never_bridge_in_user_mode() {
         let off = CliSpec::from_extra(&extra(json!({ "backend": "claude", "bebok_tools": false })))
             .unwrap();
-        assert!(!off.bebok_mcp_active());
+        assert!(!off.bebok_mcp_active_for(true));
+        assert!(!off.bebok_mcp_active_for(false));
         let user =
             CliSpec::from_extra(&extra(json!({ "backend": "claude", "profile": "user" }))).unwrap();
         assert!(user.bebok_tools);
         assert!(
-            !user.bebok_mcp_active(),
+            !user.bebok_mcp_active_for(true),
             "user mode has no hook to gate MCP calls"
+        );
+        assert!(!user.bebok_mcp_active_for(false));
+    }
+
+    #[test]
+    fn hookless_backends_bridge_read_only_or_with_explicit_write() {
+        let ro = CliSpec::from_extra(&extra(json!({ "backend": "grok" }))).unwrap();
+        assert!(ro.bebok_mcp_active_for(false));
+        assert!(
+            ro.bebok_mcp_read_only(),
+            "no hooks, no write: read-only mount"
+        );
+        let rw =
+            CliSpec::from_extra(&extra(json!({ "backend": "grok", "allow_write": true }))).unwrap();
+        assert!(rw.bebok_mcp_active_for(false));
+        assert!(!rw.bebok_mcp_read_only());
+        let isolated_user = CliSpec::from_extra(&extra(json!({
+            "backend": "copilot", "profile": "user", "allow_write": true
+        })))
+        .unwrap();
+        assert!(
+            !isolated_user.bebok_mcp_active_for(false),
+            "user mode never bridges"
         );
     }
 

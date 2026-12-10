@@ -8,12 +8,23 @@
 //! as `--rules`, and permissions as `--permission-mode` plus `--allow` /
 //! `--disallowed-tools` rules.
 //!
-//! Verified against `grok` 1.0.89. Tool names differ from Claude's
+//! Checked against `grok` 1.0.104 (argv, `--help`, `grok models`,
+//! `~/.grok/models_cache.json`). Tool names differ from Claude's
 //! (`run_terminal_command`, `search_replace`, `write`), and the tool input of
 //! unknown tools is shown as compact JSON.
 //!
 //! Limitations versus the Claude backend: no managed profile / permission
-//! hooks (Grok has its own `.grok/config.toml`), and no image input.
+//! hooks (Grok has its own `.grok/config.toml`) and no mid-turn input (the
+//! headless mode does not keep stdin open).
+//!
+//! Images: a prompt with image blocks is written as `prompt.json`, an array of
+//! ACP content blocks (`text` / `image` with `mimeType` + base64 `data`), and
+//! passed through `--prompt-file`; a text-only prompt stays `prompt.txt`.
+//!
+//! NOT verified end-to-end (the test machine has no `grok login`): that the
+//! model actually receives the images from `prompt.json`, the token deltas of
+//! `--include-partial-messages`, and a full MCP round trip through the
+//! per-turn plugin. Only the argv / file shapes are covered by unit tests.
 //!
 //! Bebok's tools: Grok has no per-turn `--mcp-config`, but the top-level
 //! command accepts `--plugin-dir` (hidden from `--help`; verified on 1.0.104).
@@ -23,11 +34,11 @@
 
 use crate::backend::{
     CliBackend, CliCapabilities, CliError, CliEvent, CliProbe, CliRequest, CliStreamState,
-    ToolReadiness, TurnScratch,
+    PromptBlock, ToolReadiness, TurnScratch,
 };
 use crate::backends::claude::{ClaudeBackend, bebok_mcp_server};
 use crate::spec::CliSpec;
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// Bytes of system prompt allowed on the command line (`--rules`).
 const ARGV_TEXT_BUDGET: usize = if cfg!(windows) { 6_000 } else { 100_000 };
@@ -92,10 +103,10 @@ fn parse_semver(line: &str) -> Option<(u64, u64, u64)> {
 }
 
 /// Whether this turn mounts Bebok's tools: the profile gates them (see
-/// [`CliSpec::bebok_mcp_active`]; `user` mode never gets them) and the binary
+/// [`CliSpec::bebok_mcp_active_for`]; `user` mode never gets them) and the binary
 /// is new enough to accept `--plugin-dir`.
 fn bebok_mcp_mounted(spec: &CliSpec, probe: &CliProbe) -> bool {
-    spec.bebok_mcp_active()
+    spec.bebok_mcp_active_for(false)
         && probe
             .features()
             .version
@@ -128,6 +139,70 @@ fn write_bebok_plugin(
         .ok_or_else(|| CliError::Scratch("plugin dir has no parent".to_string()))
 }
 
+/// Model ids from `grok models`: the `- ` / `* ` lines after the
+/// `Available models:` header, without the ` (default)` marker.
+fn parse_models_list(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .skip_while(|line| !line.trim().starts_with("Available models:"))
+        .skip(1)
+        .filter_map(|line| {
+            let line = line.trim();
+            let id = line
+                .strip_prefix("- ")
+                .or_else(|| line.strip_prefix("* "))?;
+            let id = id.trim();
+            let id = id.strip_suffix("(default)").unwrap_or(id).trim();
+            (!id.is_empty()).then(|| id.to_string())
+        })
+        .collect()
+}
+
+/// Model ids from Grok's `models_cache.json`: the keys of the `models` map,
+/// sorted.
+fn parse_models_cache(text: &str) -> Vec<String> {
+    let Ok(v) = serde_json::from_str::<Value>(text) else {
+        return Vec::new();
+    };
+    let Some(models) = v.get("models").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> = models
+        .keys()
+        .map(|k| k.trim())
+        .filter(|k| !k.is_empty())
+        .map(str::to_string)
+        .collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// The prompt as a JSON array of ACP content blocks, or `None` when it
+/// carries no image (a text-only prompt stays plain text, so a prompt that
+/// merely looks like JSON is never parsed as ACP).
+fn acp_prompt_json(blocks: &[PromptBlock]) -> Option<String> {
+    if !blocks
+        .iter()
+        .any(|b| matches!(b, PromptBlock::Image { .. }))
+    {
+        return None;
+    }
+    let content: Vec<Value> = blocks
+        .iter()
+        .filter_map(|block| match block {
+            PromptBlock::Text(text) if text.is_empty() => None,
+            PromptBlock::Text(text) => Some(json!({ "type": "text", "text": text })),
+            PromptBlock::Image { media_type, data } => Some(json!({
+                "type": "image",
+                "mimeType": media_type,
+                "data": data,
+            })),
+        })
+        .collect();
+    Some(Value::Array(content).to_string())
+}
+
 pub struct GrokBackend;
 
 impl CliBackend for GrokBackend {
@@ -146,8 +221,14 @@ impl CliBackend for GrokBackend {
             system_prompt: true,
             tool_events: true,
             usage: true,
-            images: false,
-            mcp: false,
+            // `prompt.json` with ACP image blocks (see `acp_prompt_json`).
+            // Shape unit-tested only; acceptance by the model is unverified
+            // until a `grok login` machine runs it.
+            images: true,
+            // Bebok's tools mount through `--plugin-dir` (grok >= 1.0.104,
+            // version-gated in `bebok_tools_readiness` / `bebok_mcp_mounted`).
+            mcp: true,
+            permission_hooks: false,
         }
     }
 
@@ -164,6 +245,31 @@ impl CliBackend for GrokBackend {
             "grok-4.6".to_string(),
             "grok-4.5".to_string(),
         ]
+    }
+
+    /// The model list Grok cached for the signed-in account
+    /// (`$GROK_HOME/models_cache.json`, default `~/.grok`).
+    fn local_models(&self) -> Vec<String> {
+        let home = std::env::var_os("GROK_HOME")
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+            .or_else(|| dirs::home_dir().map(|h| h.join(".grok")));
+        let Some(path) = home.map(|h| h.join("models_cache.json")) else {
+            return Vec::new();
+        };
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|text| parse_models_cache(&text))
+            .unwrap_or_default()
+    }
+
+    /// `grok models` prints `Available models:` followed by `- <id>` lines.
+    fn models_args(&self) -> Option<&'static [&'static str]> {
+        Some(&["models"])
+    }
+
+    fn parse_models(&self, stdout: &str) -> Vec<String> {
+        parse_models_list(stdout)
     }
 
     fn binary_names(&self) -> &'static [&'static str] {
@@ -209,7 +315,12 @@ impl CliBackend for GrokBackend {
     ) -> Result<(String, Vec<String>), CliError> {
         // The prompt goes through a file: no argv size limit, no quoting.
         // `--prompt-file` is the single-turn (headless) form, like `-p`.
-        let prompt_path = scratch.write_file("prompt.txt", &req.prompt)?;
+        // With images the file is `prompt.json` (ACP content blocks); a
+        // text-only prompt stays `prompt.txt` so it is never read as JSON.
+        let prompt_path = match acp_prompt_json(&req.blocks) {
+            Some(body) => scratch.write_file("prompt.json", &body)?,
+            None => scratch.write_file("prompt.txt", &req.prompt)?,
+        };
         let mut args: Vec<String> = vec![
             "--prompt-file".to_string(),
             prompt_path.to_string_lossy().into_owned(),
@@ -415,6 +526,81 @@ mod tests {
         let i = a.iter().position(|x| x == "--system-prompt-file").unwrap();
         let body = std::fs::read_to_string(&a[i + 1]).unwrap();
         assert_eq!(body.len(), ARGV_TEXT_BUDGET + 1);
+    }
+
+    /// The `--prompt-file` path; the scratch dir is returned so it outlives
+    /// the read.
+    fn prompt_file(req: &CliRequest) -> (PathBuf, TurnScratch) {
+        let mut scratch = TurnScratch::default();
+        let a = GrokBackend
+            .build_command(&spec(), req, &CliProbe::new(String::new()), &mut scratch)
+            .unwrap()
+            .1;
+        let i = a.iter().position(|x| x == "--prompt-file").unwrap();
+        (PathBuf::from(&a[i + 1]), scratch)
+    }
+
+    #[test]
+    fn text_only_prompt_stays_plain_text_even_when_it_looks_like_json() {
+        let mut req = request(false);
+        req.prompt = r#"[{"type":"text","text":"hi"}]"#.into();
+        req.blocks = vec![PromptBlock::Text(req.prompt.clone())];
+        let (path, _scratch) = prompt_file(&req);
+        assert_eq!(path.file_name().unwrap(), "prompt.txt");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), req.prompt);
+    }
+
+    #[test]
+    fn image_prompt_is_written_as_acp_content_blocks() {
+        let mut req = request(false);
+        req.blocks = vec![
+            PromptBlock::Text("describe".into()),
+            PromptBlock::Image {
+                media_type: "image/png".into(),
+                data: "iVBORw0K".into(),
+            },
+            PromptBlock::Text(String::new()),
+        ];
+        let (path, _scratch) = prompt_file(&req);
+        assert_eq!(path.file_name().unwrap(), "prompt.json");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            v,
+            json!([
+                { "type": "text", "text": "describe" },
+                { "type": "image", "mimeType": "image/png", "data": "iVBORw0K" },
+            ])
+        );
+        assert!(GrokBackend.capabilities().images);
+    }
+
+    #[test]
+    fn models_list_is_parsed_after_the_header() {
+        let out = "Logged in as x\n- not-a-model\nAvailable models:\n  - grok-4.7 (default)\n  * grok-code-fast\n\n  -   \nsome footer\n";
+        assert_eq!(
+            GrokBackend.parse_models(out),
+            vec!["grok-4.7".to_string(), "grok-code-fast".to_string()]
+        );
+        assert!(GrokBackend.parse_models("no header\n- grok-4\n").is_empty());
+        assert_eq!(GrokBackend.models_args(), Some(&["models"][..]));
+    }
+
+    #[test]
+    fn models_cache_keys_are_sorted() {
+        let text = r#"{"models":{"grok-b":{},"grok-a":{"x":1}},"fetched_at":1}"#;
+        assert_eq!(
+            parse_models_cache(text),
+            vec!["grok-a".to_string(), "grok-b".to_string()]
+        );
+        assert!(parse_models_cache("not json").is_empty());
+        assert!(parse_models_cache(r#"{"models":[]}"#).is_empty());
+    }
+
+    #[test]
+    fn mcp_capability_is_on_without_permission_hooks() {
+        let caps = GrokBackend.capabilities();
+        assert!(caps.mcp);
+        assert!(!caps.permission_hooks);
     }
 
     #[test]

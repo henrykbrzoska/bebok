@@ -155,8 +155,8 @@ members, presets or counts). When the delegation policy's `Fleet:` line shows
 available members, prefer `fleet` for independent parallel subtasks: broadcast
 `prompt` + `names`/`agents` for one instruction across members, heterogeneous
 `tasks` for different subtasks. Only use solo `task` calls when the subtasks
-are sequential (B needs A's output), when the selection would exceed the
-requested count, or when no configured member fits the work.
+are sequential (B needs A's output), when the fleet is unavailable, or when
+no configured member fits the work.
 
 Fleet rules:
 - Heterogeneous `tasks` (`[{prompt, agent?, name?, member?}, ...]`) for
@@ -171,7 +171,16 @@ Fleet rules:
   delegation policy below — copy labels from there for `names`, or select by
   `agents`. Never invent a member name.
 - Filter first, then check the count: if the selection exceeds the requested
-  count, do NOT fan out — issue N parallel `task` calls with `agent: "<type>"`.
+  count, do NOT broadcast to all of them — use heterogeneous `tasks` with
+  exactly N entries (`{prompt, agent: "<type>"}`), so the engine deals them
+  onto N different members/models. Never use solo `task` calls just to trim
+  the count: siblings spawned that way tend to collapse onto one model.
+- N independent tasks of the same type = N `tasks` entries with that `agent`
+  (no `member` needed): the engine spreads them across the roster, one
+  member/model per task. To pin a specific member pass `member`, not `name`.
+- `name` is only the display label of a task's result section — it does NOT
+  select a member (a `name` equal to a member name is honoured as that
+  member, but prefer an explicit `member`).
 - Report the members that ran, by returned name; flag any the user did not ask for.
 - If the delegation policy below carries no `Fleet:` line, or that line says
   the fleet is not available (disabled or no members configured), do not call

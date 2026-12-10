@@ -293,6 +293,38 @@ emitted and are refused in `extra.args`. Not yet checked against a live binary: 
 order of `exec … resume`, and the exact `item.*` field names (unknown fields degrade to
 empty strings, unknown item types to a generic tool row).
 
+## Parity matrix
+
+Goal: every CLI backend offers what the Claude backend offers, **except permission
+hooks**. Claude Code stays the only backend with Bebok's `PreToolUse` gate
+(`CliCapabilities::permission_hooks`). Without hooks, the MCP bridge is gated by the
+posture of the server itself: `CliSpec::bebok_mcp_active_for(has_hooks)` mounts it when
+`bebok_tools && profile != user && (has_hooks || allow_write || read-only mount)`, and a
+turn without `allow_write` always mounts `bebok-server mcp --read-only` through the shared
+`bebok_mcp_server` helper.
+
+Cell format: **now → after parity**. "—" means not planned.
+
+| Feature | Claude | Grok | Copilot | Codex ¹ |
+|---|---|---|---|---|
+| Managed profile (`profile_writer`) | yes | no → yes (own config, no hooks) | no → yes (own config, no hooks) | no → yes (own config, no hooks) |
+| Permission hooks | yes | no → — | no → — | no → — |
+| MCP bridge (Bebok tools) | yes (`mcp.json`, hook-gated) | yes (`--plugin-dir`, ≥ 1.0.104, read-only mount unless `allow_write`) | yes (`--additional-mcp-config`, read-only mount unless `allow_write`) | no → yes (read-only mount unless `allow_write`) |
+| Resume | yes (`--resume`) | yes (probe-gated) | yes (probe-gated) | yes (`exec resume`, probe-gated) |
+| System prompt | yes (append / replace) | yes (`--rules` / `--system-prompt-file`) | yes | yes (prepended `<system_instructions>`) → native flag if the binary has one |
+| Images | yes (stdin stream-json) | no → yes if the binary accepts them | no → yes if the binary accepts them | no → yes if the binary accepts them |
+| `live_message` (mid-turn input) | yes (stream-json stdin) | no → yes if the binary keeps stdin open | no → yes if the binary keeps stdin open | no → yes if the binary keeps stdin open |
+| Partial streaming (token deltas) | yes (`--include-partial-messages`) | yes (`--include-partial-messages`, probe-gated) | no → yes if the binary streams deltas | no → yes (`item.updated`) |
+| Models from the binary | no (catalog / provider entry) → yes if the CLI lists them | no → yes if the CLI lists them | yes (`models_args`) | yes (`codex debug models` + `models_cache.json`) |
+
+¹ Codex is **not verified against a live binary** yet: argv order, `item.*` field names,
+the models listing and every "after parity" cell are written from documentation only.
+
+Note: Grok and Copilot report `capabilities().mcp = false` but mount the bridge in
+`build_command` themselves, so `CliProvider::transport()` reports `bebok_tools: false` and
+the system prompt does not name the bridged tools for them. Aligning that flag is part of
+the parity work.
+
 ## Native tool rows
 
 A CLI tool call appears in the transcript as a tool part marked as executed by

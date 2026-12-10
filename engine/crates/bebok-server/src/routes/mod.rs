@@ -123,6 +123,7 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/mcp", get(mcp::list_mcp))
         .route("/mcp/{name}/toggle", post(mcp::toggle_mcp))
         .route("/config", get(config::get_config).put(config::put_config))
+        .route("/config/copy", post(config::copy_config))
         .route("/docker", get(meta::check_docker_endpoint))
         .route("/models", get(meta::list_models))
         .route("/providers/catalog", get(providers::provider_catalog))

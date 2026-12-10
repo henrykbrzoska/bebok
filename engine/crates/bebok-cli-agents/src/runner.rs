@@ -48,6 +48,115 @@ const EVENT_CHANNEL: usize = 64;
 const LOG_ARG_CHARS: usize = 120;
 /// How long the reader waits for the process to be reaped after stdout EOF.
 const REAP_GRACE: Duration = Duration::from_secs(5);
+
+/// A CLI command about to be spawned, as reported to the observer set with
+/// [`set_command_observer`]. Arguments are already shortened (prompts are
+/// huge); the environment is never included (it carries the hook token).
+#[derive(Debug, Clone)]
+pub struct CliCommandInfo {
+    /// Backend id (`claude`, `codex`, …).
+    pub backend: String,
+    /// The program and its arguments, shell-quoted on one line.
+    pub command_line: String,
+    pub cwd: PathBuf,
+    /// Bytes written to the child's stdin (0 when stdin is closed).
+    pub stdin_bytes: usize,
+    /// Start of the stdin payload (lossy UTF-8, shortened, newlines escaped)
+    /// — backends such as Codex (`codex exec … -`) pass the prompt there, so
+    /// the argv alone would not show what was sent. `None` without stdin.
+    pub stdin_preview: Option<String>,
+}
+
+/// How many characters of the stdin payload the observer gets.
+const LOG_STDIN_CHARS: usize = 100_000;
+
+fn stdin_preview(payload: &[u8]) -> String {
+    let text = String::from_utf8_lossy(payload);
+    truncate(text.trim(), LOG_STDIN_CHARS)
+        .replace('\r', "")
+        .replace('\n', "\\n")
+}
+
+type CommandObserver = Box<dyn Fn(&CliCommandInfo) + Send + Sync>;
+
+/// Process-global: this crate knows nothing about the engine's debug log, so
+/// the server registers a callback once at startup (see `PROFILE_EPOCH` for
+/// the same reasoning).
+static COMMAND_OBSERVER: std::sync::OnceLock<CommandObserver> = std::sync::OnceLock::new();
+
+/// Report every spawned CLI command to `observer` (first call wins).
+pub fn set_command_observer(observer: impl Fn(&CliCommandInfo) + Send + Sync + 'static) {
+    let _ = COMMAND_OBSERVER.set(Box::new(observer));
+}
+
+/// Which side of a running CLI a [`CliOutput`] comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CliOutputKind {
+    /// One stdout line (the CLI's JSON event stream).
+    Stdout,
+    /// One stderr line.
+    Stderr,
+    /// The process ended; `text` carries the status and duration.
+    Exit,
+}
+
+/// What a running CLI printed, as reported to the observer set with
+/// [`set_output_observer`]. `text` is already shortened to one line.
+#[derive(Debug, Clone)]
+pub struct CliOutput {
+    pub backend: String,
+    pub pid: u32,
+    pub kind: CliOutputKind,
+    pub text: String,
+}
+
+/// How many characters of one output line the observer gets.
+const LOG_OUTPUT_CHARS: usize = 600;
+
+type OutputObserver = Box<dyn Fn(&CliOutput) + Send + Sync>;
+
+static OUTPUT_OBSERVER: std::sync::OnceLock<OutputObserver> = std::sync::OnceLock::new();
+
+/// Report every stdout/stderr line and the exit of a spawned CLI to
+/// `observer` (first call wins). Lines the backend marks as noise
+/// ([`CliBackend::log_line`], e.g. token deltas) are skipped.
+pub fn set_output_observer(observer: impl Fn(&CliOutput) + Send + Sync + 'static) {
+    let _ = OUTPUT_OBSERVER.set(Box::new(observer));
+}
+
+fn report_output(backend: &str, pid: u32, kind: CliOutputKind, text: &str) {
+    if let Some(observer) = OUTPUT_OBSERVER.get() {
+        observer(&CliOutput {
+            backend: backend.to_string(),
+            pid,
+            kind,
+            text: truncate(text.trim(), LOG_OUTPUT_CHARS)
+                .replace('\r', "")
+                .replace('\n', "\\n"),
+        });
+    }
+}
+
+/// `program arg …` on one line, each part shortened and quoted when needed.
+fn render_command_line(program: &str, args: &[String]) -> String {
+    std::iter::once(program)
+        .chain(args.iter().map(String::as_str))
+        .map(|part| quote_arg(&truncate(part, LOG_ARG_CHARS)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn quote_arg(arg: &str) -> String {
+    let plain = !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_alphanumeric() || "-_./=:,@+%".contains(c));
+    if plain {
+        arg.to_string()
+    } else {
+        format!("'{}'", arg.replace('\'', r"'\''").replace('\n', "\\n"))
+    }
+}
 /// A running CLI: the parsed event stream plus the exit handle.
 ///
 /// The child process is owned *by the stream*: dropping `events` (an aborted
@@ -217,6 +326,15 @@ pub async fn spawn_cli(
     for (index, arg) in args.iter().enumerate() {
         tracing::debug!(index, arg = %truncate(arg, LOG_ARG_CHARS), "CLI argument");
     }
+    if let Some(observer) = COMMAND_OBSERVER.get() {
+        observer(&CliCommandInfo {
+            backend: backend.id().to_string(),
+            command_line: render_command_line(&program, &args),
+            cwd: req.cwd.clone(),
+            stdin_bytes: stdin_payload.as_ref().map_or(0, Vec::len),
+            stdin_preview: stdin_payload.as_deref().map(stdin_preview),
+        });
+    }
 
     let mut child = cmd
         .spawn()
@@ -287,11 +405,16 @@ pub async fn spawn_cli(
     // stderr: drained concurrently into a bounded tail. Never joined on the
     // critical path — a leaked grandchild could hold the pipe open forever.
     let stderr_tail = Arc::new(Mutex::new(LineRing::new(STDERR_TAIL_LINES)));
+    let backend_id = backend.id();
+    let started = std::time::Instant::now();
     let stderr_task = stderr.map(|stderr| {
         let tail = Arc::clone(&stderr_tail);
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
+                if !line.trim().is_empty() {
+                    report_output(backend_id, pid, CliOutputKind::Stderr, &line);
+                }
                 tail.lock().await.push(line);
             }
         })
@@ -321,6 +444,9 @@ pub async fn spawn_cli(
                     break;
                 }
             };
+            if !line.trim().is_empty() && reader_backend.log_line(&line) {
+                report_output(backend_id, pid, CliOutputKind::Stdout, &line);
+            }
             let primary = match reader_backend.parse_line(&line, &mut state) {
                 Ok(primary) => primary,
                 Err(err) => {
@@ -400,9 +526,32 @@ pub async fn spawn_cli(
             let _ = tokio::time::timeout(Duration::from_secs(1), task).await;
         }
 
-        let status = status?;
+        let status = match status {
+            Ok(status) => status,
+            Err(err) => {
+                report_output(backend_id, pid, CliOutputKind::Exit, &err.to_string());
+                return Err(err);
+            }
+        };
         let code = status.code();
         tracing::debug!(pid, code, "CLI backend exited");
+        let how = if exit_shared.timed_out.load(Ordering::SeqCst) {
+            " (timed out)"
+        } else if exit_shared.killed.load(Ordering::SeqCst) {
+            " (killed)"
+        } else {
+            ""
+        };
+        report_output(
+            backend_id,
+            pid,
+            CliOutputKind::Exit,
+            &format!(
+                "exit code={}{how} after {} ms",
+                code.map_or_else(|| "none".to_string(), |c| c.to_string()),
+                started.elapsed().as_millis()
+            ),
+        );
 
         if exit_shared.timed_out.load(Ordering::SeqCst) {
             return Err(CliError::Timeout(timeout));
