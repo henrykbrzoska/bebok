@@ -1,16 +1,24 @@
 # Changelog
 
-## 1.17.3 — 2026-12-10
+## 1.18.0 — 2026-12-10
 
 ### Features
 
 - Settings → General has a "Copy config from other project" card: pick another registered project, confirm, and its project config replaces the current project's (providers and API keys are never copied; model/fleet/delegation stay global).
 - Groundwork for giving the Grok, Copilot and Codex CLI providers the same features as Claude Code: Bebok's own tools can be offered to a CLI without Bebok's permission hooks, mounted read-only unless you allowed the CLI to write. Claude Code remains the only CLI whose tool calls go through Bebok's permission prompts.
+- A collaborator's agent now learns the host's tool allowlist (sent with the session info and repeated in its system prompt), so it knows which host tools it may call instead of guessing.
+- A "Shared sessions" button appears in the top bar, next to the version number, while you are joined to a session shared from another Bebok; it opens the list of your joined sessions.
 
 ### Fixes
 
 - Fleet fan-out no longer collapses sibling sub-agents onto the same model: within one `fleet` call, tasks are spread over different fleet models (a member whose model is missing from its provider's model list keeps its rostered model instead of falling back to the first member's, and a repeated explicit member is dealt onwards). Saving a fleet member whose model is not in any provider's model list now warns instead of silently mis-routing sub-agents.
 - The Codex CLI provider now offers the models your Codex account actually has (read from Codex's own model cache, the same list as its `/model` picker) instead of a fixed, outdated list. "Check available models" and the backend's Test button now ask Codex directly (`codex debug models`), and Test lists the models it found.
+- Changing a guest's role in the share dialog no longer fails with an "unknown variant `driver`" error; "Can drive" now grants the collaborator role, and a guest's current role is shown correctly.
+
+### Other
+
+- Engine builds can now use sccache (`RUSTC_WRAPPER=sccache`, auto-detected by `scripts/bebok.mjs` and `check-windows.mjs`, mandatory in CI via mozilla-actions/sccache-action): faster rebuilds of unchanged dependencies, no behaviour change on machines without sccache.
+- README screenshots retaken with the expanded sidebar and the share dialog.
 
 ## 1.17.3 — 2026-12-10
 
