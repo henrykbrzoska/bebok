@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- A "Shared sessions" button appears in the top bar, next to the version
+  number, while you are joined to a session shared from another Bebok; it
+  opens the list of your joined sessions.
+
 ## 1.17.2 — 2026-12-10
 
 ### Other

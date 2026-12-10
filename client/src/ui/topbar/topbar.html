@@ -29,6 +29,18 @@
   </nav>
 
   <div class="actions">
+    @if (joinedCount() > 0) {
+      <a
+        class="chip shared"
+        routerLink="/join"
+        [class.on]="shell.activeScreen() === 'join'"
+        [title]="t('topbar.sharedSessionsTitle', { n: joinedCount() })"
+        data-testid="shared-sessions-chip"
+      >
+        <span>{{ t('topbar.sharedSessions') }}</span>
+        <span class="shared-count mono">{{ joinedCount() }}</span>
+      </a>
+    }
     <a
       class="chip version"
       routerLink="/updates"

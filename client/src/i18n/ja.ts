@@ -1345,6 +1345,8 @@ export const ja: Record<MessageKey, string> = {
   'ctx.openInExplorer': 'Bebok エクスプローラーで開く',
   'ctx.showInFileManagerRemote': 'リモートエンジンでは利用できません',
   'topbar.tutorial': 'チュートリアルを表示',
+  'topbar.sharedSessions': '共有セッション',
+  'topbar.sharedSessionsTitle': '別の Bebok から参加したセッション: {n}',
   'palette.startTutorial': 'チュートリアルを表示',
   'tutorial.prev': '戻る',
   'tutorial.next': '次へ',

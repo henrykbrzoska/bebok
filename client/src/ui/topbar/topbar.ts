@@ -3,7 +3,8 @@
  *
  * Left: breadcrumb - "Directory" always links back to Start, followed by the
  * current context (the session id in monospace on Chat, the screen name
- * elsewhere). Right: version chip, About, the `?` chip that replays the
+ * elsewhere). Right: "Shared sessions" chip (only while this engine has
+ * joined a session shared by another Bebok; opens `/join`), version chip, About, the `?` chip that replays the
  * onboarding tour (every screen) and, on Chat only, the right-drawer toggle which highlights
  * while the drawer is open. The density toggle that used to sit here was
  * removed in F7-2 (compact spacing is now the app's only layout).
@@ -18,6 +19,7 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import { RouterLink } from '@angular/router';
 
 import { SessionMeta, isSubAgentSession, parentSessionId } from '../../core/engine.dtos';
+import { JoinedSharesStore } from '../../core/joined-shares.store';
 import { TutorialStore } from '../../core/tutorial.store';
 import { UpdateStore } from '../../core/update.store';
 import { I18nService } from '../../i18n/i18n.service';
@@ -47,6 +49,7 @@ export class Topbar {
   private readonly chat = inject(ChatSessionStore);
   private readonly project = inject(ProjectSessionsStore);
   private readonly tutorial = inject(TutorialStore);
+  private readonly joinedShares = inject(JoinedSharesStore);
 
   readonly t = this.i18n.t.bind(this.i18n);
 
@@ -109,6 +112,9 @@ export class Topbar {
     }
     return this.t('topbar.version', { version: this.update.currentVersion() ?? '?' });
   });
+
+  /** Number of sessions joined from another Bebok (chip hidden at 0). */
+  readonly joinedCount = this.joinedShares.count;
 
   readonly drawerOpen = this.shell.rightDrawerOpen;
 

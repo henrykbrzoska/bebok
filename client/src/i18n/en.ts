@@ -1356,6 +1356,8 @@ export const en = {
   'ctx.openInExplorer': 'Open in Bebok Explorer',
   'ctx.showInFileManagerRemote': 'Unavailable with a remote engine',
   'topbar.tutorial': 'Show the tutorial',
+  'topbar.sharedSessions': 'Shared sessions',
+  'topbar.sharedSessionsTitle': 'Sessions you joined from another Bebok: {n}',
   'palette.startTutorial': 'Show the tutorial',
   'tutorial.prev': 'Back',
   'tutorial.next': 'Next',

@@ -1348,6 +1348,8 @@ export const pl: Record<MessageKey, string> = {
   'ctx.openInExplorer': 'Otwórz w Eksploratorze Beboka',
   'ctx.showInFileManagerRemote': 'Niedostępne przy zdalnym engine',
   'topbar.tutorial': 'Pokaż samouczek',
+  'topbar.sharedSessions': 'Udostępnione sesje',
+  'topbar.sharedSessionsTitle': 'Sesje z innego Beboka, do których dołączono: {n}',
   'palette.startTutorial': 'Pokaż samouczek',
   'tutorial.prev': 'Wstecz',
   'tutorial.next': 'Dalej',
