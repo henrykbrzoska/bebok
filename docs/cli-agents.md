@@ -235,6 +235,22 @@ follow-up sends only the new messages.
   with the full transcript, provided nothing has been streamed yet. A second
   loss is reported as an error.
 
+## Claude Code model probe (`/model`)
+
+For Claude Code, "Check available models" (`list_cli_models`) reads the model
+list from the CLI's own interactive `/model` picker instead of a hardcoded
+list, so the result reflects the signed-in subscription plan (e.g. Opus Plan
+Mode). The probe (`tui_probe/`) starts the bare binary in a throwaway PTY in
+an **empty temporary directory**, so a trust-folder prompt is answered there
+and never touches the user's project; it is mode-independent (no profile,
+settings, MCP config or hook variables) and compiled out on Android. Any
+anomaly — login wall, theme picker, update nag, unknown screen, spawn
+failure, or the ~20 s global timeout — yields no result and Bebok falls back
+to the provider entry's models, then the backend defaults
+(`opus`/`sonnet`/`haiku`). A successful read is cached per binary path and
+mtime for 24 h (a binary upgrade misses the cache at once); misses are not
+cached and are retried on the next call.
+
 ## Grok Build backend
 
 `extra.backend: "grok"` (provider `grok-cli`, models `grok-4.7`, `grok-4.7-build-fast`,
@@ -315,7 +331,7 @@ Cell format: **now → after parity**. "—" means not planned.
 | Images | yes (stdin stream-json) | no → yes if the binary accepts them | no → yes if the binary accepts them | no → yes if the binary accepts them |
 | `live_message` (mid-turn input) | yes (stream-json stdin) | no → yes if the binary keeps stdin open | no → yes if the binary keeps stdin open | no → yes if the binary keeps stdin open |
 | Partial streaming (token deltas) | yes (`--include-partial-messages`) | yes (`--include-partial-messages`, probe-gated) | no → yes if the binary streams deltas | no → yes (`item.updated`) |
-| Models from the binary | no (catalog / provider entry) → yes if the CLI lists them | no → yes if the CLI lists them | yes (`models_args`) | yes (`codex debug models` + `models_cache.json`) |
+| Models from the binary | yes (`/model` TUI probe, plan-aware; fallback to provider entry / defaults) | no → yes if the CLI lists them | yes (`models_args`) | yes (`codex debug models` + `models_cache.json`) |
 
 ¹ Codex is **not verified against a live binary** yet: argv order, `item.*` field names,
 the models listing and every "after parity" cell are written from documentation only.

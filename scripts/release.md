@@ -4,16 +4,18 @@
 
 | Trigger | Result |
 |---|---|
-| `pull_request` into `main` from `release/**` | **draft** release named after the manifest version (the pre-release testers install) |
-| `push` to `main` whose manifest version has no tag | tags the commit and **publishes** (the merged release PR); any other push stops in `preflight` |
-| `push` of a tag `X.Y.Z` / `vX.Y.Z` | publishes (manual path) |
+| `push` of a tag `X.Y.Z` / `vX.Y.Z` | builds and **publishes** (the normal path: tag the merged release PR) |
 | `workflow_dispatch` | same pipeline, draft by default (pipeline dry runs) |
+
+Nothing else triggers it - no `pull_request`, no push to `main` - so ordinary
+PRs and merges never start a release build, and a release is built exactly
+once, from its tag.
 
 One run produces every platform bundle, a merged `SHA256SUMS.txt`, the
 updater manifest `latest.json`, and creates or updates the GitHub Release.
 
-The process itself (`npm run release` -> test the draft -> merge) is described
-in [AGENTS.md](../AGENTS.md) (Releasing).
+The process itself (`npm run release` -> merge the PR -> tag and push the tag)
+is described in [AGENTS.md](../AGENTS.md) (Releasing).
 This file covers the mechanics only: what the workflow builds, signing, the
 updater feed, dry runs and the local equivalent of one matrix leg.
 

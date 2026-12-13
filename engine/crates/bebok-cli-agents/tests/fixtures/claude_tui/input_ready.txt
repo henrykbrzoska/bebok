@@ -1,0 +1,52 @@
+# claude --version: 2.1.330 (Claude Code)
+# captured by tui-probe-keys (real PTY, 140x50), empty temp cwd
+# stage: after trust accepted: main chat, empty input
+
+
+ ▐▛███▛█   Claude Code v2.1.330
+▝▜██████▀  Opus 5 · Claude Pro
+ ▝▝   ▝▝   ~\AppData\Local\Temp\bebok-tui-probe\empty-1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                                                          ● high · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────❯
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents

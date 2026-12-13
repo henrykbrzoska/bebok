@@ -1,0 +1,6 @@
+ Welcome to Claude Code
+
+ Browser didn't open? Use the url below to sign in:
+ https://claude.ai/oauth/authorize?code=true
+
+ Paste code here if prompted >

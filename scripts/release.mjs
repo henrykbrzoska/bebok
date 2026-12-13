@@ -5,9 +5,9 @@
 //   npm run release -- [X.Y.Z] [--yes] [--no-pr]   start a release   (node scripts/release.mjs …)
 //   npm run release:status -- [X.Y.Z]              where is the release right now?
 //
-// The whole process is: this script opens a release PR, CI builds a draft
-// release from it (install it, test it), merging the PR publishes the release
-// automatically and installed apps update themselves. Nothing here talks to
+// The whole process is: this script opens a release PR; merging it and
+// pushing the version tag runs the one release build, which publishes the
+// release and installed apps update themselves. Nothing here talks to
 // GitHub Releases directly - the workflow owns that (see AGENTS.md).
 //
 // What "start" does, asking before every step unless --yes:
@@ -359,8 +359,8 @@ async function start() {
   const body = [
     `Release **${version}**.`,
     '',
-    '- CI builds a **draft release** from this PR (Actions → Release). Install it from the Releases page to test.',
-    `- Merging publishes ${version}: the workflow tags the merge commit, publishes the release and installed apps update automatically.`,
+    `- After merging, tag the merge commit and push the tag (\`git tag ${version} && git push origin ${version}\`): that single build publishes the release and installed apps update automatically.`,
+    '- To test the pipeline before merging, dispatch Actions → Release manually with `draft=true` (it builds a draft you can install).',
     '- Do not upload or edit release assets by hand.',
     '',
     '### Changelog',
@@ -376,9 +376,9 @@ async function start() {
 
   log(`
 ${c.bold('Next')}
-  1. Actions → Release builds a draft "${version}" (~30 min):   gh run watch
-  2. Install the draft on a machine with the previous version and check the update path.
-  3. Merge the PR → the release is tagged and published automatically.
+  1. Merge the PR.
+  2. Tag the merge commit and push the tag:   git tag ${version} && git push origin ${version}
+  3. The one release build (~30 min) publishes ${version}:   gh run watch
   4. Verify:   npm run release:status -- ${version}
 `);
 }

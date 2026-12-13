@@ -135,7 +135,7 @@ client/                      Angular 20.3 (standalone, signals, zoneless) — se
                              emit dist/firefox-extension/ (event page instead of a service worker)
   android/, capacitor.config.ts   Capacitor shell + EngineLauncher plugin — wired but NOT part of any release
   scripts/                   copy-sidecar.mjs, bump-version.mjs (npm run version:bump), tauri helpers
-scripts/bebok.mjs            root orchestration;  scripts/release.mjs  guided release (PR -> draft -> merge -> publish)
+scripts/bebok.mjs            root orchestration;  scripts/release.mjs  guided release (PR -> merge -> tag -> publish)
 scripts/latest-json.mjs      updater manifest (CI);  scripts/release.md  runbook (CI mechanics)
 scripts/check-windows.mjs    zig-backed Windows cross-check (`check:windows`, `lint:cfg`)
 skills/                      repo-level skills (remote-browser-extension/SKILL.md)
@@ -450,8 +450,8 @@ then live bytes; JSON control frames `resize` / `input`. PTY env is scrubbed of
   hand and never uploads assets. The only sanctioned path is
   `npm run release` (readiness check -> version suggested from the commits
   -> changelog section -> version bump in all seven manifests ->
-  `release/X.Y.Z` PR); CI builds a draft from that PR and the merge tags and
-  publishes it. When asked to "release", run `npm run release:check`, report
+  `release/X.Y.Z` PR); merging it and pushing the `X.Y.Z` tag runs the one
+  release build, which publishes it. When asked to "release", run `npm run release:check`, report
   the blockers, then run `npm run release` and hand the PR link back - do
   not merge it yourself. CI mechanics: [`scripts/release.md`](./scripts/release.md).
 

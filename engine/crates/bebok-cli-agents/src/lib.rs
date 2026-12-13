@@ -19,6 +19,8 @@ pub mod provider;
 pub mod runner;
 pub mod spec;
 pub mod transcript;
+#[cfg(not(target_os = "android"))]
+pub mod tui_probe;
 
 pub use backend::{
     CliBackend, CliCapabilities, CliError, CliEvent, CliMode, CliProbe, CliRequest, CliStreamState,

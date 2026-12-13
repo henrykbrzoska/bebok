@@ -692,7 +692,7 @@ fn wrap_cmd(program: &str, args: Vec<String>) -> (String, Vec<String>) {
 }
 
 /// Apply the platform-specific executable handling before spawning.
-fn prepare_command(program: &str, args: Vec<String>) -> (String, Vec<String>) {
+pub(crate) fn prepare_command(program: &str, args: Vec<String>) -> (String, Vec<String>) {
     if cfg!(windows) && needs_cmd_wrapper(program) {
         wrap_cmd(program, args)
     } else {
@@ -878,7 +878,7 @@ fn is_cli_credential(key: &str) -> bool {
 
 /// The child's environment: inherited variables minus secrets, then `extra`
 /// merged on top (an extra of the same name wins).
-fn build_env(extra: &[(String, String)]) -> Vec<(String, String)> {
+pub(crate) fn build_env(extra: &[(String, String)]) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = std::env::vars()
         .filter(|(key, _)| !is_secret(key) || is_cli_credential(key))
         .collect();
