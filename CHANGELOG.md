@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Claude Code providers now list the models your Claude Code actually offers:
+  Bebok reads them from Claude Code's own `/model` picker, so the list
+  reflects your subscription plan (for example Opus Plan Mode on higher
+  plans) instead of a fixed built-in list. If the picker cannot be read,
+  Bebok falls back to the previous model list.
+
 ## 1.18.1 — 2026-12-13
 
 ### Features

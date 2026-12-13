@@ -1,0 +1,8 @@
+ Select model
+ Switch between Claude models. Applies to this session.
+
+ ▒▒ ░░ ▓▓ ?? ##
+ ⠋ loading ⠙
+ ...
+
+ Enter to confirm · Esc to exit

@@ -486,6 +486,14 @@ pub trait CliBackend: Send + Sync {
     fn local_models(&self) -> Vec<String> {
         Vec::new()
     }
+    /// Static description of the CLI's interactive model picker, for
+    /// [`crate::tui_probe`]. `None` = the CLI has no picker to read. Only the
+    /// screen markers and the parser live here: the probe never receives the
+    /// provider spec or its profile, so the answer is mode-independent.
+    #[cfg(not(target_os = "android"))]
+    fn tui_model_probe(&self) -> Option<crate::tui_probe::TuiModelProbe> {
+        None
+    }
     /// Whether a raw stdout line goes to the debug log. Backends skip
     /// high-volume noise (token deltas) that would push everything else out.
     fn log_line(&self, _line: &str) -> bool {

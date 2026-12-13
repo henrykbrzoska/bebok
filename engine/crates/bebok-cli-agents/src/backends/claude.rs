@@ -157,6 +157,19 @@ impl CliBackend for ClaudeBackend {
         &["claude"]
     }
 
+    /// The interactive `/model` picker. Its screens: the trust-folder gate
+    /// (answered in the probe's empty temp dir), the `> ` input box, then the
+    /// `Select model` list. The list shows aliases (`Default (recommended)`,
+    /// `Opus`, `Sonnet`, `Haiku`, `Opus Plan`), which
+    /// `tui_probe::screens::parse_model_picker` maps to `--model` values.
+    #[cfg(not(target_os = "android"))]
+    fn tui_model_probe(&self) -> Option<crate::tui_probe::TuiModelProbe> {
+        Some(crate::tui_probe::TuiModelProbe {
+            parse: Some(crate::tui_probe::screens::parse_model_picker),
+            ..crate::tui_probe::TuiModelProbe::claude()
+        })
+    }
+
     fn env_override(&self) -> &'static str {
         "BEBOK_CLAUDE_BIN"
     }

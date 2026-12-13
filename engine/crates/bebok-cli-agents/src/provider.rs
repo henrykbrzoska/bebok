@@ -606,6 +606,25 @@ pub async fn query_cli_models(backend: &dyn CliBackend, binary: &std::path::Path
     models
 }
 
+/// The backend's interactive model picker, read by [`crate::tui_probe`].
+///
+/// Mode-independent by construction: the probe gets only the backend's static
+/// screen description and the binary path. It starts the bare binary in an
+/// empty temp dir with the scrubbed environment (`NO_COLOR`, `TERM` added) and
+/// with no profile flags, settings files, MCP config or hook variables, so its
+/// answer does not depend on `extra.profile`. Cached per binary, see
+/// `probe_models_cached`; a miss is not cached.
+#[cfg(not(target_os = "android"))]
+async fn tui_models(backend: &dyn CliBackend, binary: &std::path::Path) -> Option<Vec<String>> {
+    let probe = backend.tui_model_probe()?;
+    crate::tui_probe::probe_models_cached(binary, &probe).await
+}
+
+#[cfg(target_os = "android")]
+async fn tui_models(_backend: &dyn CliBackend, _binary: &std::path::Path) -> Option<Vec<String>> {
+    None
+}
+
 /// Model ids for a CLI provider (the GUI's "check available models" button).
 ///
 /// Asks the CLI itself when its backend has a listing command
@@ -618,11 +637,22 @@ pub async fn list_cli_models(spec: &bebok_llm::ProviderSpec) -> Result<Vec<Strin
     let backend = crate::backends::backend_for(&cli_spec.backend)
         .ok_or_else(|| CliError::UnknownBackend(cli_spec.backend.clone()).to_string())?;
 
-    if let Ok(binary) = runner::resolve_program(backend.as_ref(), &cli_spec) {
-        let models = query_cli_models(backend.as_ref(), &binary).await;
+    // The binary, resolved once for both listing paths below.
+    let binary = runner::resolve_program(backend.as_ref(), &cli_spec).ok();
+    if let Some(binary) = &binary {
+        let models = query_cli_models(backend.as_ref(), binary).await;
         if !models.is_empty() {
             return Ok(models);
         }
+    }
+
+    // Interactive picker: after the CLI's own listing, before the cached and
+    // configured lists. Mode-independent: `tui_models` gets the backend and the
+    // binary path only, never `cli_spec.profile`.
+    if let Some(binary) = &binary
+        && let Some(models) = tui_models(backend.as_ref(), binary).await
+    {
+        return Ok(models);
     }
 
     let local = backend.local_models();

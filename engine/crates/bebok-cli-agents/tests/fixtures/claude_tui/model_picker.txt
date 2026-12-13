@@ -1,0 +1,52 @@
+# claude --version: 2.1.330 (Claude Code)
+# captured by tui-probe-keys (real PTY, 140x50), empty temp cwd
+# stage: after typing /model + Enter
+
+
+ ▐▛███▛█   Claude Code v2.1.330
+▝▜██████▀  Opus 5 · Claude Pro
+ ▝▝   ▝▝   ~\AppData\Local\Temp\bebok-tui-probe\empty-1
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+    1. Default (recommended)  Opus 5.5 · Best for everyday, complex tasks
+    2. Opus                   Opus 5.5 · Best for everyday, complex tasks
+    3. Fable                  Fable 5.2 · Most capable for your hardest and longest-running tasks
+    4. Sonnet                 Sonnet 5.5 · Efficient for routine tasks
+    5. Haiku                  Haiku 5.5 · Fastest for quick answers
+  ❯ 6. Opus 5 ✔               Newer version available · select Opus for Opus 5.5
+                                                                                                                                              ● High effort (default) ←/→ to adjust
+                                                                                                                                              s to use this session only · Enter to save · Esc to cancel
