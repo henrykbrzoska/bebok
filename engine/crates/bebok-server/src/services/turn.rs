@@ -497,12 +497,13 @@ fn assemble_prompt(
         }
     );
     let is_cli = transport.is_cli();
-
-    // CLI transports never get `task` / `fleet` / `task_*` (request.rs withholds
-    // them), so the preset's delegation paragraphs must go before anything else
-    // touches the text: qualify_tool_refs would otherwise rename `task` to
-    // `mcp__bebok__task` and the strip would no longer recognise it.
-    if is_cli {
+    // Orchestrator / hub on a CLI that mounts Bebok's tools can call `fleet`
+    // and `task`: the MCP process forwards them into this session. Every other
+    // CLI turn still has those paragraphs removed before tool names are
+    // rewritten, or `strip_delegation_for_cli` would miss `mcp__bebok__task`.
+    let cli_delegates = transport.bebok_tools()
+        && bebok_core::agent::request::DELEGATING_AGENTS.contains(&agent.name.as_str());
+    if is_cli && !cli_delegates {
         agent.prompt = bebok_core::agent::preset::strip_delegation_for_cli(&agent.prompt);
     }
 
@@ -581,8 +582,9 @@ fn assemble_prompt(
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
 
-    // Fleet-only delegation: never for CLI (no fleet/task on CLI).
-    if is_cli {
+    // A CLI without the Bebok bridge cannot call `fleet`. With the bridge
+    // the same note is appended and its tool names are rewritten below.
+    if is_cli && !transport.bebok_tools() {
         return;
     }
     // Fleet-only delegation: the orchestrator note (fleet roster, spawn rule,
@@ -600,6 +602,8 @@ fn assemble_prompt(
         instance.tools.get("fleet").is_some(),
     );
     if let Some(policy) = bebok_core::agent::delegation_policy_note(&cfg.delegation, &fleet) {
+        let policy =
+            bebok_core::agent::qualify_tool_refs(&policy, &instance.tools.names(), transport);
         agent.prompt = format!("{}\n\n{policy}", agent.prompt);
     }
 }
@@ -699,9 +703,46 @@ mod tests {
         );
 
         // `code` is a main-thread agent as well, but it has no `fleet` tool.
+        // Match the policy heading, not the word "fleet": global skills on a
+        // developer machine can mention the tool without granting it.
         let mut code = bebok_core::agent::Agent::code();
         assemble_prompt(&instance, &mut code, &cfg, bebok_llm::Transport::Http);
-        assert!(!code.prompt.contains("fleet"), "{}", code.prompt);
+        assert!(
+            !code.prompt.contains("## Delegation"),
+            "code must not get the fleet policy section"
+        );
+
+        // A CLI that mounts Bebok's tools keeps the roster and sees the
+        // bridged names. Without the bridge the delegation text is replaced
+        // by the solo note.
+        let cli = bebok_llm::Transport::AgenticCli {
+            bebok_tools: true,
+            native_tools: true,
+            mcp_name_prefix: "mcp__bebok__",
+        };
+        let mut bridged = bebok_core::agent::Agent::orchestrator();
+        assemble_prompt(&instance, &mut bridged, &cfg, cli);
+        assert!(bridged.prompt.contains("Fleet: enabled here with"));
+        assert!(bridged.prompt.contains("ONLY through `mcp__bebok__fleet`"));
+        assert!(
+            !bridged
+                .prompt
+                .contains(bebok_core::agent::preset::CLI_SOLO_NOTE)
+        );
+
+        let solo_cli = bebok_llm::Transport::AgenticCli {
+            bebok_tools: false,
+            native_tools: true,
+            mcp_name_prefix: "mcp__bebok__",
+        };
+        let mut alone = bebok_core::agent::Agent::orchestrator();
+        assemble_prompt(&instance, &mut alone, &cfg, solo_cli);
+        assert!(
+            alone
+                .prompt
+                .contains(bebok_core::agent::preset::CLI_SOLO_NOTE)
+        );
+        assert!(!alone.prompt.contains("## Delegation"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

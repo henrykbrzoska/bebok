@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Orchestrator (and hub) sessions that run through a CLI provider with Bebok's
+  tools mounted can fan out with `fleet` and `task`. Those calls go back to
+  the engine session, so sub-agents, the concurrency cap and supervision
+  (`task_status`, `task_wait`, `task_cancel`, `task_report`) work the same way
+  as with an HTTP model. A CLI without Bebok's tools still does the work itself.
+
 ## 1.18.0 — 2026-12-10
 
 ### Features

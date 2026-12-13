@@ -212,9 +212,11 @@ hallucinate), work the subtasks yourself in a sensible order instead, and say
 in one line that delegation tools were unavailable so you proceeded solo.
 "#;
 
-/// Sentence that replaces the delegation paragraphs for CLI transports, where
-/// `task` / `fleet` / `task_*` are never advertised (`request.rs` withholds them
-/// when `delegation_owner` is false) and the preset text must not describe them.
+/// Sentence that replaces the delegation paragraphs for a CLI transport that
+/// does not mount Bebok's tools. With the MCP bridge those tools are forwarded
+/// into the live session, so the paragraphs stay. Without it `request.rs`
+/// withholds them (`delegation_owner` is false) and the preset must not
+/// describe them.
 pub const CLI_SOLO_NOTE: &str = "You work alone in this CLI session: delegation tools (task/fleet) are not available; do the work directly with your own tools.";
 
 /// Section headers that open a delegation paragraph in the orchestrator / hub presets.

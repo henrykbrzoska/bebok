@@ -366,6 +366,12 @@ when `allow_write` is off, so the mutating tools are not even listed).
   apply as they do for the in-process agent. The `cli:` rules do not.
 - **Prompt.** `CliProvider::transport()` reports `bebok_tools: true`, so
   `tool_ref` names the tools `mcp__bebok__<tool>` in the system prompt (`CliBackend::mcp_name_prefix`; Grok overrides it with `bebok_turn__<tool>`).
+- **Fleet.** On an `orchestrator` or `hub` session the same bridge lists
+  `task`, `fleet`, `task_status`, `task_wait`, `task_cancel` and `task_report`.
+  The MCP process does not run them: it `POST`s `/cli-hook/{session}/delegate`
+  and the engine runs the tool in the live session (children, slot gate,
+  events). A standalone `bebok-server mcp` (no `BEBOK_HOOK_URL`) still hides
+  them. A CLI without `bebok_tools`, and every other preset, still works solo.
 
 The bridge is off in `user` mode (no hooks would gate it). Grok (1.0.104 or
 newer) mounts it as a per-turn plugin passed with `--plugin-dir`, under the

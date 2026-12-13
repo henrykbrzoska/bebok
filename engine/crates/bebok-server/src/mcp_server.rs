@@ -35,16 +35,6 @@ use tokio_util::sync::CancellationToken;
 /// MCP protocol revisions this server speaks; the newest is the default.
 const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
-/// Tools that drive sub-agent LLM sessions; meaningless without a Bebok turn.
-const DELEGATION_TOOLS: &[&str] = &[
-    "task",
-    "fleet",
-    "task_status",
-    "task_wait",
-    "task_cancel",
-    "task_report",
-];
-
 const INSTRUCTIONS: &str = "Bebok engine tools for this project. Paths are relative to the \
 project root and confined to it. For finding code prefer code_index_search (full-text index) \
 and code_ast (structural queries) over grep when they are listed. bash with background:true \
@@ -108,6 +98,9 @@ struct McpState {
     /// Stable per-process session id: the browser and `ssh` tools key their
     /// state by session, so one MCP connection = one Bebok session.
     session_id: String,
+    /// CLI turn spawned this process and left `BEBOK_HOOK_URL` set, so
+    /// `task` / `fleet` / `task_*` can be forwarded into that session.
+    bridge_delegation: bool,
     /// In-flight `tools/call` requests by JSON-RPC id (for cancellation).
     inflight: Mutex<HashMap<String, CancellationToken>>,
     shutdown: CancellationToken,
@@ -129,10 +122,10 @@ impl McpState {
     /// Whether `tool` (with its registry slice) is offered to the client.
     fn exposes(&self, source: ToolSource, tool: &dyn Tool) -> bool {
         let name = tool.name();
-        if source == ToolSource::Mcp
-            || DELEGATION_TOOLS.contains(&name)
-            || self.exclude.contains(name)
-        {
+        if source == ToolSource::Mcp || self.exclude.contains(name) {
+            return false;
+        }
+        if bebok_core::agent::request::is_delegation_tool(name) && !self.bridge_delegation {
             return false;
         }
         !self.read_only || tool.is_read_only()
@@ -178,6 +171,7 @@ pub async fn run(spec: McpSpec) -> anyhow::Result<()> {
         spec,
         tokio::io::stdin(),
         tokio::io::stdout(),
+        HookEndpoint::from_env().is_some(),
     )
     .await;
     let killed = bebok_tools::processes::ProcessRegistry::global()
@@ -196,6 +190,7 @@ pub async fn serve_io<R, W>(
     spec: McpSpec,
     reader: R,
     mut writer: W,
+    bridge_delegation: bool,
 ) where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin + Send + 'static,
@@ -207,6 +202,7 @@ pub async fn serve_io<R, W>(
         read_only: spec.read_only,
         exclude: spec.exclude.into_iter().collect(),
         session_id: format!("mcp-{}", uuid::Uuid::new_v4()),
+        bridge_delegation,
         inflight: Mutex::new(HashMap::new()),
         shutdown: CancellationToken::new(),
     });
@@ -367,6 +363,36 @@ impl HookEndpoint {
             .map(str::to_string)
             .ok_or_else(|| "the engine answered without text".to_string())
     }
+
+    /// `POST <url>/delegate`: run `task` / `fleet` / `task_*` inside the
+    /// engine session that owns this CLI turn. This process has no session
+    /// of its own, so a local call would not see the parent's children.
+    async fn delegate(&self, name: &str, args: &Value) -> Result<String, String> {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(60 * 60))
+            .build()
+            .map_err(|e| format!("cannot build an HTTP client: {e}"))?;
+        let response = client
+            .post(format!("{}/delegate", self.url.trim_end_matches('/')))
+            .bearer_auth(&self.token)
+            .json(&json!({"name": name, "arguments": args}))
+            .send()
+            .await
+            .map_err(|e| format!("cannot reach the engine: {e}"))?;
+        let status = response.status();
+        let body: Value = response
+            .json()
+            .await
+            .map_err(|e| format!("bad answer from the engine: {e}"))?;
+        if !status.is_success() {
+            let detail = body.get("error").and_then(Value::as_str).unwrap_or("");
+            return Err(format!("the engine refused {name} ({status}) {detail}"));
+        }
+        body.get("text")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "the engine answered without text".to_string())
+    }
 }
 
 fn initialize_result(params: &Value) -> Value {
@@ -474,6 +500,41 @@ async fn call_tool(state: &McpState, id: Value, params: Value) -> Value {
         );
     }
 
+    // Same shape as `ask_user`: the tool needs the engine's session (children,
+    // slot gate, events), which this process does not have.
+    if bebok_core::agent::request::is_delegation_tool(name) {
+        let Some(hook) = HookEndpoint::from_env() else {
+            return ok_response(
+                id,
+                tool_error(&format!(
+                    "{name} is unavailable: this Bebok MCP server is not attached to a CLI turn"
+                )),
+            );
+        };
+        let abort = state.shutdown.child_token();
+        let key = id.to_string();
+        state
+            .inflight
+            .lock()
+            .unwrap()
+            .insert(key.clone(), abort.clone());
+        let forwarded = tokio::select! {
+            out = hook.delegate(name, &args) => Some(out),
+            _ = abort.cancelled() => None,
+        };
+        state.inflight.lock().unwrap().remove(&key);
+        let Some(forwarded) = forwarded else {
+            return ok_response(id, tool_error(&format!("{name}: cancelled")));
+        };
+        return match forwarded {
+            Ok(text) => ok_response(
+                id,
+                json!({"content": [{"type": "text", "text": text}], "isError": false}),
+            ),
+            Err(e) => ok_response(id, tool_error(&format!("{name}: {e}"))),
+        };
+    }
+
     let abort = state.shutdown.child_token();
     let key = id.to_string();
     state
@@ -536,6 +597,7 @@ mod tests {
             spec,
             input.as_bytes(),
             server_out,
+            false,
         )
         .await;
         let mut buf = String::new();
@@ -587,7 +649,11 @@ mod tests {
         let names = tool_names(&resp[1]);
         assert!(names.contains(&"read_file".to_string()), "{names:?}");
         assert!(names.contains(&"bash".to_string()));
-        assert!(!names.iter().any(|n| DELEGATION_TOOLS.contains(&n.as_str())));
+        assert!(
+            !names
+                .iter()
+                .any(|n| bebok_core::agent::request::is_delegation_tool(n))
+        );
         for t in resp[1]["result"]["tools"].as_array().unwrap() {
             assert_eq!(t["inputSchema"]["type"], "object", "{t}");
         }
