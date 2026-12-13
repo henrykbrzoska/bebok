@@ -98,6 +98,10 @@ enum HookEvent {
     /// `ask_user` forwarded by the CLI's `bebok` MCP server: that process has
     /// no UI session of its own, so the engine shows the question popup.
     Ask,
+    /// `task` / `fleet` / `task_*` forwarded by that same MCP server. They
+    /// need this session's children and slot gate, which the MCP process
+    /// does not have.
+    Delegate,
 }
 
 impl HookEvent {
@@ -107,6 +111,7 @@ impl HookEvent {
             "post" => Some(Self::Post),
             "stop" => Some(Self::Stop),
             "ask" => Some(Self::Ask),
+            "delegate" => Some(Self::Delegate),
             _ => None,
         }
     }
@@ -389,6 +394,10 @@ pub async fn hook(
             Ok(value) => (StatusCode::OK, Json(value)).into_response(),
             Err(reason) => status_json(StatusCode::BAD_REQUEST, &reason),
         },
+        HookEvent::Delegate => match run_delegate(&state, session_id, payload).await {
+            Ok(value) => (StatusCode::OK, Json(value)).into_response(),
+            Err(reason) => status_json(StatusCode::BAD_REQUEST, &reason),
+        },
     }
 }
 
@@ -423,6 +432,56 @@ async fn run_ask(state: &AppState, session_id: Uuid, args: Value) -> Result<Valu
     let out = tokio::spawn(async move { tool.execute(ctx, args).await })
         .await
         .map_err(|e| format!("ask_user failed: {e}"))?;
+    Ok(json!({ "text": out.text }))
+}
+
+/// Run a delegation tool (`task`, `fleet`, `task_*`) in the CLI turn's real
+/// session. Only the orchestrator and `hub` own those tools, and a sub-agent
+/// never does — the same rule as `request.rs`.
+async fn run_delegate(state: &AppState, session_id: Uuid, args: Value) -> Result<Value, String> {
+    let name = args
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|n| bebok_core::agent::request::is_delegation_tool(n))
+        .ok_or_else(|| "delegate: missing or unknown tool name".to_string())?
+        .to_string();
+    let arguments = args.get("arguments").cloned().unwrap_or(json!({}));
+    let session = state
+        .store
+        .open_session(session_id)
+        .await
+        .map_err(|e| format!("session {session_id} is not open: {e}"))?;
+    let meta = session.meta_snapshot().await;
+    if meta.subagent
+        || !bebok_core::agent::request::DELEGATING_AGENTS.contains(&meta.agent.as_str())
+    {
+        return Err(format!(
+            "{name} is only available to the orchestrator or hub on the main session"
+        ));
+    }
+    let instance = state
+        .store
+        .get_or_create_instance(session.directory())
+        .await
+        .map_err(|e| format!("no instance for the session directory: {e}"))?;
+    let tool = instance
+        .tools
+        .get(&name)
+        .ok_or_else(|| format!("{name} is not registered in this project"))?;
+    let parent = session
+        .abort_token()
+        .await
+        .unwrap_or_else(CancellationToken::new);
+    let abort = parent.child_token();
+    let _cancel_on_drop = abort.clone().drop_guard();
+    let ctx = bebok_tools::ToolCtx {
+        root: instance.root.clone(),
+        session_id: session_id.to_string(),
+        abort,
+    };
+    let out = tokio::spawn(async move { tool.execute(ctx, arguments).await })
+        .await
+        .map_err(|e| format!("{name} failed: {e}"))?;
     Ok(json!({ "text": out.text }))
 }
 

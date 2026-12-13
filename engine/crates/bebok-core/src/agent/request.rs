@@ -1,4 +1,4 @@
-//! Request builder (Builder): transcript -> provider `ChatRequest`.
+﻿//! Request builder (Builder): transcript -> provider `ChatRequest`.
 //!
 //! `RequestBuilder::build` is the single assembly point for prompt +
 //! transcript + tool defs + budget pruning. Config/plugin prompt overrides
@@ -32,6 +32,11 @@ pub const ORCHESTRATOR_DELEGATION_TOOLS: &[&str] = &[
 ];
 /// Back-compat alias for tests/callers iterating the full delegation set.
 pub const DELEGATION_TOOLS: &[&str] = ORCHESTRATOR_DELEGATION_TOOLS;
+
+/// `task` plus the orchestrator's supervision set.
+pub fn is_delegation_tool(name: &str) -> bool {
+    name == "task" || DELEGATION_TOOLS.contains(&name)
+}
 
 /// Presets that own delegation and therefore see the delegation tools
 /// (`task` here, plus [`ORCHESTRATOR_DELEGATION_TOOLS`] for the orchestrator)
@@ -163,7 +168,7 @@ impl<'a> RequestBuilder<'a> {
                                     _ => String::new(),
                                 };
                                 external_lines.push(format!(
-                                    "[Claude Code ran {name}: {input_str} → {output_str}]"
+                                    "[Claude Code ran {name}: {input_str} â†’ {output_str}]"
                                 ));
                                 continue;
                             }
@@ -237,7 +242,7 @@ impl<'a> RequestBuilder<'a> {
         let used_tools = collect_used_tools(&messages);
         // Delegation is a coordinator capability: the orchestrator (fleet
         // fan-out + supervision) and `hub` (delegation-only operator) own it;
-        // a sub-agent spawned by `task`/`fleet` never has it — a worker that
+        // a sub-agent spawned by `task`/`fleet` never has it â€” a worker that
         // could fan out further is exactly the recursive-delegation failure
         // mode. Fork/compact sessions keep `parent` for genealogy but are NOT
         // sub-agents (`Session::subagent` is only set by
@@ -246,14 +251,19 @@ impl<'a> RequestBuilder<'a> {
         // its request advertises fan-out it cannot do.
         let is_subagent = self.state.meta_snapshot().await.subagent;
         let is_cli = self.transport.is_cli();
+        // A CLI with Bebok's MCP bridge can call `fleet` / `task` / `task_*`:
+        // the bridge forwards those calls into this session. Without the
+        // bridge they stay withheld.
+        let cli_can_delegate = !is_cli || self.transport.bebok_tools();
         let session_id = self.state.id().to_string();
         // Master switch first; the guest lookup only runs when it is on.
         let shared = self.state.collab_enabled()
             && crate::share::ShareManager::global()
                 .registry
                 .session_has_guests(&session_id);
-        let delegation_owner =
-            !is_cli && !is_subagent && DELEGATING_AGENTS.contains(&self.agent.name.as_str());
+        let delegation_owner = cli_can_delegate
+            && !is_subagent
+            && DELEGATING_AGENTS.contains(&self.agent.name.as_str());
         let tool_defs: Vec<ToolDef> = self
             .tools
             .list()
@@ -307,17 +317,19 @@ impl<'a> RequestBuilder<'a> {
             })
             .collect();
 
-        // Context management (§3.9): if the transcript exceeds the token budget,
+        // Context management (Â§3.9): if the transcript exceeds the token budget,
         // prune old tool outputs down to a compact digest (non-destructive: the
         // full history stays on disk).
         let budget = self.state.config_snapshot().context_budget;
 
         // `ask_user` guidance: appended only when the tool survived the filter
         // above, so the prompt never describes a tool the request lacks.
-        // CLI safety net: assemble_prompt already strips the preset for CLI
-        // turns; this covers any caller that builds a request without it.
-        // Idempotent, and a no-op for prompts without delegation text.
-        let mut system = if is_cli {
+        // CLI safety net: assemble_prompt already strips the preset for a CLI
+        // turn that cannot call Bebok tools. A CLI that mounts the bridge
+        // keeps the delegation text (tool names are rewritten to
+        // `mcp__bebok__*` by `qualify_tool_refs`). Idempotent, and a no-op
+        // for prompts without delegation text.
+        let mut system = if is_cli && !delegation_owner {
             super::preset::strip_delegation_for_cli(&self.agent.prompt)
         } else {
             self.agent.prompt.clone()
@@ -492,13 +504,13 @@ pub fn prune_for_budget(
 }
 
 /// Mask secrets in an already-built request (in place). Covers message
-/// content, tool results, tool-call inputs and text content parts — every
+/// content, tool results, tool-call inputs and text content parts â€” every
 /// string field that can carry transcript text into the model. Images are
 /// binary and skipped.
 ///
 /// This is the second scrub layer (the first runs in `exec.rs` at capture
 /// time): it protects sessions whose persisted transcript already contains
-/// secrets written before capture-time scrubbing existed. Non-destructive —
+/// secrets written before capture-time scrubbing existed. Non-destructive â€”
 /// the on-disk transcript is untouched.
 pub fn scrub_request_messages(chat: &mut [ChatMessage]) {
     for msg in chat.iter_mut() {
@@ -803,8 +815,8 @@ mod image_tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Manual-preview guard (krok 6): the full assembly path — built request
-    /// + `apply_request_hook` — carries exactly one section of each kind and
+    /// Manual-preview guard (krok 6): the full assembly path â€” built request
+    /// + `apply_request_hook` â€” carries exactly one section of each kind and
     /// never a hard-coded absolute project root. Simulates a `code` agent
     /// with `verify.frontend=auto`, `verify.buildTest=auto` and the built-in
     /// code index on (the default).
@@ -837,7 +849,7 @@ mod image_tests {
             agent.prompt = format!("{}\n\n{section}", agent.prompt);
         }
 
-        // NB: keep the assembled `agent` above — `test_state` would shadow it
+        // NB: keep the assembled `agent` above â€” `test_state` would shadow it
         // with a fresh `Agent::code()` and drop every appended section.
         // Register `ask_user` so the question section is advertised for this
         // main-thread request (the section follows the tool, not the preset).

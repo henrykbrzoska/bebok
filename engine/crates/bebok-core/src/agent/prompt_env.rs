@@ -27,15 +27,6 @@ pub fn tool_ref(name: &str, transport: bebok_llm::Transport) -> String {
 
 /// Tools that need an LLM session and are never served by `bebok-server mcp`,
 /// so a CLI agent cannot call them under any name.
-const NOT_BRIDGED: &[&str] = &[
-    "task",
-    "fleet",
-    "task_status",
-    "task_wait",
-    "task_cancel",
-    "task_report",
-];
-
 /// Rewrite backticked Bebok tool names in prompt text (`` `read_file` ``,
 /// `` `code_index_search(query)` ``) to the name the model has to call for
 /// `transport`.
@@ -61,11 +52,8 @@ pub fn qualify_tool_refs<S: AsRef<str>>(
     if !bebok_tools {
         return text.to_string();
     }
-    let is_known = |name: &str| {
-        !NOT_BRIDGED.contains(&name)
-            && !name.starts_with("mcp__")
-            && known.iter().any(|k| k.as_ref() == name)
-    };
+    let is_known =
+        |name: &str| !name.starts_with("mcp__") && known.iter().any(|k| k.as_ref() == name);
 
     let mut out = String::with_capacity(text.len() + 256);
     let mut rest = text;
@@ -134,7 +122,7 @@ mod tests {
         assert_eq!(
             out,
             "Use `mcp__bebok__read_file` (`offset`), `mcp__bebok__code_index_search(query)`, \
-             `mcp__bebok__grep`, `task` and `README.md`."
+             `mcp__bebok__grep`, `mcp__bebok__task` and `README.md`."
         );
     }
 
