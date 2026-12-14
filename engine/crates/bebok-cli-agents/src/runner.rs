@@ -40,14 +40,14 @@ use crate::backend::{
 use crate::spec::CliSpec;
 
 /// How many stderr lines are kept for the error message.
-const STDERR_TAIL_LINES: usize = 200;
+pub(crate) const STDERR_TAIL_LINES: usize = 200;
 /// Events buffered between the reader task and the consumer. Bounded on
 /// purpose: a stalled consumer must back-pressure the CLI, not the heap.
-const EVENT_CHANNEL: usize = 64;
+pub(crate) const EVENT_CHANNEL: usize = 64;
 /// Longest argument fragment written to the debug log (prompts are huge).
-const LOG_ARG_CHARS: usize = 120;
+pub(crate) const LOG_ARG_CHARS: usize = 120;
 /// How long the reader waits for the process to be reaped after stdout EOF.
-const REAP_GRACE: Duration = Duration::from_secs(5);
+pub(crate) const REAP_GRACE: Duration = Duration::from_secs(5);
 
 /// A CLI command about to be spawned, as reported to the observer set with
 /// [`set_command_observer`]. Arguments are already shortened (prompts are
@@ -70,7 +70,7 @@ pub struct CliCommandInfo {
 /// How many characters of the stdin payload the observer gets.
 const LOG_STDIN_CHARS: usize = 100_000;
 
-fn stdin_preview(payload: &[u8]) -> String {
+pub(crate) fn stdin_preview(payload: &[u8]) -> String {
     let text = String::from_utf8_lossy(payload);
     truncate(text.trim(), LOG_STDIN_CHARS)
         .replace('\r', "")
@@ -117,6 +117,13 @@ type OutputObserver = Box<dyn Fn(&CliOutput) + Send + Sync>;
 
 static OUTPUT_OBSERVER: std::sync::OnceLock<OutputObserver> = std::sync::OnceLock::new();
 
+/// Hand `info` to the observer set with [`set_command_observer`], if any.
+pub(crate) fn observe_command(info: CliCommandInfo) {
+    if let Some(observer) = COMMAND_OBSERVER.get() {
+        observer(&info);
+    }
+}
+
 /// Report every stdout/stderr line and the exit of a spawned CLI to
 /// `observer` (first call wins). Lines the backend marks as noise
 /// ([`CliBackend::log_line`], e.g. token deltas) are skipped.
@@ -124,7 +131,7 @@ pub fn set_output_observer(observer: impl Fn(&CliOutput) + Send + Sync + 'static
     let _ = OUTPUT_OBSERVER.set(Box::new(observer));
 }
 
-fn report_output(backend: &str, pid: u32, kind: CliOutputKind, text: &str) {
+pub(crate) fn report_output(backend: &str, pid: u32, kind: CliOutputKind, text: &str) {
     if let Some(observer) = OUTPUT_OBSERVER.get() {
         observer(&CliOutput {
             backend: backend.to_string(),
@@ -138,7 +145,7 @@ fn report_output(backend: &str, pid: u32, kind: CliOutputKind, text: &str) {
 }
 
 /// `program arg …` on one line, each part shortened and quoted when needed.
-fn render_command_line(program: &str, args: &[String]) -> String {
+pub(crate) fn render_command_line(program: &str, args: &[String]) -> String {
     std::iter::once(program)
         .chain(args.iter().map(String::as_str))
         .map(|part| quote_arg(&truncate(part, LOG_ARG_CHARS)))
@@ -187,6 +194,16 @@ impl std::fmt::Debug for LiveInput {
 }
 
 impl LiveInput {
+    /// A handle writing through `tx` (the session pool forwards it into a
+    /// long-lived CLI's stdin for exactly one turn).
+    pub(crate) fn new(
+        tx: mpsc::UnboundedSender<Vec<u8>>,
+        backend: Arc<dyn CliBackend>,
+        probe: CliProbe,
+    ) -> Self {
+        Self { tx, backend, probe }
+    }
+
     /// Deliver `text` to the running turn. `false` = not delivered (turn over
     /// or the CLI cannot take it); the caller should fall back.
     pub fn send(&self, text: &str) -> bool {
@@ -626,7 +643,7 @@ pub(crate) fn resolve_program(
 /// flag is *advertised*; a backend therefore gates each flag it is unsure of
 /// and keeps a fallback that works without it. A failed or timed-out probe
 /// yields an empty [`CliProbe`], which turns every gated flag off.
-async fn probe_binary(resolved: &Path) -> CliProbe {
+pub(crate) async fn probe_binary(resolved: &Path) -> CliProbe {
     CliProbe::from_features(crate::probe::probe_features(resolved).await)
 }
 
@@ -660,7 +677,7 @@ pub(crate) async fn capture_stdout(
 /// is only a placeholder for "the binary you resolved"; the runner substitutes
 /// the resolved path so the PATH lookup and the `.cmd` shim handling apply.
 /// A backend that deliberately returns a concrete program keeps it.
-fn effective_program(requested: &str, resolved: &Path) -> String {
+pub(crate) fn effective_program(requested: &str, resolved: &Path) -> String {
     let requested = requested.trim();
     if is_bare_program_name(requested) {
         resolved.to_string_lossy().into_owned()
@@ -702,12 +719,12 @@ pub(crate) fn prepare_command(program: &str, args: Vec<String>) -> (String, Vec<
 
 /// Spawn in its own process group (Unix) or with creation flags (Windows) so
 /// the whole tree can be signalled as one unit.
-fn apply_process_flags(cmd: &mut Command) {
+pub(crate) fn apply_process_flags(cmd: &mut Command) {
     platform::spawn_flags(cmd);
 }
 
 /// Wait until the exit supervisor publishes `done` (or drops the sender).
-async fn wait_done(rx: &mut watch::Receiver<bool>) {
+pub(crate) async fn wait_done(rx: &mut watch::Receiver<bool>) {
     loop {
         let done = *rx.borrow_and_update();
         if done {
@@ -720,12 +737,12 @@ async fn wait_done(rx: &mut watch::Receiver<bool>) {
 }
 
 /// Kill the process tree rooted at `pid` (async, for the timeout watchdog).
-async fn kill_tree(pid: u32) {
+pub(crate) async fn kill_tree(pid: u32) {
     platform::kill_tree(pid).await;
 }
 
 /// Kill the process tree rooted at `pid` without a tokio runtime (drop path).
-fn kill_tree_blocking(pid: u32) {
+pub(crate) fn kill_tree_blocking(pid: u32) {
     platform::kill_tree_blocking(pid);
 }
 
@@ -890,7 +907,7 @@ pub(crate) fn build_env(extra: &[(String, String)]) -> Vec<(String, String)> {
 }
 
 /// Shorten a string for the debug log without splitting a UTF-8 character.
-fn truncate(text: &str, max_chars: usize) -> String {
+pub(crate) fn truncate(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_string();
     }
@@ -900,20 +917,20 @@ fn truncate(text: &str, max_chars: usize) -> String {
 
 /// Bounded tail of a line stream: keeps the last `cap` lines, oldest dropped.
 #[derive(Debug)]
-struct LineRing {
+pub(crate) struct LineRing {
     lines: VecDeque<String>,
     cap: usize,
 }
 
 impl LineRing {
-    fn new(cap: usize) -> Self {
+    pub(crate) fn new(cap: usize) -> Self {
         Self {
             lines: VecDeque::with_capacity(cap.min(256)),
             cap,
         }
     }
 
-    fn push(&mut self, line: String) {
+    pub(crate) fn push(&mut self, line: String) {
         if self.cap == 0 {
             return;
         }
@@ -923,7 +940,7 @@ impl LineRing {
         self.lines.push_back(line);
     }
 
-    fn tail(&self) -> String {
+    pub(crate) fn tail(&self) -> String {
         self.lines
             .iter()
             .map(String::as_str)

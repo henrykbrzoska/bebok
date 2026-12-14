@@ -347,8 +347,11 @@ pub async fn hook(
     }
 
     // 2. Turn token: unknown/expired -> 401, wrong session -> 403.
-    let token = bearer(req.headers());
-    let Some(scope) = token.and_then(|t| TurnTokenStore::global().validate(t)) else {
+    let token_str = bearer(req.headers()).map(str::to_string);
+    let Some(scope) = token_str
+        .as_deref()
+        .and_then(|t| TurnTokenStore::global().validate(t))
+    else {
         return status_json(StatusCode::UNAUTHORIZED, "unknown or expired hook token");
     };
     if scope.session != session {
@@ -356,6 +359,16 @@ pub async fn hook(
             StatusCode::FORBIDDEN,
             "hook token is scoped to another session",
         );
+    }
+    // 2b. Active-turn gate: `pre` outside an active turn is denied fail-closed.
+    // `post`/`stop`/`ask` are not gated — they are bookkeeping / UI.
+    let event_for_gate = HookEvent::parse(&event);
+    if event_for_gate == Some(HookEvent::Pre)
+        && let Some(tok) = token_str.as_deref()
+        && !TurnTokenStore::global().is_active(tok)
+    {
+        tracing::warn!(%session, "CLI pre hook denied: no active turn for token");
+        return (StatusCode::OK, Json(deny("no active turn — denied"))).into_response();
     }
 
     let Some(event) = HookEvent::parse(&event) else {
@@ -913,7 +926,7 @@ mod tests {
     async fn token_of_another_session_is_403() {
         let fx = Fixture::new("wrong-session", r#""#);
         let session = fx.session().await;
-        let (other_token, _) = TurnTokenStore::global().issue("some-other-session");
+        let (other_token, _) = TurnTokenStore::global().issue_active("some-other-session");
         let (status, _) = send(
             fx.router(),
             hook_request(
@@ -932,7 +945,7 @@ mod tests {
     async fn a_revoked_token_is_401() {
         let fx = Fixture::new("revoked", r#""#);
         let session = fx.session().await;
-        let (token, _) = TurnTokenStore::global().issue(&session.id().to_string());
+        let (token, _) = TurnTokenStore::global().issue_active(&session.id().to_string());
         TurnTokenStore::global().revoke(&token);
         let (status, _) = send(
             fx.router(),
@@ -958,7 +971,7 @@ mod tests {
         );
         let session = fx.session().await;
         let id = session.id().to_string();
-        let (token, _) = TurnTokenStore::global().issue(&id);
+        let (token, _) = TurnTokenStore::global().issue_active(&id);
 
         let (status, value) = send(
             fx.router(),
@@ -997,7 +1010,7 @@ mod tests {
         let fx = Fixture::new("timeout", r#""#);
         let session = fx.session().await;
         let id = session.id().to_string();
-        let (token, _) = TurnTokenStore::global().issue(&id);
+        let (token, _) = TurnTokenStore::global().issue_active(&id);
         // SAFETY: test-only env var; the value only shortens a timeout.
         unsafe { std::env::set_var(PRE_TIMEOUT_ENV, "1") };
         let (status, value) = send(
@@ -1030,7 +1043,7 @@ mod tests {
         std::fs::create_dir_all(fx.root.join("src")).unwrap();
         std::fs::write(fx.root.join("src/x.rs"), "before\n").unwrap();
 
-        let (token, _) = TurnTokenStore::global().issue(&id);
+        let (token, _) = TurnTokenStore::global().issue_active(&id);
         let (status, value) = send(
             fx.router(),
             hook_request(
@@ -1066,7 +1079,7 @@ mod tests {
         std::fs::create_dir_all(fx.root.join("src")).unwrap();
         std::fs::write(fx.root.join("src/x.rs"), "before\n").unwrap();
         let path = fx.root.join("src/x.rs");
-        let (token, _) = TurnTokenStore::global().issue(&id);
+        let (token, _) = TurnTokenStore::global().issue_active(&id);
 
         let pre_body = format!(
             r#"{{"tool_name":"Edit","tool_input":{{"file_path":"{}"}}}}"#,
@@ -1122,7 +1135,7 @@ mod tests {
         .unwrap();
         let session = fx.session().await;
         let id = session.id().to_string();
-        let (token, _) = TurnTokenStore::global().issue(&id);
+        let (token, _) = TurnTokenStore::global().issue_active(&id);
         let (status, value) = send(
             fx.router(),
             hook_request(
@@ -1147,7 +1160,7 @@ mod tests {
         let fx = Fixture::new("stop", r#""#);
         let session = fx.session().await;
         let id = session.id().to_string();
-        let (token, _) = TurnTokenStore::global().issue(&id);
+        let (token, _) = TurnTokenStore::global().issue_active(&id);
         let (status, value) = send(
             fx.router(),
             hook_request(&id, "stop", Some(&token), r#"{"hook_event_name":"Stop"}"#),
@@ -1155,6 +1168,123 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(value, json!({}));
+        TurnTokenStore::global().revoke(&token);
+    }
+    #[tokio::test]
+    async fn pre_with_valid_token_outside_turn_is_denied() {
+        let fx = Fixture::new(
+            "inactive-pre",
+            r#"{ "pattern": "cli:*", "action": "allow" }"#,
+        );
+        let session = fx.session().await;
+        let id = session.id().to_string();
+        // Issue without activating — pre must be denied fail-closed.
+        let (token, _) = TurnTokenStore::global().issue(&id);
+        assert!(!TurnTokenStore::global().is_active(&token));
+        let (status, value) = send(
+            fx.router(),
+            hook_request(
+                &id,
+                "pre",
+                Some(&token),
+                r#"{"tool_name":"Bash","tool_input":{"command":"echo hi"}}"#,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(decision(&value), "deny", "{value}");
+        let reason = value["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(reason.contains("no active turn"), "{reason}");
+        // Activating then allows.
+        TurnTokenStore::global().set_active(&token, true);
+        let (status, value) = send(
+            fx.router(),
+            hook_request(
+                &id,
+                "pre",
+                Some(&token),
+                r#"{"tool_name":"Bash","tool_input":{"command":"echo hi"}}"#,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(decision(&value), "allow", "{value}");
+        TurnTokenStore::global().revoke(&token);
+    }
+
+    #[tokio::test]
+    async fn pre_after_revoke_session_is_401() {
+        let fx = Fixture::new(
+            "revoke-session",
+            r#"{ "pattern": "cli:*", "action": "allow" }"#,
+        );
+        let session = fx.session().await;
+        let id = session.id().to_string();
+        let (token, _) = TurnTokenStore::global().issue_active(&id);
+        // Simulate process close / session delete.
+        TurnTokenStore::global().revoke_session(&id);
+        let (status, _) = send(
+            fx.router(),
+            hook_request(
+                &id,
+                "pre",
+                Some(&token),
+                r#"{"tool_name":"Bash","tool_input":{"command":"echo hi"}}"#,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn persistent_token_denied_outside_turn_allowed_inside() {
+        let fx = Fixture::new("persistent", r#"{ "pattern": "cli:*", "action": "allow" }"#);
+        let session = fx.session().await;
+        let id = session.id().to_string();
+        let (token, _) = TurnTokenStore::global().issue_persistent(&id);
+        // Outside turn -> deny
+        let (status, value) = send(
+            fx.router(),
+            hook_request(
+                &id,
+                "pre",
+                Some(&token),
+                r#"{"tool_name":"Bash","tool_input":{"command":"echo hi"}}"#,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(decision(&value), "deny", "{value}");
+        // Inside turn -> allow
+        TurnTokenStore::global().set_turn_active(&id, true);
+        let (status, value) = send(
+            fx.router(),
+            hook_request(
+                &id,
+                "pre",
+                Some(&token),
+                r#"{"tool_name":"Bash","tool_input":{"command":"echo hi"}}"#,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(decision(&value), "allow", "{value}");
+        // After turn -> deny again
+        TurnTokenStore::global().set_turn_active(&id, false);
+        let (status, value) = send(
+            fx.router(),
+            hook_request(
+                &id,
+                "pre",
+                Some(&token),
+                r#"{"tool_name":"Bash","tool_input":{"command":"echo hi"}}"#,
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(decision(&value), "deny", "{value}");
         TurnTokenStore::global().revoke(&token);
     }
 }

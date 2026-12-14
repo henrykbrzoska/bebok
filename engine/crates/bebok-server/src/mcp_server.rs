@@ -314,7 +314,6 @@ async fn handle_message(state: &McpState, msg: Value) -> Option<Value> {
 /// `BEBOK_HOOK_TOKEN`.
 struct HookEndpoint {
     url: String,
-    token: String,
 }
 
 impl HookEndpoint {
@@ -325,9 +324,11 @@ impl HookEndpoint {
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
         };
+        // The token itself is read per call (`hook_token_from_env`): under a
+        // long-lived CLI it lives in a file the engine rewrites every turn.
+        crate::cli::hook_token_from_env()?;
         Some(Self {
             url: get("BEBOK_HOOK_URL")?,
-            token: get("BEBOK_HOOK_TOKEN")?,
         })
     }
 
@@ -342,7 +343,7 @@ impl HookEndpoint {
             .map_err(|e| format!("cannot build an HTTP client: {e}"))?;
         let response = client
             .post(format!("{}/ask", self.url.trim_end_matches('/')))
-            .bearer_auth(&self.token)
+            .bearer_auth(crate::cli::hook_token_from_env().unwrap_or_default())
             .json(args)
             .send()
             .await
@@ -374,7 +375,7 @@ impl HookEndpoint {
             .map_err(|e| format!("cannot build an HTTP client: {e}"))?;
         let response = client
             .post(format!("{}/delegate", self.url.trim_end_matches('/')))
-            .bearer_auth(&self.token)
+            .bearer_auth(crate::cli::hook_token_from_env().unwrap_or_default())
             .json(&json!({"name": name, "arguments": args}))
             .send()
             .await

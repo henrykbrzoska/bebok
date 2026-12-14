@@ -25,7 +25,7 @@ use futures::stream::{BoxStream, StreamExt};
 
 use crate::backend::{CliBackend, CliError, CliEvent, CliRequest};
 use crate::runner;
-use crate::spec::CliSpec;
+use crate::spec::{CliSpec, PersistentOpts};
 
 /// Text the CLI prints when asked to resume a conversation it no longer has.
 const RESUME_LOST_MARKER: &str = "No conversation found";
@@ -81,6 +81,11 @@ pub struct CliProvider {
     sink: Option<CliSessionSink>,
     /// Receives the live-input handle of the running turn.
     input_slot: Option<CliInputSlot>,
+    /// `extra.persistent` and friends.
+    persistent: PersistentOpts,
+    /// Session whose long-lived CLI this provider may use. Only main sessions
+    /// set it; delegated children stay one-shot.
+    pool_session: Option<String>,
 }
 
 impl CliProvider {
@@ -93,7 +98,28 @@ impl CliProvider {
             resume: None,
             sink: None,
             input_slot: None,
+            persistent: PersistentOpts::default(),
+            pool_session: None,
         }
+    }
+
+    /// Keep this session's CLI alive between turns when `opts.enabled` (see
+    /// [`crate::session_pool`]). `session` is `None` for a provider that must
+    /// stay one-shot (a delegated child); the turn then spawns as before.
+    pub fn with_persistent(mut self, opts: PersistentOpts, session: Option<String>) -> Self {
+        self.persistent = opts;
+        self.pool_session = session;
+        self
+    }
+
+    /// The pool session this provider's turns run in, when pooling applies.
+    fn pooled(&self) -> Option<(String, PersistentOpts)> {
+        if !self.persistent.enabled {
+            return None;
+        }
+        self.pool_session
+            .clone()
+            .map(|session| (session, self.persistent))
     }
 
     /// Publish the running turn's [`LiveInput`] into `slot`, so a prompt sent
@@ -218,6 +244,26 @@ struct RetryPlan {
     backend: Arc<dyn CliBackend>,
     spec: CliSpec,
     full: CliRequest,
+    pooled: Option<(String, PersistentOpts)>,
+}
+
+/// Start one turn: on the session's long-lived CLI when `pooled` (and the
+/// backend can keep one), otherwise as a one-shot process. With `pooled =
+/// None` this is exactly [`runner::spawn_cli`].
+async fn start_run(
+    backend: Arc<dyn CliBackend>,
+    spec: CliSpec,
+    pooled: Option<(String, PersistentOpts)>,
+    req: CliRequest,
+) -> Result<runner::CliRun, CliError> {
+    if let Some((session, opts)) = pooled
+        && let Some(run) = crate::session_pool::global()
+            .run_turn(Arc::clone(&backend), &spec, &session, opts, req.clone())
+            .await?
+    {
+        return Ok(run);
+    }
+    runner::spawn_cli(backend, spec, req).await
 }
 
 /// Streaming state for one turn.
@@ -259,7 +305,7 @@ impl RunState {
             .take()
             .ok_or_else(|| CliError::Stream("no full transcript to fall back to".into()))?;
         tracing::info!("CLI lost the resumed conversation; retrying with the full transcript");
-        let run = runner::spawn_cli(plan.backend, plan.spec, plan.full).await?;
+        let run = start_run(plan.backend, plan.spec, plan.pooled, plan.full).await?;
         publish_input(&self.input_slot, run.input);
         self.inner = run.events;
         self.exit = Some(run.exit);
@@ -411,15 +457,21 @@ impl Provider for CliProvider {
             _ => (full.clone(), false),
         };
 
-        let run = runner::spawn_cli(self.backend.clone(), self.spec.clone(), first)
-            .await
-            .map_err(LlmError::from)?;
+        let run = start_run(
+            self.backend.clone(),
+            self.spec.clone(),
+            self.pooled(),
+            first,
+        )
+        .await
+        .map_err(LlmError::from)?;
 
         publish_input(&self.input_slot, run.input.clone());
         let retry = resumed.then(|| RetryPlan {
             backend: self.backend.clone(),
             spec: self.spec.clone(),
             full,
+            pooled: self.pooled(),
         });
 
         let state = RunState {
@@ -532,11 +584,12 @@ pub fn build_provider_with_env(
     project_root: Option<PathBuf>,
     extra_env: Vec<(String, String)>,
 ) -> Result<Arc<dyn Provider>, String> {
-    build_provider_for_turn(spec, project_root, extra_env, None, None, None, None)
+    build_provider_for_turn(spec, project_root, extra_env, None, None, None, None, None)
 }
 
 /// [`build_provider_with_env`] plus the conversation to continue (if any) and
 /// the sink that receives the conversation key when the turn ends.
+#[allow(clippy::too_many_arguments)]
 pub fn build_provider_for_turn(
     spec: &bebok_llm::ProviderSpec,
     project_root: Option<PathBuf>,
@@ -545,8 +598,10 @@ pub fn build_provider_for_turn(
     sink: Option<CliSessionSink>,
     input_slot: Option<CliInputSlot>,
     allow_write: Option<bool>,
+    pool_session: Option<String>,
 ) -> Result<Arc<dyn Provider>, String> {
     let mut cli_spec = CliSpec::from_extra(&spec.extra).map_err(|e| e.to_string())?;
+    let persistent = PersistentOpts::from_extra(&spec.extra);
     // A per-turn override from the agent preset (see `ProviderCtx`): a preset
     // with full tool access forces write on, a read-only preset forces it off.
     // `None` keeps the config value.
@@ -579,7 +634,8 @@ pub fn build_provider_for_turn(
             .with_extra_env(extra_env)
             .with_resume(resume)
             .with_session_sink(sink)
-            .with_input_slot(input_slot),
+            .with_input_slot(input_slot)
+            .with_persistent(persistent, pool_session),
     ))
 }
 
@@ -719,6 +775,7 @@ mod tests {
                 None,
                 None,
                 allow,
+                None,
             )
             .expect("builds");
         }

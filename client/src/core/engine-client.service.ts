@@ -78,6 +78,8 @@ import {
   GitStatus,
   GitToolsResponse,
   McpListResponse,
+  McpServerInput,
+  McpServerResponse,
   McpStatus,
   Message,
   MessageListResponse,
@@ -99,6 +101,8 @@ import {
   SessionProcessesResponse,
   RemoveWorktreeResponse,
   SessionAgentsResponse,
+  FleetStatus,
+  FleetReviveResult,
   SessionListResponse,
   SessionMeta,
   SafetyCategory,
@@ -505,6 +509,19 @@ export class EngineClient {
     );
   }
 
+  /** Fleet availability of a session (Agents panel indicator). */
+  sessionFleet(id: string): Promise<FleetStatus> {
+    return this.request<FleetStatus>('GET', `/session/${id}/fleet`);
+  }
+
+  /** Repair the session's fleet (config reload, missing tools, stale
+   *  children, leaked slots; optionally switch to the orchestrator). */
+  reviveFleet(id: string, switchAgent = false): Promise<FleetReviveResult> {
+    return this.request<FleetReviveResult>('POST', `/session/${id}/fleet/revive`, {
+      switchAgent,
+    });
+  }
+
   exportSession(id: string): Promise<ExportResponse> {
     return this.request<ExportResponse>('GET', `/session/${id}/export`);
   }
@@ -757,6 +774,92 @@ export class EngineClient {
       `/mcp/${encodeURIComponent(name)}/toggle?directory=${encodeURIComponent(directory)}`,
       { enabled },
     ).then((d) => d.servers);
+  }
+
+  /**
+   * `POST /mcp?directory=` -> create one MCP server.
+   *
+   * TODO(backend): the engine does not expose this endpoint yet (only
+   * `GET /mcp` + `POST /mcp/{name}/toggle`). Until it does, a 404/405 falls
+   * back to a client-side merge: the whole `config.mcp` map (read from the
+   * caller's current config) with the new entry added, written via
+   * `PUT /config`. `PUT /config` replaces the top-level `mcp` key wholesale,
+   * so the fallback MUST send every existing server, not just the new one.
+   * Swap the fallback out once the backend endpoints land.
+   */
+  async addMcp(
+    directory: string,
+    name: string,
+    server: McpServerInput,
+    currentMcp: Record<string, unknown>,
+  ): Promise<McpStatus[]> {
+    try {
+      const d = await this.request<McpServerResponse>(
+        'POST',
+        `/mcp?directory=${encodeURIComponent(directory)}`,
+        { name, ...server },
+      );
+      return d.servers ?? (d.server ? [d.server] : await this.listMcp(directory));
+    } catch (err) {
+      if (!isMissingEndpoint(err)) {
+        throw err;
+      }
+      await this.putConfig(directory, { mcp: { ...currentMcp, [name]: server } });
+      return this.listMcp(directory);
+    }
+  }
+
+  /**
+   * `PUT /mcp/{name}?directory=` -> replace one MCP server definition.
+   * Falls back to the `PUT /config` merge described on {@link addMcp}.
+   */
+  async updateMcp(
+    directory: string,
+    name: string,
+    server: McpServerInput,
+    currentMcp: Record<string, unknown>,
+  ): Promise<McpStatus[]> {
+    try {
+      const d = await this.request<McpServerResponse>(
+        'PUT',
+        `/mcp/${encodeURIComponent(name)}?directory=${encodeURIComponent(directory)}`,
+        server,
+      );
+      return d.servers ?? (d.server ? [d.server] : await this.listMcp(directory));
+    } catch (err) {
+      if (!isMissingEndpoint(err)) {
+        throw err;
+      }
+      await this.putConfig(directory, { mcp: { ...currentMcp, [name]: server } });
+      return this.listMcp(directory);
+    }
+  }
+
+  /**
+   * `DELETE /mcp/{name}?directory=` -> remove one MCP server.
+   * Falls back to the `PUT /config` merge described on {@link addMcp}
+   * (the entry is dropped from the map sent back).
+   */
+  async deleteMcp(
+    directory: string,
+    name: string,
+    currentMcp: Record<string, unknown>,
+  ): Promise<McpStatus[]> {
+    try {
+      const d = await this.request<McpServerResponse>(
+        'DELETE',
+        `/mcp/${encodeURIComponent(name)}?directory=${encodeURIComponent(directory)}`,
+      );
+      return d.servers ?? (d.server ? [d.server] : await this.listMcp(directory));
+    } catch (err) {
+      if (!isMissingEndpoint(err)) {
+        throw err;
+      }
+      const next = { ...currentMcp };
+      delete next[name];
+      await this.putConfig(directory, { mcp: next });
+      return this.listMcp(directory);
+    }
   }
 
   /**
@@ -2432,4 +2535,14 @@ export function normalizeShareStatus(reply: unknown): ShareStatusResponse {
     invites: invitesRaw.map(parseShareInvite).filter((i): i is ShareInvite => i !== null),
     guests: guestsRaw.map(parseShareGuest).filter((g): g is ShareGuest => g !== null),
   };
+}
+
+/**
+ * True when an engine error means "no such route" (404/405) — the signal to
+ * use the `PUT /config` fallback for the MCP CRUD endpoints the engine does
+ * not expose yet. `request()` embeds the status in the message text.
+ */
+export function isMissingEndpoint(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /-> (404|405)\b/.test(msg);
 }

@@ -7,7 +7,10 @@
 //! Known event types include `session.*`, `message.updated`,
 //! `message.part.updated`, `permission.asked` / `permission.resolved`,
 //! `task.started` / `task.progress` / `task.ended` / `task.restarted`
-//! (`properties` carries `{ taskID, reason, attempt }`), `browser.frame`,
+//! (`properties` carries `{ taskID, reason, attempt }`), `fleet.revived`
+//! (`POST /session/{id}/fleet/revive` ran: `properties` carries the
+//! `FleetRevive` report — `{ toolsRestored, staleChildren, slotsFreed,
+//! agentSwitched, status }`), `browser.frame`,
 //! `agent.list.changed`, `config.changed`, `pty.exited`,
 //! `plugin.changed` (plugin declaration installed / enabled / disabled:
 //! `properties` carries `{ name, change }` with `change` one of

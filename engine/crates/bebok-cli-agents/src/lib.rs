@@ -17,6 +17,7 @@ pub mod probe;
 pub mod profile;
 pub mod provider;
 pub mod runner;
+pub mod session_pool;
 pub mod spec;
 pub mod transcript;
 #[cfg(not(target_os = "android"))]

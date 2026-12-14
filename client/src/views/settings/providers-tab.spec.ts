@@ -158,6 +158,29 @@ describe('ProvidersTab', () => {
     expect(opts).toEqual({ scope: 'global' });
   });
 
+  it('deleting a custom provider drops it from the persisted list after a confirm', async () => {
+    await fixture.whenStable();
+    spyOn(window, 'confirm').and.returnValue(true);
+    const target = component.store.providers().find((p) => p.name === 'mycorp')!;
+    await component.deleteProvider(target);
+
+    expect(window.confirm).toHaveBeenCalled();
+    const putArg = (engine.putConfig as jasmine.Spy).calls.mostRecent().args[1] as {
+      providers: { name: string }[];
+    };
+    expect(putArg.providers.some((p) => p.name === 'mycorp')).toBeFalse();
+    expect(putArg.providers.some((p) => p.name === 'openai')).toBeTrue();
+  });
+
+  it('a cancelled delete confirm writes nothing', async () => {
+    await fixture.whenStable();
+    spyOn(window, 'confirm').and.returnValue(false);
+    const target = component.store.providers().find((p) => p.name === 'mycorp')!;
+    await component.deleteProvider(target);
+    expect(engine.putConfig).not.toHaveBeenCalled();
+    expect(component.store.providers().some((p) => p.name === 'mycorp')).toBeTrue();
+  });
+
   it('F3-5: the kind select is disabled for a built-in provider', async () => {
     component.select('openai');
     await fixture.whenStable();

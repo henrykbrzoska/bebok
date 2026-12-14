@@ -542,6 +542,43 @@ export class ProvidersTab {
     this.adding.set(false);
   }
 
+  /**
+   * Places that still point at `<provider>/…` models (per-agent models and
+   * fleet members); deleting the provider leaves them unresolvable.
+   */
+  providerUsages(name: string): string[] {
+    const prefix = `${name}/`;
+    const uses: string[] = [];
+    for (const [type, model] of Object.entries(this.store.typeModels())) {
+      if (model?.startsWith(prefix)) {
+        uses.push(`models.${type}`);
+      }
+    }
+    for (const member of this.store.fleetMembers()) {
+      if (member.model?.startsWith(prefix)) {
+        uses.push(`fleet: ${member.name || '?'}`);
+      }
+    }
+    return uses;
+  }
+
+  /** Delete (custom) or reset (built-in) a provider after a confirmation. */
+  async deleteProvider(provider: ProviderDraft): Promise<void> {
+    const builtin = this.isBuiltin(provider);
+    let message = this.t(builtin ? 'settings.providerResetConfirm' : 'settings.providerDeleteConfirm', {
+      name: provider.name,
+    });
+    const uses = this.providerUsages(provider.name);
+    if (uses.length > 0) {
+      message += '\n\n' + this.t('settings.providerDeleteInUse', { uses: uses.join(', ') });
+    }
+    if (!window.confirm(message)) {
+      return;
+    }
+    this.stopCopilotPolling();
+    await this.store.deleteProvider(provider.name);
+  }
+
   // --- CLI agents ----------------------------------------------------------
 
   /** Load the agentic CLIs installed on this machine (once per visit). */

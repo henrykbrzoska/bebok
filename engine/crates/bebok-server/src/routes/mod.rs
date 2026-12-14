@@ -23,6 +23,7 @@ pub mod common;
 pub mod config;
 pub mod debug;
 pub mod events;
+pub mod fleet;
 pub mod fs;
 pub mod fs_browse;
 pub mod fs_path;
@@ -74,6 +75,9 @@ pub fn build_api_router() -> Router<AppState> {
             post(session::abort_task),
         )
         .route("/session/{id}/agents", get(agents::list_agents))
+        // Fleet availability indicator + revive (Agents panel).
+        .route("/session/{id}/fleet", get(fleet::fleet_status))
+        .route("/session/{id}/fleet/revive", post(fleet::revive_fleet))
         // Fleet generation via LLM (min 3 members per agent type).
         .route("/fleet/generate", post(agents::generate_fleet))
         .route("/session/{id}/export", get(session::export_session))
@@ -120,7 +124,8 @@ pub fn build_api_router() -> Router<AppState> {
         // GET status vs POST action — method and path specificity matter.
         .route("/browser/remote/{action}", post(browser_remote::remote))
         .route("/agent", get(meta::list_agents))
-        .route("/mcp", get(mcp::list_mcp))
+        .route("/mcp", get(mcp::list_mcp).post(mcp::add_mcp))
+        .route("/mcp/{name}", put(mcp::update_mcp).delete(mcp::delete_mcp))
         .route("/mcp/{name}/toggle", post(mcp::toggle_mcp))
         .route("/config", get(config::get_config).put(config::put_config))
         .route("/config/copy", post(config::copy_config))

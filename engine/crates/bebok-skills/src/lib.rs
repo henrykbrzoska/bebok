@@ -33,7 +33,8 @@ pub struct Skill {
     pub content: String,
     pub source: Source,
     pub path: PathBuf,
-    /// Effective enable state (from the `skills` config section; default on).
+    /// Effective enable state (from the `skills` config section; default off,
+    /// so a newly shipped skill costs no prompt tokens until it is opted in).
     pub enabled: bool,
 }
 
@@ -171,13 +172,14 @@ fn discover_skills(dir: &Path, source: Source, out: &mut Vec<Skill>) {
             content: body.trim().to_string(),
             source,
             path: skill_file,
-            enabled: true,
+            enabled: false,
         });
     }
 }
 
 /// Apply the `skills` config section (`{ "<name>": bool }`) to each skill.
-/// A missing key keeps the skill enabled; an explicit `false` disables it.
+/// Skills start disabled: a missing key keeps the skill off, only an explicit
+/// `true` turns it on (so the prompt carries no skill text until opted in).
 pub fn apply_toggles(discovered: &mut Discovered, skills_config: Option<&Value>) {
     let toggles = skills_config.and_then(Value::as_object);
     for skill in &mut discovered.skills {
@@ -253,7 +255,7 @@ mod tests {
         assert_eq!(skill.source, Source::Project);
         assert_eq!(skill.description.as_deref(), Some("writes commits"));
         assert!(skill.content.contains("Body of the skill."));
-        assert!(skill.enabled);
+        assert!(!skill.enabled, "discovered skills start disabled");
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -266,8 +268,12 @@ mod tests {
         write_skill(&project_skill_dir(&project), "a", "---\n---\nskill A\n");
         write_skill(&project_skill_dir(&project), "b", "---\n---\nskill B\n");
 
+        // Skills start disabled; only an explicit `true` opts one in.
         let mut disc = discover(&project);
-        apply_toggles(&mut disc, Some(&serde_json::json!({ "b": false })));
+        apply_toggles(
+            &mut disc,
+            Some(&serde_json::json!({ "a": true, "b": false })),
+        );
 
         let a = disc.skills.iter().find(|s| s.name == "a").unwrap();
         let b = disc.skills.iter().find(|s| s.name == "b").unwrap();
@@ -280,6 +286,26 @@ mod tests {
             !prompt.contains("skill B"),
             "disabled skill must be excluded"
         );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn skills_are_disabled_by_default() {
+        let base = std::env::temp_dir().join(format!("bebok-skills-{}", uuid::Uuid::new_v4()));
+        let project = base.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        write_skill(&project_skill_dir(&project), "a", "---\n---\nskill A\n");
+
+        let mut disc = discover(&project);
+        apply_toggles(&mut disc, Some(&serde_json::json!({})));
+        let a = disc.skills.iter().find(|s| s.name == "a").unwrap();
+        assert!(!a.enabled, "skill without a toggle must stay off");
+        assert!(!assemble_prompt(&disc).contains("skill A"));
+
+        apply_toggles(&mut disc, None);
+        let a = disc.skills.iter().find(|s| s.name == "a").unwrap();
+        assert!(!a.enabled, "no config section at all must still be off");
 
         let _ = std::fs::remove_dir_all(&base);
     }

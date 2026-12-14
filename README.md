@@ -261,7 +261,9 @@ yet and nothing is released.
 - **Debug** view (`BEBOK_DIAGNOSTIC=1`): redacted LLM + HTTP trace, copy the
   request and response JSON of a call.
 - Skills: bundled layer (`skills/<name>/SKILL.md`) overridable per-user and
-  per-project; ships with `remote-browser-extension`.
+  per-project; ships with `remote-browser-extension`. Off by default - turn a
+  skill on in Settings > Skills (or `"skills": { "<name>": true }`), otherwise
+  its text never reaches the system prompt.
 - Dynamic plugins: external plugin binaries as subprocesses (JSON-lines over
   stdio), install/toggle/update from Settings > General.
 - Companion browser extension (`client/chrome-extension`, MV3, unpacked in
@@ -460,7 +462,7 @@ Main sections (all editable in Settings; the GUI writes deltas atomically):
   ]},
   "browser": { "display": "headed" },        // headed | viewer | drawer
   "mcp": { "filesystem": { "transport": "stdio", "command": "npx", "args": ["-y", "..."], "enabled": true } },
-  "skills": { "commit-helper": false },
+  "skills": { "commit-helper": true },   // skills are off by default; true opts one in
   "runtimes": { "python": "/usr/bin/python3", "node": "/usr/bin/node", "docker": "/usr/bin/docker", "git": "/usr/bin/git" },
   "ui": { "customCss": "", "customCssFiles": [] }
 }

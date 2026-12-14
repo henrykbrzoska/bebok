@@ -19,6 +19,7 @@ import {
   ConfigResponse,
   DockerStatus,
   FleetMember,
+  McpServerInput,
   McpStatus,
   ResolvedSkill,
   ResolvedTool,
@@ -63,7 +64,9 @@ export interface McpServerConfig {
   transport?: string;
   command?: string;
   args?: string[];
+  env?: Record<string, string>;
   url?: string;
+  headers?: Record<string, string>;
   enabled?: boolean;
   [key: string]: unknown;
 }
@@ -368,9 +371,28 @@ export class SettingsStore {
 
   removeProvider(name: string): void {
     this.providers.update((list) => list.filter((p) => p.name !== name));
+    this.keyDrafts.update((d) => {
+      const next = { ...d };
+      delete next[name];
+      return next;
+    });
     if (this.selectedProvider() === name) {
       this.selectedProvider.set(this.providers()[0]?.name ?? null);
     }
+  }
+
+  /**
+   * Delete a provider and persist right away. The engine merges the stored
+   * list over its built-ins, so a built-in provider dropped here comes back
+   * with its defaults (stored key / endpoint / extras are gone); a custom
+   * provider disappears for good.
+   */
+  async deleteProvider(name: string): Promise<void> {
+    if (this.saving()) {
+      return;
+    }
+    this.removeProvider(name);
+    await this.saveProviders();
   }
 
   // --- agents actions ------------------------------------------------------
@@ -577,10 +599,10 @@ export class SettingsStore {
   }
 
   /** Persist one MCP server's command/args back into `config.mcp.<name>`. */
-  async saveMcpServer(name: string, patch: Partial<McpServerConfig>): Promise<void> {
+  async saveMcpServer(name: string, patch: Partial<McpServerConfig>): Promise<boolean> {
     const dir = this.directory();
     if (!dir || this.saving()) {
-      return;
+      return false;
     }
     this.saving.set(true);
     this.error.set(null);
@@ -590,8 +612,81 @@ export class SettingsStore {
       await this.engine.putConfig(dir, { mcp: { [name]: { ...current, ...patch } } });
       this.saved.set(this.i18n.t('settings.mcpSaved', { name }));
       await this.reload();
+      return true;
     } catch (err) {
       this.error.set(this.describe(err));
+      return false;
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  /**
+   * Create one MCP server (`POST /mcp`, with the `PUT /config` fallback in
+   * the engine client). Returns true on success so the tab can close its
+   * dialog; the error lands in the shared banner otherwise.
+   */
+  async addMcpServer(name: string, server: McpServerConfig): Promise<boolean> {
+    const dir = this.directory();
+    if (!dir || this.saving()) {
+      return false;
+    }
+    this.saving.set(true);
+    this.error.set(null);
+    this.saved.set(null);
+    try {
+      await this.engine.addMcp(dir, name, server as unknown as McpServerInput, this.mcpConfig() as unknown as Record<string, unknown>);
+      this.saved.set(this.i18n.t('settings.mcpAdded', { name }));
+      await this.reload();
+      this.selectedMcp.set(name);
+      return true;
+    } catch (err) {
+      this.error.set(this.describe(err));
+      return false;
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  /** Replace one MCP server definition (`PUT /mcp/{name}` + fallback). */
+  async updateMcpServer(name: string, server: McpServerConfig): Promise<boolean> {
+    const dir = this.directory();
+    if (!dir || this.saving()) {
+      return false;
+    }
+    this.saving.set(true);
+    this.error.set(null);
+    this.saved.set(null);
+    try {
+      await this.engine.updateMcp(dir, name, server as unknown as McpServerInput, this.mcpConfig() as unknown as Record<string, unknown>);
+      this.saved.set(this.i18n.t('settings.mcpSaved', { name }));
+      await this.reload();
+      return true;
+    } catch (err) {
+      this.error.set(this.describe(err));
+      return false;
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  /** Remove one MCP server (`DELETE /mcp/{name}` + fallback). */
+  async deleteMcpServer(name: string): Promise<boolean> {
+    const dir = this.directory();
+    if (!dir || this.saving()) {
+      return false;
+    }
+    this.saving.set(true);
+    this.error.set(null);
+    this.saved.set(null);
+    try {
+      await this.engine.deleteMcp(dir, name, this.mcpConfig() as unknown as Record<string, unknown>);
+      this.saved.set(this.i18n.t('settings.mcpDeleted', { name }));
+      await this.reload();
+      return true;
+    } catch (err) {
+      this.error.set(this.describe(err));
+      return false;
     } finally {
       this.saving.set(false);
     }

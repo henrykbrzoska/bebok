@@ -430,6 +430,42 @@ impl CliBackend for ClaudeBackend {
         Some(line)
     }
 
+    /// The `result` line is the only one parsed into [`CliEvent::Usage`], and
+    /// Claude prints exactly one per turn (a mid-turn message is folded into
+    /// the same turn, see [`Self::live_message`]); it closes the turn.
+    fn is_turn_end(&self, ev: &CliEvent) -> bool {
+        matches!(ev, CliEvent::Usage(_))
+    }
+
+    /// `-p --input-format stream-json` keeps reading user messages from stdin
+    /// until EOF and answers each with its own `result`.
+    fn supports_persistent(&self, probe: &CliProbe) -> bool {
+        supports_stream_input(probe)
+    }
+
+    /// The stream-json control protocol's interrupt (what the Agent SDK sends
+    /// for `interrupt()`): the CLI stops the running turn, still prints its
+    /// `result` and keeps reading stdin.
+    /// Verified on a live `claude`: it answers `control_response` success, a
+    /// `[Request interrupted by user]` user line and a normal `result`, and the
+    /// process stays alive. The pool still tree-kills it when no `result`
+    /// arrives within its grace period.
+    fn interrupt_message(&self, probe: &CliProbe) -> Option<Vec<u8>> {
+        if !supports_stream_input(probe) {
+            return None;
+        }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let message = json!({
+            "type": "control_request",
+            "request_id": format!("bebok-interrupt-{id}"),
+            "request": { "subtype": "interrupt" },
+        });
+        let mut line = message.to_string().into_bytes();
+        line.push(b'\n');
+        Some(line)
+    }
+
     /// The init line names the model exactly (`claude-opus-5`); aliases such as
     /// `opus` or `sonnet` are resolved to the newest catalog entry of that
     /// family.

@@ -73,6 +73,63 @@ pub struct CliSpec {
     pub bebok_tools: bool,
 }
 
+/// Default for `extra.idle_secs`: a pooled CLI idle this long is closed.
+pub const DEFAULT_IDLE_SECS: u64 = 600;
+/// Default for `extra.max_processes`: pooled CLIs per project instance.
+pub const DEFAULT_MAX_PROCESSES: usize = 4;
+
+/// `extra.persistent` and its knobs: keep one CLI process per main session
+/// alive between turns (see [`crate::session_pool`]). Parsed separately from
+/// [`CliSpec`] because it says how the process is *kept*, not what it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PersistentOpts {
+    /// `extra.persistent` (default **false**: one process per turn, as before).
+    pub enabled: bool,
+    /// `extra.idle_secs` (default [`DEFAULT_IDLE_SECS`], at least 1).
+    pub idle_secs: u64,
+    /// `extra.max_processes` (default [`DEFAULT_MAX_PROCESSES`], at least 1).
+    pub max_processes: usize,
+}
+
+impl Default for PersistentOpts {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            idle_secs: DEFAULT_IDLE_SECS,
+            max_processes: DEFAULT_MAX_PROCESSES,
+        }
+    }
+}
+
+impl PersistentOpts {
+    /// Read the options out of a provider entry's `extra` map. Anything
+    /// missing or of the wrong type keeps its default.
+    pub fn from_extra(extra: &serde_json::Map<String, Value>) -> Self {
+        let d = Self::default();
+        Self {
+            enabled: extra
+                .get("persistent")
+                .and_then(Value::as_bool)
+                .unwrap_or(d.enabled),
+            idle_secs: extra
+                .get("idle_secs")
+                .and_then(Value::as_u64)
+                .unwrap_or(d.idle_secs)
+                .max(1),
+            max_processes: extra
+                .get("max_processes")
+                .and_then(Value::as_u64)
+                .map(|n| n.min(usize::MAX as u64) as usize)
+                .unwrap_or(d.max_processes)
+                .max(1),
+        }
+    }
+
+    pub fn idle(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.idle_secs)
+    }
+}
+
 impl CliSpec {
     /// Read a spec out of a provider entry's `extra` map.
     ///

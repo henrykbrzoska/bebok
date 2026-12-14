@@ -54,7 +54,9 @@ pub use tool_safety::{SafetyCategory, SafetyOverrides, ToolSafetyEntry};
 pub use batch::{BatchRecord, BatchState, BatchStore};
 
 /// Turn-scoped tokens for CLI hook callbacks (`bebok-server cli-hook`).
-pub use cli_turn_token::{TURN_TOKEN_TTL, TurnScope, TurnTokenStore};
+pub use cli_turn_token::{
+    TURN_TOKEN_TTL, TurnScope, TurnTokenStore, issue_hook_env, issue_hook_env_at, revoke_hook_token,
+};
 
 /// Plugin host + observer API (event-observer with typed lifecycle hooks).
 pub use plugin::{

@@ -219,7 +219,10 @@ which posts to `POST /cli-hook/{session}/{event}` (`routes/cli_hook.rs`) with
 The token is a per-turn credential from `bebok_core::cli_turn_token`, scoped to one
 session, revoked at turn end and never written to disk. The generated profile lives
 under `<data dir>/bebok/cli-profiles/<project-key>/<backend>/` (`profile.rs`, with
-`profile.lock.json`).
+`profile.lock.json`). `extra.persistent: true` (Claude, main sessions only)
+keeps one CLI process per session alive between turns (`session_pool.rs`,
+`extra.idle_secs` / `extra.max_processes`); hook tokens stay per turn and reach
+the long-lived process through `BEBOK_HOOK_TOKEN_FILE`.
 
 **Providers** (`bebok-llm`): `provider_from_model` = text before the first `/`
 → `ProviderSpec {name, kind: openai|anthropic, endpoint, api_key, models, extra}`.
@@ -481,6 +484,11 @@ then live bytes; JSON control frames `resize` / `input`. PTY env is scrubbed of
   permission engine and `change_tracking.rs`: only the CLI's own flags guard them.
   Even in managed modes, `Bash` writes are not tracked. `extra.allow_write` defaults
   to false for that reason — never flip it silently, and never emit `bypassPermissions`.
+- A persistent CLI (`extra.persistent`) never sees `BEBOK_HOOK_TOKEN` in its
+  environment: hooks read `BEBOK_HOOK_TOKEN_FILE`, which is empty between turns.
+  A hook that fires between turns is denied by design. Changing the model,
+  profile or system prompt restarts the process (`--resume`), as does a CLI that
+  ignores an interrupt for 10 s (tree kill).
 - On Windows npm installs Claude Code as `claude.cmd`; the runner wraps
   `.cmd`/`.bat` as `cmd /C`. Claude's `--disallowedTools` is variadic, so the
   prompt must follow a `--` separator or it is parsed as another tool name.

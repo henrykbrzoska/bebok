@@ -522,33 +522,7 @@ impl InstanceStore {
         // Register the sub-agent `task` tool. It needs the store back-reference
         // (set once via `Arc::new_cyclic`); a plain (non-shared) store skips it.
         if let Some(weak) = self.self_weak.get() {
-            instance
-                .tools
-                .register_tool(Arc::new(crate::agent::task_tool::TaskTool::new(
-                    weak.clone(),
-                )));
-            // Orchestrator-only parallel `fleet` tool (withheld from other
-            // agents in `request.rs`; same back-reference reasoning).
-            instance
-                .tools
-                .register_tool(Arc::new(crate::agent::fleet_tool::FleetTool::new(
-                    weak.clone(),
-                )));
-            // WP-DELEGATION: supervision tools for background children.
-            instance
-                .tools
-                .register_tool(Arc::new(crate::agent::TaskStatusTool::new(weak.clone())));
-            instance
-                .tools
-                .register_tool(Arc::new(crate::agent::TaskWaitTool::new(weak.clone())));
-            instance
-                .tools
-                .register_tool(Arc::new(crate::agent::TaskCancelTool::new(weak.clone())));
-            // Read-out of a child's work (work log + changed files + last
-            // output) — the follow-up to `task_cancel` for aborted children.
-            instance
-                .tools
-                .register_tool(Arc::new(crate::agent::TaskReportTool::new(weak.clone())));
+            register_delegation_tools(&instance, weak);
             // Blocking multiple-choice question to the human (main thread
             // only; withheld from sub-agents in `request.rs`).
             instance
@@ -660,6 +634,11 @@ impl InstanceStore {
                 "share: collaboration off for {dir}: released {locks} lock(s), aborted {talks} negotiation(s)"
             );
         }
+        // Long-lived CLIs were started with the old config: retire them (a
+        // running turn finishes first) so the next turn starts from the new one.
+        bebok_cli_agents::session_pool::global()
+            .close_root(&instance.root)
+            .await;
         instance.permission.reload();
         instance.permission.set_yolo(config.yolo);
         instance
@@ -1119,6 +1098,75 @@ fn sync_code_index_tools(instance: &Instance, config: &crate::config::ResolvedCo
 /// becomes visible again. A disabled tool is hidden from every registry
 /// lookup, so its schema never reaches a model request; a description
 /// override is applied by wrapping the tool (execution/parameters unchanged).
+/// Names of the delegation tools [`register_delegation_tools`] installs.
+pub const DELEGATION_TOOL_NAMES: &[&str] = &[
+    "task",
+    "fleet",
+    "task_status",
+    "task_wait",
+    "task_cancel",
+    "task_report",
+];
+
+/// Register the sub-agent `task` tool, the orchestrator-only `fleet` tool and
+/// the supervision tools. They need the store back-reference, so a plain
+/// (non-shared) store never has them.
+fn register_delegation_tools(instance: &Instance, weak: &Weak<InstanceStore>) {
+    instance
+        .tools
+        .register_tool(Arc::new(crate::agent::task_tool::TaskTool::new(
+            weak.clone(),
+        )));
+    // Orchestrator-only parallel `fleet` tool (withheld from other agents in
+    // `request.rs`; same back-reference reasoning).
+    instance
+        .tools
+        .register_tool(Arc::new(crate::agent::fleet_tool::FleetTool::new(
+            weak.clone(),
+        )));
+    // WP-DELEGATION: supervision tools for background children.
+    instance
+        .tools
+        .register_tool(Arc::new(crate::agent::TaskStatusTool::new(weak.clone())));
+    instance
+        .tools
+        .register_tool(Arc::new(crate::agent::TaskWaitTool::new(weak.clone())));
+    instance
+        .tools
+        .register_tool(Arc::new(crate::agent::TaskCancelTool::new(weak.clone())));
+    // Read-out of a child's work (work log + changed files + last output) —
+    // the follow-up to `task_cancel` for aborted children.
+    instance
+        .tools
+        .register_tool(Arc::new(crate::agent::TaskReportTool::new(weak.clone())));
+}
+
+impl InstanceStore {
+    /// Fleet revive: re-install the delegation tools of `instance` when any of
+    /// them went missing from the registry (a tool switched off on purpose
+    /// through `tool_config` stays off). Returns whether anything was
+    /// re-registered; `false` too for a plain store without the shared
+    /// back-reference, which can never carry them.
+    pub fn ensure_delegation_tools(&self, instance: &Instance) -> bool {
+        let Some(weak) = self.self_weak.get() else {
+            return false;
+        };
+        let missing = DELEGATION_TOOL_NAMES
+            .iter()
+            .any(|n| !instance.tools.is_disabled(n) && instance.tools.get(n).is_none());
+        if missing {
+            register_delegation_tools(instance, weak);
+        }
+        missing
+    }
+
+    /// Whether this store can run delegation tools at all (built with the
+    /// shared back-reference).
+    pub fn supports_delegation(&self) -> bool {
+        self.self_weak.get().is_some()
+    }
+}
+
 fn apply_tool_config(instance: &Instance) {
     let cfg = instance.config_snapshot();
     let tools = &instance.tools;
