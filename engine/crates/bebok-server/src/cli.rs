@@ -226,6 +226,25 @@ fn unreachable_engine(event: &str, reason: &str) -> HookOutcome {
     }
 }
 
+/// The turn token: `BEBOK_HOOK_TOKEN`, or the contents of the file named by
+/// `BEBOK_HOOK_TOKEN_FILE`. A long-lived CLI (`extra.persistent`) keeps the
+/// environment it was started with, so the engine rewrites that file at every
+/// turn start and empties it at the turn end: an empty file is no token, and
+/// the hook fails closed.
+pub(crate) fn hook_token_from_env() -> Option<String> {
+    if let Some(token) = std::env::var("BEBOK_HOOK_TOKEN")
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+    {
+        return Some(token);
+    }
+    let path = std::env::var(bebok_cli_agents::session_pool::HOOK_TOKEN_FILE_ENV).ok()?;
+    std::fs::read_to_string(path.trim())
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+}
+
 /// `bebok-server cli-hook <event>`: read stdin, call the engine, print/write.
 ///
 /// Returns the process exit code. stdout carries only the hook decision, so
@@ -234,7 +253,7 @@ pub async fn run_hook(event: &str) -> i32 {
     use std::io::Read as _;
 
     let url = std::env::var("BEBOK_HOOK_URL").ok();
-    let token = std::env::var("BEBOK_HOOK_TOKEN").ok();
+    let token = hook_token_from_env();
     // Validate the event before touching stdin: a misconfigured profile must
     // fail fast instead of hanging on an empty pipe.
     if !HOOK_EVENTS.contains(&event) {

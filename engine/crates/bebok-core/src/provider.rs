@@ -63,6 +63,10 @@ pub struct ProviderCtx {
     /// forces it off — otherwise a `code` turn would run the CLI in `plan`
     /// mode, and an `ask` turn could mutate the tree. Ignored by HTTP providers.
     pub cli_allow_write: Option<bool>,
+    /// Session whose long-lived CLI (`extra.persistent`) this turn may use.
+    /// Set only for a main session's turn: `None` (the default, and what a
+    /// delegated child's context carries) keeps the CLI one-shot.
+    pub cli_pool_session: Option<String>,
 }
 
 impl ProviderCtx {
@@ -106,6 +110,13 @@ impl ProviderCtx {
     /// Force the CLI write flag for this turn (see `cli_allow_write`).
     pub fn with_cli_allow_write(mut self, allow: Option<bool>) -> Self {
         self.cli_allow_write = allow;
+        self
+    }
+
+    /// Allow the CLI provider to keep `session`'s process alive between turns
+    /// when its config asks for it (see `cli_pool_session`). Main sessions only.
+    pub fn with_cli_pool_session(mut self, session: impl Into<String>) -> Self {
+        self.cli_pool_session = Some(session.into());
         self
     }
 
@@ -158,6 +169,7 @@ pub fn build_provider_for(
             ctx.session_sink.clone(),
             ctx.input_slot.clone(),
             ctx.cli_allow_write,
+            ctx.cli_pool_session.clone(),
         )
         .map_err(CoreError::ProviderConfig);
     }

@@ -21,6 +21,15 @@
         [attr.aria-pressed]="isOpen(pill.id)"
       >
         <span class="pill-dot" aria-hidden="true"></span>{{ t(pill.labelKey) }}
+        @if (pill.id === 'agents' && fleet.indicator(); as state) {
+          <span
+            class="fleet-mark"
+            data-testid="fleet-indicator"
+            [attr.data-state]="state"
+            [title]="fleetLabel(state)"
+            [attr.aria-label]="fleetLabel(state)"
+          ></span>
+        }
       </button>
     }
   </div>

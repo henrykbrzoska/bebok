@@ -46,6 +46,7 @@ import { GitPanel } from './panels/git-panel';
 import { PreviewPanel } from './panels/preview-panel';
 import { SessionPanel } from './panels/session-panel';
 import { TerminalPanel } from './panels/terminal-panel';
+import { FleetIndicator, FleetStatusStore } from './fleet-status.store';
 
 type PanelId = RightDrawerPanelId;
 
@@ -78,6 +79,8 @@ export class RightDrawer {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   readonly t = this.i18n.t.bind(this.i18n);
+  /** Fleet availability of the open session (dot on the Agents pill). */
+  readonly fleet = inject(FleetStatusStore);
   readonly panels = this.shell.rightDrawerPanels;
   readonly collapsed = this.shell.rightDrawerCollapsed;
   readonly width = this.shell.rightDrawerWidth;
@@ -136,6 +139,19 @@ export class RightDrawer {
       this.lastRevealNonce = req.nonce;
       untracked(() => this.scrollPanelIntoView(req.panel));
     });
+  }
+
+  fleetLabel(state: FleetIndicator): string {
+    switch (state) {
+      case 'ok':
+        return this.t('fleet.indicator.ok');
+      case 'warn':
+        return this.t('fleet.indicator.warn');
+      case 'down':
+        return this.t('fleet.indicator.down');
+      default:
+        return this.t('fleet.indicator.off');
+    }
   }
 
   isOpen(panel: PanelId): boolean {

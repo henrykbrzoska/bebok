@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Claude Code providers can keep Claude running between turns: set `"persistent": true` in the provider's `extra`. Each turn then skips the CLI's start-up of about half a second. Stopping a turn interrupts Claude instead of killing it. Idle processes close after `idle_secs` (default 10 minutes), and at most `max_processes` (default 4) run per project. Sub-agents keep starting a fresh process per turn.
+- Fifteen more bundled skills, each toggleable in Settings → Skills: `ponytail` (lazy senior dev: smallest change that works, stdlib first, YAGNI), `cleanup-specialist` and `cleanup-audit` (dead code, duplication, unused imports, stale comments — behaviour-preserving), `code-review`, `code-review-and-quality`, `requesting-code-review`, `receiving-code-review`, `security-review`, `debugging`, `test-driven-development`, `refactoring-guide`, `rust-patterns`, `frontend-design`, `git-commit` and `skill-creator`. A skill you never use can be switched off to keep the prompt smaller.
+- Skills are now off by default: a skill only reaches the system prompt once you turn it on in Settings → Skills (or the session panel), so an unused skill costs no tokens. Existing toggles are kept — a skill you already had switched on stays on.
+- The right drawer now shows whether the fleet (sub-agents) is available in the open session: a coloured dot on the "Agents" pill and a fleet bar at the top of the Agents panel with the reason when it is not (not the orchestrator, fleet disabled, no members, tool missing…), the member roster and the slots in use. A "Revive" button reloads the config, restores missing delegation tools, cleans up dead sub-agents and frees stuck slots; for a non-orchestrator session it switches the session to the orchestrator.
+- Settings → Providers can now delete a provider you added (custom API, Claude Code, …) with a "Delete provider" button. On a built-in provider, the button is "Reset to defaults" and clears its saved key, endpoint and extras. Before you confirm, you are warned if per-agent models or fleet members still use that provider.
+- Settings → MCP can now add a server (local command or remote URL) and delete one, with a full form (transport, args, environment, headers) instead of hand-editing config. New servers validate on save and connect right away. A "Let the code agent do it" box opens a code-agent session with your description as its first prompt, so the agent can set the server up for you.
+
 ## 1.18.2 — 2026-12-13
 
 ### Features

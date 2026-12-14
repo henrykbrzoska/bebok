@@ -45,6 +45,7 @@ import { MessageKey } from '../../../i18n';
 import { ChatSessionStore } from '../../../views/chat/chat-session.store';
 import { AgentTranscript } from '../../agent-transcript/agent-transcript';
 import { TaskProgressLine } from '../../task-progress-line/task-progress-line';
+import { FleetBar } from './fleet-bar';
 
 /** SSE events that change the answer of `GET /session/{id}/agents`. */
 const REFRESH_EVENTS: ReadonlySet<string> = new Set([
@@ -52,6 +53,7 @@ const REFRESH_EVENTS: ReadonlySet<string> = new Set([
   'task.ended',
   'task.aborted',
   'session.updated',
+  'fleet.revived',
 ]);
 
 /** Debounce for bursts of events (a `fleet` spawns N children at once). */
@@ -69,8 +71,11 @@ const STATUS_LABEL: Record<AgentStatus, MessageKey> = {
 @Component({
   selector: 'app-agents-panel',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [AgentTranscript, TaskProgressLine],
+  imports: [AgentTranscript, TaskProgressLine, FleetBar],
   template: `
+    @if (session.meta()) {
+      <app-fleet-bar />
+    }
     @if (!session.meta()) {
       <div class="empty">{{ t('drawer.noSession') }}</div>
     } @else if (loading() && agents().length === 0) {

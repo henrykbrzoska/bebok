@@ -3,86 +3,518 @@
   <p>{{ t('settings.mcpHint') }}</p>
 </div>
 
-@if (servers().length === 0) {
-  <p class="empty">{{ t('settings.noMcp') }}</p>
-} @else {
-  <ul class="server-list">
-    @for (server of servers(); track server.name) {
-      <li
-        class="server-row"
-        [class.selected]="store.selectedMcp() === server.name"
-        [class.dim]="!server.enabled"
-      >
-        <button type="button" class="server-main" (click)="select(server.name)">
-          <span
-            class="dot"
-            [class.ok]="statusTone(server) === 'ok'"
-            [class.warn]="statusTone(server) === 'warn'"
-            [class.err]="statusTone(server) === 'err'"
-            [class.idle]="statusTone(server) === 'idle'"
-            aria-hidden="true"
-          ></span>
-          <span class="server-name">{{ server.name }}</span>
-          <span class="server-status small muted">{{ statusText(server) }}</span>
-        </button>
-        <label class="enabled-check small">
+<div class="split">
+  <div class="side">
+    @if (servers().length === 0) {
+      <p class="empty">{{ t('settings.noMcp') }}</p>
+    } @else {
+      <ul class="server-list">
+        @for (server of servers(); track server.name) {
+          <li
+            class="server-row"
+            [class.selected]="store.selectedMcp() === server.name"
+            [class.dim]="!server.enabled"
+          >
+            <button
+              type="button"
+              class="server-main"
+              [attr.data-testid]="'mcp-server-' + server.name"
+              (click)="select(server.name)"
+            >
+              <span
+                class="dot"
+                [class.ok]="statusTone(server) === 'ok'"
+                [class.warn]="statusTone(server) === 'warn'"
+                [class.err]="statusTone(server) === 'err'"
+                [class.idle]="statusTone(server) === 'idle'"
+                aria-hidden="true"
+              ></span>
+              <span class="server-name">{{ server.name }}</span>
+              <span class="server-status small muted">{{ statusText(server) }}</span>
+            </button>
+            <label class="enabled-check small">
+              <input
+                type="checkbox"
+                [attr.data-testid]="'mcp-enabled-' + server.name"
+                [checked]="server.enabled"
+                (change)="store.toggleMcp(server, !server.enabled)"
+              />
+              {{ t('settings.mcpEnabledLabel') }}
+            </label>
+          </li>
+        }
+      </ul>
+    }
+    <button type="button" class="dashed-btn" data-testid="mcp-add-btn" (click)="showAdd()">
+      {{ t('settings.mcpAddServer') }}
+    </button>
+  </div>
+
+  <div class="pane">
+    @if (adding()) {
+      <div class="card" data-testid="mcp-add-dialog">
+        <h3>{{ t('settings.mcpAddTitle') }}</h3>
+        <p class="card-sub">{{ t('settings.mcpAddHint') }}</p>
+
+        <label class="field">
+          <span class="micro-label">{{ t('settings.mcpName') }}</span>
+          <input
+            type="text"
+            class="mono"
+            data-testid="mcp-new-name"
+            [ngModel]="newName()"
+            (ngModelChange)="newName.set($event)"
+            spellcheck="false"
+            placeholder="filesystem"
+          />
+        </label>
+
+        <label class="field">
+          <span class="micro-label">{{ t('settings.mcpTransport') }}</span>
+          <select
+            data-testid="mcp-new-transport"
+            [ngModel]="newTransport()"
+            (ngModelChange)="newTransport.set($event)"
+          >
+            <option value="stdio">stdio</option>
+            <option value="http">http</option>
+          </select>
+        </label>
+
+        @if (newTransport() === 'stdio') {
+          <label class="field">
+            <span class="micro-label">{{ t('settings.mcpCommand') }}</span>
+            <input
+              type="text"
+              class="mono"
+              data-testid="mcp-new-command"
+              [ngModel]="newCommand()"
+              (ngModelChange)="newCommand.set($event)"
+              spellcheck="false"
+              placeholder="npx"
+            />
+          </label>
+
+          <div class="field">
+            <span class="micro-label">{{ t('settings.mcpArgs') }}</span>
+            <div class="tag-editor" data-testid="mcp-new-args">
+              @for (arg of newArgs(); track $index) {
+                <span class="tag mono">
+                  {{ arg }}
+                  <button
+                    type="button"
+                    class="tag-remove"
+                    [attr.data-testid]="'mcp-new-arg-remove-' + $index"
+                    [attr.aria-label]="t('settings.mcpRemoveArg')"
+                    (click)="removeNewArg($index)"
+                  >×</button>
+                </span>
+              }
+              <input
+                type="text"
+                class="mono tag-input"
+                data-testid="mcp-new-arg-input"
+                [ngModel]="newArgInput()"
+                (ngModelChange)="newArgInput.set($event)"
+                (keydown)="onNewArgKeydown($event)"
+                spellcheck="false"
+                [attr.placeholder]="t('settings.mcpArgPlaceholder')"
+              />
+              <button type="button" data-testid="mcp-new-arg-add" (click)="addNewArg()">
+                {{ t('settings.mcpAddArg') }}
+              </button>
+            </div>
+            <span class="small faint">{{ t('settings.mcpArgsHint') }}</span>
+          </div>
+
+          <div class="field">
+            <span class="micro-label">{{ t('settings.mcpEnv') }}</span>
+            <div class="kv-editor" data-testid="mcp-new-env">
+              @for (row of newEnv(); track $index) {
+                <div class="kv-row">
+                  <input
+                    type="text"
+                    class="mono"
+                    [attr.data-testid]="'mcp-new-env-key-' + $index"
+                    [ngModel]="row.key"
+                    (ngModelChange)="setNewEnvRow($index, 'key', $event)"
+                    spellcheck="false"
+                    placeholder="KEY"
+                  />
+                  <span class="kv-eq" aria-hidden="true">=</span>
+                  <input
+                    type="text"
+                    class="mono"
+                    [attr.data-testid]="'mcp-new-env-value-' + $index"
+                    [ngModel]="row.value"
+                    (ngModelChange)="setNewEnvRow($index, 'value', $event)"
+                    spellcheck="false"
+                    placeholder="value"
+                  />
+                  <button
+                    type="button"
+                    class="kv-remove"
+                    [attr.data-testid]="'mcp-new-env-remove-' + $index"
+                    [attr.aria-label]="t('settings.mcpRemoveRow')"
+                    (click)="removeNewEnvRow($index)"
+                  >×</button>
+                </div>
+              }
+              <button type="button" data-testid="mcp-new-env-add" (click)="addNewEnvRow()">
+                {{ t('settings.mcpAddEnv') }}
+              </button>
+            </div>
+          </div>
+        } @else {
+          <label class="field">
+            <span class="micro-label">{{ t('settings.mcpUrl') }}</span>
+            <input
+              type="text"
+              class="mono"
+              data-testid="mcp-new-url"
+              [ngModel]="newUrl()"
+              (ngModelChange)="newUrl.set($event)"
+              spellcheck="false"
+              placeholder="https://example.com/mcp"
+            />
+          </label>
+
+          <div class="field">
+            <span class="micro-label">{{ t('settings.mcpHeaders') }}</span>
+            <div class="kv-editor" data-testid="mcp-new-headers">
+              @for (row of newHeaders(); track $index) {
+                <div class="kv-row">
+                  <input
+                    type="text"
+                    class="mono"
+                    [attr.data-testid]="'mcp-new-header-key-' + $index"
+                    [ngModel]="row.key"
+                    (ngModelChange)="setNewHeaderRow($index, 'key', $event)"
+                    spellcheck="false"
+                    placeholder="Authorization"
+                  />
+                  <span class="kv-eq" aria-hidden="true">=</span>
+                  <input
+                    type="text"
+                    class="mono"
+                    [attr.data-testid]="'mcp-new-header-value-' + $index"
+                    [ngModel]="row.value"
+                    (ngModelChange)="setNewHeaderRow($index, 'value', $event)"
+                    spellcheck="false"
+                    placeholder="Bearer …"
+                  />
+                  <button
+                    type="button"
+                    class="kv-remove"
+                    [attr.data-testid]="'mcp-new-header-remove-' + $index"
+                    [attr.aria-label]="t('settings.mcpRemoveRow')"
+                    (click)="removeNewHeaderRow($index)"
+                  >×</button>
+                </div>
+              }
+              <button type="button" data-testid="mcp-new-header-add" (click)="addNewHeaderRow()">
+                {{ t('settings.mcpAddHeader') }}
+              </button>
+            </div>
+          </div>
+        }
+
+        <label class="field enabled-field">
           <input
             type="checkbox"
-            [checked]="server.enabled"
-            (change)="store.toggleMcp(server, !server.enabled)"
+            data-testid="mcp-new-enabled"
+            [ngModel]="newEnabled()"
+            (ngModelChange)="newEnabled.set($event)"
           />
-          {{ t('settings.mcpEnabledLabel') }}
+          <span>{{ t('settings.mcpEnabledLabel') }}</span>
         </label>
-      </li>
+
+        @if (formError()) {
+          <div class="inline-error" data-testid="mcp-add-error">{{ formError() }}</div>
+        }
+
+        <div class="actions">
+          <button
+            type="button"
+            class="primary"
+            data-testid="mcp-add-submit"
+            (click)="addServer()"
+            [disabled]="store.saving() || !newName().trim()"
+          >
+            {{ t('settings.mcpAddServer') }}
+          </button>
+          <button type="button" data-testid="mcp-add-cancel" (click)="adding.set(false)">
+            {{ t('settings.cancel') }}
+          </button>
+        </div>
+      </div>
     }
-  </ul>
-}
+
+    @if (selected(); as server) {
+      <div class="card" data-testid="mcp-detail">
+        <h3 class="mono">{{ server.name }}</h3>
+        <p class="card-sub">{{ statusText(server) }}</p>
+
+        <label class="field">
+          <span class="micro-label">{{ t('settings.mcpTransport') }}</span>
+          <select
+            data-testid="mcp-transport"
+            [ngModel]="transport()"
+            (ngModelChange)="setTransport($event)"
+          >
+            <option value="stdio">stdio</option>
+            <option value="http">http</option>
+          </select>
+        </label>
+
+        @if (transport() === 'stdio') {
+          <label class="field">
+            <span class="micro-label">{{ t('settings.mcpCommand') }}</span>
+            <input
+              type="text"
+              class="mono"
+              data-testid="mcp-command"
+              [ngModel]="command()"
+              (ngModelChange)="setCommand($event)"
+              spellcheck="false"
+              placeholder="npx"
+            />
+          </label>
+
+          <div class="field">
+            <span class="micro-label">{{ t('settings.mcpArgs') }}</span>
+            <div class="tag-editor" data-testid="mcp-args">
+              @for (arg of args(); track $index) {
+                <span class="tag mono">
+                  {{ arg }}
+                  <button
+                    type="button"
+                    class="tag-remove"
+                    [attr.data-testid]="'mcp-arg-remove-' + $index"
+                    [attr.aria-label]="t('settings.mcpRemoveArg')"
+                    (click)="removeArg($index)"
+                  >×</button>
+                </span>
+              }
+              <input
+                type="text"
+                class="mono tag-input"
+                data-testid="mcp-arg-input"
+                [ngModel]="argInput()"
+                (ngModelChange)="argInput.set($event)"
+                (keydown)="onArgKeydown($event)"
+                spellcheck="false"
+                [attr.placeholder]="t('settings.mcpArgPlaceholder')"
+              />
+              <button type="button" data-testid="mcp-arg-add" (click)="addArg()">
+                {{ t('settings.mcpAddArg') }}
+              </button>
+            </div>
+            <span class="small faint">{{ t('settings.mcpArgsHint') }}</span>
+          </div>
+
+          <div class="field">
+            <span class="micro-label">{{ t('settings.mcpEnv') }}</span>
+            <div class="kv-editor" data-testid="mcp-env">
+              @for (row of envRows(); track $index) {
+                <div class="kv-row">
+                  <input
+                    type="text"
+                    class="mono"
+                    [attr.data-testid]="'mcp-env-key-' + $index"
+                    [ngModel]="row.key"
+                    (ngModelChange)="setEnvRow($index, 'key', $event)"
+                    spellcheck="false"
+                    placeholder="KEY"
+                  />
+                  <span class="kv-eq" aria-hidden="true">=</span>
+                  <input
+                    type="text"
+                    class="mono"
+                    [attr.data-testid]="'mcp-env-value-' + $index"
+                    [ngModel]="row.value"
+                    (ngModelChange)="setEnvRow($index, 'value', $event)"
+                    spellcheck="false"
+                    placeholder="value"
+                  />
+                  <button
+                    type="button"
+                    class="kv-remove"
+                    [attr.data-testid]="'mcp-env-remove-' + $index"
+                    [attr.aria-label]="t('settings.mcpRemoveRow')"
+                    (click)="removeEnvRow($index)"
+                  >×</button>
+                </div>
+              }
+              <button type="button" data-testid="mcp-env-add" (click)="addEnvRow()">
+                {{ t('settings.mcpAddEnv') }}
+              </button>
+            </div>
+          </div>
+        } @else {
+          <label class="field">
+            <span class="micro-label">{{ t('settings.mcpUrl') }}</span>
+            <input
+              type="text"
+              class="mono"
+              data-testid="mcp-url"
+              [ngModel]="url()"
+              (ngModelChange)="setUrl($event)"
+              spellcheck="false"
+              placeholder="https://example.com/mcp"
+            />
+          </label>
+
+          <div class="field">
+            <span class="micro-label">{{ t('settings.mcpHeaders') }}</span>
+            <div class="kv-editor" data-testid="mcp-headers">
+              @for (row of headerRows(); track $index) {
+                <div class="kv-row">
+                  <input
+                    type="text"
+                    class="mono"
+                    [attr.data-testid]="'mcp-header-key-' + $index"
+                    [ngModel]="row.key"
+                    (ngModelChange)="setHeaderRow($index, 'key', $event)"
+                    spellcheck="false"
+                    placeholder="Authorization"
+                  />
+                  <span class="kv-eq" aria-hidden="true">=</span>
+                  <input
+                    type="text"
+                    class="mono"
+                    [attr.data-testid]="'mcp-header-value-' + $index"
+                    [ngModel]="row.value"
+                    (ngModelChange)="setHeaderRow($index, 'value', $event)"
+                    spellcheck="false"
+                    placeholder="Bearer …"
+                  />
+                  <button
+                    type="button"
+                    class="kv-remove"
+                    [attr.data-testid]="'mcp-header-remove-' + $index"
+                    [attr.aria-label]="t('settings.mcpRemoveRow')"
+                    (click)="removeHeaderRow($index)"
+                  >×</button>
+                </div>
+              }
+              <button type="button" data-testid="mcp-header-add" (click)="addHeaderRow()">
+                {{ t('settings.mcpAddHeader') }}
+              </button>
+            </div>
+          </div>
+        }
+
+        <div class="actions spread">
+          <button type="button" data-testid="mcp-test" (click)="test()" [disabled]="testing()">
+            @if (testing()) {
+              <span class="spinner" aria-hidden="true"></span>{{ t('settings.checking') }}
+            } @else {
+              {{ t('settings.testConnection') }}
+            }
+          </button>
+          <button
+            type="button"
+            class="primary"
+            data-testid="mcp-save"
+            (click)="save()"
+            [disabled]="store.saving()"
+          >
+            {{ t('settings.mcpSave') }}
+          </button>
+        </div>
+
+        @if (testOk()) {
+          <div class="saved-msg small" data-testid="mcp-test-ok">{{ testOk() }}</div>
+        }
+        @if (testError()) {
+          <div class="inline-error" data-testid="mcp-test-error">{{ testError() }}</div>
+        }
+
+        <div class="actions">
+          @if (confirmingDelete()) {
+            <span class="small">{{ t('settings.mcpDeleteConfirm', { name: server.name }) }}</span>
+            <button
+              type="button"
+              class="danger"
+              data-testid="mcp-delete-confirm"
+              (click)="deleteSelected()"
+              [disabled]="store.saving()"
+            >
+              {{ t('settings.mcpDelete') }}
+            </button>
+            <button type="button" data-testid="mcp-delete-cancel" (click)="confirmingDelete.set(false)">
+              {{ t('settings.cancel') }}
+            </button>
+          } @else {
+            <button
+              type="button"
+              class="danger"
+              data-testid="mcp-delete"
+              (click)="confirmingDelete.set(true)"
+              [disabled]="store.saving()"
+            >
+              {{ t('settings.mcpDelete') }}
+            </button>
+          }
+        </div>
+      </div>
+
+      <div class="card" data-testid="mcp-tools-card">
+        <h3>{{ t('settings.mcpToolsTitle') }}</h3>
+        @if (serverTools().length > 0) {
+          <ul class="tool-list mono" data-testid="mcp-tools-list">
+            @for (tool of serverTools(); track tool) {
+              <li>{{ tool }}</li>
+            }
+          </ul>
+        } @else if (server.connected) {
+          <p class="small faint" data-testid="mcp-tools-empty">{{ t('settings.mcpToolsNone') }}</p>
+        } @else {
+          <p class="small faint" data-testid="mcp-tools-empty">{{ t('settings.mcpToolsUnavailable') }}</p>
+        }
+      </div>
+    } @else if (!adding()) {
+      <div class="card empty">{{ t('settings.noMcpSelected') }}</div>
+    }
+  </div>
+</div>
 
 @if (hasUnverified()) {
   <div class="note">{{ t('settings.mcpTrustNote') }}</div>
 }
 
-@if (selected(); as server) {
-  <div class="card">
-    <h3 class="mono">{{ server.name }}</h3>
-    <p class="card-sub">{{ statusText(server) }}</p>
-
-    <label class="field">
-      <span class="micro-label">{{ t('settings.mcpCommand') }}</span>
-      <input
-        type="text"
-        class="mono"
-        [ngModel]="command()"
-        (ngModelChange)="commandDraft.set($event)"
-        spellcheck="false"
-        placeholder="npx"
-      />
-    </label>
-
-    <label class="field">
-      <span class="micro-label">{{ t('settings.mcpArgs') }}</span>
-      <input
-        type="text"
-        class="mono"
-        [ngModel]="args()"
-        (ngModelChange)="argsDraft.set($event)"
-        spellcheck="false"
-        placeholder="-y @modelcontextprotocol/server-filesystem ."
-      />
-      <span class="small faint">{{ t('settings.mcpArgsHint') }}</span>
-    </label>
-
-    <div class="actions spread">
-      <button type="button" (click)="test()" [disabled]="testing()">
-        @if (testing()) {
-          <span class="spinner" aria-hidden="true"></span>{{ t('settings.checking') }}
-        } @else {
-          {{ t('settings.testConnection') }}
-        }
-      </button>
-      <button type="button" class="primary" (click)="save()" [disabled]="store.saving()">
-        {{ t('settings.mcpSave') }}
-      </button>
-    </div>
+<div class="card" data-testid="mcp-agent-help">
+  <h3>{{ t('settings.mcpAgentHelpTitle') }}</h3>
+  <p class="card-sub">{{ t('settings.mcpAgentHelpHint') }}</p>
+  <div class="field">
+    <input
+      type="text"
+      class="mono"
+      data-testid="mcp-agent-input"
+      [ngModel]="agentPrompt()"
+      (ngModelChange)="agentPrompt.set($event)"
+      (keydown.enter)="askCodeAgent()"
+      spellcheck="false"
+      [attr.placeholder]="t('settings.mcpAgentPlaceholder')"
+    />
   </div>
-}
+  @if (agentError()) {
+    <div class="inline-error" data-testid="mcp-agent-error">{{ agentError() }}</div>
+  }
+  <div class="actions">
+    <button
+      type="button"
+      class="primary"
+      data-testid="mcp-agent-send"
+      (click)="askCodeAgent()"
+      [disabled]="agentBusy() || !agentPrompt().trim()"
+    >
+      @if (agentBusy()) {
+        <span class="spinner" aria-hidden="true"></span>{{ t('settings.mcpAgentSending') }}
+      } @else {
+        {{ t('settings.mcpAgentSend') }}
+      }
+    </button>
+  </div>
+</div>

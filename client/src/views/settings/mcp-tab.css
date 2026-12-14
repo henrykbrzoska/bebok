@@ -1,4 +1,5 @@
-/* MCP tab (F2-25): stacked server rows + a detail card below. */
+/* MCP tab (F2-25 + full form): server list + detail card, args tag editor,
+   key=value editors for env/headers, tool preview list. */
 
 .server-list {
   list-style: none;
@@ -67,4 +68,122 @@
   flex: none;
   color: var(--text-muted);
   cursor: pointer;
+}
+
+.enabled-field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+/* --- args tag editor ------------------------------------------------------ */
+
+.tag-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control-sm);
+  padding: var(--space-6) var(--space-8);
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--surface-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control-sm);
+  padding: 2px 4px 2px 8px;
+  font-size: var(--fs-12);
+  color: var(--text);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.tag-remove {
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  padding: 0 2px;
+  font-size: var(--fs-13);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.tag-remove:hover {
+  color: var(--danger);
+  background: transparent;
+}
+
+.tag-input {
+  flex: 1;
+  min-width: 140px;
+  border: none;
+  background: transparent;
+  padding: 4px 2px;
+}
+
+.tag-input:focus {
+  outline: none;
+}
+
+/* --- key=value editors (env / headers) ------------------------------------ */
+
+.kv-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  align-items: flex-start;
+}
+
+.kv-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  width: 100%;
+}
+
+.kv-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.kv-eq {
+  color: var(--text-faint);
+  flex: none;
+}
+
+.kv-remove {
+  flex: none;
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  padding: 2px 6px;
+  font-size: var(--fs-13);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.kv-remove:hover {
+  color: var(--danger);
+  background: transparent;
+}
+
+/* --- tool preview ---------------------------------------------------------- */
+
+.tool-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--fs-12);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
 }

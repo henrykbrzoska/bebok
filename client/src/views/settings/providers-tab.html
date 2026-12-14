@@ -425,6 +425,19 @@
           </button>
         </div>
 
+        <div class="actions">
+          <button
+            type="button"
+            class="danger"
+            data-testid="provider-delete"
+            (click)="deleteProvider(provider)"
+            [disabled]="store.saving()"
+            [title]="isBuiltin(provider) ? t('settings.providerResetHint') : ''"
+          >
+            {{ isBuiltin(provider) ? t('settings.providerReset') : t('settings.providerDelete') }}
+          </button>
+        </div>
+
         @if (dirty()) {
           <div class="note">{{ t('settings.testUnsavedHint') }}</div>
         }

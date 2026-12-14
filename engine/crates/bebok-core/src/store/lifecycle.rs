@@ -153,6 +153,12 @@ impl InstanceStore {
         bebok_tools::processes::ProcessRegistry::global()
             .kill_session(&id.to_string())
             .await;
+        // Session deleted: none of its hook tokens may act any more.
+        crate::cli_turn_token::TurnTokenStore::global().revoke_session(&id.to_string());
+        // Its long-lived CLI (`extra.persistent`), if any, goes too.
+        bebok_cli_agents::session_pool::global()
+            .close_session(&id.to_string())
+            .await;
 
         // Drop the on-disk session directory (session.json + msg-*.json).
         let disk_dir = state.disk_dir().to_path_buf();

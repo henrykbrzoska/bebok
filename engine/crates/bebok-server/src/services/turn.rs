@@ -279,6 +279,13 @@ pub async fn prompt_turn(
         _ => None,
     };
     let hook_token = hook.as_ref().map(|(token, _)| token.clone());
+    // The token is issued inactive: `pre` hooks are denied until the turn
+    // activates it. Every turn gets a fresh token, one-shot and persistent
+    // alike (a pooled CLI reads it from the token file the pool rewrites at
+    // each turn start, see `bebok_cli_agents::session_pool`).
+    if let Some(tok) = hook_token.as_deref() {
+        bebok_core::TurnTokenStore::global().set_active(tok, true);
+    }
     let provider_ctx = match hook {
         Some((_, env)) => ProviderCtx::root(&instance.root).with_hook_env(env),
         None => ProviderCtx::root(&instance.root),
@@ -297,6 +304,9 @@ pub async fn prompt_turn(
             .with_session_sink(cli_sink.clone())
             .with_input_slot(session.cli_input_slot())
             .with_cli_allow_write(agent.cli_allow_write())
+            // A main session's turn: may reuse its long-lived CLI. Delegated
+            // children build their own context and stay one-shot.
+            .with_cli_pool_session(id.to_string())
     } else {
         provider_ctx
     };
@@ -418,9 +428,13 @@ pub async fn prompt_turn(
                 &id.to_string(),
             );
         }
-        // The CLI is gone (the provider stream owns the child and kills it on
-        // drop), so its hook token has no further use.
+        // The token was for this turn only. One-shot: the CLI is gone (the
+        // stream owns the child and kills it on drop). Persistent: the pool
+        // empties the process's token file at the turn end and writes the
+        // next turn's fresh token, so nothing reuses this one either; a hook
+        // fired while an aborted turn drains is denied fail-closed.
         if let Some(token) = &hook_token {
+            bebok_core::TurnTokenStore::global().set_active(token, false);
             crate::routes::cli_hook::revoke_hook_token(token);
         }
         // Always publish an explicit idle transition. Clients treat bare

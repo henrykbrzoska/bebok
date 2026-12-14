@@ -555,6 +555,50 @@ export interface SessionAgentsResponse {
   agents: AgentEntry[];
 }
 
+/** Why the fleet is (not) usable in a session (`GET /session/{id}/fleet`). */
+export type FleetReason =
+  | 'ok'
+  | 'subagent'
+  | 'notOrchestrator'
+  | 'cli'
+  | 'disabled'
+  | 'noMembers'
+  | 'toolDisabled'
+  | 'toolMissing';
+
+export interface FleetMemberStatus {
+  name: string;
+  agent: string;
+  model: string;
+  /** False when the model is not in any provider's model list. */
+  modelListed: boolean;
+}
+
+/** `GET /session/{id}/fleet`: can this session fan out to the fleet now? */
+export interface FleetStatus {
+  available: boolean;
+  reason: FleetReason;
+  agent: string;
+  enabled: boolean;
+  toolRegistered: boolean;
+  members: FleetMemberStatus[];
+  maxConcurrent: number;
+  slotsHeld: number;
+  live: number;
+  stale: number;
+  parentRunning: boolean;
+  canRevive: boolean;
+}
+
+/** `POST /session/{id}/fleet/revive` report. */
+export interface FleetReviveResult {
+  toolsRestored: boolean;
+  staleChildren: number;
+  slotsFreed: number;
+  agentSwitched: boolean;
+  status: FleetStatus;
+}
+
 export type ToolStateKind = 'pending' | 'running' | 'completed' | 'error';
 
 export const TOOL_STATE_KINDS: readonly ToolStateKind[] = [
@@ -669,6 +713,29 @@ export interface McpStatus {
 
 export interface McpListResponse {
   servers: McpStatus[];
+}
+
+/** Transport of one MCP server entry (`config.mcp.<name>.transport`). */
+export type McpTransport = 'stdio' | 'http';
+
+/**
+ * One MCP server definition as written to `config.mcp.<name>` (stdio:
+ * command/args/env; http: url/headers). `enabled` defaults to true in the UI.
+ */
+export interface McpServerInput {
+  transport: McpTransport;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+  enabled?: boolean;
+}
+
+/** Reply of the (new) `POST /mcp` / `PUT|DELETE /mcp/{name}` endpoints. */
+export interface McpServerResponse {
+  server?: McpStatus;
+  servers?: McpStatus[];
 }
 
 /** TOR C: one declared plugin from `GET /plugins?directory=` (`declared` array). */

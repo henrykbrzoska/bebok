@@ -250,6 +250,54 @@ to the provider entry's models, then the backend defaults
 (`opus`/`sonnet`/`haiku`). A successful read is cached per binary path and
 mtime for 24 h (a binary upgrade misses the cache at once); misses are not
 cached and are retried on the next call.
+## Persistent mode
+
+By default every turn starts the CLI, streams it and waits for it to exit. With
+`extra.persistent: true` a **main session** keeps one CLI process alive between
+turns (Claude only: the backend must implement `supports_persistent`,
+`is_turn_end` and `interrupt_message`; others stay one-shot). Code:
+`bebok-cli-agents/src/session_pool.rs`.
+
+```json
+{ "name": "claude-code", "kind": "cli",
+  "extra": { "backend": "claude", "persistent": true, "idle_secs": 600, "max_processes": 4 } }
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `persistent` | `false` | Keep the CLI alive between turns. |
+| `idle_secs` | `600` | Close a process idle this long (min 1). |
+| `max_processes` | `4` | Per project; the oldest idle process is closed when exceeded (min 1). |
+
+- **Turns.** Each turn is one `user` line on the process's stdin; Claude's
+  `result` line ends the turn, not the exit. No `--resume` on the second turn:
+  the same process keeps the conversation (checked on a live `claude`: one PID,
+  one `system/init` + `result` per turn, same `session_id`, usage and cost per
+  turn as before). One turn at a time per process.
+- **Pool key.** Session id plus a hash of model, profile digest, write access,
+  system prompt, flags and the rest of the request shape. A different key
+  closes the old process and starts a new one with `--resume <id>`; a dead
+  process is replaced the same way.
+- **Interrupt.** Abort or the hard per-turn timeout sends
+  `{"type":"control_request","request_id":…,"request":{"subtype":"interrupt"}}`.
+  Verified live: Claude answers `control_response` success, a
+  `[Request interrupted by user]` user line and a normal `result`, and the
+  process keeps running. No `result` within 10 s means a tree kill.
+- **Hook token.** Tokens stay per turn. The pool strips `BEBOK_HOOK_TOKEN` from
+  the spawn environment and sets `BEBOK_HOOK_TOKEN_FILE` to a 0600 file in the
+  process's scratch dir. The file is rewritten at each turn start and emptied at
+  the end, and the engine revokes the token at turn end as in one-shot mode.
+  `cli-hook` and the `bebok` MCP bridge read the file on every call, so a hook
+  fired between turns has no valid token and is denied fail-closed (`pre`
+  outside an active turn is denied too).
+- **Cleanup.** The idle reaper, `max_processes`, session deletion, instance
+  reload (`PUT /config`) and engine shutdown each tree-kill their processes.
+- **Limitations.** Main sessions only: delegated children (`task` / `fleet`)
+  always run one-shot. Measured without MCP, cold start to `system/init` takes
+  ~0.5–0.9 s and a short turn ~2.5–3.2 s, so the saving is ~20–30 % of a short
+  turn. The start-up cost with the `bebok` MCP bridge mounted, and how
+  mid-turn live messages behave on a pooled process, were not measured on a
+  live CLI.
 
 ## Grok Build backend
 

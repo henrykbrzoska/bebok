@@ -286,6 +286,13 @@ pub async fn serve(bind: BindSpec) -> anyhow::Result<()> {
     bebok_core::ShareManager::global().stop_if_empty().await;
     share_handle.abort();
 
+    // Engine shutdown: revoke every CLI hook token (they are never on disk).
+    bebok_core::TurnTokenStore::global().clear_all();
+    // No long-lived CLI (`extra.persistent`) outlives the engine either.
+    let closed = bebok_cli_agents::session_pool::global().close_all().await;
+    if closed > 0 {
+        tracing::info!("closed {closed} persistent CLI process(es)");
+    }
     // F9-14: no background process (dev server, watcher) outlives the engine.
     let killed = bebok_tools::processes::ProcessRegistry::global()
         .kill_all()

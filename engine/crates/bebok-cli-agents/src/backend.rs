@@ -139,6 +139,23 @@ impl TurnScratch {
     /// Write `contents` to `name` inside this turn's directory and return the
     /// absolute path.
     pub fn write_file(&mut self, name: &str, contents: &str) -> Result<PathBuf, CliError> {
+        let dir = self.dir()?;
+        let path = dir.join(name);
+        // `name` may be a relative path (`plugin/.mcp.json`): its parents are
+        // created inside this turn's fresh directory, never outside it.
+        if let Some(parent) = path.parent()
+            && parent != dir
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| CliError::Scratch(format!("{}: {e}", parent.display())))?;
+        }
+        std::fs::write(&path, contents)
+            .map_err(|e| CliError::Scratch(format!("{}: {e}", path.display())))?;
+        Ok(path)
+    }
+
+    /// This turn's directory, created on first use.
+    pub(crate) fn dir(&mut self) -> Result<PathBuf, CliError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let dir = match &self.dir {
             Some(dir) => dir.clone(),
@@ -158,18 +175,7 @@ impl TurnScratch {
                 dir
             }
         };
-        let path = dir.join(name);
-        // `name` may be a relative path (`plugin/.mcp.json`): its parents are
-        // created inside this turn's fresh directory, never outside it.
-        if let Some(parent) = path.parent()
-            && parent != dir
-        {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| CliError::Scratch(format!("{}: {e}", parent.display())))?;
-        }
-        std::fs::write(&path, contents)
-            .map_err(|e| CliError::Scratch(format!("{}: {e}", path.display())))?;
-        Ok(path)
+        Ok(dir)
     }
 }
 
@@ -455,6 +461,27 @@ pub trait CliBackend: Send + Sync {
     /// cannot take input while it works (the runner then closes stdin after
     /// the first payload, as before).
     fn live_message(&self, _text: &str, _probe: &CliProbe) -> Option<Vec<u8>> {
+        None
+    }
+    /// Whether `ev` closes the current turn of a CLI that stays alive between
+    /// turns (see [`crate::session_pool`]). A one-shot CLI ends its turn by
+    /// exiting, so the default never ends one; a backend that returns `true`
+    /// for some event must also return `true` from
+    /// [`Self::supports_persistent`].
+    fn is_turn_end(&self, _ev: &CliEvent) -> bool {
+        false
+    }
+    /// Whether the installed binary can serve several turns from one process
+    /// (prompt and follow-ups as stdin messages, a turn-end marker on stdout).
+    /// `false` keeps the backend on the one-shot path even when the provider
+    /// asks for `extra.persistent`.
+    fn supports_persistent(&self, _probe: &CliProbe) -> bool {
+        false
+    }
+    /// Bytes that ask a *running* CLI to stop the current turn without
+    /// exiting. `None` = the CLI cannot be interrupted in place; the pool then
+    /// kills the process tree instead.
+    fn interrupt_message(&self, _probe: &CliProbe) -> Option<Vec<u8>> {
         None
     }
     /// Map the CLI's own model name (and the id it reported at startup, if

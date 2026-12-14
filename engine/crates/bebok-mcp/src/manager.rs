@@ -32,6 +32,21 @@ pub struct McpStatus {
     pub tool_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Transport kind (`"stdio"` / `"http"`) from the parsed spec.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transport: Option<String>,
+    /// stdio `command` preview (no secrets).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// http `url` preview (no secrets).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Whether the server defines `env` (stdio) or `headers` (http) secrets.
+    /// Values are never returned here.
+    pub has_secrets: bool,
+    /// Wrapped tool names (`mcp__<server>__<tool>`) while connected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
 }
 
 /// One connected server (its tools plus the keep-alive running service).
@@ -143,12 +158,37 @@ impl McpManager {
         let map = self.servers.read().unwrap();
         let mut out: Vec<McpStatus> = map
             .values()
-            .map(|e| McpStatus {
-                name: e.spec.name.clone(),
-                enabled: e.spec.enabled,
-                connected: e.conn.is_some(),
-                tool_count: e.conn.as_ref().map(|c| c.tools.len()).unwrap_or(0),
-                error: e.error.clone(),
+            .map(|e| {
+                let (transport, command, url, has_secrets) = match &e.spec.transport {
+                    McpTransport::Stdio { command, env, .. } => (
+                        Some("stdio".to_string()),
+                        Some(command.clone()),
+                        None,
+                        !env.is_empty(),
+                    ),
+                    McpTransport::Http { url, headers } => (
+                        Some("http".to_string()),
+                        None,
+                        Some(url.clone()),
+                        !headers.is_empty(),
+                    ),
+                };
+                McpStatus {
+                    name: e.spec.name.clone(),
+                    enabled: e.spec.enabled,
+                    connected: e.conn.is_some(),
+                    tool_count: e.conn.as_ref().map(|c| c.tools.len()).unwrap_or(0),
+                    error: e.error.clone(),
+                    transport,
+                    command,
+                    url,
+                    has_secrets,
+                    tools: e
+                        .conn
+                        .as_ref()
+                        .map(|c| c.tools.iter().map(|t| t.name().to_string()).collect())
+                        .unwrap_or_default(),
+                }
             })
             .collect();
         out.sort_by(|a, b| a.name.cmp(&b.name));

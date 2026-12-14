@@ -105,6 +105,19 @@ impl SlotGate {
         drop(n);
         self.freed.notify_one();
     }
+
+    /// Force the held-slot count to `held` (the number of children that are
+    /// really running) and wake every waiter. Used by the fleet revive
+    /// action to recover slots leaked by a child that died without releasing
+    /// its permit. Returns the previous count.
+    pub fn reconcile(&self, held: usize) -> usize {
+        let mut n = self.running.lock().unwrap();
+        let before = *n;
+        *n = held;
+        drop(n);
+        self.freed.notify_waiters();
+        before
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1346,6 +1359,23 @@ mod tests {
         });
         assert!(!gate.acquire(1, &abort).await);
         assert_eq!(gate.running(), 1, "an aborted acquire holds no slot");
+    }
+
+    #[tokio::test]
+    async fn slot_gate_reconcile_frees_leaked_slots_and_wakes_waiters() {
+        let gate = Arc::new(SlotGate::new());
+        assert!(gate.try_acquire(2));
+        assert!(gate.try_acquire(2));
+        // Both holders "died" without releasing: a waiter is stuck.
+        let waiter = {
+            let gate = gate.clone();
+            tokio::spawn(async move { gate.acquire(2, &CancellationToken::new()).await })
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(!waiter.is_finished());
+        assert_eq!(gate.reconcile(0), 2);
+        assert!(waiter.await.unwrap(), "reconcile wakes the waiter");
+        assert_eq!(gate.running(), 1);
     }
 
     #[tokio::test]

@@ -20,6 +20,20 @@
 //! token is *reusable*: one turn makes many tool calls, and each one is a hook.
 //! The pattern is the same otherwise: an in-memory `HashMap` behind a `Mutex`,
 //! opportunistic cleanup on issue, no persistence anywhere.
+//!
+//! # Activation and persistent CLIs
+//!
+//! A token is issued **inactive**; the turn runner activates it at turn start
+//! and revokes it at turn end, and the hook route denies `pre` for an inactive
+//! token (fail-closed). With `extra.persistent = true` the CLI process outlives
+//! the turn, but the token still does not: the session pool keeps the current
+//! turn's token in a 0600 file (`BEBOK_HOOK_TOKEN_FILE`) that it rewrites at
+//! every turn start and empties at the turn end. Session deletion revokes
+//! the session's tokens (`revoke_session`), engine shutdown clears them all.
+//! [`TurnTokenStore::issue_persistent`] / [`TurnTokenStore::set_turn_active`]
+//! (process-lifetime tokens) are not used by the pool.
+//!
+//! Tokens are never written to disk by the store itself.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -92,6 +106,11 @@ pub struct TurnScope {
 struct Token {
     scope: TurnScope,
     expires_at: Instant,
+    /// Whether a turn is currently active for this token. `pre` hooks are
+    /// denied when `false` (fail-closed).
+    active: bool,
+    /// Persistent tokens live as long as the CLI process (no TTL expiry).
+    persistent: bool,
 }
 
 /// In-memory store of outstanding turn tokens.
@@ -114,8 +133,46 @@ impl TurnTokenStore {
     }
 
     /// Issue a fresh token bound to `session`, using the default TTL.
+    /// Token starts **inactive** — caller must `set_active(token,true)` at turn
+    /// start (or use `issue_active` for tests / legacy callers).
     pub fn issue(&self, session: &str) -> (String, TurnScope) {
         self.issue_with_ttl(session, TURN_TOKEN_TTL)
+    }
+
+    /// Issue a token that is immediately active (convenience for tests and
+    /// legacy one-shot callers that have not yet adopted explicit activation).
+    pub fn issue_active(&self, session: &str) -> (String, TurnScope) {
+        let (token, scope) = self.issue(session);
+        self.set_active(&token, true);
+        (token, scope)
+    }
+
+    /// Issue a persistent token (lives until explicitly revoked, no TTL).
+    /// Starts inactive; caller must `set_active` / `set_turn_active` around
+    /// each turn.
+    pub fn issue_persistent(&self, session: &str) -> (String, TurnScope) {
+        let token = format!(
+            "{}{}",
+            uuid::Uuid::new_v4().simple(),
+            uuid::Uuid::new_v4().simple()
+        );
+        let scope = TurnScope {
+            session: session.to_string(),
+            turn: uuid::Uuid::new_v4().to_string(),
+        };
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+        inner.retain(|_, t| t.persistent || t.expires_at > now);
+        inner.insert(
+            token.clone(),
+            Token {
+                scope: scope.clone(),
+                expires_at: now + TURN_TOKEN_TTL,
+                active: false,
+                persistent: true,
+            },
+        );
+        (token, scope)
     }
 
     fn issue_with_ttl(&self, session: &str, ttl: Duration) -> (String, TurnScope) {
@@ -130,25 +187,57 @@ impl TurnTokenStore {
         };
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        // Opportunistic cleanup of expired tokens on issue.
-        inner.retain(|_, t| t.expires_at > now);
+        inner.retain(|_, t| t.persistent || t.expires_at > now);
         inner.insert(
             token.clone(),
             Token {
                 scope: scope.clone(),
                 expires_at: now + ttl,
+                active: false,
+                persistent: false,
             },
         );
         (token, scope)
     }
 
-    /// Resolve a token to its scope. `None` when unknown or expired.
+    /// Resolve a token to its scope. `None` when unknown or expired (persistent
+    /// tokens never expire via TTL).
     pub fn validate(&self, token: &str) -> Option<TurnScope> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner
-            .get(token)
-            .filter(|t| t.expires_at > Instant::now())
-            .map(|t| t.scope.clone())
+        let t = inner.get(token)?;
+        if !t.persistent && t.expires_at <= Instant::now() {
+            return None;
+        }
+        Some(t.scope.clone())
+    }
+
+    /// Whether the token's turn is currently active.
+    pub fn is_active(&self, token: &str) -> bool {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.get(token).is_some_and(|t| t.active)
+    }
+
+    /// Set the active flag for one token. Returns whether the token existed.
+    pub fn set_active(&self, token: &str, active: bool) -> bool {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = inner.get_mut(token) {
+            t.active = active;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Set the active flag for all tokens of a session.
+    /// Returns number of tokens updated.
+    pub fn set_turn_active(&self, session: &str, active: bool) -> usize {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut n = 0;
+        for t in inner.values_mut().filter(|t| t.scope.session == session) {
+            t.active = active;
+            n += 1;
+        }
+        n
     }
 
     /// Drop one token (turn finished / cancelled). Returns whether it existed.
@@ -166,6 +255,14 @@ impl TurnTokenStore {
         let before = inner.len();
         inner.retain(|_, t| t.scope.session != session);
         before - inner.len()
+    }
+
+    /// Drop all tokens (engine shutdown).
+    pub fn clear_all(&self) -> usize {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let n = inner.len();
+        inner.clear();
+        n
     }
 }
 
@@ -209,8 +306,6 @@ mod tests {
 
     #[test]
     fn hook_env_points_at_the_session_and_carries_a_valid_token() {
-        // The pair a CLI child must see, or `cli-hook` denies every tool call
-        // fail-closed. A delegated child gets `child` here — never the parent.
         let (token, env) = issue_hook_env_at("http://127.0.0.1:8787", "child-1");
         let get = |key: &str| env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
         assert_eq!(
@@ -227,5 +322,56 @@ mod tests {
 
         revoke_hook_token(&token);
         assert!(TurnTokenStore::global().validate(&token).is_none());
+    }
+
+    #[test]
+    fn persistent_token_does_not_expire_via_ttl() {
+        let store = TurnTokenStore::new();
+        let (token, scope) = store.issue_persistent("sess-p");
+        // Even with a short sleep, persistent token still validates.
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(store.validate(&token), Some(scope));
+        assert!(!store.is_active(&token), "starts inactive");
+        store.set_active(&token, true);
+        assert!(store.is_active(&token));
+        store.set_active(&token, false);
+        assert!(!store.is_active(&token));
+    }
+
+    #[test]
+    fn issuing_a_persistent_token_keeps_the_others() {
+        let store = TurnTokenStore::new();
+        let (a, _) = store.issue_persistent("sess-a");
+        let (b, _) = store.issue_persistent("sess-b");
+        let (c, _) = store.issue("sess-c");
+        let (d, _) = store.issue_persistent("sess-d");
+        assert!(store.validate(&a).is_some());
+        assert!(store.validate(&b).is_some());
+        assert!(store.validate(&c).is_some());
+        assert!(store.validate(&d).is_some());
+    }
+
+    #[test]
+    fn set_turn_active_toggles_all_session_tokens() {
+        let store = TurnTokenStore::new();
+        let (a, _) = store.issue("sess-x");
+        let (b, _) = store.issue("sess-x");
+        let (c, _) = store.issue("sess-y");
+        assert_eq!(store.set_turn_active("sess-x", true), 2);
+        assert!(store.is_active(&a));
+        assert!(store.is_active(&b));
+        assert!(!store.is_active(&c));
+        assert_eq!(store.set_turn_active("sess-x", false), 2);
+        assert!(!store.is_active(&a));
+    }
+
+    #[test]
+    fn clear_all_removes_everything() {
+        let store = TurnTokenStore::new();
+        let (a, _) = store.issue("sess-1");
+        let (b, _) = store.issue_persistent("sess-2");
+        assert_eq!(store.clear_all(), 2);
+        assert!(store.validate(&a).is_none());
+        assert!(store.validate(&b).is_none());
     }
 }
