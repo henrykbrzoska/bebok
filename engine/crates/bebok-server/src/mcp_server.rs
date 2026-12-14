@@ -375,7 +375,7 @@ impl HookEndpoint {
             .map_err(|e| format!("cannot build an HTTP client: {e}"))?;
         let response = client
             .post(format!("{}/delegate", self.url.trim_end_matches('/')))
-            .bearer_auth(&self.token)
+            .bearer_auth(crate::cli::hook_token_from_env().unwrap_or_default())
             .json(&json!({"name": name, "arguments": args}))
             .send()
             .await
