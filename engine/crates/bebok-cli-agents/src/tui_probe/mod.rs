@@ -1,26 +1,5 @@
 //! TUI probe: ask a CLI (Claude Code) for its model list through its own
 //! interactive `/model` picker, in a throwaway PTY.
-//!
-//! Wired into `provider.rs::list_cli_models` (WP4) through
-//! [`probe_models_cached`]. The probe is mode-independent: it receives only the
-//! binary path and the backend's static screen description, never a spec or a
-//! profile, so `bebok`, `user` and `isolated` providers read the same picker.
-//!
-//! The contract is deliberately narrow:
-//!
-//! - [`probe_models`] returns `Some(models)` only when the picker was seen,
-//!   stayed stable, and parsed into a non-empty list. **Every** anomaly —
-//!   login wall, theme picker, update nag, unknown screen, timeout, spawn
-//!   failure, child exit — is `None`, never an error. A probe that cannot
-//!   recognise the screen must not guess.
-//! - The child runs in an empty temp dir, so Claude's trust-folder prompt
-//!   (if any) is answered there, never against the user's project.
-//! - The child is always cleaned up: graceful `Ctrl-C` ×4, then a hard
-//!   tree-kill. Dropping/cancelling the future also kills it (see
-//!   [`ProbeGuard`]).
-//!
-//! State machine: `TrustPrompt` → `\r` → `InputReady` → `/model` + pause +
-//! `\r` → `ModelPicker` (stable ~300 ms) → snapshot + parse.
 
 #![cfg(not(target_os = "android"))]
 
@@ -37,48 +16,29 @@ use crate::runner::{build_env, prepare_command};
 
 pub mod screens;
 
-/// Terminal geometry for the probe PTY.
 const COLS: u16 = 120;
 const ROWS: u16 = 40;
-/// Hard ceiling for the whole probe.
 const GLOBAL_TIMEOUT: Duration = Duration::from_secs(20);
-/// Per-step ceilings (each step restarts its own clock).
 const TRUST_TIMEOUT: Duration = Duration::from_secs(6);
 const INPUT_TIMEOUT: Duration = Duration::from_secs(8);
 const PICKER_TIMEOUT: Duration = Duration::from_secs(8);
-/// Pause between typing `/model` and pressing Enter.
 const MODEL_TYPE_PAUSE: Duration = Duration::from_millis(300);
-/// Resend the trust answer while the trust screen is unchanged (cold starts
-/// can drop the first keys).
 const TRUST_RESEND: Duration = Duration::from_millis(500);
-/// The picker must not change for this long before we snapshot it.
 const PICKER_STABLE: Duration = Duration::from_millis(300);
-/// Graceful shutdown: `Ctrl-C` every this long, up to this many times.
 const CTRL_C_INTERVAL: Duration = Duration::from_millis(150);
 const CTRL_C_COUNT: usize = 4;
-/// After the last `Ctrl-C`, wait this long for exit before the hard kill.
 const EXIT_GRACE: Duration = Duration::from_secs(3);
-/// Poll cadence of the async state machine.
 const POLL: Duration = Duration::from_millis(25);
-/// Reader chunk size.
 const READ_CHUNK: usize = 8192;
 
 /// What the probe is looking for on screen. Configurable so WP4 (and tests)
 /// can drive the same engine against a fake binary without touching the
-/// Claude-specific strings.
 #[derive(Debug, Clone)]
 pub struct TuiModelProbe {
-    /// Substrings (case-insensitive) that mark the trust-folder prompt.
     pub trust_markers: Vec<String>,
-    /// Substrings (case-insensitive) that mark the ready input box.
     pub input_markers: Vec<String>,
-    /// Substrings (case-insensitive) that mark the model picker.
     pub picker_markers: Vec<String>,
-    /// Substrings (case-insensitive) that abort the probe immediately
-    /// (login wall, theme picker, update nag, …).
     pub abort_markers: Vec<String>,
-    /// How to extract model ids from a picker snapshot. `None` keeps the
-    /// built-in Claude-style parser ([`parse_model_picker`]).
     pub parse: Option<fn(&str) -> Vec<String>>,
 }
 
@@ -90,9 +50,6 @@ impl Default for TuiModelProbe {
                 "trust this folder".into(),
                 "is this a project you created".into(),
             ],
-            // Real 2.1.330 chat screen has no "> " prompt and no "try / type
-            // /help" hints: the input box is a `───❯` rule plus the
-            // "auto mode on (shift+tab to cycle) · ← for agents" status line.
             input_markers: vec![
                 "auto mode on".into(),
                 "for agents".into(),
@@ -117,7 +74,6 @@ impl Default for TuiModelProbe {
 }
 
 impl TuiModelProbe {
-    /// Claude Code defaults.
     pub fn claude() -> Self {
         Self::default()
     }
@@ -131,21 +87,12 @@ impl TuiModelProbe {
 }
 
 /// Extract model ids from a `/model` picker snapshot.
-///
-/// Claude's picker lists one model per line, e.g.
-/// `❯ 1. Default (recommended)`, `2. claude-sonnet-4-5`, `3. claude-opus-4-1`.
-/// We keep lines that look like a numbered entry and take the first
-/// whitespace-separated token after the number/marker that contains a `-`
-/// or starts with `claude-`/`gpt-`/`o`… — deliberately conservative: a line
-/// we cannot read is skipped, and an empty result is `None` upstream.
 pub fn parse_model_picker(screen: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for raw in screen.lines() {
         let line = raw.trim();
-        // Strip the selection cursor and box-drawing noise.
         let line = line.trim_start_matches(['❯', '>', '•', '*', ' ']);
         let line = line.trim();
-        // Numbered entry: "1. foo", "2) foo", "3: foo".
         let rest = match line.split_once(['.', ')', ':']) {
             Some((num, rest)) if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) => {
                 rest.trim()
@@ -164,8 +111,6 @@ pub fn parse_model_picker(screen: &str) -> Vec<String> {
 }
 
 fn is_model_token(token: &str) -> bool {
-    // Model ids are single tokens with a dash or a known vendor prefix;
-    // prose words ("Default", "recommended") never qualify.
     token.contains('-')
         || token.starts_with("claude-")
         || token.starts_with("gpt-")
@@ -184,8 +129,6 @@ pub async fn probe_models(binary: &Path, probe: &TuiModelProbe) -> Option<Vec<St
     }
 }
 
-/// How long a successful picker read stays valid. Same cadence as the code
-/// map refresh (`code_map_gen.rs`).
 const MODEL_CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 struct CachedModels {
@@ -202,8 +145,6 @@ fn model_cache() -> &'static Mutex<HashMap<PathBuf, CachedModels>> {
 
 /// [`probe_models`] behind a cache keyed by binary path and mtime (as
 /// `probe.rs` does for `--help`), valid for [`MODEL_CACHE_TTL`]. Only `Some`
-/// results are stored: a miss or an anomaly is retried on the next call. A
-/// binary upgrade replaces the file, so its new mtime misses the cache at once.
 pub async fn probe_models_cached(binary: &Path, probe: &TuiModelProbe) -> Option<Vec<String>> {
     let mtime = std::fs::metadata(binary).and_then(|m| m.modified()).ok();
     if let Some(mtime) = mtime
@@ -232,7 +173,6 @@ pub async fn probe_models_cached(binary: &Path, probe: &TuiModelProbe) -> Option
 }
 
 async fn probe_inner(binary: &Path, probe: &TuiModelProbe) -> Option<Vec<String>> {
-    // Empty temp dir as cwd: a trust prompt here never touches the project.
     let scratch = tempfile::tempdir().ok()?;
     let cwd = scratch.path().to_path_buf();
 
@@ -250,9 +190,6 @@ async fn probe_inner(binary: &Path, probe: &TuiModelProbe) -> Option<Vec<String>
     let mut cmd = CommandBuilder::new(program);
     cmd.args(&args);
     cmd.cwd(&cwd);
-    // Scrubbed inherited env (runner's rules) minus any Bebok hook vars,
-    // plus the probe's own settings. `env_clear` makes the scrubbing
-    // authoritative, mirroring the runner.
     cmd.env_clear();
     for (key, value) in build_env(&[]) {
         if key.starts_with("BEBOK_HOOK_") {
@@ -268,15 +205,12 @@ async fn probe_inner(binary: &Path, probe: &TuiModelProbe) -> Option<Vec<String>
     let child = pair.slave.spawn_command(cmd).ok()?;
     let pid = child.process_id();
 
-    // Windows: Job Object tree-kill, mirroring bebok-pty/src/win.rs.
     #[cfg(windows)]
     let job = child.as_raw_handle().and_then(win::assign_process);
 
     let mut writer = pair.master.take_writer().ok()?;
     let mut reader = pair.master.try_clone_reader().ok()?;
 
-    // Reader thread → vt100 parser. The parser lives behind a mutex; the
-    // async loop snapshots it. `exited` flips when the reader hits EOF.
     let parser = Arc::new(Mutex::new(vt100::Parser::new(ROWS, COLS, 0)));
     let exited = Arc::new(AtomicBool::new(false));
     {
@@ -301,7 +235,6 @@ async fn probe_inner(binary: &Path, probe: &TuiModelProbe) -> Option<Vec<String>
             .ok()?;
     }
 
-    // Guard owns cleanup: dropping this future (cancel) kills the tree.
     let mut guard = ProbeGuard {
         pid,
         #[cfg(windows)]
@@ -317,15 +250,11 @@ async fn probe_inner(binary: &Path, probe: &TuiModelProbe) -> Option<Vec<String>
         run_state_machine(probe, &parser, &exited, writer).await
     };
 
-    // Graceful shutdown, then hard kill if needed. `guard` also does this
-    // on drop, but doing it explicitly here keeps the normal path ordered.
     shutdown(&mut guard).await;
     guard.done = true;
     outcome
 }
 
-/// Owns the child + writer so that drop (including future cancellation)
-/// always terminates the tree.
 struct ProbeGuard<'a> {
     pid: Option<u32>,
     #[cfg(windows)]
@@ -354,8 +283,6 @@ impl ProbeGuard<'_> {
 impl Drop for ProbeGuard<'_> {
     fn drop(&mut self) {
         if !self.done {
-            // Best-effort graceful attempt, then the hard kill. Blocking is
-            // correct here: drop may run on a thread without a runtime.
             if let Some(writer) = self.writer.as_deref_mut() {
                 for _ in 0..CTRL_C_COUNT {
                     let _ = writer.write_all(b"\x03");
@@ -368,7 +295,6 @@ impl Drop for ProbeGuard<'_> {
     }
 }
 
-/// Graceful `Ctrl-C` ×4 (150 ms apart), up to 3 s for exit, then hard kill.
 async fn shutdown(guard: &mut ProbeGuard<'_>) {
     if let Some(writer) = guard.writer.as_deref_mut() {
         for _ in 0..CTRL_C_COUNT {
@@ -402,7 +328,6 @@ enum State {
 
 fn snapshot(parser: &Arc<Mutex<vt100::Parser>>) -> String {
     match parser.lock() {
-        // No trim_end: the input-box marker ("> ") ends in a space.
         Ok(p) => p.screen().contents(),
         Err(_) => String::new(),
     }
@@ -426,10 +351,6 @@ async fn run_state_machine(
     let mut step_deadline = tokio::time::Instant::now() + TRUST_TIMEOUT;
     let mut picker_since: Option<tokio::time::Instant> = None;
     let mut picker_snapshot = String::new();
-    // The trust answer is sent once per selection state; the state only
-    // advances after the trust screen actually disappears (Down+Enter needs
-    // a beat to re-render, and a cold-started claude can drop keys pressed
-    // before its input is ready).
     let mut last_trust_send: Option<tokio::time::Instant> = None;
 
     loop {
@@ -449,12 +370,6 @@ async fn run_state_machine(
         match state {
             State::TrustPrompt => {
                 if contains_ci(&screen, &probe.trust_markers) {
-                    // "No, exit" is selected by default, so the answer is
-                    // Down+Enter ("Yes, I trust this folder"). Resent while
-                    // the screen is unchanged: a cold-started claude can drop
-                    // keys pressed before its input is ready. Once the cursor
-                    // sits on "Yes", only Enter is resent (a second Down
-                    // would move back to "No, exit").
                     let on_yes = screen
                         .lines()
                         .any(|l| l.contains("Yes, I trust this folder") && l.contains('❯'));
@@ -468,7 +383,6 @@ async fn run_state_machine(
                         last_trust_send = Some(now);
                     }
                 } else if contains_ci(&screen, &probe.input_markers) {
-                    // No trust prompt on this build/dir: go straight in.
                     state = State::InputReady;
                     step_deadline = now + INPUT_TIMEOUT;
                 }
@@ -519,12 +433,8 @@ async fn run_state_machine(
     }
 }
 
-/// Platform tree-kill. Each branch is a self-contained module (see the
-/// `platform` modules in `runner.rs`): an item referenced from only one
-/// branch cannot exist by accident on the other target.
 #[cfg(windows)]
 mod platform {
-    /// `taskkill /T` fallback when the Job Object is unavailable.
     pub(super) fn kill_tree_blocking(pid: u32) {
         if pid <= 1 {
             return;
@@ -543,8 +453,6 @@ mod platform {
 
 #[cfg(unix)]
 mod platform {
-    /// SIGKILL the child's process group (portable-pty children are session
-    /// leaders, so pgid == pid). Never signals pgid 0 or 1.
     pub(super) fn kill_tree_blocking(pid: u32) {
         if pid <= 1 {
             return;
@@ -561,9 +469,6 @@ mod platform {
     pub(super) fn kill_tree_blocking(_pid: u32) {}
 }
 
-/// Windows Job Object, mirroring `bebok-pty/src/win.rs`: assign the child to
-/// a job with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` so terminating the job
-/// kills the whole tree (the `claude.cmd` shim's `node` grandchild included).
 #[cfg(windows)]
 mod win {
     use std::os::windows::io::RawHandle;
@@ -575,15 +480,12 @@ mod win {
         SetInformationJobObject, TerminateJobObject,
     };
 
-    /// A Job Object handle, safe to share across threads (opaque kernel handle).
     pub struct JobObject(pub HANDLE);
 
     // SAFETY: `HANDLE` is an opaque kernel handle, not a pointer to memory.
     unsafe impl Send for JobObject {}
     unsafe impl Sync for JobObject {}
 
-    /// Create the job and assign `process_handle` to it. `None` on failure
-    /// (the caller keeps the `taskkill /T` fallback).
     pub fn assign_process(process_handle: RawHandle) -> Option<JobObject> {
         unsafe {
             let job = CreateJobObjectW(None, windows::core::PCWSTR::null()).ok()?;
@@ -609,7 +511,6 @@ mod win {
         }
     }
 
-    /// Terminate every process in the job and close the handle.
     pub fn terminate(job: JobObject) {
         unsafe {
             let _ = TerminateJobObject(job.0, 1);

@@ -1,21 +1,3 @@
-//! [`CliProvider`]: the `bebok_llm::Provider` impl over a CLI backend.
-//!
-//! This is the seam between two very different worlds. The agent loop speaks
-//! [`bebok_llm::ChatRequest`] / [`bebok_llm::StreamEvent`]; a CLI speaks argv
-//! and stdout lines. The translation rules that matter:
-//!
-//! - **The prompt is flattened.** A CLI takes one `-p` argument, so the whole
-//!   conversation is rendered as text ([`crate::transcript`]) instead of being
-//!   sent as a message array.
-//! - **`req.tools` is dropped.** The CLI has its own tool registry; handing it
-//!   Bebok's would describe tools it can never call.
-//! - **Tool activity becomes thinking.** [`bebok_llm::StreamEvent::ToolCall`]
-//!   would make the agent loop execute the call through Bebok's registry (see
-//!   [`crate::backend`]), so activity is emitted as `Thinking` in v1.
-//! - **Exactly one `Done`, last.** The agent loop treats `Done` as end-of-turn
-//!   and records usage from it. Even a failed-but-billed CLI turn must still
-//!   emit it before the error, or the cost disappears from the stats.
-
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -27,20 +9,14 @@ use crate::backend::{CliBackend, CliError, CliEvent, CliRequest};
 use crate::runner;
 use crate::spec::{CliSpec, PersistentOpts};
 
-/// Text the CLI prints when asked to resume a conversation it no longer has.
 const RESUME_LOST_MARKER: &str = "No conversation found";
 
 /// Continue a CLI-side conversation from an earlier turn instead of re-sending
 /// the whole transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliResume {
-    /// The CLI's own conversation id (`--resume <key>`).
     pub key: String,
-    /// Index into the chat messages of the first one the CLI has not seen.
-    /// Only the messages from here on are sent.
     pub from_msg: usize,
-    /// Profile digest the conversation was started with. A different profile
-    /// means different settings and hooks, so the turn starts over.
     pub profile_hash: String,
 }
 
@@ -57,7 +33,6 @@ pub type CliSessionSink = Arc<Mutex<Option<CliSessionReport>>>;
 
 pub use crate::runner::{CliInputSlot, LiveInput};
 
-/// Publish a run's live input (or clear a stale one) into the session slot.
 fn publish_input(slot: &Option<CliInputSlot>, input: Option<LiveInput>) {
     if let Some(slot) = slot
         && let Ok(mut guard) = slot.lock()
@@ -71,20 +46,11 @@ pub struct CliProvider {
     backend: Arc<dyn CliBackend>,
     spec: CliSpec,
     cwd: PathBuf,
-    /// Environment every turn of this provider adds to the child process: the
-    /// hook endpoint + its turn-scoped token, and (in `isolated` profile mode)
-    /// the config dir override. Assembled by the engine for one turn.
     extra_env: Vec<(String, String)>,
-    /// Conversation to continue, when the caller has one for this session.
     resume: Option<CliResume>,
-    /// Receives the conversation key and profile digest when the turn ends.
     sink: Option<CliSessionSink>,
-    /// Receives the live-input handle of the running turn.
     input_slot: Option<CliInputSlot>,
-    /// `extra.persistent` and friends.
     persistent: PersistentOpts,
-    /// Session whose long-lived CLI this provider may use. Only main sessions
-    /// set it; delegated children stay one-shot.
     pool_session: Option<String>,
 }
 
@@ -103,16 +69,12 @@ impl CliProvider {
         }
     }
 
-    /// Keep this session's CLI alive between turns when `opts.enabled` (see
-    /// [`crate::session_pool`]). `session` is `None` for a provider that must
-    /// stay one-shot (a delegated child); the turn then spawns as before.
     pub fn with_persistent(mut self, opts: PersistentOpts, session: Option<String>) -> Self {
         self.persistent = opts;
         self.pool_session = session;
         self
     }
 
-    /// The pool session this provider's turns run in, when pooling applies.
     fn pooled(&self) -> Option<(String, PersistentOpts)> {
         if !self.persistent.enabled {
             return None;
@@ -122,45 +84,34 @@ impl CliProvider {
             .map(|session| (session, self.persistent))
     }
 
-    /// Publish the running turn's [`LiveInput`] into `slot`, so a prompt sent
-    /// mid-turn can be written to the CLI instead of aborting it.
     pub fn with_input_slot(mut self, slot: Option<CliInputSlot>) -> Self {
         self.input_slot = slot;
         self
     }
 
-    /// Continue an earlier conversation when the CLI still has it (see
-    /// [`CliResume`]). Falls back to the full transcript when it cannot.
     pub fn with_resume(mut self, resume: Option<CliResume>) -> Self {
         self.resume = resume;
         self
     }
 
-    /// Report the conversation key and profile digest to `sink` at turn end.
     pub fn with_session_sink(mut self, sink: Option<CliSessionSink>) -> Self {
         self.sink = sink;
         self
     }
 
-    /// Add environment variables every turn of this provider passes to the CLI
-    /// (see `bebok_core::cli_turn_token` for the hook token that motivates it).
     pub fn with_extra_env(mut self, env: Vec<(String, String)>) -> Self {
         self.extra_env = env;
         self
     }
 
-    /// The backend this provider drives (used by `/cli/backends` reporting and
-    /// tests).
     pub fn backend(&self) -> &Arc<dyn CliBackend> {
         &self.backend
     }
 
-    /// The effective spec.
     pub fn spec(&self) -> &CliSpec {
         &self.spec
     }
 
-    /// The working directory every turn runs in.
     pub fn cwd(&self) -> &std::path::Path {
         &self.cwd
     }
@@ -175,11 +126,6 @@ impl std::fmt::Debug for CliProvider {
     }
 }
 
-/// The CLI-side model id for a Bebok `provider/model` string.
-///
-/// Only the FIRST segment is Bebok's provider name; the rest belongs to the
-/// CLI and must be sent verbatim (`claude-cli/vendor/model` -> `vendor/model`).
-/// Splitting on the last `/` would mangle ids that themselves contain slashes.
 fn cli_model_id(model: &str) -> &str {
     match model.split_once('/') {
         Some((_, rest)) => rest,
@@ -187,11 +133,6 @@ fn cli_model_id(model: &str) -> &str {
     }
 }
 
-/// Accumulate a `Usage` report from the CLI into the turn total.
-///
-/// The CLI streams one `result` event per turn today, but summing keeps this
-/// correct if a backend emits several. `cost` is reported per turn, not per
-/// chunk, so the last value wins instead of being summed.
 fn merge_usage(total: &mut Usage, next: Usage) {
     total.input_tokens += next.input_tokens;
     total.output_tokens += next.output_tokens;
@@ -204,16 +145,11 @@ fn merge_usage(total: &mut Usage, next: Usage) {
     if let Some(v) = next.cache_creation_input_tokens {
         *total.cache_creation_input_tokens.get_or_insert(0) += v;
     }
-    // The prompt size is a snapshot of the latest API call, not a total.
     if next.context_tokens.is_some() {
         total.context_tokens = next.context_tokens;
     }
 }
 
-/// How a CLI event is presented to the agent loop.
-///
-/// Returns `None` for events that are bookkeeping rather than output (the
-/// session key is remembered by the caller, not shown).
 fn present(ev: CliEvent) -> Option<StreamEvent> {
     match ev {
         CliEvent::Text(t) => Some(StreamEvent::Text(t)),
@@ -239,7 +175,6 @@ fn present(ev: CliEvent) -> Option<StreamEvent> {
     }
 }
 
-/// Everything needed to start the same turn again with the full transcript.
 struct RetryPlan {
     backend: Arc<dyn CliBackend>,
     spec: CliSpec,
@@ -247,9 +182,6 @@ struct RetryPlan {
     pooled: Option<(String, PersistentOpts)>,
 }
 
-/// Start one turn: on the session's long-lived CLI when `pooled` (and the
-/// backend can keep one), otherwise as a one-shot process. With `pooled =
-/// None` this is exactly [`runner::spawn_cli`].
 async fn start_run(
     backend: Arc<dyn CliBackend>,
     spec: CliSpec,
@@ -266,39 +198,24 @@ async fn start_run(
     runner::spawn_cli(backend, spec, req).await
 }
 
-/// Streaming state for one turn.
 struct RunState {
     inner: BoxStream<'static, Result<CliEvent, CliError>>,
     exit: Option<tokio::task::JoinHandle<Result<Option<i32>, CliError>>>,
-    /// Accumulated usage; emitted once, in the single final `Done`.
     usage: Usage,
     saw_usage: bool,
-    /// Items still to hand to the consumer before the stream ends. Filled once,
-    /// when the inner stream is exhausted (a turn can end with `Done` followed
-    /// by an error).
     queue: VecDeque<StreamResult<StreamEvent>>,
-    /// True once the inner stream ended and the child was reaped.
     finalised: bool,
-    /// The current attempt continues a conversation (`--resume`).
     resumed: bool,
-    /// Set when the current attempt produced something the consumer saw.
     emitted: bool,
-    /// Present while a resumed attempt can still fall back to the full
-    /// transcript. Taken (so at most one retry happens) when it is used.
     retry: Option<RetryPlan>,
-    /// The resumed conversation was lost before any output: start over.
     want_retry: bool,
-    /// Conversation key announced by the current attempt.
     session_key: Option<String>,
-    /// Profile digest of the current attempt.
     profile_hash: Option<String>,
     sink: Option<CliSessionSink>,
     input_slot: Option<CliInputSlot>,
 }
 
 impl RunState {
-    /// Start the same turn again with the full transcript, after the CLI lost
-    /// the conversation it was asked to resume.
     async fn restart_full(&mut self) -> Result<(), CliError> {
         let plan = self
             .retry
@@ -316,11 +233,9 @@ impl RunState {
         Ok(())
     }
 
-    /// Await the child, then decide what the tail of the stream looks like.
     async fn finalise(&mut self, stream_error: Option<CliError>) {
         let exit_result = match self.exit.take() {
             Some(handle) => handle.await,
-            // Already reaped (or never created): nothing to add.
             None => Ok(Ok(None)),
         };
 
@@ -342,7 +257,6 @@ impl RunState {
                 && !self.emitted
                 && self.retry.is_some()
             {
-                // The stream is over for this attempt; `next` restarts it.
                 self.want_retry = true;
                 self.finalised = true;
                 return;
@@ -359,8 +273,6 @@ impl RunState {
             });
         }
 
-        // `Done` first: a billed turn must be accounted for even when the CLI
-        // then reports a failure. A clean turn always ends with `Done`.
         let done_required = self.saw_usage || error.is_none();
         if done_required {
             let usage = if self.saw_usage {
@@ -385,8 +297,6 @@ impl Provider for CliProvider {
 
     fn transport(&self) -> bebok_llm::Transport {
         bebok_llm::Transport::AgenticCli {
-            // Bebok's tools reach the CLI as the `bebok` MCP server when the
-            // backend can mount one and the managed profile gates it.
             bebok_tools: {
                 let caps = self.backend.capabilities();
                 caps.mcp && self.spec.bebok_mcp_active_for(caps.permission_hooks)
@@ -396,19 +306,12 @@ impl Provider for CliProvider {
         }
     }
 
-    /// Stream one turn through the CLI.
-    ///
-    /// The child process is owned by the returned stream: dropping it (an
-    /// aborted turn) kills the whole process tree, so an abort in the GUI never
-    /// leaves a CLI running against the project. Nothing is spawned detached.
     async fn stream(
         &self,
         req: ChatRequest,
     ) -> StreamResult<BoxStream<'static, StreamResult<StreamEvent>>> {
         let caps = self.backend.capabilities();
 
-        // `Option::filter` is shadowed by `futures::StreamExt::filter` in this
-        // module, hence the explicit form.
         let system = if caps.system_prompt && !req.system.trim().is_empty() {
             Some(req.system.clone())
         } else {
@@ -421,9 +324,6 @@ impl Provider for CliProvider {
             Some(model_id.to_string())
         };
 
-        // `allow_write` is the single opt-in for letting the CLI mutate the
-        // tree; it bypasses Bebok's permission engine and change tracking,
-        // so it stays false unless the user asked for it in config.
         let turn = |from: usize, resume_key: Option<String>| CliRequest {
             prompt: crate::transcript::render_prompt(&slice_from(&req, from)),
             blocks: crate::transcript::render_blocks(&slice_from(&req, from)),
@@ -438,9 +338,6 @@ impl Provider for CliProvider {
         };
         let full = turn(0, None);
 
-        // Continue the CLI's conversation only when the binary can, the
-        // profile is unchanged and the tail is non-empty. Otherwise the whole
-        // transcript goes out again.
         let (first, resumed) = match &self.resume {
             Some(hint) if hint.from_msg < req.messages.len() => {
                 let tail = turn(hint.from_msg, Some(hint.key.clone()));
@@ -507,7 +404,6 @@ impl Provider for CliProvider {
                         }
                         continue;
                     }
-                    // Queue drained and nothing left to say: end the stream.
                     return None;
                 }
 
@@ -525,7 +421,6 @@ impl Provider for CliProvider {
                             st.emitted = true;
                             return Some((Ok(event), Some(st)));
                         }
-                        // Bookkeeping event: keep reading.
                         continue;
                     }
                     Some(Err(e)) => {
@@ -544,7 +439,6 @@ impl Provider for CliProvider {
     }
 }
 
-/// The chat request without its first `from` messages, for a resumed turn.
 fn slice_from(req: &ChatRequest, from: usize) -> ChatRequest {
     ChatRequest {
         messages: req.messages[from.min(req.messages.len())..].to_vec(),
@@ -552,8 +446,6 @@ fn slice_from(req: &ChatRequest, from: usize) -> ChatRequest {
     }
 }
 
-/// Turn "the CLI does not know this conversation" into [`CliError::ResumeLost`],
-/// so the caller can tell it apart from any other failure.
 fn classify_resume_lost(err: CliError) -> CliError {
     let text = match &err {
         CliError::Exit { stderr, .. } => Some(stderr.clone()),
@@ -567,9 +459,6 @@ fn classify_resume_lost(err: CliError) -> CliError {
 }
 
 /// Build a provider for a `kind: "cli"` spec.
-///
-/// The project root is required: it becomes the CLI's `current_dir`, and a
-/// guessed cwd would let the CLI read or edit the wrong tree.
 pub fn build_provider(
     spec: &bebok_llm::ProviderSpec,
     project_root: Option<PathBuf>,
@@ -602,9 +491,6 @@ pub fn build_provider_for_turn(
 ) -> Result<Arc<dyn Provider>, String> {
     let mut cli_spec = CliSpec::from_extra(&spec.extra).map_err(|e| e.to_string())?;
     let persistent = PersistentOpts::from_extra(&spec.extra);
-    // A per-turn override from the agent preset (see `ProviderCtx`): a preset
-    // with full tool access forces write on, a read-only preset forces it off.
-    // `None` keeps the config value.
     if let Some(allow) = allow_write {
         cli_spec.allow_write = allow;
     }
@@ -639,12 +525,10 @@ pub fn build_provider_for_turn(
     ))
 }
 
-/// How long the model-listing command may take before the fallback is used.
 const LIST_MODELS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Run the backend's own model-listing command ([`CliBackend::models_args`],
 /// e.g. `codex debug models`) with `binary` and parse it. Empty when the
-/// backend has no such command, it fails, times out or prints nothing usable.
 pub async fn query_cli_models(backend: &dyn CliBackend, binary: &std::path::Path) -> Vec<String> {
     let Some(args) = backend.models_args() else {
         return Vec::new();
@@ -662,14 +546,6 @@ pub async fn query_cli_models(backend: &dyn CliBackend, binary: &std::path::Path
     models
 }
 
-/// The backend's interactive model picker, read by [`crate::tui_probe`].
-///
-/// Mode-independent by construction: the probe gets only the backend's static
-/// screen description and the binary path. It starts the bare binary in an
-/// empty temp dir with the scrubbed environment (`NO_COLOR`, `TERM` added) and
-/// with no profile flags, settings files, MCP config or hook variables, so its
-/// answer does not depend on `extra.profile`. Cached per binary, see
-/// `probe_models_cached`; a miss is not cached.
 #[cfg(not(target_os = "android"))]
 async fn tui_models(backend: &dyn CliBackend, binary: &std::path::Path) -> Option<Vec<String>> {
     let probe = backend.tui_model_probe()?;
@@ -682,18 +558,11 @@ async fn tui_models(_backend: &dyn CliBackend, _binary: &std::path::Path) -> Opt
 }
 
 /// Model ids for a CLI provider (the GUI's "check available models" button).
-///
-/// Asks the CLI itself when its backend has a listing command
-/// ([`CliBackend::models_args`]); otherwise - or when that fails or prints
-/// nothing usable - keeps the provider entry's models, then the backend's
-/// defaults. The CLI's own list is what it accepts *today*: a hardcoded list
-/// goes stale as soon as the vendor retires a model.
 pub async fn list_cli_models(spec: &bebok_llm::ProviderSpec) -> Result<Vec<String>, String> {
     let cli_spec = CliSpec::from_extra(&spec.extra).map_err(|e| e.to_string())?;
     let backend = crate::backends::backend_for(&cli_spec.backend)
         .ok_or_else(|| CliError::UnknownBackend(cli_spec.backend.clone()).to_string())?;
 
-    // The binary, resolved once for both listing paths below.
     let binary = runner::resolve_program(backend.as_ref(), &cli_spec).ok();
     if let Some(binary) = &binary {
         let models = query_cli_models(backend.as_ref(), binary).await;
@@ -702,9 +571,6 @@ pub async fn list_cli_models(spec: &bebok_llm::ProviderSpec) -> Result<Vec<Strin
         }
     }
 
-    // Interactive picker: after the CLI's own listing, before the cached and
-    // configured lists. Mode-independent: `tui_models` gets the backend and the
-    // binary path only, never `cli_spec.profile`.
     if let Some(binary) = &binary
         && let Some(models) = tui_models(backend.as_ref(), binary).await
     {
@@ -727,7 +593,6 @@ pub async fn list_cli_models(spec: &bebok_llm::ProviderSpec) -> Result<Vec<Strin
 mod tests {
     use super::*;
 
-    /// `Result::unwrap_err` needs `T: Debug`, and `Arc<dyn Provider>` is not.
     fn spec_with(extra: serde_json::Value) -> bebok_llm::ProviderSpec {
         let mut spec = bebok_llm::ProviderSpec {
             name: "claude-cli".into(),
@@ -742,8 +607,6 @@ mod tests {
 
     #[test]
     fn per_turn_allow_write_override_wins_over_config() {
-        // The override is applied to the spec before the backend is resolved:
-        // `None` keeps the config value, `Some` forces it either way.
         let base = CliSpec::from_extra(
             serde_json::json!({ "backend": "claude" })
                 .as_object()
@@ -764,7 +627,6 @@ mod tests {
         let mut forced_off = writing.clone();
         forced_off.allow_write = false;
         assert!(!forced_off.allow_write);
-        // And the builder accepts the extra argument in every position.
         let spec = spec_with(serde_json::json!({ "backend": "claude" }));
         for allow in [None, Some(true), Some(false)] {
             build_provider_for_turn(
@@ -828,14 +690,11 @@ mod tests {
         assert_eq!(total.context_tokens, Some(25_000));
     }
 
-    /// End-to-end mapping through the real runner, using a shell script instead
-    /// of a real CLI so CI needs no `claude` install.
     #[cfg(unix)]
     #[tokio::test]
     async fn streams_text_tool_activity_and_one_final_done() {
         use crate::backend::{CliCapabilities, CliStreamState};
 
-        /// A backend that prints canned JSONL from a shell one-liner.
         struct FakeBackend;
 
         impl CliBackend for FakeBackend {
@@ -949,7 +808,6 @@ mod tests {
     }
 }
 
-/// Resume behaviour against a recording fake CLI (no real `claude` needed).
 #[cfg(all(test, unix))]
 mod resume_tests {
     use std::sync::Mutex;
@@ -958,17 +816,13 @@ mod resume_tests {
     use crate::backend::{CliCapabilities, CliProbe, CliStreamState, TurnScratch};
     use bebok_llm::ChatMessage;
 
-    /// When the fake pretends to have lost the conversation.
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Lose {
         Never,
-        /// Only turns that try to resume fail.
         OnResume,
-        /// Every turn fails, resumed or not.
         Always,
     }
 
-    /// Each turn's `(resume key, prompt)`, in order.
     type Calls = Arc<Mutex<Vec<(Option<String>, String)>>>;
 
     struct RecordingBackend {
@@ -1020,7 +874,6 @@ mod resume_tests {
             let script = if lost {
                 "echo 'No conversation found with session ID: s-old' >&2; exit 1".to_string()
             } else {
-                // A resumed conversation keeps its id; a fresh one gets a new id.
                 let key = req.resume_key.clone().unwrap_or_else(|| "s-new".into());
                 let jsonl = format!(
                     concat!(
@@ -1141,7 +994,6 @@ mod resume_tests {
         let report = sink.lock().unwrap().take().expect("turn reported");
         assert_eq!(report.key.as_deref(), Some("s-new"));
 
-        // The CLI has seen both the user message and the assistant reply.
         let second = provider(&calls, Lose::Never, &sink).with_resume(resume(2, ""));
         let events = run(
             &second,
@@ -1171,8 +1023,6 @@ mod resume_tests {
     async fn a_changed_profile_starts_over_with_the_full_transcript() {
         let calls = Calls::default();
         let sink = CliSessionSink::default();
-        // The recorded profile digest differs from this turn's (none: the fake
-        // has no profile writer), so the conversation must not be resumed.
         let stale = provider(&calls, Lose::Never, &sink).with_resume(resume(2, "old-profile"));
         let events = run(
             &stale,
@@ -1215,7 +1065,6 @@ mod resume_tests {
         );
 
         let recorded = calls.lock().unwrap().clone();
-        // fresh turn, the resumed attempt, then exactly one full-transcript retry.
         assert_eq!(recorded.len(), 3, "{recorded:?}");
         assert_eq!(recorded[1].0.as_deref(), Some("s-new"));
         assert_eq!(recorded[2].0, None, "retry drops the key");

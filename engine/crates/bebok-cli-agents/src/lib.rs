@@ -1,13 +1,4 @@
 //! Drive agentic CLIs (Claude Code and future ones) as Bebok providers.
-//!
-//! Layering, lowest to highest: `bebok-llm` (HTTP protocols) ← this crate
-//! (process transport + [`bebok_llm::Provider`] impl) ← `bebok-core` (dispatch
-//! by [`bebok_llm::ProviderKind::Cli`]) ← `bebok-server` (`/cli/backends`).
-//! This crate therefore stays free of core concepts: it sees a
-//! [`bebok_llm::ChatRequest`], a project root and a config blob.
-//!
-//! Read [`backend`] first: the hard rule that CLI tool activity is never a
-//! `StreamEvent::ToolCall` drives everything else.
 
 pub mod backend;
 pub mod backends;
@@ -44,13 +35,6 @@ pub use spec::{CliSpec, ProfileMode, SystemPromptMode};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Bumped whenever the engine's configuration changes (`reload_instance`), so
-/// the managed-profile writer knows its cached `profile.lock.json` is stale and
-/// regenerates on the next turn.
-///
-/// A process-global counter instead of a callback: `bebok-core` may invalidate
-/// without depending on the profile generator, and the generator can compare
-/// the epoch it wrote with the current one.
 static PROFILE_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 /// Invalidate every managed CLI profile: the next turn regenerates it.

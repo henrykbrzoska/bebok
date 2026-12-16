@@ -1,22 +1,3 @@
-//! Deploy check for a CLI backend: can the *next* turn mount Bebok's tools?
-//!
-//! Nothing is installed globally. Claude Code gets Bebok's tools per turn from
-//! a generated `mcp.json` (`--mcp-config`) inside a managed profile
-//! (`--settings`); Grok gets them per turn from a scratch plugin
-//! (`--plugin-dir`). So "deploy" means verifying the two preconditions and
-//! that the command both backends embed works:
-//!
-//! 1. the binary advertises what the turn will pass (flags, or a version that
-//!    accepts the flag: [`CliBackend::bebok_tools_readiness`]);
-//! 2. `bebok-server mcp --project <dir>` answers the MCP handshake and lists
-//!    tools ([`mcp_check`]).
-//!
-//! The check is read-only with respect to the user's configuration: it never
-//! writes `~/.claude*`, `~/.grok` or any other CLI config. A repair would have
-//! to be a per-project write, and neither backend needs one (the profile is
-//! rewritten on every turn anyway), so [`DeployReport::repaired`] is always
-//! `false` today.
-
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -29,23 +10,18 @@ use crate::backend::{CliBackend, CliProbe, ToolReadiness};
 use crate::backends::claude::bebok_mcp_server;
 
 /// Upper bound for the whole MCP handshake (spawn, initialize, tools/list).
-/// Generous: the first `tools/list` may build the project instance.
 pub const MCP_CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Stderr kept from a failed handshake, for the diagnostic.
 const STDERR_CAP: usize = 2_000;
 
-/// `CREATE_NO_WINDOW`: the desktop shell must not flash a console window.
 #[cfg(windows)]
 const NO_WINDOW: u32 = 0x0800_0000;
 
 /// One named precondition and its verdict.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeployCheck {
-    /// Stable id: `binary`, `bebok-tools` or `mcp-server`.
     pub name: &'static str,
     pub ok: bool,
-    /// Human-readable reason or evidence.
     pub detail: String,
 }
 
@@ -71,18 +47,14 @@ impl DeployCheck {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeployReport {
     pub checks: Vec<DeployCheck>,
-    /// Whether the check changed anything to make the backend ready. Always
-    /// `false` today: neither backend has a persistent state to repair.
     pub repaired: bool,
 }
 
 impl DeployReport {
-    /// True when every check passed.
     pub fn ok(&self) -> bool {
         self.checks.iter().all(|c| c.ok)
     }
 
-    /// One-line summary for logs and API consumers.
     pub fn message(&self) -> String {
         if self.ok() {
             return "Bebok tools can be mounted on the next turn".to_string();
@@ -96,9 +68,6 @@ impl DeployReport {
 }
 
 /// The checks that need no process beyond the binary's `--version`/`--help`.
-///
-/// Pure so every branch is testable with synthetic feature output. A missing
-/// binary yields one failing `binary` check and nothing else.
 pub fn static_checks(
     backend: &dyn CliBackend,
     binary: Option<&Path>,
@@ -199,8 +168,6 @@ pub async fn handshake(
     let mut stdin = child.stdin.take().ok_or("no stdin pipe")?;
     let stdout = child.stdout.take().ok_or("no stdout pipe")?;
     let stderr = child.stderr.take().ok_or("no stderr pipe")?;
-    // Drained concurrently so a chatty server cannot block on a full pipe; only
-    // the first STDERR_CAP bytes are kept for the diagnostic.
     let stderr_task = tokio::spawn(drain_capped(stderr));
 
     let exchange = async {
@@ -272,8 +239,6 @@ async fn send(stdin: &mut tokio::process::ChildStdin, msg: &Value) -> Result<(),
         .map_err(|e| format!("failed to write to the MCP server: {e}"))
 }
 
-/// Read stdout lines until the response with `id` arrives. Notifications and
-/// non-JSON noise are skipped; an `error` member becomes the failure reason.
 async fn read_response(
     lines: &mut Lines<BufReader<ChildStdout>>,
     id: u64,
@@ -299,7 +264,6 @@ async fn read_response(
     }
 }
 
-/// Read to EOF, keeping only the first [`STDERR_CAP`] bytes.
 async fn drain_capped(mut reader: tokio::process::ChildStderr) -> String {
     let mut kept = Vec::new();
     let mut chunk = [0u8; 1024];
@@ -321,7 +285,6 @@ mod tests {
     use crate::backends::backend_for;
     use crate::probe::CliFeatures;
 
-    /// A probe from synthetic `--version` / `--help` output.
     fn probe(version: Option<&str>, help: &str) -> CliProbe {
         CliProbe::from_features(CliFeatures::from_outputs(version, help))
     }
@@ -474,7 +437,6 @@ mod tests {
         )
     }
 
-    /// A stub server that answers the two requests in order and then exits.
     #[cfg(unix)]
     #[tokio::test]
     async fn handshake_counts_the_tools_the_server_lists() {
@@ -494,8 +456,6 @@ mod tests {
         let err = handshake(&program, &args, Duration::from_secs(10))
             .await
             .expect_err("no answer is a failure");
-        // Either the write hits a closed pipe or the read sees EOF first; the
-        // stderr line is the part that must always reach the diagnostic.
         assert!(err.contains("boom: no project"), "{err}");
     }
 

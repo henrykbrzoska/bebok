@@ -1,42 +1,15 @@
-//! Binary discovery for CLI backends.
-//!
-//! Mirrors `bebok-tools/src/browser/discovery.rs` (a minimal `which` plus a
-//! `BEBOK_<X>_BIN` override so a user can point at an exotic install), with one
-//! difference that matters here: on Windows an agentic CLI is usually a Node
-//! package, and npm installs those as `.cmd` shims — `claude.cmd`, never
-//! `claude.exe`. Looking only for `.exe` (as the browser probe does) would
-//! therefore miss the normal install of every CLI backend, so the lookup walks
-//! `PATHEXT` and the fixed `.exe`/`.cmd`/`.bat` list.
-//!
-//! Precedence for [`discover_binary`], highest first:
-//! 1. the backend's `env_override()` variable, when it points at a real file
-//!    (an explicit user choice always wins over whatever `PATH` happens to
-//!    contain — the point of the variable is to escape a wrong install);
-//! 2. the backend's `binary_names()` in order, via [`which_on_path`];
-//! 3. `None`.
-
 use std::path::{Path, PathBuf};
 
 use crate::backend::CliBackend;
 
-/// Extensions tried on Windows when `PATHEXT` is unset. `.cmd`/`.bat` are in the
-/// list because npm/pnpm/yarn install `claude.cmd` and `claude.ps1`.
 const FALLBACK_EXTS: &[&str] = &[".exe", ".cmd", ".bat"];
 
 /// Resolve one executable name against `PATH`.
-///
-/// Deliberately tiny: no `which` dependency, no shelling out, and no
-/// permission/`access(2)` probing beyond `is_file()` — a non-executable regular
-/// file on `PATH` is still reported so the caller's spawn error names the path
-/// the user actually has, instead of a confusing "not found".
 pub fn which_on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let pathext = std::env::var("PATHEXT").ok();
     let names = candidate_names(name, cfg!(windows), pathext.as_deref());
     for dir in std::env::split_paths(&path) {
-        // An empty `PATH` segment means "current directory" for most shells;
-        // skipping it is intentional — resolving a CLI out of the project tree
-        // would let a repository ship the binary that runs on the user's behalf.
         if dir.as_os_str().is_empty() {
             continue;
         }
@@ -50,13 +23,6 @@ pub fn which_on_path(name: &str) -> Option<PathBuf> {
     None
 }
 
-/// The file names to try for `name` on `PATH`, in order.
-///
-/// On unixes this is the bare name. On Windows it is every `PATHEXT` extension
-/// (or [`FALLBACK_EXTS`] when the variable is unset/empty) and then the bare
-/// name, so a caller that already knows the exact file (e.g. `claude.cmd`) still
-/// resolves. A name that already carries an extension is used verbatim —
-/// appending `.exe` to `claude.cmd` would only ever miss.
 fn candidate_names(name: &str, windows: bool, pathext: Option<&str>) -> Vec<String> {
     if !windows || Path::new(name).extension().is_some() {
         return vec![name.to_string()];
@@ -94,9 +60,6 @@ pub fn discover_binary(backend: &dyn CliBackend) -> Option<PathBuf> {
     )
 }
 
-/// Testable core of [`discover_binary`]: the environment, the file-existence
-/// check and the `PATH` lookup are injected so discovery can be exercised
-/// without touching the real `PATH` of the test process.
 fn discover_with<E, X, W>(backend: &dyn CliBackend, env: E, exists: X, which: W) -> Option<PathBuf>
 where
     E: Fn(&str) -> Option<PathBuf>,
@@ -124,7 +87,6 @@ mod tests {
     use crate::spec::CliSpec;
     use std::collections::HashMap;
 
-    /// Minimal backend whose only interesting surface is the discovery data.
     struct FakeBackend {
         names: &'static [&'static str],
         env: &'static str,
@@ -222,7 +184,6 @@ mod tests {
             names,
             vec!["claude.exe", "claude.cmd", "claude.bat", "claude"]
         );
-        // The npm shim is probed before the extension-less form.
         let cmd = names.iter().position(|n| n == "claude.cmd").unwrap();
         let bare = names.iter().position(|n| n == "claude").unwrap();
         assert!(cmd < bare);
@@ -233,11 +194,9 @@ mod tests {
         let names = candidate_names("claude", true, Some(".CMD;.EXE"));
         assert_eq!(names, vec!["claude.CMD", "claude.EXE", "claude"]);
 
-        // Entries without a leading dot and blank entries are normalised/dropped.
         let names = candidate_names("claude", true, Some("EXE;;  "));
         assert_eq!(names, vec!["claude.EXE", "claude"]);
 
-        // An empty PATHEXT falls back to the fixed list.
         let names = candidate_names("claude", true, Some(""));
         assert_eq!(
             names,

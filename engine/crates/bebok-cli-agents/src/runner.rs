@@ -1,26 +1,3 @@
-//! Process runner: spawn, line-stream, timeout, tree kill.
-//!
-//! A CLI provider is a child process, and a child process is the easiest way
-//! for an agent to leak resources: a cancelled turn must never leave `claude`
-//! running against the project. Three rules follow from that and shape this
-//! module:
-//!
-//! 1. **The child belongs to the event stream.** Dropping the stream (an
-//!    aborted turn, a dropped provider) must terminate the whole process tree,
-//!    so the [`Child`] is stored inside the stream's own state — see
-//!    [`ProcessGuard`]. `kill_on_drop(true)` alone is not enough on Windows
-//!    because the `claude.cmd` shim spawns a `node` grandchild that survives
-//!    the `cmd.exe` wrapper.
-//! 2. **stderr is drained concurrently.** A CLI that fills its stderr pipe
-//!    blocks forever, and the turn then looks like a hang instead of an error.
-//!    The last [`STDERR_TAIL_LINES`] lines are kept for the failure message.
-//! 3. **One [`CliStreamState`] for the whole stream.** Backends remember the
-//!    session key there; a fresh state per line would silently drop `--resume`.
-//!
-//! The runner deliberately does not depend on `bebok-tools` (that crate owns
-//! Bebok's own tool registry); the process-tree helpers it needs are duplicated
-//! here, mirroring `bebok-tools/src/processes.rs`.
-
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -39,35 +16,22 @@ use crate::backend::{
 };
 use crate::spec::CliSpec;
 
-/// How many stderr lines are kept for the error message.
 pub(crate) const STDERR_TAIL_LINES: usize = 200;
-/// Events buffered between the reader task and the consumer. Bounded on
-/// purpose: a stalled consumer must back-pressure the CLI, not the heap.
 pub(crate) const EVENT_CHANNEL: usize = 64;
-/// Longest argument fragment written to the debug log (prompts are huge).
 pub(crate) const LOG_ARG_CHARS: usize = 120;
-/// How long the reader waits for the process to be reaped after stdout EOF.
 pub(crate) const REAP_GRACE: Duration = Duration::from_secs(5);
 
 /// A CLI command about to be spawned, as reported to the observer set with
 /// [`set_command_observer`]. Arguments are already shortened (prompts are
-/// huge); the environment is never included (it carries the hook token).
 #[derive(Debug, Clone)]
 pub struct CliCommandInfo {
-    /// Backend id (`claude`, `codex`, …).
     pub backend: String,
-    /// The program and its arguments, shell-quoted on one line.
     pub command_line: String,
     pub cwd: PathBuf,
-    /// Bytes written to the child's stdin (0 when stdin is closed).
     pub stdin_bytes: usize,
-    /// Start of the stdin payload (lossy UTF-8, shortened, newlines escaped)
-    /// — backends such as Codex (`codex exec … -`) pass the prompt there, so
-    /// the argv alone would not show what was sent. `None` without stdin.
     pub stdin_preview: Option<String>,
 }
 
-/// How many characters of the stdin payload the observer gets.
 const LOG_STDIN_CHARS: usize = 100_000;
 
 pub(crate) fn stdin_preview(payload: &[u8]) -> String {
@@ -79,9 +43,6 @@ pub(crate) fn stdin_preview(payload: &[u8]) -> String {
 
 type CommandObserver = Box<dyn Fn(&CliCommandInfo) + Send + Sync>;
 
-/// Process-global: this crate knows nothing about the engine's debug log, so
-/// the server registers a callback once at startup (see `PROFILE_EPOCH` for
-/// the same reasoning).
 static COMMAND_OBSERVER: std::sync::OnceLock<CommandObserver> = std::sync::OnceLock::new();
 
 /// Report every spawned CLI command to `observer` (first call wins).
@@ -92,11 +53,8 @@ pub fn set_command_observer(observer: impl Fn(&CliCommandInfo) + Send + Sync + '
 /// Which side of a running CLI a [`CliOutput`] comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CliOutputKind {
-    /// One stdout line (the CLI's JSON event stream).
     Stdout,
-    /// One stderr line.
     Stderr,
-    /// The process ended; `text` carries the status and duration.
     Exit,
 }
 
@@ -110,14 +68,12 @@ pub struct CliOutput {
     pub text: String,
 }
 
-/// How many characters of one output line the observer gets.
 const LOG_OUTPUT_CHARS: usize = 600;
 
 type OutputObserver = Box<dyn Fn(&CliOutput) + Send + Sync>;
 
 static OUTPUT_OBSERVER: std::sync::OnceLock<OutputObserver> = std::sync::OnceLock::new();
 
-/// Hand `info` to the observer set with [`set_command_observer`], if any.
 pub(crate) fn observe_command(info: CliCommandInfo) {
     if let Some(observer) = COMMAND_OBSERVER.get() {
         observer(&info);
@@ -126,7 +82,6 @@ pub(crate) fn observe_command(info: CliCommandInfo) {
 
 /// Report every stdout/stderr line and the exit of a spawned CLI to
 /// `observer` (first call wins). Lines the backend marks as noise
-/// ([`CliBackend::log_line`], e.g. token deltas) are skipped.
 pub fn set_output_observer(observer: impl Fn(&CliOutput) + Send + Sync + 'static) {
     let _ = OUTPUT_OBSERVER.set(Box::new(observer));
 }
@@ -144,7 +99,6 @@ pub(crate) fn report_output(backend: &str, pid: u32, kind: CliOutputKind, text: 
     }
 }
 
-/// `program arg …` on one line, each part shortened and quoted when needed.
 pub(crate) fn render_command_line(program: &str, args: &[String]) -> String {
     std::iter::once(program)
         .chain(args.iter().map(String::as_str))
@@ -165,16 +119,10 @@ fn quote_arg(arg: &str) -> String {
     }
 }
 /// A running CLI: the parsed event stream plus the exit handle.
-///
-/// The child process is owned *by the stream*: dropping `events` (an aborted
-/// turn, a dropped provider stream) kills the whole process tree. A CLI that
-/// outlives its turn is a zombie `claude` holding the project open.
 pub struct CliRun {
-    /// Live stdin, when the backend accepts messages while it works.
     pub input: Option<LiveInput>,
     pub events: BoxStream<'static, Result<CliEvent, CliError>>,
     pub exit: tokio::task::JoinHandle<Result<Option<i32>, CliError>>,
-    /// Profile digest this turn was started with (see `PreparedTurn`).
     pub profile_hash: Option<String>,
 }
 
@@ -194,8 +142,6 @@ impl std::fmt::Debug for LiveInput {
 }
 
 impl LiveInput {
-    /// A handle writing through `tx` (the session pool forwards it into a
-    /// long-lived CLI's stdin for exactly one turn).
     pub(crate) fn new(
         tx: mpsc::UnboundedSender<Vec<u8>>,
         backend: Arc<dyn CliBackend>,
@@ -204,8 +150,6 @@ impl LiveInput {
         Self { tx, backend, probe }
     }
 
-    /// Deliver `text` to the running turn. `false` = not delivered (turn over
-    /// or the CLI cannot take it); the caller should fall back.
     pub fn send(&self, text: &str) -> bool {
         match self.backend.live_message(text, &self.probe) {
             Some(bytes) => self.tx.send(bytes).is_ok(),
@@ -227,8 +171,6 @@ pub struct ResumePreflight {
 
 /// Probe the binary and render the profile for `req`, without spawning
 /// anything. The provider calls this before choosing between a tail-only
-/// prompt and the full transcript. Rendering is idempotent (the profile lock
-/// short-circuits), so the spawn that follows writes nothing new.
 pub async fn preflight(
     backend: &dyn CliBackend,
     spec: &CliSpec,
@@ -243,26 +185,16 @@ pub async fn preflight(
     })
 }
 
-/// State shared by the event stream, the exit supervisor and the watchdog.
 struct ProcessShared {
     pid: u32,
-    /// The child handle. It lives here — and this struct is owned by the
-    /// stream's state — so the process cannot outlive the stream.
     child: Mutex<Option<Child>>,
-    /// Files the CLI reads at startup (system prompt, ...). Removed when the
-    /// stream is dropped, which happens only after the CLI has exited.
     _scratch: TurnScratch,
-    /// The child has been waited on, so its pid may already be reused.
     finished: AtomicBool,
-    /// The hard timeout elapsed and the watchdog killed the tree.
     timed_out: AtomicBool,
-    /// The stream was dropped and we killed the tree ourselves.
     killed: AtomicBool,
-    /// The backend reported usage, so a non-zero exit is not an error.
     saw_usage: AtomicBool,
 }
 
-/// Kill-on-drop handle held by the event stream.
 struct ProcessGuard {
     shared: Arc<ProcessShared>,
 }
@@ -282,10 +214,6 @@ impl Drop for ProcessGuard {
 }
 
 /// Spawn the backend's command in `req.cwd` and stream parsed events.
-///
-/// Fails before spawning when the binary cannot be resolved; afterwards the
-/// child's own failures arrive as `Err` items on the stream (stream errors,
-/// timeouts) or on the `exit` handle (non-zero status).
 pub async fn spawn_cli(
     backend: Arc<dyn CliBackend>,
     spec: CliSpec,
@@ -295,15 +223,12 @@ pub async fn spawn_cli(
     let probe = probe_binary(&resolved).await;
     let mut scratch = TurnScratch::default();
     let (requested, args) = backend.build_command(&spec, &req, &probe, &mut scratch)?;
-    // The profile directory is owned by the backend (see `ProfileDir`); the
-    // runner only cares about the env/stdin it produces.
     let prepared: PreparedTurn = backend.prepare(&spec, &req, &probe, &ProfileDir::default())?;
     let profile_hash = prepared.profile_hash.clone();
     let stdin_payload = prepared
         .stdin
         .clone()
         .or_else(|| backend.stdin_payload(&req, &probe));
-    // Keep stdin open for mid-turn messages only when the backend can take them.
     let live = stdin_payload.is_some() && backend.live_message("", &probe).is_some();
     let program = effective_program(&requested, &resolved);
     let args = args
@@ -324,9 +249,6 @@ pub async fn spawn_cli(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    // The child gets the scrubbed inherited environment plus this turn's
-    // extras (hook endpoint + turn token, profile overrides). `env_clear` makes
-    // the scrubbing authoritative: nothing is inherited implicitly.
     cmd.env_clear();
     for (key, value) in build_env(&prepared.env) {
         cmd.env(&key, &value);
@@ -364,7 +286,6 @@ pub async fn spawn_cli(
         .ok_or_else(|| CliError::Spawn("CLI stdout pipe unavailable".into()))?;
     let stderr = child.stderr.take();
 
-    // The turn is over (result seen, stdout closed): closes a live stdin.
     let (turn_end_tx, turn_end_rx) = watch::channel(false);
     let mut input = None;
     if let (Some(payload), Some(mut stdin)) = (stdin_payload, child.stdin.take()) {
@@ -380,15 +301,10 @@ pub async fn spawn_cli(
             None
         };
         let mut ended = turn_end_rx.clone();
-        // Written off the critical path: a CLI that exits early (or never
-        // reads) must not block the reader. A failed write is only a debug
-        // note here — the CLI's own exit status and stderr explain the real
-        // failure, and those are what the turn reports.
         tokio::spawn(async move {
             if let Err(err) = stdin.write_all(&payload).await {
                 tracing::debug!(error = %err, "CLI stdin write failed");
             } else if let Some(mut rx) = live_rx {
-                // Mid-turn messages, until the turn ends.
                 loop {
                     tokio::select! {
                         msg = rx.recv() => match msg {
@@ -403,8 +319,6 @@ pub async fn spawn_cli(
                     }
                 }
             }
-            // Dropping the pipe closes stdin: EOF is what lets a one-shot CLI
-            // start, and what lets a live one exit after its result.
             drop(stdin);
         });
     }
@@ -419,8 +333,6 @@ pub async fn spawn_cli(
         saw_usage: AtomicBool::new(false),
     });
 
-    // stderr: drained concurrently into a bounded tail. Never joined on the
-    // critical path — a leaked grandchild could hold the pipe open forever.
     let stderr_tail = Arc::new(Mutex::new(LineRing::new(STDERR_TAIL_LINES)));
     let backend_id = backend.id();
     let started = std::time::Instant::now();
@@ -440,7 +352,6 @@ pub async fn spawn_cli(
     let (tx, rx) = mpsc::channel::<Result<CliEvent, CliError>>(EVENT_CHANNEL);
     let (done_tx, done_rx) = watch::channel(false);
 
-    // stdout: one line at a time, parsed with a single stream state.
     let reader_backend = Arc::clone(&backend);
     let reader_shared = Arc::clone(&shared);
     let mut reader_done = done_rx.clone();
@@ -471,8 +382,6 @@ pub async fn spawn_cli(
                     break;
                 }
             };
-            // One line may carry several events: the primary one first, then
-            // whatever the backend queued, in order.
             let events = primary.into_iter().chain(state.pending.drain(..));
             for event in events {
                 if matches!(event, CliEvent::Usage(_)) {
@@ -480,26 +389,19 @@ pub async fn spawn_cli(
                     let _ = reader_turn_end.send(true);
                 }
                 if reader_tx.send(Ok(event)).await.is_err() {
-                    // The consumer went away; stop reading.
                     break 'read;
                 }
             }
-            // A failed run is reported last, after the usage it still billed.
             if let Some(message) = state.failure.take() {
                 let _ = reader_tx.send(Err(CliError::RunFailed(message))).await;
                 break;
             }
         }
         let _ = reader_turn_end.send(true);
-        // Normally stdout EOF precedes the exit by milliseconds; waiting for
-        // the reap here keeps the guard from killing an already exiting
-        // process. Bounded, because a stuck grandchild can hold stdout open.
         let _ = tokio::time::timeout(REAP_GRACE, wait_done(&mut reader_done)).await;
         drop(reader_tx);
     });
 
-    // Hard timeout watchdog: SIGTERM the tree, tell the stream, then keep the
-    // sender only until the message is delivered.
     let timeout_shared = Arc::clone(&shared);
     let timeout_tx = tx.clone();
     let mut timeout_done = done_rx;
@@ -517,8 +419,6 @@ pub async fn spawn_cli(
         let _ = timeout_tx.send(Err(CliError::Timeout(timeout))).await;
     });
 
-    // Exit supervisor: reaps the child, records the status and publishes the
-    // stderr tail. This is the `exit` handle the provider awaits.
     let exit_shared = Arc::clone(&shared);
     let exit_tail = Arc::clone(&stderr_tail);
     let exit = tokio::spawn(async move {
@@ -538,7 +438,6 @@ pub async fn spawn_cli(
         exit_shared.finished.store(true, Ordering::SeqCst);
         let _ = done_tx.send(true);
 
-        // The pipe closes on exit; this just makes the tail complete.
         if let Some(task) = stderr_task {
             let _ = tokio::time::timeout(Duration::from_secs(1), task).await;
         }
@@ -574,7 +473,6 @@ pub async fn spawn_cli(
             return Err(CliError::Timeout(timeout));
         }
         if exit_shared.killed.load(Ordering::SeqCst) {
-            // We terminated the tree on purpose (dropped stream); not a failure.
             return Ok(None);
         }
         if code == Some(0) || exit_shared.saw_usage.load(Ordering::SeqCst) {
@@ -587,7 +485,6 @@ pub async fn spawn_cli(
         })
     });
 
-    // The stream owns the guard, which owns the process.
     let guard = ProcessGuard {
         shared: Arc::clone(&shared),
     };
@@ -604,8 +501,6 @@ pub async fn spawn_cli(
     })
 }
 
-/// Resolve the executable: explicit config, then the backend's env override,
-/// then the first binary name found on `PATH`.
 pub(crate) fn resolve_program(
     backend: &dyn CliBackend,
     spec: &CliSpec,
@@ -637,20 +532,10 @@ pub(crate) fn resolve_program(
     })
 }
 
-/// Ask the resolved binary what it supports (see [`crate::probe`]).
-///
-/// Feature detection by help text is deliberately crude. It can only say a
-/// flag is *advertised*; a backend therefore gates each flag it is unsure of
-/// and keeps a fallback that works without it. A failed or timed-out probe
-/// yields an empty [`CliProbe`], which turns every gated flag off.
 pub(crate) async fn probe_binary(resolved: &Path) -> CliProbe {
     CliProbe::from_features(crate::probe::probe_features(resolved).await)
 }
 
-/// Run `binary args` with a hard timeout and return its stdout when it exits 0.
-///
-/// Shared by the feature probe. Platform quirks (the `.cmd` shim, the console
-/// window on Windows) are handled here so the probe module stays portable.
 pub(crate) async fn capture_stdout(
     binary: &Path,
     args: &[&str],
@@ -673,10 +558,6 @@ pub(crate) async fn capture_stdout(
     }
 }
 
-/// `CliBackend::build_command` may return a bare program name (`claude`) that
-/// is only a placeholder for "the binary you resolved"; the runner substitutes
-/// the resolved path so the PATH lookup and the `.cmd` shim handling apply.
-/// A backend that deliberately returns a concrete program keeps it.
 pub(crate) fn effective_program(requested: &str, resolved: &Path) -> String {
     let requested = requested.trim();
     if is_bare_program_name(requested) {
@@ -686,20 +567,15 @@ pub(crate) fn effective_program(requested: &str, resolved: &Path) -> String {
     }
 }
 
-/// True for a plain executable name (`claude`, `claude.exe`) as opposed to a
-/// path (`/usr/bin/claude`, `C:\bin\claude.cmd`, `./claude`).
 fn is_bare_program_name(program: &str) -> bool {
     !program.is_empty() && !program.contains(['/', '\\']) && !program.contains(':')
 }
 
-/// On Windows, npm installs Claude Code as a `claude.cmd` shim, which
-/// `CreateProcess` cannot launch directly — it has to go through `cmd.exe`.
 fn needs_cmd_wrapper(program: &str) -> bool {
     let lower = program.to_ascii_lowercase();
     lower.ends_with(".cmd") || lower.ends_with(".bat")
 }
 
-/// Rewrite `(claude.cmd, [args])` into `(cmd, ["/C", "claude.cmd", args...])`.
 fn wrap_cmd(program: &str, args: Vec<String>) -> (String, Vec<String>) {
     let mut wrapped = Vec::with_capacity(args.len() + 2);
     wrapped.push("/C".to_string());
@@ -708,7 +584,6 @@ fn wrap_cmd(program: &str, args: Vec<String>) -> (String, Vec<String>) {
     ("cmd".to_string(), wrapped)
 }
 
-/// Apply the platform-specific executable handling before spawning.
 pub(crate) fn prepare_command(program: &str, args: Vec<String>) -> (String, Vec<String>) {
     if cfg!(windows) && needs_cmd_wrapper(program) {
         wrap_cmd(program, args)
@@ -717,13 +592,10 @@ pub(crate) fn prepare_command(program: &str, args: Vec<String>) -> (String, Vec<
     }
 }
 
-/// Spawn in its own process group (Unix) or with creation flags (Windows) so
-/// the whole tree can be signalled as one unit.
 pub(crate) fn apply_process_flags(cmd: &mut Command) {
     platform::spawn_flags(cmd);
 }
 
-/// Wait until the exit supervisor publishes `done` (or drops the sender).
 pub(crate) async fn wait_done(rx: &mut watch::Receiver<bool>) {
     loop {
         let done = *rx.borrow_and_update();
@@ -736,29 +608,18 @@ pub(crate) async fn wait_done(rx: &mut watch::Receiver<bool>) {
     }
 }
 
-/// Kill the process tree rooted at `pid` (async, for the timeout watchdog).
 pub(crate) async fn kill_tree(pid: u32) {
     platform::kill_tree(pid).await;
 }
 
-/// Kill the process tree rooted at `pid` without a tokio runtime (drop path).
 pub(crate) fn kill_tree_blocking(pid: u32) {
     platform::kill_tree_blocking(pid);
 }
 
-/// Platform-specific process control.
-///
-/// The two platforms share no item here on purpose. A `use` or `const` declared
-/// once and referenced only from inside a `#[cfg(...)]` branch is dead code for
-/// the other target, and `-D warnings` turns that into a build failure on the
-/// platform nobody built. Keeping each branch a self-contained module makes
-/// that failure mode structurally impossible; `scripts/check-cfg-hygiene.mjs`
-/// enforces the rule for the rest of the tree.
 #[cfg(windows)]
 mod platform {
     use std::process::Stdio;
 
-    /// Own process group for the wrapper, and no console window flashing up.
     const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -766,8 +627,6 @@ mod platform {
         CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
     }
 
-    /// `taskkill /T` is the only reliable tree kill: `claude.cmd` is a `cmd.exe`
-    /// shim around a `node` grandchild, and terminating the shim orphans it.
     pub(super) async fn kill_tree(pid: u32) {
         use std::os::windows::process::CommandExt;
         let mut cmd = tokio::process::Command::new("taskkill");
@@ -805,15 +664,9 @@ compile_error!(
 mod platform {
     use std::time::{Duration, Instant};
 
-    /// How long a SIGTERM'd process tree may linger before it gets SIGKILL.
     const TERM_GRACE: Duration = Duration::from_secs(3);
-    /// How often the liveness of a dying tree is re-checked.
     const POLL: Duration = Duration::from_millis(50);
 
-    /// Signal the whole process group led by `pid` (the child was spawned with
-    /// `process_group(0)`, so its pgid is its pid). A direct syscall rather than
-    /// the `kill` binary: procps parses `kill -TERM -1234` as a signal number and
-    /// silently signals nothing. Never signals pgid 0 or 1.
     fn signal_group(pid: u32, signal: libc::c_int) {
         if pid <= 1 {
             return;
@@ -828,7 +681,6 @@ mod platform {
         if pid <= 1 {
             return false;
         }
-        // Signal 0 delivers nothing and succeeds while the process exists.
         // SAFETY: kill(2) with signal 0 has no side effects.
         unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
     }
@@ -859,15 +711,10 @@ mod platform {
 
     pub(super) fn spawn_flags(cmd: &mut tokio::process::Command) {
         use std::os::unix::process::CommandExt;
-        // The child becomes the leader of a new group; `kill(-pid)` then
-        // reaches every descendant, including the `node` grandchild.
         cmd.as_std_mut().process_group(0);
     }
 }
 
-/// A variable name that looks like a credential and must not be handed to a
-/// child process. Mirrors `bebok-pty`'s PTY scrubbing rule (that crate is not a
-/// dependency here, so the check is duplicated like the process-tree helpers).
 fn is_secret(key: &str) -> bool {
     let up = key.to_ascii_uppercase();
     up.contains("PASSWORD")
@@ -878,10 +725,6 @@ fn is_secret(key: &str) -> bool {
         || up == "BEBOK_PASSWORD"
 }
 
-/// Credentials the CLI genuinely needs to log in. They are provider
-/// credentials of the CLI's own vendor, not Bebok's: keeping them is what makes
-/// `bebok` profile mode use the user's existing account. Anything Bebok-side
-/// (`ZAI_API_KEY`, `BEBOK_TOKEN`, ...) stays scrubbed.
 fn is_cli_credential(key: &str) -> bool {
     matches!(
         key.to_ascii_uppercase().as_str(),
@@ -893,8 +736,6 @@ fn is_cli_credential(key: &str) -> bool {
     )
 }
 
-/// The child's environment: inherited variables minus secrets, then `extra`
-/// merged on top (an extra of the same name wins).
 pub(crate) fn build_env(extra: &[(String, String)]) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = std::env::vars()
         .filter(|(key, _)| !is_secret(key) || is_cli_credential(key))
@@ -906,7 +747,6 @@ pub(crate) fn build_env(extra: &[(String, String)]) -> Vec<(String, String)> {
     env
 }
 
-/// Shorten a string for the debug log without splitting a UTF-8 character.
 pub(crate) fn truncate(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_string();
@@ -915,7 +755,6 @@ pub(crate) fn truncate(text: &str, max_chars: usize) -> String {
     format!("{clipped}…")
 }
 
-/// Bounded tail of a line stream: keeps the last `cap` lines, oldest dropped.
 #[derive(Debug)]
 pub(crate) struct LineRing {
     lines: VecDeque<String>,
@@ -978,7 +817,6 @@ mod tests {
             effective_program("claude", resolved),
             "/usr/local/bin/claude"
         );
-        // A concrete program from the backend wins.
         assert_eq!(effective_program("/opt/claude", resolved), "/opt/claude");
         assert_eq!(effective_program("cmd", Path::new("cmd")), "cmd");
     }
@@ -994,18 +832,16 @@ mod tests {
 
     #[test]
     fn secrets_are_scrubbed_but_cli_credentials_survive() {
-        assert!(is_secret("ZAI_API_KEY"));
+        assert!(is_secret("OPENROUTER_API_KEY"));
         assert!(is_secret("BEBOK_TOKEN"));
         assert!(is_secret("GITHUB_TOKEN"));
         assert!(is_secret("DB_SECRET"));
         assert!(!is_secret("PATH"));
-        // The CLI's own login must reach the child, or a `bebok` profile turn
-        // cannot authenticate.
         assert!(is_cli_credential("ANTHROPIC_API_KEY"));
         assert!(is_cli_credential("CLAUDE_CODE_OAUTH_TOKEN"));
         assert!(is_cli_credential("XAI_API_KEY"));
         assert!(is_cli_credential("GROK_API_KEY"));
-        assert!(!is_cli_credential("ZAI_API_KEY"));
+        assert!(!is_cli_credential("OPENROUTER_API_KEY"));
     }
 
     #[test]
@@ -1022,7 +858,6 @@ mod tests {
             get("BEBOK_HOOK_URL").as_deref(),
             Some("http://127.0.0.1:1/x")
         );
-        // An extra wins over the inherited value instead of duplicating it.
         assert_eq!(get("PATH").as_deref(), Some("/tmp/overridden"));
         assert_eq!(env.iter().filter(|(k, _)| k == "PATH").count(), 1);
         for (key, _) in &env {
@@ -1033,8 +868,6 @@ mod tests {
         }
     }
 
-    /// A backend that runs a shell snippet. Each stdout line becomes a text
-    /// event, except `fail`, which exercises the pending/failure path.
     #[cfg(unix)]
     struct ShellBackend {
         script: &'static str,
@@ -1130,7 +963,6 @@ mod tests {
         let run = spawn_cli(backend, shell_spec(), shell_request())
             .await
             .expect("spawns");
-        // `cat` only exits once stdin is closed, so this also proves EOF.
         let events = tokio::time::timeout(Duration::from_secs(20), run.events.collect::<Vec<_>>())
             .await
             .expect("cat exits on EOF");
@@ -1147,8 +979,6 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn failed_stdin_write_does_not_hide_the_exit_status() {
-        // The CLI exits without reading a payload larger than the pipe buffer,
-        // so the write fails with EPIPE. The exit status must still win.
         let backend = Arc::new(ShellBackend {
             script: "exit 3",
             stdin: Some(vec![b'x'; 1 << 20]),

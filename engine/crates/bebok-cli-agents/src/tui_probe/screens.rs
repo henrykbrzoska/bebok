@@ -1,21 +1,9 @@
-//! Pure text classifiers for the Claude Code TUI. No PTY, no I/O: they take
-//! the already-captured screen text and answer "which screen is this" and
-//! "which model aliases does the picker offer".
-//!
-//! The heuristics are checked against real Claude Code 2.1.330 captures in
-//! `tests/fixtures/claude_tui/` (see the README there). The `model_picker_broken`,
-//! `login` and `empty` fixtures are still hypotheses.
-
 /// The screen Claude Code is currently showing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
-    /// "Do you trust the files in this folder?" gate.
     TrustPrompt,
-    /// Main chat screen with the empty input box ready for typing.
     InputReady,
-    /// `/model` picker with a numbered list of model choices.
     ModelPicker,
-    /// Anything else (login, empty output, garbage, a half-drawn frame).
     Unknown,
 }
 
@@ -40,7 +28,6 @@ pub fn classify_screen(text: &str) -> Screen {
 
 /// Extract `--model` aliases from a `/model` picker screen, in on-screen
 /// order, without duplicates. Numbered rows whose label is not a known model
-/// family are skipped; a screen without numbered rows yields an empty list.
 pub fn parse_model_picker(text: &str) -> Vec<String> {
     let mut aliases: Vec<String> = Vec::new();
     for line in text.lines() {
@@ -57,8 +44,6 @@ pub fn parse_model_picker(text: &str) -> Vec<String> {
     aliases
 }
 
-/// True for the empty input prompt of Claude Code 2.1.330: a `❯` closing a
-/// horizontal rule (`────❯`). Nothing else in the row may follow the cursor.
 fn is_input_box_row(line: &str) -> bool {
     let Some(before) = line.trim_end().strip_suffix('❯') else {
         return false;
@@ -67,10 +52,6 @@ fn is_input_box_row(line: &str) -> bool {
     rule.starts_with('─') && rule.chars().all(|c| c == '─')
 }
 
-/// Remove box-drawing frame characters, the selection cursor and surrounding
-/// whitespace from a TUI row. Leading whitespace and at most one frame char
-/// are stripped (loop, not `trim_start_matches`, because `›` would also eat
-/// the O of "Opus" — only spaces and frame chars may go).
 fn strip_frame(line: &str) -> &str {
     let mut row: &str = line.trim();
     loop {
@@ -85,9 +66,6 @@ fn strip_frame(line: &str) -> &str {
     row.trim_end_matches(['│', '|', ' ']).trim()
 }
 
-/// For a row shaped like `3. Label  description`, return the label part.
-/// Requires a `.`/`)`/`:` separator after the number: `3 Opus` (no
-/// separator) is not a picker row.
 fn numbered_label(row: &str) -> Option<String> {
     let digits_end = row.find(|c: char| !c.is_ascii_digit())?;
     if digits_end == 0 {
@@ -105,9 +83,6 @@ fn numbered_label(row: &str) -> Option<String> {
     if rest.is_empty() {
         return None;
     }
-    // The label is the first 1-3 whitespace-separated words; the rest is
-    // the description. "Default (recommended) Opus 5.5 · …" → "Default
-    // (recommended)". "Opus Plan Mode" → kept whole (opusplan, not opus).
     let words: Vec<&str> = rest.split_whitespace().collect();
     let mut len = 1;
     if words.len() > 1
@@ -132,10 +107,6 @@ fn numbered_label(row: &str) -> Option<String> {
     Some(words[..len.min(words.len())].join(" "))
 }
 
-/// Map a picker label to a `--model` alias. Unknown families map to `None`.
-/// The label must start with a known family word; "???" and other garbage
-/// never qualify. "Opus Plan Mode" maps to `opusplan` even though plain
-/// "Opus [5.5]" is `opus`.
 fn alias_for(label: String) -> Option<&'static str> {
     let lower = label.to_ascii_lowercase();
     let mut words = lower
@@ -201,7 +172,6 @@ mod tests {
 
     #[test]
     fn parses_picker_aliases_in_order_without_duplicates() {
-        // Real 2.1.330 picker: row 6 "Opus 5 ✔" dedupes onto "opus".
         assert_eq!(
             parse_model_picker(PICKER),
             vec!["default", "opus", "fable", "sonnet", "haiku"]
@@ -231,7 +201,6 @@ mod tests {
         assert!(parse_model_picker("").is_empty());
         assert!(parse_model_picker(EMPTY).is_empty());
         assert!(parse_model_picker(LOGIN).is_empty());
-        // Numbered rows with garbled/unknown labels only.
         assert!(parse_model_picker("1. ???\n2.\n3 Opus\n").is_empty());
         assert!(parse_model_picker(PICKER_BROKEN).is_empty());
     }
