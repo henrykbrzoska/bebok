@@ -138,10 +138,8 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> std::io::Result<()>
                 continue;
             }
             let _ = walk(&path, depth + 1, out);
-        } else if path.is_file() {
-            if is_likely_text(&name) {
-                out.push(path);
-            }
+        } else if path.is_file() && is_likely_text(&name) {
+            out.push(path);
         }
     }
     Ok(())

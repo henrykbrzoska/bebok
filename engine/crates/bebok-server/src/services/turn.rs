@@ -400,8 +400,8 @@ fn assemble_prompt(
         }
     );
     let is_cli = transport.is_cli();
-    let cli_delegates = transport.bebok_tools()
-        && bebok_core::agent::request::DELEGATING_AGENTS.contains(&agent.name.as_str());
+    let cli_delegates =
+        bebok_core::agent::request::DELEGATING_AGENTS.contains(&agent.name.as_str());
     if is_cli && !cli_delegates {
         agent.prompt = bebok_core::agent::preset::strip_delegation_for_cli(&agent.prompt);
     }
@@ -471,7 +471,10 @@ fn assemble_prompt(
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
 
-    if is_cli && !transport.bebok_tools() {
+    if is_cli
+        && !transport.bebok_tools()
+        && !bebok_core::agent::request::DELEGATING_AGENTS.contains(&agent.name.as_str())
+    {
         return;
     }
     let fleet = bebok_core::agent::FleetContext::from_config_and_tools(
@@ -483,6 +486,15 @@ fn assemble_prompt(
     if let Some(policy) = bebok_core::agent::delegation_policy_note(&cfg.delegation, &fleet) {
         let policy =
             bebok_core::agent::qualify_tool_refs(&policy, &instance.tools.names(), transport);
+        let policy = if is_cli_without_bebok
+            && bebok_core::agent::request::DELEGATING_AGENTS.contains(&agent.name.as_str())
+        {
+            format!(
+                "{policy}\n\nThe MCP bridge is not mounted for this CLI, so `task`/`fleet` calls go through the hook channel: run `echo '{{\"name\":\"fleet\",\"arguments\":{{...}}}}' | bebok-server cli-hook delegate` (the hook environment provides BEBOK_HOOK_URL/BEBOK_HOOK_TOKEN)."
+            )
+        } else {
+            policy
+        };
         agent.prompt = format!("{}\n\n{policy}", agent.prompt);
     }
 }
@@ -596,11 +608,27 @@ mod tests {
         let mut alone = bebok_core::agent::Agent::orchestrator();
         assemble_prompt(&instance, &mut alone, &cfg, solo_cli);
         assert!(
-            alone
-                .prompt
-                .contains(bebok_core::agent::preset::CLI_SOLO_NOTE)
+            alone.prompt.contains("## Delegation (fleet only,"),
+            "{}",
+            alone.prompt
         );
-        assert!(!alone.prompt.contains("## Delegation"));
+        assert!(
+            alone.prompt.contains("Fleet: enabled here with"),
+            "{}",
+            alone.prompt
+        );
+        assert!(
+            alone.prompt.contains("bebok-server cli-hook delegate"),
+            "{}",
+            alone.prompt
+        );
+
+        let mut code_cli = bebok_core::agent::Agent::code();
+        assemble_prompt(&instance, &mut code_cli, &cfg, solo_cli);
+        assert!(
+            !code_cli.prompt.contains("## Delegation"),
+            "code must not get the fleet policy section"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }

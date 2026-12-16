@@ -7,12 +7,6 @@ metadata:
   source: https://skillmd.com/skills/getsentry/security-review
 ---
 
-
-<!--
-Reference material based on OWASP Cheat Sheet Series (CC BY-SA 4.0)
-https://cheatsheetseries.owasp.org/
--->
-
 # Security Review Skill
 
 Identify exploitable security vulnerabilities in code. Report only **HIGH CONFIDENCE** findings—clear vulnerable patterns with attacker-controlled input.

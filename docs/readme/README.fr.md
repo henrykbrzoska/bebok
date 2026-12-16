@@ -27,8 +27,8 @@ Dans une seule fenêtre :
   `orchestrator`, une flotte de sous-agents parallèles avec watchdog,
   vérification autonome du frontend dans un vrai navigateur, serveurs de
   développement en arrière-plan, SSH, MCP, skills et plugins.
-- **N'importe quel modèle** - 13 fournisseurs HTTP intégrés (OpenAI, Anthropic,
-  Z.ai, xAI, DeepSeek, Google, Mistral, Groq, Qwen, OpenRouter, OpenCode Zen,
+- **N'importe quel modèle** - 12 fournisseurs HTTP intégrés (OpenAI, Anthropic,
+  xAI, DeepSeek, Google, Mistral, Groq, Qwen, OpenRouter, OpenCode Zen,
   Ollama, GitHub Copilot) et des CLI agentiques comme fournisseurs : Claude
   Code, OpenAI Codex CLI, Grok Build et GitHub Copilot CLI, tous pilotés via
   les outils de Bebok.

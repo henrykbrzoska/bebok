@@ -285,6 +285,20 @@ mod tests {
     }
 
     #[test]
+    fn hook_env_token_starts_inactive_and_revoke_session_clears_it() {
+        let (token, _env) = issue_hook_env_at("http://127.0.0.1:8787", "child-inactive");
+        let store = TurnTokenStore::global();
+        assert!(!store.is_active(&token), "issued token must start inactive");
+        store.set_active(&token, true);
+        assert!(store.is_active(&token));
+        store.set_active(&token, false);
+        assert!(!store.is_active(&token));
+        assert!(store.validate(&token).is_some());
+        assert_eq!(store.revoke_session("child-inactive"), 1);
+        assert!(store.validate(&token).is_none());
+    }
+
+    #[test]
     fn persistent_token_does_not_expire_via_ttl() {
         let store = TurnTokenStore::new();
         let (token, scope) = store.issue_persistent("sess-p");

@@ -56,16 +56,17 @@ pub fn parse_cli(args: &[String]) -> anyhow::Result<BindSpec> {
         }
     }
 
-    if let Some(a) = addr {
-        if host.is_none() && port.is_none() {
-            let parsed: std::net::SocketAddr = a.parse()?;
-            return Ok(BindSpec {
-                host: parsed.ip(),
-                port: parsed.port(),
-                global,
-                token,
-            });
-        }
+    if let Some(a) = addr
+        && host.is_none()
+        && port.is_none()
+    {
+        let parsed: std::net::SocketAddr = a.parse()?;
+        return Ok(BindSpec {
+            host: parsed.ip(),
+            port: parsed.port(),
+            global,
+            token,
+        });
     }
 
     let resolved_port = match port {
@@ -99,7 +100,7 @@ pub fn parse_cli(args: &[String]) -> anyhow::Result<BindSpec> {
 }
 
 /// Hook events a CLI provider may ask for.
-pub const HOOK_EVENTS: &[&str] = &["pre", "post", "stop"];
+pub const HOOK_EVENTS: &[&str] = &["pre", "post", "stop", "ask", "delegate"];
 
 /// What a hook run produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -285,7 +286,7 @@ mod hook_tests {
 
     #[tokio::test]
     async fn missing_environment_fails_post_and_stop() {
-        for event in ["post", "stop"] {
+        for event in ["post", "stop", "ask", "delegate"] {
             let outcome = hook_request(event, "{}", None, Some("t")).await;
             assert!(
                 matches!(outcome, HookOutcome::Failed(2, _)),

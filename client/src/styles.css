@@ -1,13 +1,7 @@
-/* Bebok client - global styles (design tokens + shared primitives).
- *
- * Tokens follow `analysis/mockups/design_handoff_bebok_redesign/README.md`
- * (WP-SHELL / F1-1). Dark only - this redesign has no light theme.
- */
 
 :root {
   color-scheme: dark;
 
-  /* --- Surfaces ------------------------------------------------------- */
   --bg: #15161a;
   --surface: #1c1e24;
   --surface-2: #22242b;
@@ -15,37 +9,25 @@
   --border: #2b2e37;
   --border-strong: #3a3e4a;
 
-  /* --- Text ----------------------------------------------------------- */
   --text: #eceef2;
   --text-muted: #98a0ad;
   --text-faint: #6b7280;
   --code-text: #8b93a1;
   --code-text-strong: #c7cbd3;
-  /* F8-3: the palette had no blue. Derived, not picked from a brand -
-   * lightness/saturation land in the same ~55-66% L / ~30-75% S band as
-   * --accent/--success/--warning/--danger above, so a file/dir path chip
-   * reads as another categorical status color rather than a foreign hue. */
   --path-color: #6fa8dc;
 
-  /* --- Accent & status ------------------------------------------------ */
   --accent: #e8935a;
   --accent-hover: #f2a86f;
   --success: #5fb88a;
   --warning: #e0b64a;
   --danger: #e2645f;
 
-  /* --- Code / terminal / diff ----------------------------------------- */
   --terminal-bg: #0f1013;
   --diff-add-bg: #1e2a22;
   --diff-add-text: #8fd4ab;
   --diff-remove-bg: #2a1e1e;
   --diff-remove-text: #e2938f;
 
-  /* --- Typography ------------------------------------------------------
-   * Inter / JetBrains Mono are used when installed on the host (desktop and
-   * Tauri builds may run offline, so no Google Fonts <link>); otherwise the
-   * stack degrades to the platform UI / monospace faces.
-   */
   --font-sans: 'Inter', 'Inter var', system-ui, -apple-system, 'Segoe UI', Roboto,
     'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
@@ -64,7 +46,6 @@
   --lh-body: 1.6;
   --label-tracking: 0.05em;
 
-  /* --- Spacing (8px based scale) --------------------------------------- */
   --space-6: 6px;
   --space-8: 8px;
   --space-9: 9px;
@@ -76,26 +57,18 @@
   --space-20: 20px;
   --space-24: 24px;
 
-  /* --- Shape ----------------------------------------------------------- */
   --radius-control: 7px;
   --radius-control-sm: 6px;
   --radius-card: 10px;
   --radius-panel: 8px;
   --radius-bubble: 12px;
 
-  /* --- Shell metrics ---------------------------------------------------- */
   --sidebar-width: 252px;
   --sidebar-collapsed-width: 60px;
   --drawer-width: 280px;
   --topbar-height: 46px;
   --shell-transition: 150ms ease;
 
-  /* --- Legacy aliases ---------------------------------------------------
-   * Views owned by other work packages (chat/explorer/terminal/debug/
-   * settings/config) still reference the pre-redesign names. They now resolve
-   * to the new palette so the whole app re-skins at once; the old hex values
-   * (#121418 & co.) are gone.
-   */
   --bg-surface: var(--surface);
   --bg-raised: var(--surface-2);
   --bg-hover: var(--surface-3);
@@ -120,12 +93,6 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
-  /* F9-1: the document itself never scrolls. The shell is a fixed 100vh
-   * three-zone layout; only the sidebar session list, the chat thread, the
-   * right drawer and each panel body are scroll containers. Anything that
-   * would otherwise grow the document (an absolutely positioned box anchored
-   * to the initial containing block, an oversized fixed-height view) is
-   * clipped here instead of pushing the topbar off-screen. */
   overflow: hidden;
 }
 
@@ -141,7 +108,6 @@ body {
   background: rgba(232, 147, 90, 0.32);
 }
 
-/* Shared controls */
 button {
   font: inherit;
   color: var(--text);
@@ -210,13 +176,6 @@ pre {
   font-family: var(--font-mono);
 }
 
-/* --- Syntax highlighting (F7-4) -----------------------------------------
- * `highlight.js`'s own theme stylesheets are not used - `ui/code-highlight`
- * only ever emits the plain `hljs-*` token classes it authors, and they are
- * themed here directly against the app's existing dark-palette tokens so
- * highlighted code always matches the rest of the UI (Explorer content pane,
- * Preview panel + chat fenced code blocks, and the diff view's +/- lines).
- */
 .hljs {
   color: var(--code-text-strong);
   background: transparent;
@@ -303,19 +262,6 @@ a {
   color: var(--text-muted);
 }
 
-/* --- Density (WP-SHELL / F1-12, made permanent by F7-2) ----------------
- * `.density-compact` tightens the shared spacing scale, which every shell
- * component is built on, and trims the card/list padding used by the Start
- * and Settings screens. F7-2 removed the Comfortable/Compact toggle (it
- * duplicated the chat toolbar's "Compact context" button in name only) and
- * made this the app's only layout: `app-shell.html` now always applies the
- * class instead of binding it to a preference, so this selector - and the
- * matching `:host-context(.density-compact)` rules in `ui/sidebar/sidebar.css`
- * - are effectively unconditional. Left as a class (rather than merged into
- * the base selectors) to keep this change dead-simple and low-risk; a
- * follow-up can fold them together.
- */
-
 .density-compact {
   --space-8: 6px;
   --space-9: 7px;
@@ -343,27 +289,9 @@ a {
   padding-bottom: 5px;
 }
 
-/* --- Inline code chip kinds (F8-3, chat text) ---------------------------
- * `core/inline-classify.ts` tags each chat inline-code span with a base
- * `.ic` class plus an `.ic-<kind>` modifier - `.ic` alone (no modifier) is
- * the unclassified fallback, visually identical to the plain gray chip it
- * replaces (that look itself stays defined in `text-part.ts`'s pre-existing
- * `app-text-part .md code` rule; only *color*, and the two structural
- * exceptions below, are added here).
- *
- * `text-part.ts` renders with `ViewEncapsulation.None`, so its `.md`-scoped
- * rules are already plain global CSS, not shadow-scoped - the selectors
- * below are qualified with the same `app-text-part .md` prefix purely to
- * win the specificity needed to layer over that rule (e.g. `.ic-shell`'s
- * darker background), not because of any encapsulation boundary.
- */
 .ic {
   font-family: var(--font-mono);
 }
-/* A `path`-classified span that's clickable (a relative path, wrapped as
- * `<a class="preview-link ic ic-path">` by `renderClassifiedInlineCode`)
- * gets the same chip look as `<code>`, since `code, pre` element rules
- * don't apply to an `<a>`. */
 app-text-part .md a.ic {
   background: rgba(255, 255, 255, 0.07);
   border-radius: 3px;
@@ -377,8 +305,6 @@ app-text-part .md a.ic:hover {
 app-text-part .md .ic-path {
   color: var(--path-color);
 }
-/* `url` renders as a real `<a target="_blank">`, not a `<code>` chip - see
- * module header in `inline-classify.ts` - so it reads as an actual link. */
 app-text-part .md .ic-url {
   color: var(--accent);
 }
@@ -458,11 +384,6 @@ app-text-part .md .ic-jt-punct {
   color: var(--text-faint);
 }
 
-/* --- Copy buttons on fenced code blocks ---------------------------------
- * `highlightBlockHtml` (ui/code-highlight) wraps each block in `.code-block`
- * and appends a `.code-copy` span. It is a span, not a button, because
- * Angular's [innerHTML] sanitizer strips <button>. The `.md pre` look is
- * untouched - the wrapper only anchors the absolutely positioned glyph. */
 .code-block {
   position: relative;
 }
@@ -497,11 +418,6 @@ app-text-part .md .ic-jt-punct {
   border-color: var(--success);
 }
 
-/* --- Copy affordance on inline code chips --------------------------------
- * `core/inline-classify.ts` splices a `.ic-copy` span (plus an `.ic-body`
- * wrapper around the payload, so a shell chip's `$` glyph never reaches the
- * clipboard) into shell / http / route / env / package / path chips. The
- * click is delegated by the rendering host (chat text part, Preview). */
 .ic-copy {
   display: inline-block;
   margin-left: 4px;
@@ -526,14 +442,10 @@ app-text-part .md .ic-jt-punct {
 .ic-copy.copied {
   color: var(--success);
 }
-/* A chip inside a link must not inherit the link's underline on the glyph. */
 a .ic-copy {
   text-decoration: none;
 }
 
-/* Onboarding tour (@pantarey.io/ngx-guided-tour-lite, see core/tutorial.store.ts):
-   map the library's custom properties onto the app theme so the popover
-   follows light/dark and custom CSS. */
 :root {
   --guided-tour-primary: var(--accent);
   --guided-tour-bg: var(--surface-2);

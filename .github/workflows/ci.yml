@@ -1,8 +1,5 @@
 name: CI
 
-# PR gate. Release builds live in release.yml and reuse the Rust/npm caches
-# populated here (same Swatinem/rust-cache `shared-key` and setup-node cache).
-
 on:
   push:
     branches: [main, master]
@@ -28,10 +25,6 @@ jobs:
             skip_browser: ""
     runs-on: ${{ matrix.os }}
     env:
-      # sccache compiler cache (binary via mozilla-actions/sccache-action below):
-      # 1G fits the GHA cache limits; rust-cache (target/) stays as-is.
-      # RUSTC_WRAPPER is set explicitly (not left to the action) so every
-      # cargo step is guaranteed to go through the cache.
       SCCACHE_CACHE_SIZE: 1G
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: sccache
@@ -43,15 +36,11 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          # Must match release.yml so tag builds restore this cache.
           shared-key: ${{ matrix.os }}-${{ matrix.target }}
           workspaces: |
             engine -> target
             client/src-tauri -> target
           save-if: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' }}
-      # Compiler-object cache (second layer next to rust-cache's target/):
-      # warms dependency objects (chromiumoxide, reqwest/rustls, tree-sitter*).
-      # CARGO_INCREMENTAL: 0 (global env above) is required for sccache hits.
       - uses: mozilla-actions/sccache-action@v0.0.11
       - name: Format
         working-directory: engine

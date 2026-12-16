@@ -24,7 +24,7 @@ Bebok एक लोकल-फ़र्स्ट AI कोडिंग एजे�
 - **काम करने वाला एजेंट** - `code` / `ask` / `plan` / `debug` / `orchestrator`
   प्रीसेट, watchdog के साथ समानांतर सब-एजेंट का बेड़ा, असली ब्राउज़र में
   स्वचालित फ़्रंटएंड सत्यापन, बैकग्राउंड डेव सर्वर, SSH, MCP, स्किल और प्लगइन।
-- **कोई भी मॉडल** - 13 बिल्ट-इन HTTP प्रोवाइडर (OpenAI, Anthropic, Z.ai, xAI,
+- **कोई भी मॉडल** - 12 बिल्ट-इन HTTP प्रोवाइडर (OpenAI, Anthropic, xAI,
   DeepSeek, Google, Mistral, Groq, Qwen, OpenRouter, OpenCode Zen, Ollama,
   GitHub Copilot) और प्रोवाइडर के रूप में एजेंटिक CLI: Claude Code, OpenAI Codex
   CLI, Grok Build और GitHub Copilot CLI, सभी Bebok के अपने टूल से चलते हैं।

@@ -1095,6 +1095,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn delegate_with_valid_inactive_token_reaches_run_delegate() {
+        let fx = Fixture::new(
+            "delegate-inactive",
+            r#"{ "pattern": "cli:*", "action": "allow" }"#,
+        );
+        let session = fx
+            .state
+            .store
+            .create_session(&fx.root.to_string_lossy(), "orchestrator", None)
+            .await
+            .unwrap();
+        fx.state
+            .store
+            .get_or_create_instance(session.directory())
+            .await
+            .unwrap();
+        let id = session.id().to_string();
+        let (token, _) = TurnTokenStore::global().issue(&id);
+        assert!(!TurnTokenStore::global().is_active(&token));
+        let (status, value) = send(
+            fx.router(),
+            hook_request(&id, "delegate", Some(&token), r#"{}"#),
+        )
+        .await;
+        assert_ne!(status, StatusCode::UNAUTHORIZED);
+        assert_ne!(status, StatusCode::FORBIDDEN);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{value}");
+        TurnTokenStore::global().revoke(&token);
+    }
+
+    #[tokio::test]
     async fn pre_after_revoke_session_is_401() {
         let fx = Fixture::new(
             "revoke-session",

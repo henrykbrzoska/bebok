@@ -21,7 +21,7 @@ What you get in one window:
   `orchestrator` presets, a fleet of parallel sub-agents with a watchdog,
   autonomous frontend verification in a real browser, background dev servers,
   SSH, MCP, skills and plugins.
-- **Any model** - 13 built-in HTTP providers (OpenAI, Anthropic, Z.ai, xAI,
+- **Any model** - 12 built-in HTTP providers (OpenAI, Anthropic, xAI,
   DeepSeek, Google, Mistral, Groq, Qwen, OpenRouter, OpenCode Zen, Ollama,
   GitHub Copilot) plus agentic CLIs as providers: Claude Code, OpenAI Codex
   CLI, Grok Build and GitHub Copilot CLI, all driven through Bebok's own tools.
@@ -230,7 +230,7 @@ yet and nothing is released.
 - Streaming with retry/backoff and vendor-neutral error mapping (rate limits,
   `retry_after`), prompt-cache accounting, cost per session.
 - Reasoning effort mapped per provider (`reasoning_effort` for OpenAI-compatible,
-  `budget_tokens` for Anthropic / Z.ai).
+  `budget_tokens` for Anthropic).
 - Searchable model picker (filterable combobox, grouped by provider).
 
 ### Security
@@ -290,14 +290,16 @@ yet and nothing is released.
 
 Built into `bebok-llm` (`engine/crates/bebok-llm/src/spec.rs`); the model prefix
 selects the provider (`openai/gpt-4.1`, `anthropic/claude-sonnet-4-5`, ...).
+A fresh install lists only `openrouter` and `opencode` (default model
+`opencode/mimo-v2.6-flash-free`); the other built-ins below are templates you
+add in Settings > Providers > Add provider.
 The API key comes from the provider entry in config, else `<NAME>_API_KEY`
-(e.g. `OPENAI_API_KEY`, `ZAI_API_KEY`), else the top-level `api_key` fallback.
+(e.g. `OPENAI_API_KEY`, `OPENROUTER_API_KEY`), else the top-level `api_key` fallback.
 
 | Name | Kind | Default endpoint |
 |---|---|---|
 | `openai` | openai | `https://api.openai.com/v1` |
 | `anthropic` | anthropic | `https://api.anthropic.com/v1` |
-| `zai` | anthropic | `https://api.z.ai/api/anthropic/v1` |
 | `xai` | openai | `https://api.x.ai/v1` |
 | `deepseek` | openai | `https://api.deepseek.com/v1` |
 | `google` | openai | `https://generativelanguage.googleapis.com/v1beta/openai` |

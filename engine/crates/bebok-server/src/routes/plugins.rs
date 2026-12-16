@@ -163,17 +163,16 @@ pub async fn update_plugin(
     }
 
     let host = bebok_core::PluginHost::global();
-    if host.names().await.iter().any(|n| n == &name) {
-        if host
+    if host.names().await.iter().any(|n| n == &name)
+        && host
             .invoke(&name, "status", &serde_json::json!({}))
             .await
             .is_some()
-        {
-            return Err(ApiError::conflict(format!(
-                "plugin '{name}' is running — stop it before updating"
-            ))
-            .into_response());
-        }
+    {
+        return Err(ApiError::conflict(format!(
+            "plugin '{name}' is running — stop it before updating"
+        ))
+        .into_response());
     }
 
     let slot = bebok_core::plugin_decl::install_dir(&instance.root, &name);

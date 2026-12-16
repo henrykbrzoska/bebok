@@ -24,7 +24,7 @@ Rust 製のヘッドレスエンジン（axum + tokio、HTTP + SSE + WebSocket�
   `orchestrator` プリセット、watchdog 付きの並列サブエージェント群、実ブラウザー
   での自律的なフロントエンド検証、バックグラウンドの開発サーバー、SSH、MCP、
   スキル、プラグイン。
-- **あらゆるモデル** - 13 の組み込み HTTP プロバイダー（OpenAI、Anthropic、Z.ai、
+- **あらゆるモデル** - 12 の組み込み HTTP プロバイダー（OpenAI、Anthropic、
   xAI、DeepSeek、Google、Mistral、Groq、Qwen、OpenRouter、OpenCode Zen、Ollama、
   GitHub Copilot）に加え、エージェント型 CLI もプロバイダーとして利用可能:
   Claude Code、OpenAI Codex CLI、Grok Build、GitHub Copilot CLI。いずれも Bebok

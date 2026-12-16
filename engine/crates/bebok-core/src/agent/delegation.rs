@@ -863,6 +863,9 @@ pub async fn run_child(prepared: PreparedChild) -> ChildOutcome {
             if holds_slot {
                 spec.parent.child_slots().release();
             }
+            // The hook token was issued inside `resolve`; revoke it so it
+            // does not linger until TTL when the child never runs.
+            crate::cli_turn_token::TurnTokenStore::global().revoke_session(&child_session_id);
             child.clear_abort().await;
             child.end_turn();
             child.set_task_status("error", Some(&e)).await;
@@ -884,11 +887,19 @@ pub async fn run_child(prepared: PreparedChild) -> ChildOutcome {
     let result = if abort.is_cancelled() {
         Ok(())
     } else {
+        // CLI children get their hook token issued inactive (fail-closed).
+        // Activate it for the duration of the child turn — mirroring the main
+        // turn runner in bebok-server services/turn.rs — so `pre` hooks for
+        // the child's calls (including the `bebok` MCP bridge) validate.
+        if let Some(token) = hook_token.as_deref() {
+            crate::cli_turn_token::TurnTokenStore::global().set_active(token, true);
+        }
         run_child_turn_with_watchdog(&spec, &provider, &child, &info, &bus, &abort, &task_id, 0)
             .await
     };
 
     if let Some(token) = hook_token.as_deref() {
+        crate::cli_turn_token::TurnTokenStore::global().set_active(token, false);
         crate::cli_turn_token::revoke_hook_token(token);
     }
 

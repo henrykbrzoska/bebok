@@ -637,6 +637,12 @@ mod tests {
         );
     }
 
+    // NOTE: orchestrator/hub are never routed through `strip_delegation_for_cli`
+    // anymore — `RequestBuilder` keeps `delegation_owner = true` for
+    // DELEGATING_AGENTS regardless of transport, so the strip only applies to
+    // non-delegating agents (e.g. CODE_PROMPT). These tests pin the strip's
+    // behavior on delegating prompts anyway (it must stay total and
+    // idempotent), but the production path for orchestrator/hub bypasses it.
     #[test]
     fn strip_delegation_removes_orchestrator_tools() {
         let stripped = strip_delegation_for_cli(ORCHESTRATOR_PROMPT);

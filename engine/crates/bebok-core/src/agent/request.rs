@@ -214,7 +214,12 @@ impl<'a> RequestBuilder<'a> {
         let used_tools = collect_used_tools(&messages);
         let is_subagent = self.state.meta_snapshot().await.subagent;
         let is_cli = self.transport.is_cli();
-        let cli_can_delegate = !is_cli || self.transport.bebok_tools();
+        // Delegating presets (orchestrator, hub) always keep delegation, even
+        // on a CLI transport without the MCP bridge; sub-agents are still
+        // excluded by the `!is_subagent` check in `delegation_owner` below.
+        let cli_can_delegate = !is_cli
+            || self.transport.bebok_tools()
+            || DELEGATING_AGENTS.contains(&self.agent.name.as_str());
         let session_id = self.state.id().to_string();
         let shared = self.state.collab_enabled()
             && crate::share::ShareManager::global()

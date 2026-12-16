@@ -110,8 +110,9 @@ engine/                      Rust workspace (virtual; edition 2024; rust ≥ 1.8
                              processes (registry), ssh/ (persistent sessions + `ssh` tool),
                              browser/ (driver, page, remote, discovery, settings, args, frames, console,
                              tools, verify_tools), pathguard, explorer, runtimes, docker, fetch
-  crates/bebok-llm/          provider (Provider trait, error kinds, retry-after), spec (13 built-ins:
-                             zai, openai, anthropic, xai, deepseek, google, mistralai, groq, qwen,
+  crates/bebok-llm/          provider (Provider trait, error kinds, retry-after), spec (12 built-ins, only
+                             openrouter + opencode active on a fresh install; templates: openai,
+                             anthropic, xai, deepseek, google, mistralai, groq, qwen,
                              openrouter, opencode, ollama, copilot), openai, anthropic, openai_responses, wire,
                              openrouter, opencode, ollama), openai, anthropic, openai_responses, wire,
                              protocols/ (openai_chat, anthropic_messages), kind ProviderKind::{Openai,Anthropic,Cli},
