@@ -1,9 +1,3 @@
-/* Explorer (WP-TOOLS-UI / F2-16, F2-17).
- *
- * Values come from the design handoff, section "5. Explorer": a 260px tree with
- * `▸`/`▾` disclosure triangles and a `--surface-3` selected row, next to a
- * content pane with a 44px header (filename + monospace path + Edit).
- */
 
 :host {
   display: flex;
@@ -36,8 +30,6 @@
   min-height: 0;
 }
 
-/* --- File tree (F2-16) ------------------------------------------------- */
-
 .tree {
   width: 260px;
   flex: none;
@@ -47,7 +39,6 @@
   font-size: var(--fs-12-5);
 }
 
-/* Mode buttons above the tree (Project / Changes). */
 .side-modes {
   display: flex;
   align-items: center;
@@ -187,7 +178,6 @@
   color: var(--text);
 }
 
-/* Expanded folders keep a quiet highlight so the open branch reads as a group. */
 .tree-row.is-dir.is-open {
   background: var(--surface-2);
   color: var(--text);
@@ -200,12 +190,10 @@
   color: var(--text);
 }
 
-/* The file open in the editor, when the selection is elsewhere. */
 .tree-row.is-current:not(.is-selected) .name {
   color: var(--accent);
 }
 
-/* Shift+click range selection must not select the row text. */
 .tree-list {
   user-select: none;
 }
@@ -232,7 +220,6 @@
   text-overflow: ellipsis;
 }
 
-/* Unsaved-changes dot (tree row + pane header). */
 .dirty-dot {
   flex: none;
   color: var(--accent);
@@ -240,7 +227,6 @@
   line-height: 1;
 }
 
-/* Inline create/rename input inside the tree. */
 .inline-input {
   flex: 1 1 auto;
   min-width: 0;
@@ -260,7 +246,6 @@
   font-size: var(--fs-12);
 }
 
-/* Delete confirmation modal. */
 .delete-overlay {
   position: fixed;
   inset: 0;
@@ -315,8 +300,6 @@
   color: #fff;
 }
 
-/* --- Content pane (F2-17) ---------------------------------------------- */
-
 .pane {
   flex: 1 1 auto;
   min-width: 0;
@@ -354,7 +337,6 @@
   flex: 1 1 auto;
 }
 
-/* Editor tab strip above the pane header (same border / text tokens as pane-head). */
 .tab-strip {
   flex: none;
   display: flex;
@@ -457,7 +439,6 @@
   tab-size: 4;
 }
 
-/* Line numbers gutter (read-only view + editor). */
 .line-gutter {
   flex: 0 0 auto;
   margin: 0;
@@ -496,8 +477,6 @@
   background: transparent;
 }
 
-/* Editor: a highlighted <pre> under a transparent <textarea> (same
-   metrics on both layers, scroll kept in sync by the view). */
 .code-editor {
   position: relative;
   flex: 1 1 auto;
@@ -566,9 +545,6 @@
   width: auto;
 }
 
-/* Only the textarea scrolls (it owns the single scrollbar); the highlight
-   layer just follows it programmatically via scrollTop/Left (overflow:hidden
-   still allows that) so the wheel never fights two nested scrollers. */
 .editor-layer {
   overflow: hidden;
   color: var(--code-text-strong);
@@ -596,9 +572,6 @@
   font: inherit;
   background: none;
   padding: 0;
-  /* Shifted by syncLayer() via transform on every textarea scroll: keep it
-     on its own compositor layer so WebKitGTK re-composites instead of
-     repainting the highlight spans (wheel scroll crawled otherwise). */
   display: block;
   will-change: transform;
 }
@@ -622,7 +595,6 @@
   border: none;
 }
 
-/* Ctrl/Cmd held: symbols are clickable (go to definition). */
 .code-editor.goto-armed .file-editor {
   cursor: pointer;
 }
@@ -695,7 +667,6 @@
   white-space: nowrap;
 }
 
-/* Markdown reading view: Inter headings over the monospace body. */
 .markdown {
   max-width: 760px;
 }
@@ -765,7 +736,6 @@
   white-space: pre-wrap;
 }
 
-/* Task 6: sandboxed HTML preview fills the pane. */
 .html-preview-wrap {
   flex: 1 1 auto;
   min-height: 0;
@@ -773,7 +743,6 @@
   padding: var(--space-12);
 }
 
-/* Image preview: fit within the pane without cropping. */
 .image-preview-wrap {
   flex: 1 1 auto;
   min-height: 0;
@@ -800,8 +769,6 @@
   color: var(--text-faint);
   font-size: var(--fs-12-5);
 }
-
-/* --- "Open in preview" column (the right drawer is Chat-only) --------- */
 
 .side-preview {
   position: relative;
@@ -849,8 +816,6 @@
   color: var(--text);
 }
 
-/* Completion popup over the code editor, laid
-   out like Lapce: coloured kind badge, fuzzy hits in bold, signature panel. */
 .complete-box {
   position: absolute;
   z-index: 5;
@@ -972,9 +937,6 @@
   word-break: break-all;
 }
 
-/* Git gutter: blue bar left of the line number for uncommitted changes.
-   The bar is clickable (opens the "what was before" dialog). The hue keeps
-   the add/del/mod distinction: green = added, red = removed, amber = modified. */
 .line-gutter .gutter-add,
 .line-gutter .gutter-del,
 .line-gutter .gutter-mod {
@@ -991,7 +953,6 @@
 .line-gutter .gutter-del:hover,
 .line-gutter .gutter-mod:hover { background: rgba(31, 111, 235, 0.15); }
 
-/* Hunk preview dialog (reuses the delete-modal overlay pattern). */
 .hunk-modal {
   min-width: 340px;
   max-width: 640px;
@@ -1031,7 +992,6 @@
 .hunk-lines.hunk-old { border-left: 3px solid #f85149; }
 .hunk-lines.hunk-new { border-left: 3px solid #1f6feb; }
 
-/* Code | History | Blame segment in the pane header. */
 .pane-modes {
   display: flex;
   gap: 2px;
@@ -1043,7 +1003,6 @@
   color: var(--text);
 }
 
-/* History pane: commit list on the left, the selected diff on the right. */
 .git-pane {
   flex: 1 1 auto;
   min-height: 0;
@@ -1142,7 +1101,6 @@
   font-size: var(--fs-12-5);
 }
 
-/* Blame pane: hash+author column next to the read-only content. */
 .blame-note {
   flex: none;
   margin: 0;
@@ -1172,8 +1130,6 @@
   background: var(--surface-1);
   min-width: 150px;
 }
-
-/* --- Document preview (DOCX/XLSX/PPTX/ODT/RTF/EPUB extracted text) ----- */
 
 .doc-preview {
   flex: 1 1 auto;

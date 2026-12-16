@@ -1,4 +1,3 @@
-/* Permissions tab (F2-27): rule table + a separate danger-tinted YOLO card. */
 
 .rule-table {
   width: 100%;
@@ -6,7 +5,6 @@
 }
 
 .rule-table th {
-  /* `.micro-label` is `display:block`; keep the header a real table row. */
   display: table-cell;
   text-align: left;
   padding: 0 var(--space-8) 6px 0;
@@ -56,7 +54,6 @@
   font-size: var(--fs-12-5);
 }
 
-/* The YOLO card is deliberately styled apart from the rule table. */
 .yolo-card {
   border-color: var(--danger);
   background: rgba(226, 100, 95, 0.07);
@@ -107,7 +104,6 @@
   color: var(--text-faint);
 }
 
-/* The same colour mapping as the transcript dots (tool-part.ts). */
 .safety-swatch {
   display: inline-block;
   width: 8px;

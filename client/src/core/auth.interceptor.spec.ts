@@ -1,8 +1,3 @@
-/**
- * The engine fetch wrapper: attaches the capability token and, when the
- * engine answers 401 (token from a previous engine launch), notifies the
- * unauthorized listeners exactly once per response.
- */
 
 import { authFetch, onEngineUnauthorized, setEngineToken, splitEngineUrl } from './auth.interceptor';
 

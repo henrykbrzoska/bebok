@@ -1,26 +1,3 @@
-//! `bebok-server mcp`: expose the engine's tools as an MCP server over stdio.
-//!
-//! Lets an external agent (Claude Code: `claude mcp add bebok -- bebok-server
-//! mcp --project .`) call Bebok's tools - the coreutils-style natives, `bash`
-//! with background processes, the browser, `ssh`, and the code-navigation
-//! tools (`code_index_*`, `code_ast`, `code_graph_*`) when the project enables
-//! them.
-//!
-//! Transport: newline-delimited JSON-RPC 2.0 on stdin/stdout (MCP stdio). In
-//! this mode stdout is the MCP channel, so there is no `BEBOK_READY` line and
-//! no HTTP listener; logs go to stderr as usual.
-//!
-//! Hand-rolled instead of rmcp's server side: the surface is four methods
-//! (`initialize`, `ping`, `tools/list`, `tools/call`) plus cancellation, and
-//! the workspace only builds rmcp's client features.
-//!
-//! What is exposed: every tool of the project instance except the delegation
-//! tools (`task`, `fleet`, `task_*` need an LLM session) and tools bridged from
-//! the project's own MCP servers (the client can connect to those directly).
-//! Permissions: YOLO - Bebok's permission engine (allow/ask/deny rules) is not
-//! consulted; the client is the only gatekeeper (Claude Code asks before an MCP
-//! call). Narrow the surface with `--read-only` / `--exclude`.
-
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -32,7 +9,6 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::sync::{OnceCell, mpsc};
 use tokio_util::sync::CancellationToken;
 
-/// MCP protocol revisions this server speaks; the newest is the default.
 const PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS: &str = "Bebok engine tools for this project. Paths are relative to the \
@@ -43,11 +19,8 @@ plus ready_port/ready_text starts dev servers; stop them with bash_kill.";
 /// `bebok-server mcp` flags.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct McpSpec {
-    /// Project root (default: current directory).
     pub project: Option<PathBuf>,
-    /// Expose only read-only tools.
     pub read_only: bool,
-    /// Tool names to hide.
     pub exclude: Vec<String>,
 }
 
@@ -88,20 +61,14 @@ pub fn parse_mcp_cli(args: &[String]) -> anyhow::Result<McpSpec> {
     Ok(spec)
 }
 
-/// Shared server state: lazily created project instance + exposure filter.
 struct McpState {
     store: Arc<InstanceStore>,
     directory: String,
     instance: OnceCell<Arc<Instance>>,
     read_only: bool,
     exclude: HashSet<String>,
-    /// Stable per-process session id: the browser and `ssh` tools key their
-    /// state by session, so one MCP connection = one Bebok session.
     session_id: String,
-    /// CLI turn spawned this process and left `BEBOK_HOOK_URL` set, so
-    /// `task` / `fleet` / `task_*` can be forwarded into that session.
     bridge_delegation: bool,
-    /// In-flight `tools/call` requests by JSON-RPC id (for cancellation).
     inflight: Mutex<HashMap<String, CancellationToken>>,
     shutdown: CancellationToken,
 }
@@ -119,7 +86,6 @@ impl McpState {
             .cloned()
     }
 
-    /// Whether `tool` (with its registry slice) is offered to the client.
     fn exposes(&self, source: ToolSource, tool: &dyn Tool) -> bool {
         let name = tool.name();
         if source == ToolSource::Mcp || self.exclude.contains(name) {
@@ -151,8 +117,6 @@ impl McpState {
 pub async fn run(spec: McpSpec) -> anyhow::Result<()> {
     bebok_core::config::ensure_global_runtimes();
     let store = InstanceStore::new();
-    // Same in-process plugin wiring as the HTTP server, so the index is
-    // rebuilt after file writes made through this server.
     bebok_core::PluginHost::global().attach(&store.bus()).await;
     bebok_core::PluginHost::global()
         .register(Arc::new(
@@ -207,7 +171,6 @@ pub async fn serve_io<R, W>(
         shutdown: CancellationToken::new(),
     });
 
-    // Single writer task: responses from concurrent handlers never interleave.
     let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
     let writer_task = tokio::spawn(async move {
         while let Some(msg) = rx.recv().await {
@@ -219,7 +182,6 @@ pub async fn serve_io<R, W>(
         }
     });
 
-    // Warm the instance up while the client is still handshaking.
     {
         let state = state.clone();
         tokio::spawn(async move {
@@ -254,13 +216,9 @@ pub async fn serve_io<R, W>(
                 let _ = tx.send(resp);
             }
         });
-        // Reap finished handlers so the set does not grow without bound.
         while handlers.try_join_next().is_some() {}
     }
 
-    // stdin closed: the client is gone. Let already-accepted requests finish
-    // first (their responses are still collected below); trip shutdown
-    // afterwards only as cleanup for anything still holding a child token.
     while handlers.join_next().await.is_some() {}
     state.shutdown.cancel();
     drop(tx);
@@ -275,7 +233,6 @@ fn ok_response(id: Value, result: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": result})
 }
 
-/// Handle one JSON-RPC message; `None` for notifications and responses.
 async fn handle_message(state: &McpState, msg: Value) -> Option<Value> {
     let method = msg.get("method").and_then(Value::as_str)?.to_string();
     let params = msg.get("params").cloned().unwrap_or(Value::Null);
@@ -308,10 +265,6 @@ async fn handle_message(state: &McpState, msg: Value) -> Option<Value> {
     })
 }
 
-/// The engine's CLI hook endpoint for the current CLI turn: the CLI child (and
-/// so this MCP server, which it spawns) inherits `BEBOK_HOOK_URL`
-/// (`http://127.0.0.1:<port>/cli-hook/<session>`) and the per-turn
-/// `BEBOK_HOOK_TOKEN`.
 struct HookEndpoint {
     url: String,
 }
@@ -324,16 +277,12 @@ impl HookEndpoint {
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
         };
-        // The token itself is read per call (`hook_token_from_env`): under a
-        // long-lived CLI it lives in a file the engine rewrites every turn.
         crate::cli::hook_token_from_env()?;
         Some(Self {
             url: get("BEBOK_HOOK_URL")?,
         })
     }
 
-    /// `POST <url>/ask`: the engine shows the popup and answers with the
-    /// tool's text once the user replies (or the question times out).
     async fn ask(&self, args: &Value) -> Result<String, String> {
         let budget =
             bebok_core::agent::question_tool::QUESTION_TIMEOUT + std::time::Duration::from_secs(60);
@@ -365,9 +314,6 @@ impl HookEndpoint {
             .ok_or_else(|| "the engine answered without text".to_string())
     }
 
-    /// `POST <url>/delegate`: run `task` / `fleet` / `task_*` inside the
-    /// engine session that owns this CLI turn. This process has no session
-    /// of its own, so a local call would not see the parent's children.
     async fn delegate(&self, name: &str, args: &Value) -> Result<String, String> {
         let client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(60 * 60))
@@ -436,8 +382,6 @@ async fn list_tools(state: &McpState) -> Result<Value, String> {
     Ok(json!({"tools": tools}))
 }
 
-/// `tools/call`. Tool-level failures are results with `isError: true` (as
-/// MCP specifies), protocol failures are JSON-RPC errors.
 async fn call_tool(state: &McpState, id: Value, params: Value) -> Value {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return error_response(id, -32602, "tools/call: missing 'name'");
@@ -467,22 +411,9 @@ async fn call_tool(state: &McpState, id: Value, params: Value) -> Value {
             tool_error(&format!("{name}: refused, server is read-only")),
         );
     }
-    // YOLO: Bebok's permission engine is bypassed in MCP mode; the client
-    // (Claude Code) is the only gatekeeper. Use --read-only / --exclude to
-    // narrow what the client can call.
 
-    // Under a Bebok CLI turn (the `bebok` server in Claude's profile) this
-    // process has no UI session, so the question goes to the engine, which
-    // owns the session and its popup.
     if name == bebok_core::agent::question_tool::QUESTION_TOOL {
         let Some(hook) = HookEndpoint::from_env() else {
-            // Standalone MCP mode (`claude mcp add bebok -- bebok-server mcp`),
-            // or a `profile: "user"` CLI turn: no engine owns this process, so
-            // there is no window to show a prompt in and nobody to answer it.
-            // Failing fast beats the alternative - the tool used to block on a
-            // question no client could ever see, until the 15-minute timeout
-            // (or until the process was killed, which came back as a bare
-            // "ask_user: aborted"). The model can then just ask in chat.
             let text = "ask_user is unavailable here: this Bebok MCP server has no \
                         attached engine UI to ask the question in. Ask the user in \
                         the chat message instead of calling this tool.";
@@ -501,8 +432,6 @@ async fn call_tool(state: &McpState, id: Value, params: Value) -> Value {
         );
     }
 
-    // Same shape as `ask_user`: the tool needs the engine's session (children,
-    // slot gate, events), which this process does not have.
     if bebok_core::agent::request::is_delegation_tool(name) {
         let Some(hook) = HookEndpoint::from_env() else {
             return ok_response(
@@ -582,7 +511,6 @@ mod tests {
         p
     }
 
-    /// Feed `requests` (one JSON value per line) and collect the responses.
     async fn roundtrip(project: &std::path::Path, spec: McpSpec, requests: &[Value]) -> Vec<Value> {
         let base = project.parent().unwrap().to_path_buf();
         let store = InstanceStore::with_data_dir(base.join("data"));

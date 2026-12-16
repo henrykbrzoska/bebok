@@ -1,13 +1,3 @@
-//! "Agent index" system-prompt section.
-//!
-//! When the built-in code index is enabled (`code_index.enabled`, default
-//! on, and no `BEBOK_NO_INDEX=1`), every assembled prompt gets a section
-//! telling the model to query the local code index before falling back to
-//! `grep` / `glob`. This is the single enforcement point — user sessions
-//! and every delegated sub-agent (task / fleet) flow through
-//! [`super::request::RequestBuilder::apply_request_hook`], which calls
-//! [`index_section_for_transport`].
-
 use std::path::Path;
 
 use crate::code_index::IndexSettings;
@@ -61,7 +51,6 @@ fn section_with(
     if !settings.enabled {
         return None;
     }
-    // A CLI agent without Bebok's tools cannot call `code_index_*`.
     if matches!(
         transport,
         bebok_llm::Transport::AgenticCli {
@@ -72,7 +61,6 @@ fn section_with(
         return None;
     }
     let section = SECTION_TEMPLATE.replace("<project-root>", &root.to_string_lossy());
-    // Inside a CLI these tools are `mcp__bebok__*`; bare names match nothing.
     Some(super::prompt_env::qualify_tool_refs(
         &section,
         SECTION_TOOLS,
@@ -80,7 +68,6 @@ fn section_with(
     ))
 }
 
-/// Bebok tools the section names (all served by `bebok-server mcp`).
 const SECTION_TOOLS: &[&str] = &[
     "code_index_status",
     "code_index_search",
@@ -108,7 +95,6 @@ mod tests {
         assert!(section.contains("code_index_search"));
         assert!(section.contains("/some/project"));
         assert!(!section.contains("<project-root>"));
-        // No leftovers of the plugin era.
         assert!(!section.contains("/plugins/bebok-index"));
     }
 

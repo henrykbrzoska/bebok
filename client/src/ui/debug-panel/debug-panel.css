@@ -439,8 +439,6 @@
   background: var(--danger);
 }
 
-/* --- wide (Explorer dock): three scrolling columns ----------------------- */
-
 :host(.wide) {
   height: 100%;
 }

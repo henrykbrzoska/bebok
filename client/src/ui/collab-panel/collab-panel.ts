@@ -1,12 +1,3 @@
-/**
- * Collaboration panel of a shared session: open conflicts (answer with
- * handover / apply / wait / reject + a note), participants, file locks and
- * the host <-> guest chat with a "send to the model's context" switch.
- *
- * Host mode (`directory` + `sessionID`) sits in the Share dialog; guest mode
- * (`remote`) in the joined-session view. With the master switch off the
- * panel renders nothing and its store makes no request.
- */
 
 import { Component, computed, effect, inject, input, signal } from '@angular/core';
 
@@ -26,17 +17,13 @@ export class CollabPanel {
   readonly store = inject(CollabStore);
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /** Host mode: project directory of the shared session. */
   readonly directory = input<string>('');
-  /** Host mode: the shared session. */
   readonly sessionID = input<string>('');
-  /** Guest mode: the joined session (wins over host mode). */
   readonly remote = input<RemoteShare | null>(null);
 
   readonly draft = signal('');
   readonly toModel = signal(false);
   readonly lockPath = signal('');
-  /** Note typed per conflict (request id -> text). */
   readonly notes = signal<Record<string, string>>({});
 
   readonly isHost = computed(() => this.remote() === null);
@@ -86,7 +73,6 @@ export class CollabPanel {
     }
   }
 
-  /** Can the current side drop this lock (own lock, or host with force)? */
   canUnlock(lock: CollabLock): boolean {
     if (this.isHost()) {
       return true;
@@ -111,7 +97,6 @@ export class CollabPanel {
     await this.store.answer(conflict.requestID, decision, this.noteOf(conflict.requestID));
   }
 
-  /** Localised label of a conflict option (engine label as fallback). */
   optionLabel(option: { id: string; label: string }): string {
     const known = ['handover', 'apply', 'wait', 'reject'];
     return known.includes(option.id)

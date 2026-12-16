@@ -1,34 +1,7 @@
-//! WP-DELEGATION (F8-2): the delegation policy section of the main agent's
-//! system prompt.
-//!
-//! Lives in its own file on purpose: the prompt assembler
-//! (`bebok-server/src/services/turn.rs::assemble_prompt`) only *calls*
-//! [`delegation_policy_note`] and appends the result, so the policy text can be
-//! tuned (or tested) without touching the assembler. Sub-agents never receive
-//! this section (see [`subagent_note`]): a child that recursively decomposes
-//! its brief is the failure mode the depth guard exists for.
-//!
-//! The text is deliberately operational rather than aspirational: it names the
-//! tools (`task` with `background: true`, `task_wait`, `task_status`,
-//! `task_cancel`, `task_report`, `fleet`), the triggers that must lead to
-//! decomposition, and
-//! the supervision loop the main thread has to run. `off` yields no text at all
-//! - the tools stay available, the model just is not pushed to use them.
-//!
-//! [`FleetContext`] keeps the `fleet` part honest. The roster lives in the
-//! project/global config, so the static preset text could only describe it
-//! generically and the model had no way of learning the real member labels -
-//! the first `fleet` call then failed with `fleet: unknown member(s)`. The
-//! section now states the *current* fleet: the configured members, or that the
-//! fleet is disabled/unconfigured, or nothing at all when the agent does not
-//! even carry the tool.
-
 use crate::config::{DelegationConfig, ResolvedConfig};
 
 /// The only preset that carries the `fleet` tool: `agent/request.rs` withholds
 /// the fan-out tool from every other agent (and from every sub-agent). The
-/// prompt section follows the same rule — for any other agent the tool is not
-/// in the list, so the text must not name it.
 pub const FLEET_AGENT: &str = "orchestrator";
 
 /// How many member rows the `Fleet:` line lists before it summarises the rest.
@@ -44,50 +17,20 @@ pub struct FleetMemberInfo {
 
 /// The fleet as it exists *right now* for the agent the prompt is built for,
 /// plus whether THIS prompt asked for it.
-///
-/// Fleet-first: the orchestrator prefers `fleet` over solo whenever the fleet
-/// is usable (tool + config + members). [`requested`] keeps the legacy
-/// per-prompt flag for message wording/back-compat only — it never gates
-/// fan-out. [`is_active`] == [`is_usable`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FleetContext {
-    /// This agent actually has the `fleet` tool ([`FLEET_AGENT`] only, and
-    /// only when the tool is registered — see `from_config_and_tools`).
     pub tool_available: bool,
-    /// This prompt is built for the orchestrator preset (the only preset
-    /// that may carry the `fleet` tool). Needed to tell "non-orchestrator
-    /// agent" (no note at all) apart from "orchestrator whose registry
-    /// lacks the tool" (note naming the registry gap).
     pub is_orchestrator: bool,
-    /// `fleet.enabled` in the resolved config.
     pub enabled: bool,
-    /// Configured members, in config order.
     pub members: Vec<FleetMemberInfo>,
-    /// Per-prompt "Run as fleet" flag (`fleet: true` on the prompt body).
-    /// Back-compat only: usable fleets are preferred regardless of this flag.
     pub requested: bool,
 }
 
 impl FleetContext {
-    /// Snapshot of the resolved config, seen from `agent_name`, for a prompt
-    /// whose "Run as fleet" switch is `fleet_requested`.
-    ///
-    /// Honesty caveat: `tool_available` is derived from the agent name only —
-    /// it assumes the `fleet` tool is registered in the instance registry.
-    /// Prefer [`from_config_and_tools`] at the real assembly sites, which
-    /// also checks the registry, so the prompt never advertises a tool the
-    /// model cannot actually call.
     pub fn from_config(cfg: &ResolvedConfig, agent_name: &str, fleet_requested: bool) -> Self {
         Self::from_config_and_tools(cfg, agent_name, fleet_requested, true)
     }
 
-    /// Same as [`from_config`], but `registry_has_fleet` reports whether the
-    /// instance tool registry actually contains the `fleet` tool
-    /// (`instance.tools.get("fleet").is_some()`). When the tool is missing —
-    /// e.g. a store built without the shared back-reference, or an external
-    /// harness that pasted the prompt without injecting delegation tools —
-    /// the context reports unusable with the real reason instead of
-    /// advertising a roster the model can never fan out to.
     pub fn from_config_and_tools(
         cfg: &ResolvedConfig,
         agent_name: &str,
@@ -111,25 +54,14 @@ impl FleetContext {
         }
     }
 
-    /// `fleet` would actually run something if the model called it now.
     pub fn is_usable(&self) -> bool {
         self.tool_available && self.enabled && !self.members.is_empty()
     }
 
-    /// Fan-out is wanted for this prompt: the fleet is usable (tool +
-    /// config + members). Fleet-first: the legacy per-prompt flag is not
-    /// required.
     pub fn is_active(&self) -> bool {
         self.is_usable()
     }
 
-    /// The `Fleet:` paragraph, or an empty string when this agent has no
-    /// `fleet` tool at all (naming a tool that is not in its list only invites
-    /// a hallucinated call).
-    ///
-    /// Fleet-first: when usable the paragraph advertises the roster and
-    /// prefers `fleet`, regardless of the legacy per-prompt flag. When
-    /// unusable it names the reason and falls back to `task`.
     fn note(&self) -> String {
         let registry_gap = self.is_orchestrator && self.enabled && !self.members.is_empty();
         if !(self.tool_available || registry_gap) {
@@ -206,11 +138,6 @@ impl FleetContext {
 
 /// Short delegation note for the orchestrator: the fleet roster, the spawn
 /// rule (members from the fleet list only), the concurrency cap, and the
-/// supervision tools. `None` for agents without the `fleet` tool — except
-/// the orchestrator-with-config-but-no-tool case (external harness /
-/// unshared store), where the note names the registry gap instead of
-/// advertising fan-out (naming a tool that is not in the list only invites
-/// a hallucinated call).
 pub fn delegation_policy_note(cfg: &DelegationConfig, fleet: &FleetContext) -> Option<String> {
     if !fleet.tool_available {
         let registry_gap = fleet.is_orchestrator && fleet.enabled && !fleet.members.is_empty();
@@ -239,8 +166,6 @@ pub fn delegation_policy_note(cfg: &DelegationConfig, fleet: &FleetContext) -> O
     ))
 }
 
-/// Supervision cadence block: how the main thread keeps children on-task
-/// (bounded wait→status→act loop, looping/wandering flags, escalation).
 fn supervision_note() -> String {
     "- Supervision cadence: keep children on-task with a bounded `task_wait` (60-150s) -> \
      `task_status` -> act loop; never block forever on one wait.\n\
@@ -260,7 +185,6 @@ fn supervision_note() -> String {
 
 /// Short note appended to every sub-agent's prompt so it behaves like a
 /// worker: complete its own brief, respect the ownership boundaries it was
-/// given, do not fan out further, and end with a report the parent can use.
 pub fn subagent_note() -> &'static str {
     "## Sub-agent (you are NOT the main thread)\n\
      This conversation is one delegated part of a larger task: a coordinating agent spawned you, \
@@ -286,15 +210,10 @@ mod tests {
         }
     }
 
-    /// Fleet as this project actually configures it: orchestrator + members.
-    /// Fleet-first: tests pass the per-prompt flag explicitly, but the flag
-    /// no longer gates anything.
     fn fleet(members: &[(&str, &str, &str)]) -> FleetContext {
         fleet_requested(members, true)
     }
 
-    /// Same as [`fleet`] but with an explicit legacy per-prompt "Run as fleet"
-    /// flag (back-compat only; it no longer gates fan-out).
     fn fleet_requested(members: &[(&str, &str, &str)], requested: bool) -> FleetContext {
         FleetContext {
             tool_available: true,
@@ -318,9 +237,6 @@ mod tests {
         delegation_policy_note(cfg, &fleet).expect("orchestrator fleet note is always Some")
     }
 
-    /// The roster is the part the static preset text could not know: the
-    /// prompt must carry the *configured* labels, types and models, and say
-    /// that `names` has to be copied from there.
     #[test]
     fn fleet_roster_is_injected_and_authoritative() {
         let note = note_with(
@@ -348,7 +264,6 @@ mod tests {
             note.contains("EVERY one of the members above runs"),
             "{note}"
         );
-        // Requested + usable: the roster prefers `fleet` for this prompt.
         assert!(note.contains("prefer `fleet` for independent"), "{note}");
         assert!(note.contains("heterogeneous `tasks`"), "{note}");
     }
@@ -363,8 +278,6 @@ mod tests {
             model: "openai/gpt-4.1-nano".into(),
         });
 
-        // Fleet-first: usability alone decides. The legacy flag changes
-        // nothing: usable means active, with or without it.
         let solo = FleetContext::from_config(&conf, "orchestrator", false);
         assert!(solo.tool_available);
         assert!(solo.is_usable());
@@ -378,14 +291,12 @@ mod tests {
         assert_eq!(orchestrator.members.len(), 1);
         assert_eq!(orchestrator.members[0].name, "ask-openai-gpt-4.1-nano");
 
-        // Same project, another main-thread agent: no `fleet` tool, no mention.
         let code = FleetContext::from_config(&conf, "code", true);
         assert!(!code.tool_available);
         assert!(!code.is_usable());
         assert!(!code.is_active());
         assert!(delegation_policy_note(&cfg(), &code).is_none());
 
-        // Empty -> announced as unavailable, with fallback.
         let mut empty = ResolvedConfig::default();
         empty.fleet.enabled = true;
         let ctx = FleetContext::from_config(&empty, "orchestrator", true);
@@ -396,9 +307,6 @@ mod tests {
 
     #[test]
     fn missing_registry_tool_reports_the_real_reason() {
-        // Full config, but the `fleet` tool is not in the session's tool
-        // list (external harness / unshared store): the context must be
-        // unusable and name the registry — not the agent, config or roster.
         let mut conf = ResolvedConfig::default();
         conf.fleet.enabled = true;
         conf.fleet.members.push(crate::config::FleetMember {
@@ -410,12 +318,9 @@ mod tests {
         assert!(!ctx.tool_available);
         assert!(!ctx.is_usable());
         assert!(!ctx.is_active());
-        // NB: `note_with` forces `tool_available = true`, so it cannot render
-        // this path — call the note directly.
         let note = delegation_policy_note(&cfg(), &ctx).expect("orchestrator note is always Some");
         assert!(note.contains("NOT available"), "{note}");
         assert!(note.contains("not registered"), "{note}");
-        // Same inputs with the tool present: usable, roster advertised.
         let ok = FleetContext::from_config_and_tools(&conf, "orchestrator", false, true);
         assert!(ok.is_usable());
         assert!(note_with(&cfg(), &ok).contains("prefer `fleet` for independent"));

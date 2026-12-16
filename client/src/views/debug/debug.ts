@@ -1,20 +1,3 @@
-/**
- * Debug view (M6): a live log of LLM API calls (engine -> provider) and HTTP
- * requests to the engine (client -> server), with their responses. The log is
- * a single `debug.log` file owned by the engine, cleared on every app start and
- * capped (old entries dropped first).
- *
- * On top of the flat log, the engine keeps the last 2 full LLM
- * request/response JSON payloads (memory-only ring, never written to disk).
- * They are shown as collapsible panels below.
- *
- * WP-TOOLS-UI (F2-20/F2-21) restyles this to the design handoff section 7:
- * a 44px header (title, cap note, filter, auto refresh, Pause/Clear) over a
- * scrollable list of bordered rows. Since WP-AUTH (F0-6) the endpoint is gated
- * behind `BEBOK_DIAGNOSTIC` and answers 404 when it is off - that case shows a
- * friendly explanation instead of a raw error. The capability token lives in
- * the Authorization header and is never read or rendered here.
- */
 
 import { Component, DestroyRef, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -34,7 +17,6 @@ import {
 
 const MAX_JSON_CHARS = 111150000;
 
-/** How long a copy button shows the "✓" confirmation glyph. */
 const COPY_FEEDBACK_MS = 1500;
 
 export type LogTone = 'danger' | 'success' | 'accent' | 'muted';
@@ -68,14 +50,10 @@ export class DebugView implements OnInit, OnDestroy {
   readonly maxChars = signal(10000);
   readonly error = signal<string | null>(null);
   readonly autoRefresh = signal(true);
-  /** Pause freezes the view: no polling and no new entries are applied. */
   readonly paused = signal(false);
   readonly filter = signal('');
-  /** `/debug/log` answered 404 -> the engine runs without BEBOK_DIAGNOSTIC. */
   readonly diagnosticOff = signal(false);
-  /** Ids of LLM calls whose JSON panel is expanded. */
   readonly expanded = signal<Set<number>>(new Set());
-  /** Which JSON copy button just fired ("✓" glyph until the timer resets it). */
   readonly copied = signal<string | null>(null);
 
   private timer?: number;
@@ -93,7 +71,6 @@ export class DebugView implements OnInit, OnDestroy {
     });
   }
 
-  /** Payload for the `debug.row` provider (log rows). */
   rowMenuData(row: LogRow): DebugRowPayload {
     const text = `${row.time} ${row.source} ${row.pill} ${row.path} ${row.meta}`;
     return {
@@ -106,7 +83,6 @@ export class DebugView implements OnInit, OnDestroy {
     };
   }
 
-  /** Payload for the `debug.call` provider (LLM call cards). */
   callMenuData(call: DebugLlmCall): DebugCallPayload {
     return {
       model: call.model,
@@ -119,14 +95,12 @@ export class DebugView implements OnInit, OnDestroy {
     };
   }
 
-  /** "10 000" - grouped like the handoff's "max 10 000 chars" note. */
   readonly maxCharsLabel = computed(() =>
     this.i18n.t('debug.maxChars', {
       n: this.maxChars().toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' '),
     }),
   );
 
-  /** Newest first, filtered, shaped into the row model the template renders. */
   readonly rows = computed<LogRow[]>(() => {
     const needle = this.filter().trim().toLowerCase();
     const out: LogRow[] = [];
@@ -178,8 +152,6 @@ export class DebugView implements OnInit, OnDestroy {
       this.maxChars.set(res.maxChars);
     } catch (err) {
       const message = this.describe(err);
-      // F0-6: the endpoint is gone (404) unless the engine runs with
-      // BEBOK_DIAGNOSTIC=1 - explain that instead of showing a raw error.
       if (/->\s*404\b/.test(message)) {
         this.diagnosticOff.set(true);
         this.error.set(null);
@@ -229,7 +201,6 @@ export class DebugView implements OnInit, OnDestroy {
     this.expanded.set(next);
   }
 
-  /** Copy `text` (the raw JSON string) and flash the confirmation glyph. */
   async copy(key: string, text: string): Promise<void> {
     const ok = await this.menus.copyText(text);
     if (!ok || this.destroyed) {
@@ -245,7 +216,6 @@ export class DebugView implements OnInit, OnDestroy {
     }, COPY_FEEDBACK_MS);
   }
 
-  /** Pretty JSON, truncated client-side to avoid DOM blowup on huge payloads. */
   jsonText(value: unknown): string {
     const text = prettyJson(value);
     if (text.length > MAX_JSON_CHARS) {
@@ -273,11 +243,6 @@ export class DebugView implements OnInit, OnDestroy {
     );
   }
 
-  /**
-   * HTTP entries carry `GET /path` as the title and `200 (3ms)` as the detail
-   * (see the engine's request middleware); LLM entries are free-form, so their
-   * pill falls back to the entry kind.
-   */
   private toRow(entry: DebugEntry, index: number): LogRow {
     const status = /^(\d{3})/.exec(entry.detail)?.[1] ?? null;
     const isError = entry.kind === 'error';

@@ -6,8 +6,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Copy a file or directory.
-///
-/// Portable replacement for `cp` / `cp -r` via the `bash` tool.
 pub struct Cp;
 
 #[async_trait]
@@ -59,7 +57,6 @@ impl Tool for Cp {
     }
 }
 
-/// Recursively copy `src` to `dst` (file or directory tree).
 fn copy_path<'a>(
     src: &'a Path,
     dst: &'a Path,

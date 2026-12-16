@@ -1,18 +1,8 @@
-/*
- * Styles shared by every Settings tab (F2-22..F2-29).
- *
- * Angular scopes component styles per component, so the tab components pull
- * this file in through `styleUrls: ['./settings-shared.css', './<tab>.css']`
- * instead of duplicating the card/list/label chrome seven times. Only values
- * from the design handoff's token table are used - nothing is redefined here.
- */
 
 :host {
   display: block;
   color: var(--text);
 }
-
-/* --- layout ------------------------------------------------------------- */
 
 .tab-head {
   margin-bottom: var(--space-14);
@@ -30,7 +20,6 @@
   color: var(--text-muted);
 }
 
-/* list (220/230px) + detail card side by side */
 .split {
   display: flex;
   gap: var(--space-16);
@@ -50,8 +39,6 @@
   flex: 1;
   min-width: 0;
 }
-
-/* --- cards -------------------------------------------------------------- */
 
 .card {
   background: var(--surface);
@@ -145,8 +132,6 @@ select:disabled {
   font-size: var(--fs-11-5);
 }
 
-/* --- list rows ---------------------------------------------------------- */
-
 .row-btn {
   display: flex;
   align-items: center;
@@ -197,7 +182,6 @@ select:disabled {
   background: transparent;
 }
 
-/* status dot, always paired with a text label */
 .dot {
   width: 7px;
   height: 7px;
@@ -222,8 +206,6 @@ select:disabled {
   background: transparent;
   border: 1px solid var(--border-strong);
 }
-
-/* --- notes -------------------------------------------------------------- */
 
 .note {
   margin-top: var(--space-12);
@@ -252,7 +234,6 @@ select:disabled {
   color: var(--success);
 }
 
-/* spinner used by the "Test connection" buttons */
 .spinner {
   width: 11px;
   height: 11px;

@@ -7,9 +7,6 @@
   justify-content: center;
   padding-top: 8vh;
   background: rgba(0, 0, 0, 0.5);
-  /* Own compositor layer: the editor's highlight layer is composited
-     (`will-change: transform`), and WebKitGTK briefly showed its stale tiles
-     (caret / indent guides) through a non-composited overlay on open. */
   will-change: transform;
   isolation: isolate;
 }

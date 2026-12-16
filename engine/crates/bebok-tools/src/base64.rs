@@ -5,9 +5,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Base64-encode or decode data.
-///
-/// Portable replacement for `base64` via the `bash` tool. Reads from `path`
-/// (binary) or `text`, and optionally writes the result to `out`.
 pub struct Base64;
 
 #[async_trait]
@@ -51,7 +48,6 @@ impl Tool for Base64 {
     }
 
     fn is_read_only_for(&self, args: &Value) -> bool {
-        // Pure transform unless the caller writes an output file.
         args.get("out").and_then(|v| v.as_str()).is_none()
     }
 
@@ -62,7 +58,6 @@ impl Tool for Base64 {
             .unwrap_or("encode");
         let title = format!("base64 {action}");
 
-        // Gather the raw input bytes.
         let input: Vec<u8> = if let Some(path) = args.get("path").and_then(|v| v.as_str()) {
             match tokio::fs::read(ctx.root.join(path.trim())).await {
                 Ok(b) => b,
@@ -76,7 +71,6 @@ impl Tool for Base64 {
             return ToolOutput::new("error: provide either 'path' or 'text'", title);
         };
 
-        // Produce the output bytes + a human-readable rendering.
         let (out_bytes, rendered) = match action {
             "encode" => {
                 let encoded = STANDARD.encode(&input);

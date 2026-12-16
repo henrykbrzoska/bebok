@@ -6,8 +6,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// The directory component of a path.
-///
-/// Portable replacement for `dirname` via the `bash` tool.
 pub struct Dirname;
 
 #[async_trait]

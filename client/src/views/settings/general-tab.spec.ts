@@ -1,10 +1,3 @@
-/**
- * General tab plugin-row specs (Plan B): the Update button is rendered for
- * every installed plugin, is the primary action while the engine reports a
- * missing platform binary (secondary otherwise), carries the available
- * version in its label, and `update()` posts to `POST /plugins/{name}/update`
- * and maps the engine's failure codes onto localised messages.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { signal } from '@angular/core';
@@ -159,7 +152,6 @@ describe('GeneralTab plugin update button (Plan B)', () => {
     await setup({ declared: declared({}) });
     const btn = updateButton()!;
     expect(btn.textContent?.trim()).toBe(i18n.t('settings.pluginUpdate'));
-    // No binary information at all: secondary styling, no warning.
     expect(btn.classList.contains('ghost')).toBeTrue();
     expect(btn.classList.contains('primary')).toBeFalse();
   });
@@ -198,7 +190,6 @@ describe('GeneralTab plugin update button (Plan B)', () => {
     const fetches = (engine.listPlugins as jasmine.Spy).calls.count();
     await component.update(component.rows()[0]);
     expect(spy).toHaveBeenCalledWith('C:/tmp/project', 'bebok-jev');
-    // The list is re-fetched so the row shows the fresh version/binary state.
     expect((engine.listPlugins as jasmine.Spy).calls.count()).toBe(fetches + 1);
     expect(toasts.toasts().length).toBe(1);
     expect(toasts.toasts()[0].text).toBe(i18n.t('settings.pluginUpdated', { name: 'bebok-jev' }));
@@ -437,11 +428,6 @@ describe('GeneralTab updateLabel registry-target versions', () => {
   });
 });
 
-/**
- * Copy config from another project: the card lists registry projects minus
- * the current one, the confirm dialog gates the destructive replace, and
- * `confirmCopy()` posts to `POST /config/copy`, toasts and reloads.
- */
 describe('GeneralTab copy config from other project', () => {
   let fixture: ComponentFixture<GeneralTab>;
   let component: GeneralTab;

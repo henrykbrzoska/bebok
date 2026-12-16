@@ -1,7 +1,3 @@
-/**
- * Sidebar session context-menu provider: item order, defensive states
- * (missing title / empty directory) and remote-engine handling.
- */
 
 import type { SessionMeta } from '../../core/engine.dtos';
 import {

@@ -1,32 +1,3 @@
-//! OpenCode Zen gateway (`https://opencode.ai/inference/v1`).
-//!
-//! Zen speaks the OpenAI Responses protocol on `POST {base}/responses` —
-//! the official CLI sends every request there (chat and title generation
-//! alike). The free tier is gated on client identity: requests without
-//! first-party headers are rejected with `403 FreeTierError: ... can only
-//! be used from within OpenCode`. The header shape below was captured from
-//! the live official CLI 1.18.34 (`OPENCODE_DEBUG_REQUEST=1 opencode run`,
-//! `POST https://opencode.ai/inference/v1/responses`), so every default
-//! mirrors the real CLI byte for byte and is overridable through the
-//! provider's `extra` map (Settings UI):
-//! - full `User-Agent` incl. ai-sdk/runtime suffix, not the bare token
-//! - `x-opencode-session` + `x-opencode-session-id` carrying the SAME id,
-//!   stable for the whole session (the CLI reuses one `ses_…` id)
-//! - `x-opencode-request: msg_…`, unique per request
-//! - `x-opencode-project: global`
-//! - `stream: true` (bebok always streams)
-//!
-//! The CLI sends NO `x-session-affinity`, `X-Session-Id`, `HTTP-Referer`,
-//! `X-Title` or `X-Source` — those are OpenRouter-isms, never send them.
-//! (See `openai_body` in `openai.rs` for the `tools[]` padding half.)
-//!
-//! No secrets are involved — these are static, non-credential
-//! identification headers.
-//!
-//! NOTE: impersonating another client's identity may violate the
-//! gateway operator's terms of service. Use this only with your own API
-//! key / workspace and accept that the operator may block it at any time.
-
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -35,33 +6,19 @@ use serde_json::Value;
 use crate::ProviderSpec;
 use crate::provider::AdapterConfig;
 
-/// Full `User-Agent` captured from the live CLI 1.18.34 on the Responses
-/// endpoint (`OPENCODE_DEBUG_REQUEST=1 opencode run`, `POST
-/// `https://opencode.ai/inference/v1/responses`). The gateway keys its
-/// first-party detection off the leading token `opencode/<version>`, but the
-/// whole string is sent verbatim because that is what the real client emits.
 const USER_AGENT: &str = "opencode/1.18.34 ai-sdk/provider-utils/4.0.40 runtime/bun/1.4.2";
 
-/// Default client flavour reported via `x-opencode-client` (the real CLI
-/// sends its app name here: `cli` / `desktop` / `web`).
 const DEFAULT_CLIENT: &str = "cli";
 
-/// Monotonic counter disambiguating ids minted within the same tick.
 static ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
-/// Process-stable session id, minted once. The real CLI keeps ONE `ses_…`
-/// id for the whole session (title request and chat request carry the
-/// same value); minting a fresh id per request breaks sticky routing.
 static SESSION: OnceLock<String> = OnceLock::new();
 
 pub(super) fn config(spec: &ProviderSpec, api_key: Option<String>) -> AdapterConfig {
     let mut config = super::openai_config(spec, api_key);
-    // Session identity first: stable for the process, exactly like the
-    // real CLI, unless the user pins one via `extra`.
     let session = session_id(spec);
     push(&mut config, "x-opencode-session", session.clone());
     push(&mut config, "x-opencode-session-id", session);
-    // Request identity: fresh `msg_…` id per request, like the CLI.
     push(&mut config, "x-opencode-request", fresh_request_id());
     push_default(&mut config, spec, "user_agent", "User-Agent", USER_AGENT);
     push_default(
@@ -88,9 +45,6 @@ fn session_id(spec: &ProviderSpec) -> String {
     }
 }
 
-/// A fresh real-looking session id: `ses_` + 12 lowercase hex (time-derived)
-/// and 14 alphanumeric chars, matching the CLI's `ses_…` generator shape
-/// (`ses_<12 hex><14 alnum>`, 30 chars total).
 fn fresh_session_id() -> String {
     let seq = ID_SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
@@ -98,10 +52,8 @@ fn fresh_session_id() -> String {
         .map(|d| d.as_nanos())
         .unwrap_or(0)
         .wrapping_add(seq as u128);
-    // 12 hex chars from the timestamp, exactly like the CLI's 6 time bytes.
     let hex = format!("{nanos:032x}");
     let time_part = &hex[hex.len() - 12..];
-    // 14 base62 chars from a xorshifted counter (no extra deps for one header).
     let mut rng = nanos ^ 0x9e37_79b9_7f4a_7c15 ^ ((seq as u128) << 64 | 0x1234_5678);
     const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     let mut rand_part = String::with_capacity(14);
@@ -114,8 +66,6 @@ fn fresh_session_id() -> String {
     format!("ses_{time_part}{rand_part}")
 }
 
-/// A fresh real-looking request id: `msg_` + 26 base62 chars, matching the
-/// CLI's per-request `x-opencode-request` shape.
 fn fresh_request_id() -> String {
     let seq = ID_SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = std::time::SystemTime::now()
@@ -135,14 +85,10 @@ fn fresh_request_id() -> String {
     format!("msg_{rand_part}")
 }
 
-/// Push a header unconditionally (caller already resolved the value).
 fn push(config: &mut AdapterConfig, header: &str, value: String) {
     config.headers.push((header.to_string(), value));
 }
 
-/// Push the user's `extra[key]` override when set, otherwise the
-/// first-party default, so `headers` never carries the same header twice
-/// (the request builder appends, it does not replace).
 fn push_default(
     config: &mut AdapterConfig,
     spec: &ProviderSpec,
@@ -161,24 +107,10 @@ fn push_default(
     }
 }
 
-/// True when the request model (provider-prefixed, e.g.
-/// `opencode/muse-spark-1.3-contributor-free`) must go through the Responses
-/// endpoint instead of `/chat/completions`.
-///
-/// The official CLI sends EVERYTHING through `POST {base}/responses` — chat
-/// and title generation alike (see the `OPENCODE_DEBUG_REQUEST=1` capture:
-/// even the `gpt-5.4-nano` title request goes to `/responses`). So every
-/// `opencode/` model uses Responses.
-///
-/// Gated on the `opencode/` request prefix exactly like the free-tier
-/// identity handling in `openai_body`, so a same-named model on another
-/// provider is never redirected.
 pub(crate) fn uses_responses(req_model: &str) -> bool {
     req_model.starts_with("opencode/")
 }
 
-/// Swap the provider's chat URL (`…/chat/completions`, what
-/// [`ProviderSpec::chat_url`] yields) for the Responses endpoint.
 pub(crate) fn responses_url(endpoint: &str) -> String {
     match endpoint.strip_suffix("/chat/completions") {
         Some(base) => format!("{base}/responses"),
@@ -216,7 +148,6 @@ mod tests {
                 "missing default header {name}"
             );
         }
-        // The session id goes out under two names, both equal, `ses_`-shaped.
         let ids: Vec<&str> = ["x-opencode-session", "x-opencode-session-id"]
             .iter()
             .map(|name| {
@@ -235,7 +166,6 @@ mod tests {
             ids[0]
         );
         assert_eq!(ids[0].len(), 30, "ses_ + 26 chars: {}", ids[0]);
-        // One fresh `msg_…` request id per build.
         let req_ids: Vec<_> = config
             .headers
             .iter()
@@ -252,7 +182,6 @@ mod tests {
             req_ids[0].1
         );
         assert_eq!(req_ids[0].1.len(), 30, "msg_ + 26 chars: {}", req_ids[0].1);
-        // None of the invented / OpenRouter-ism headers may be sent.
         for banned in [
             "x-session-affinity",
             "X-Session-Id",
@@ -265,7 +194,6 @@ mod tests {
                 "{banned} must be gone"
             );
         }
-        // Session is stable across builds, request ids are unique.
         let second = super::config(&opencode_spec(), Some("key".into()));
         let second_session = second
             .headers

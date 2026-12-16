@@ -1,12 +1,4 @@
 //! Skills & instructions (SPEC §3.8, milestone M4).
-//!
-//! Discovery of `AGENTS.md` (global + project) and skill directories
-//! (lowest to highest priority):
-//! `skills/<name>/SKILL.md` next to the engine binary (or the repo's
-//! `skills/` dir in dev), `~/.config/bebok/skill/<name>/SKILL.md` and
-//! `<project>/.bebok/skill/<name>/SKILL.md`.
-//! Phase 1: the full content of enabled skills is appended to the system
-//! prompt. Toggles map to the `skills` config section (`{ "<name>": bool }`).
 
 pub mod frontmatter;
 
@@ -19,7 +11,6 @@ use serde_json::Value;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
-    /// Shipped with Bebok (`skills/` next to the engine binary / repo root).
     Bundled,
     Global,
     Project,
@@ -33,20 +24,14 @@ pub struct Skill {
     pub content: String,
     pub source: Source,
     pub path: PathBuf,
-    /// Effective enable state (from the `skills` config section; default off,
-    /// so a newly shipped skill costs no prompt tokens until it is opted in).
     pub enabled: bool,
 }
 
 /// The full discovery result for one project directory.
 #[derive(Debug, Clone, Default)]
 pub struct Discovered {
-    /// Global `AGENTS.md` content (always included).
     pub agents_global: Option<String>,
-    /// Project `AGENTS.md` content (always included).
     pub agents_project: Option<String>,
-    /// Skills (bundled + global + project; later layers override earlier
-    /// ones by name).
     pub skills: Vec<Skill>,
 }
 
@@ -71,12 +56,6 @@ pub fn project_skill_dir(project: &Path) -> PathBuf {
 }
 
 /// Bundled skill directory: `skills/` next to the running engine binary.
-///
-/// Resolution order: `<binary-dir>/skills` (installed layout, e.g. the Tauri
-/// sidecar dir), then walking up from the binary dir looking for a `skills/`
-/// sibling (dev layout: `engine/target/debug/bebok-server` → repo root
-/// `skills/`). Returns the first candidate that exists (missing dir is fine —
-/// `discover_skills` skips unreadable directories).
 pub fn bundled_skill_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let mut dir = exe.parent()?.to_path_buf();
@@ -108,7 +87,6 @@ pub fn discover(project: &Path) -> Discovered {
     }
     discover_skills(&project_skill_dir(project), Source::Project, &mut skills);
 
-    // Later layers override earlier ones with the same name.
     let merged = merge_skills(skills);
 
     Discovered {
@@ -118,7 +96,6 @@ pub fn discover(project: &Path) -> Discovered {
     }
 }
 
-/// Merge layered skills by name: later entries override earlier ones.
 fn merge_skills(skills: Vec<Skill>) -> Vec<Skill> {
     let mut merged: Vec<Skill> = Vec::new();
     for skill in skills {
@@ -138,7 +115,6 @@ fn read_non_empty(path: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Walk a skill directory, reading `<dir>/<name>/SKILL.md`.
 fn discover_skills(dir: &Path, source: Source, out: &mut Vec<Skill>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -178,8 +154,6 @@ fn discover_skills(dir: &Path, source: Source, out: &mut Vec<Skill>) {
 }
 
 /// Apply the `skills` config section (`{ "<name>": bool }`) to each skill.
-/// Skills start disabled: a missing key keeps the skill off, only an explicit
-/// `true` turns it on (so the prompt carries no skill text until opted in).
 pub fn apply_toggles(discovered: &mut Discovered, skills_config: Option<&Value>) {
     let toggles = skills_config.and_then(Value::as_object);
     for skill in &mut discovered.skills {
@@ -193,7 +167,6 @@ pub fn apply_toggles(discovered: &mut Discovered, skills_config: Option<&Value>)
 }
 
 /// Assemble the instruction block appended to the system prompt (phase 1:
-/// full content of `AGENTS.md` + enabled skills).
 pub fn assemble_prompt(discovered: &Discovered) -> String {
     let mut out = String::new();
 
@@ -244,9 +217,6 @@ mod tests {
 
         let disc = discover(&project);
         assert_eq!(disc.agents_project.as_deref(), Some("project instructions"));
-        // Global skills from the developer's own ~/.config/bebok/skill may
-        // also appear (the test env is not hermetic for the global dir), so
-        // assert on *this* project's skill, not on the total count.
         let skill = disc
             .skills
             .iter()
@@ -268,7 +238,6 @@ mod tests {
         write_skill(&project_skill_dir(&project), "a", "---\n---\nskill A\n");
         write_skill(&project_skill_dir(&project), "b", "---\n---\nskill B\n");
 
-        // Skills start disabled; only an explicit `true` opts one in.
         let mut disc = discover(&project);
         apply_toggles(
             &mut disc,

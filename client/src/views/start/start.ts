@@ -1,14 +1,3 @@
-/**
- * Start screen: the merged Connect + Project-directory view (WP-SHELL /
- * F0-1, F2-1, F2-2).
- *
- * The client always tries to reach the engine at startup (saved address, or
- * the default `http://127.0.0.1:8787`) - there is no silent "idle" state any
- * more. While the probe runs the status row shows "connecting…" in
- * `--warning`; when it fails the address form reappears with the attempted
- * URL and a Retry button in `--danger`. The address form is therefore only
- * shown after a failed attempt, never by default.
- */
 
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -49,50 +38,35 @@ export class StartView implements OnInit, OnDestroy {
 
   readonly isTauri = this.engine.isTauri;
 
-  /** Recent projects shown as chips under the directory input (F5-7). */
   readonly recentProjects = this.projects.recent;
 
-  /** connection phase */
   readonly connecting = signal(true);
   readonly connected = signal(false);
   readonly error = signal<string | null>(null);
 
-  /** engine address form (revealed after a failed attempt, or on demand) */
   readonly remoteBaseUrl = signal('');
   readonly showAddressForm = signal(false);
 
-  /** Phase 2: true when a fixed profile is active — skip address form. */
   readonly fixedProfile = signal(false);
 
-  /** working directory + sessions (shared with the sidebar) */
   readonly directory = signal<string | null>(null);
   readonly sessions = this.project.sessions;
   readonly agents = this.project.agents;
   readonly loadingSessions = this.project.loading;
   readonly selectedAgent = signal('code');
   readonly creating = signal(false);
-  /** Session id pending delete confirmation (two-step confirm). */
   readonly confirmDeleteId = signal<string | null>(null);
   readonly deletingId = signal<string | null>(null);
-  /**
-   * WP-GIT: "also remove the git worktree" checkbox shown while a worktree
-   * session's delete is armed. Off by default - removal is offered, never
-   * forced, and only runs after the session delete succeeded.
-   */
   readonly removeWorktreeToo = signal(false);
-  /** Transient confirmation after a worktree was removed. */
   readonly notice = signal<string | null>(null);
 
-  /** Engine URL toggle (same as sidebar). */
   readonly showEngineUrl = signal(false);
   toggleEngineUrl(): void {
     this.showEngineUrl.update((v) => !v);
   }
-  /** The live engine URL including its capability token (`…/?token=…`). */
   readonly engineUrl = computed(() => this.engine.engineUrlWithToken());
   private deleteTimer: ReturnType<typeof setTimeout> | null = null;
 
-  /** One of the three states the handoff asks for: connecting / live / error. */
   readonly phase = computed<ConnectionPhase>(() => {
     if (this.error()) {
       return 'error';
@@ -125,7 +99,6 @@ export class StartView implements OnInit, OnDestroy {
     }
   });
 
-  /** The address the last attempt used (shown in the error message). */
   readonly attemptedUrl = signal('');
 
   async ngOnInit(): Promise<void> {
@@ -138,32 +111,21 @@ export class StartView implements OnInit, OnDestroy {
       this.directory.set(last);
     }
 
-    // Phase 2: check if a fixed profile is active.
     this.fixedProfile.set(this.engine.isFixedProfile());
 
-    // F0-1: always attempt a connection at startup, on every platform.
     await this.connect();
   }
 
-  /**
-   * Resolve a connection for the current platform, probe it and wire the SSE
-   * stream. Failure is explicit (message + Retry + editable address).
-   */
   async connect(): Promise<void> {
     this.connecting.set(true);
     this.error.set(null);
     try {
       const connection = await this.engine.connect();
       this.attemptedUrl.set(connection.baseUrl);
-      // Start the SSE stream first: the store then owns the shared
-      // connecting/live/error state the sidebar footer renders, instead of
-      // sitting at a misleading "idle" while this probe fails.
       this.events.start();
       await this.engine.ping();
       this.connected.set(true);
       this.showAddressForm.set(false);
-      // The registry powers the recent-project chips (and migrates the single
-      // remembered `bebok.lastDirectory` on first run).
       await this.projects.refresh();
       if (this.directory()) {
         await this.project.select(this.directory(), true);
@@ -177,7 +139,6 @@ export class StartView implements OnInit, OnDestroy {
     }
   }
 
-  /** Retry with the address currently in the form (http/browser mode). */
   async retry(): Promise<void> {
     if (!this.isTauri()) {
       const baseUrl = this.remoteBaseUrl().trim() || 'http://127.0.0.1:8787';
@@ -193,11 +154,6 @@ export class StartView implements OnInit, OnDestroy {
     this.showAddressForm.update((shown) => !shown);
   }
 
-  // -------------------------------------------------------------------------
-  // Phase 2: Fixed profile
-  // -------------------------------------------------------------------------
-
-  /** Save the current connection as a fixed profile (auto-connect on next visit). */
   saveAsFixed(): void {
     const conn = this.engine.connection();
     if (!conn) {
@@ -208,7 +164,6 @@ export class StartView implements OnInit, OnDestroy {
     this.fixedProfile.set(true);
   }
 
-  /** Clear the fixed profile and fall back to manual mode. */
   clearProfile(): void {
     this.engine.clearProfile();
     this.fixedProfile.set(false);
@@ -216,11 +171,6 @@ export class StartView implements OnInit, OnDestroy {
     this.remoteBaseUrl.set('http://127.0.0.1:8787');
   }
 
-  /**
-   * Browse for a directory. `DirectoryPicker` uses the native OS dialog on
-   * Tauri and the engine-backed modal in browser/Capacitor mode, so the button
-   * now works on every platform instead of silently doing nothing.
-   */
   async browse(): Promise<void> {
     this.error.set(null);
     const picked = await this.picker.pick(this.i18n.t('dialog.pickDirectory'));
@@ -237,7 +187,6 @@ export class StartView implements OnInit, OnDestroy {
     await this.project.select(path, true);
   }
 
-  /** A recent-project chip: fill the input and load that directory at once. */
   async openRecent(entry: ProjectEntry): Promise<void> {
     this.error.set(null);
     this.directory.set(entry.path);
@@ -245,7 +194,6 @@ export class StartView implements OnInit, OnDestroy {
     void this.projects.open(entry.id);
   }
 
-  /** Chips show the tail of the path; the engine-normalised form is the title. */
   chipLabel(entry: ProjectEntry): string {
     return entry.name;
   }
@@ -262,19 +210,12 @@ export class StartView implements OnInit, OnDestroy {
     await this.project.refresh();
   }
 
-  /**
-   * Global mode: start a session without a project directory, using the hub preset.
-   */
   async openGlobalMode(): Promise<void> {
     this.error.set(null);
     this.directory.set(null);
     this.newSessionDialog.openFor('', { agent: 'hub' });
   }
 
-  /**
-   * Open the "New session" dialog (WP-GIT / F6-16): agent, model and the
-   * git-worktree option live there; it creates the session and navigates.
-   */
   startSession(): void {
     const dir = this.directory();
     if (!dir) {
@@ -292,12 +233,10 @@ export class StartView implements OnInit, OnDestroy {
     return agent.model ? `${agent.name} · ${agent.model}` : agent.name;
   }
 
-  /** Branch of a git-worktree session (engine-derived), or null. */
   worktreeBranch(session: SessionMeta): string | null {
     return session.worktree_branch?.trim() || null;
   }
 
-  /** First click on the delete button: arm the confirmation (auto-cancels). */
   requestDeleteSession(session: SessionMeta, event: Event): void {
     event.stopPropagation();
     if (this.confirmDeleteId() === session.id) {
@@ -313,7 +252,6 @@ export class StartView implements OnInit, OnDestroy {
     this.deleteTimer = setTimeout(() => this.confirmDeleteId.set(null), 6000);
   }
 
-  /** Second click (armed): actually delete the session on the engine. */
   async confirmDeleteSession(session: SessionMeta, event: Event): Promise<void> {
     event.stopPropagation();
     if (this.deletingId() !== null) {
@@ -328,8 +266,6 @@ export class StartView implements OnInit, OnDestroy {
       const deleted = await this.engine.deleteSession(session.id);
       this.project.forget(session.id);
       this.openSessions.close(session.id);
-      // WP-GIT: the engine never removes the worktree on its own; only an
-      // explicitly ticked checkbox triggers the separate removal call.
       if (removeWorktree && deleted.is_worktree && deleted.worktree_path) {
         await this.removeWorktree(deleted.project_root ?? this.directory(), deleted.worktree_path);
       }
@@ -340,7 +276,6 @@ export class StartView implements OnInit, OnDestroy {
     }
   }
 
-  /** `POST /projects/{id}/git/worktree/remove` for the project owning `root`. */
   private async removeWorktree(root: string | null, path: string): Promise<void> {
     const entry = this.projects.findByPath(root) ?? this.projects.findByPath(this.directory());
     if (!entry) {

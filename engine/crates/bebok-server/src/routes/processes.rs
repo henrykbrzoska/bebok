@@ -1,12 +1,3 @@
-//! Background processes (F9-14): `GET /session/{id}/processes`,
-//! `GET /processes/{id}/log?tail=`, `POST /processes/{id}/kill`, plus the
-//! bridge that republishes [`ProcessRegistry`] events on the engine
-//! [`EventBus`] as `process.output` / `process.exited`.
-//!
-//! The registry itself lives in `bebok_tools::processes` (global, engine-wide);
-//! this module only adds the session view (descendants + agent labels), the
-//! port/url sniffing and the SSE throttle.
-
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,10 +16,7 @@ use bebok_tools::processes::{ProcessEvent, ProcessInfo, ProcessRegistry};
 use crate::error::{ApiError, err_response};
 use crate::state::AppState;
 
-/// Bytes of log inspected for a port / url.
 const URL_SNIFF_BYTES: usize = 64 * 1024;
-/// Minimum spacing between two `process.output` events of one process
-/// (~3 events/s); chunks arriving faster are coalesced.
 const OUTPUT_MIN_INTERVAL: Duration = Duration::from_millis(334);
 
 /// One row of `GET /session/{id}/processes`: the registry snapshot plus the
@@ -37,7 +25,6 @@ const OUTPUT_MIN_INTERVAL: Duration = Duration::from_millis(334);
 pub struct ProcessEntry {
     #[serde(flatten)]
     pub info: ProcessInfo,
-    /// Child alias, or the session's agent name for the main session.
     pub agent: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
@@ -53,7 +40,6 @@ pub struct TailQuery {
 
 /// `GET /session/{id}/processes` -> `{ processes: ProcessEntry[] }` for the
 /// session and all its descendants (main session first, then children in
-/// spawn order; within a session oldest process first).
 pub async fn list_processes(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -102,7 +88,6 @@ pub async fn kill_process(
 
 /// The session view: `id` plus every descendant (sessions in the same
 /// directory whose `parent` chain leads to `id`), labelled and url-sniffed.
-/// Separated from the handler so it is testable against a bare store.
 pub async fn collect_processes(
     store: &InstanceStore,
     id: Uuid,
@@ -111,7 +96,6 @@ pub async fn collect_processes(
     let root_meta = root.meta_snapshot().await;
     let all: Vec<Session> = store.list_sessions(root.directory()).await;
 
-    // parent -> children (spawn order).
     let mut children: HashMap<Uuid, Vec<&Session>> = HashMap::new();
     for s in &all {
         if let Some((parent, _)) = s.parent {
@@ -122,9 +106,6 @@ pub async fn collect_processes(
         list.sort_by_key(|s| s.created_at);
     }
 
-    // BFS: (session id, agent label), main first. The label is the alias when
-    // the session is a named child, else its agent name (a main session has
-    // no alias, so it reads e.g. "code"; a child rooted view keeps its alias).
     let label_of = |s: &Session| s.alias.clone().unwrap_or_else(|| s.agent.clone());
     let mut order: Vec<(String, String)> = vec![(id.to_string(), label_of(&root_meta))];
     let mut seen: HashSet<Uuid> = HashSet::from([id]);
@@ -161,8 +142,6 @@ pub async fn collect_processes(
 
 /// Sniff the port a server announced in its log: the first
 /// `http(s)://localhost:<port>` / `http(s)://127.0.0.1:<port>` /
-/// `http(s)://0.0.0.0:<port>` url wins; otherwise the first `port <n>`
-/// mention (e.g. "listening on port 3000") maps to `http://localhost:<n>`.
 pub fn detect_url(log_text: &str) -> Option<(u16, String)> {
     const HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "0.0.0.0"];
     let mut best: Option<(usize, u16, String)> = None;
@@ -187,13 +166,11 @@ pub fn detect_url(log_text: &str) -> Option<(u16, String)> {
         return Some((port, url));
     }
 
-    // "port 3000" / "PORT: 3000" / "port=3000".
     let lower = log_text.to_ascii_lowercase();
     let mut from = 0;
     while let Some(pos) = lower[from..].find("port") {
         let start = from + pos;
         let after = start + 4;
-        // Whole word: not "export", "report", "portal", ...
         let prev_ok = start == 0 || !lower.as_bytes()[start - 1].is_ascii_alphanumeric();
         let rest = &lower[after..];
         let trimmed = rest.trim_start_matches([' ', '\t', ':', '=']);
@@ -208,8 +185,6 @@ pub fn detect_url(log_text: &str) -> Option<(u16, String)> {
     None
 }
 
-/// Parse the decimal port at the start of `s` (1..=65535, at most 5 digits,
-/// not followed by another digit).
 fn leading_port(s: &str) -> Option<u16> {
     let digits: String = s.chars().take_while(char::is_ascii_digit).take(6).collect();
     if digits.is_empty() || digits.len() > 5 {
@@ -224,10 +199,6 @@ fn leading_port(s: &str) -> Option<u16> {
 
 /// Republish registry events on the engine bus as `process.output`
 /// `{ id, sessionID, chunk, at }` and `process.exited` `{ id, sessionID, code }`
-/// (envelope `sessionID` = owning session, `directory` = its directory when
-/// the session is known, else `""`). Output is throttled to at most ~3 events
-/// per second per process by coalescing chunks; a pending chunk is always
-/// flushed before the matching `process.exited`.
 pub fn spawn_bridge(store: Arc<InstanceStore>) -> tokio::task::JoinHandle<()> {
     let bus = store.bus();
     let mut rx = ProcessRegistry::global().subscribe();
@@ -266,11 +237,8 @@ struct PendingChunk {
 struct Bridge {
     bus: EventBus,
     store: Arc<InstanceStore>,
-    /// session id -> directory (cached; `""` when unknown).
     dirs: HashMap<String, String>,
-    /// process id -> coalesced chunk waiting for its slot.
     pending: HashMap<String, PendingChunk>,
-    /// process id -> when its last `process.output` went out.
     last_emit: HashMap<String, tokio::time::Instant>,
 }
 
@@ -580,7 +548,6 @@ mod tests {
             "unrelated session leaks in"
         );
 
-        // The child's own view only lists its subtree.
         let (_, value) = json(
             fx.router(),
             get_auth(&format!("/session/{}/processes", child.id())),
@@ -591,7 +558,6 @@ mod tests {
         assert_eq!(rows[0]["id"], p_child.id);
         assert_eq!(rows[0]["agent"], "api-orders");
 
-        // Unknown session -> 404.
         let (status, _) = json(
             fx.router(),
             get_auth(&format!("/session/{}/processes", Uuid::new_v4())),
@@ -711,9 +677,6 @@ mod tests {
                     }
                 }
                 "process.exited" => {
-                    // The waiter publishes the exit as soon as it happens; the
-                    // tail keeps draining the log for ~1 s afterwards, so for a
-                    // command this short the output may follow the exit.
                     assert_eq!(ev.properties["code"], 0);
                     saw_exit = true;
                 }
@@ -743,7 +706,6 @@ mod tests {
                 .on_output("p1".into(), "not-a-uuid".into(), format!("l{i}\n"), i)
                 .await;
         }
-        // Only the first chunk went out immediately; the rest is pending.
         let first = rx.try_recv().unwrap();
         assert_eq!(first.kind, "process.output");
         assert_eq!(first.directory, "");
@@ -761,7 +723,6 @@ mod tests {
         assert_eq!(second.properties["at"], 9);
         assert!(rx.try_recv().is_err());
 
-        // Exit flushes whatever is pending first.
         bridge
             .on_output("p1".into(), "not-a-uuid".into(), "tail\n".into(), 11)
             .await;

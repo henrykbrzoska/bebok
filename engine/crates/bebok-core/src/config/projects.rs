@@ -1,18 +1,3 @@
-//! Projects registry (F5-1): the `"projects"` key of the `global` config
-//! scope in `bebok.db`.
-//!
-//! This is **not** part of `ResolvedConfig` and does not take part in the
-//! defaults -> global -> project merge: it is sibling infrastructure that
-//! happens to live in the same scope. Reads go through
-//! [`config_store::read_scope_at`] and writes through a one-key delta, so
-//! unrelated top-level config keys survive untouched - a full-scope write
-//! would delete them and must not be used here.
-//!
-//! Every stored `path` has been through [`crate::util::normalize_path`], which
-//! canonicalises and strips the Windows extended-length `\\?\` prefix, so the
-//! registry is the canonical source for the path handed to `/session`,
-//! `/fs/tree` and the tool layer afterwards.
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -26,20 +11,12 @@ use crate::util::{normalize_path, now_ms};
 pub struct ProjectEntry {
     pub id: String,
     pub name: String,
-    /// Absolute, normalised filesystem path (see [`crate::util::normalize_path`]).
     pub path: String,
     pub added_at: i64,
     #[serde(default)]
     pub last_opened_at: Option<i64>,
     #[serde(default)]
     pub pinned: bool,
-    /// Optional free-form group name the client renders as a collapsible
-    /// section in the project switcher (F6-7). `None` means "ungrouped".
-    ///
-    /// Wire contract: always serialised (as a JSON string or `null`), never
-    /// omitted, so `GET /projects` entries are uniform. Entries persisted
-    /// before this field existed have no `"group"` key at all -
-    /// `#[serde(default)]` makes those deserialise as `None`.
     #[serde(default)]
     pub group: Option<String>,
 }
@@ -47,12 +24,8 @@ pub struct ProjectEntry {
 /// Registry failure, mapped to HTTP status codes by the route layer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProjectsError {
-    /// Bad input (missing/blank path, path does not exist or is not a
-    /// directory) -> 400.
     Invalid(String),
-    /// Unknown project id -> 404.
     NotFound,
-    /// Could not persist the registry -> 500.
     Io(String),
 }
 
@@ -73,27 +46,11 @@ pub struct ProjectPatch {
     pub name: Option<String>,
     #[serde(default)]
     pub pinned: Option<bool>,
-    /// Wire contract (chosen over a double-`Option` for simplicity): the
-    /// field being **absent** from the JSON body means "leave the group
-    /// unchanged" (deserialises to `None` here, same as `name`/`pinned`).
-    /// When the field **is present**, its value is trimmed; a trimmed-empty
-    /// string (`""`, or whitespace-only) means "ungroup" (clears the entry's
-    /// `group` to `None`), and any other trimmed value sets the group to
-    /// that name. There is no separate groups collection - a project's
-    /// `group` value *is* the group.
     #[serde(default)]
     pub group: Option<String>,
 }
 
-// ---------------------------------------------------------------------------
-// load / save
-// ---------------------------------------------------------------------------
-
 /// Read the registry from the config database at `db_path`.
-///
-/// A missing database, a missing scope or a missing/!array `"projects"` key all
-/// yield an empty list - the registry never fails a read, because an
-/// unreadable config must not make the picker unusable.
 pub fn load_at(db_path: &Path) -> Vec<ProjectEntry> {
     let Some(obj) = config_store::read_scope_at(db_path, GLOBAL_SCOPE) else {
         return Vec::new();
@@ -108,7 +65,6 @@ pub fn load_at(db_path: &Path) -> Vec<ProjectEntry> {
 }
 
 /// Persist the registry to the config database at `db_path` (delta write:
-/// only the `"projects"` key is replaced).
 pub fn save_at(db_path: &Path, projects: &[ProjectEntry]) -> Result<(), ProjectsError> {
     let array = serde_json::to_value(projects).map_err(|e| ProjectsError::Io(e.to_string()))?;
     config_store::write_delta_at(db_path, GLOBAL_SCOPE, &json!({ "projects": array }))
@@ -124,10 +80,6 @@ pub fn load() -> Vec<ProjectEntry> {
 pub fn save(projects: &[ProjectEntry]) -> Result<(), ProjectsError> {
     save_at(&config_store::bebok_db_path(), projects)
 }
-
-// ---------------------------------------------------------------------------
-// queries
-// ---------------------------------------------------------------------------
 
 /// Registry display order: pinned first, then most recently opened (entries
 /// that were never opened come last), then by name (case-insensitive).
@@ -156,18 +108,8 @@ pub fn find_at(db_path: &Path, id: &str) -> Result<ProjectEntry, ProjectsError> 
         .ok_or(ProjectsError::NotFound)
 }
 
-// ---------------------------------------------------------------------------
-// mutations
-// ---------------------------------------------------------------------------
-
 /// Add a project. The path must exist and be a directory; it is normalised
 /// before comparison, so two spellings of the same location (relative vs
-/// absolute, `\\?\` prefixed vs not, differing case on Windows) collapse into
-/// one entry.
-///
-/// Returns `(entry, created)` - `created == false` means an entry for the same
-/// canonical path already existed and is returned unchanged (the caller
-/// answers 200 instead of 201).
 pub fn add_at(
     db_path: &Path,
     raw_path: &str,
@@ -265,12 +207,6 @@ pub fn mark_opened_at(db_path: &Path, id: &str) -> Result<ProjectEntry, Projects
     Ok(updated)
 }
 
-// ---------------------------------------------------------------------------
-// helpers
-// ---------------------------------------------------------------------------
-
-/// Last path component, falling back to the whole path (a drive root such as
-/// `C:\` or `/` has no file name).
 fn default_name(path: &str) -> String {
     Path::new(path)
         .file_name()
@@ -279,8 +215,6 @@ fn default_name(path: &str) -> String {
         .unwrap_or_else(|| path.to_string())
 }
 
-/// Path equality for dedupe. Both sides are already normalised; Windows paths
-/// compare case-insensitively, Unix paths byte-exactly.
 fn same_path(a: &str, b: &str) -> bool {
     #[cfg(windows)]
     {
@@ -296,9 +230,6 @@ fn same_path(a: &str, b: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// A throwaway config database + project directories, mirroring the
-    /// `std::env::temp_dir().join(...)` pattern `config/loader.rs`'s own tests
-    /// use (no drive letters or home directory assumed).
     struct Fixture {
         base: std::path::PathBuf,
     }
@@ -311,7 +242,6 @@ mod tests {
             Self { base }
         }
 
-        /// The config database this fixture works against.
         fn config(&self) -> std::path::PathBuf {
             self.base.join("bebok.db")
         }
@@ -348,7 +278,6 @@ mod tests {
     #[test]
     fn add_keeps_unrelated_top_level_config_keys() {
         let fx = Fixture::new();
-        // A registry write is a one-key delta: other config keys survive.
         config_store::write_delta_at(&fx.config(), GLOBAL_SCOPE, &json!({ "model": "gpt-4" }))
             .unwrap();
         let dir = fx.dir("beta");
@@ -364,7 +293,6 @@ mod tests {
         let fx = Fixture::new();
         let dir = fx.dir("gamma");
         let (first, created_first) = add_at(&fx.config(), &dir.to_string_lossy(), None).unwrap();
-        // Same location, spelled with a redundant "." segment.
         let noisy = dir.join(".");
         let (second, created_second) =
             add_at(&fx.config(), &noisy.to_string_lossy(), None).unwrap();
@@ -393,7 +321,6 @@ mod tests {
             add_at(&fx.config(), "   ", None),
             Err(ProjectsError::Invalid(_))
         ));
-        // Nothing was written before the rejection.
         assert!(load_at(&fx.config()).is_empty());
     }
 
@@ -439,8 +366,6 @@ mod tests {
         )
         .unwrap();
 
-        // Absent group field (the ProjectPatch::default() used elsewhere)
-        // leaves the group unchanged.
         let unchanged = patch_at(
             &fx.config(),
             &entry.id,
@@ -452,7 +377,6 @@ mod tests {
         .unwrap();
         assert_eq!(unchanged.group.as_deref(), Some("Backend"));
 
-        // A present-but-blank group clears it.
         let cleared = patch_at(
             &fx.config(),
             &entry.id,

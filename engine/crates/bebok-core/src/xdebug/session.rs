@@ -1,5 +1,3 @@
-//! One live DBGp connection (one PHP request / CLI run under Xdebug).
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -18,7 +16,6 @@ use super::dbgp::{self, Property};
 use super::xml::Element;
 use crate::event::{Event, EventBus};
 
-/// Timeout for non-continuation commands (stack, variables, eval).
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,28 +33,21 @@ pub struct SessionInfo {
     pub id: String,
     pub idekey: String,
     pub language: String,
-    /// Entry script as the server sees it.
     pub file_uri: String,
-    /// Entry script, project-relative (when it maps into the project).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entry: Option<String>,
-    /// Matched `xdebug.servers[].name`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
     pub peer: String,
     pub state: SessionState,
-    /// Current location (while paused): project-relative file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
-    /// Current location as the server path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub remote_file: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
-    /// Why the last stop happened (`ok`, `exception`, `error`, ...).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Exception message when stopped on one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exception: Option<String>,
     pub started_at: i64,
@@ -105,9 +95,7 @@ pub struct DebugSession {
     tid: AtomicU32,
     pending: Mutex<HashMap<u32, oneshot::Sender<Element>>>,
     info: watch::Sender<SessionInfo>,
-    /// Bebok breakpoint id -> (breakpoint as set, Xdebug breakpoint id).
     applied: Mutex<HashMap<String, (Breakpoint, String)>>,
-    /// Breakpoint list to apply at the next pause (changed while running).
     desired: Mutex<Option<Vec<Breakpoint>>>,
     pub closed: CancellationToken,
 }
@@ -155,9 +143,6 @@ impl DebugSession {
         }
     }
 
-    // -- transport ----------------------------------------------------------
-
-    /// Route an incoming packet (called by the reader loop).
     pub(super) fn on_packet(&self, el: Element) {
         match el.local() {
             "response" => {
@@ -188,7 +173,6 @@ impl DebugSession {
         }
     }
 
-    /// Connection gone: fail waiters, mark stopped, announce.
     pub(super) fn on_closed(&self) {
         if self.closed.is_cancelled() {
             return;
@@ -257,9 +241,6 @@ impl DebugSession {
         }
     }
 
-    // -- setup --------------------------------------------------------------
-
-    /// Negotiate features, mirror stdout, push breakpoints, then start.
     pub(super) async fn initialize(
         self: &Arc<Self>,
         cfg: &super::config::XdebugConfig,
@@ -285,10 +266,6 @@ impl DebugSession {
         let _ = self.resume(first);
     }
 
-    // -- execution control --------------------------------------------------
-
-    /// `run` / `step_into` / `step_over` / `step_out`: returns immediately;
-    /// the stop arrives as an `xdebug.break` event (or the session ends).
     pub fn resume(self: &Arc<Self>, cmd: &str) -> Result<(), String> {
         if !matches!(cmd, "run" | "step_into" | "step_over" | "step_out") {
             return Err(format!("unknown command {cmd}"));
@@ -340,7 +317,6 @@ impl DebugSession {
                     }
                 });
                 if remote.is_none() || line.is_none() {
-                    // Older engines: ask the stack for the top frame.
                     self.update(|i| i.state = SessionState::Break);
                     if let Ok(frames) = self.stack().await
                         && let Some(top) = frames.first()
@@ -382,7 +358,6 @@ impl DebugSession {
                 );
             }
             "stopping" => {
-                // Script finished; let Xdebug end the request.
                 self.update(|i| i.state = SessionState::Stopping);
                 let _ = self
                     .send_raw("stop", "", None, Some(Duration::from_secs(3)))
@@ -395,12 +370,9 @@ impl DebugSession {
         }
     }
 
-    /// End the session: `stop` the script (aborts it) and close the socket.
     pub async fn stop(self: &Arc<Self>) {
         if !self.closed.is_cancelled() {
             if self.state() == SessionState::Running {
-                // Xdebug does not read commands while running; closing the
-                // socket detaches and lets the request complete.
                 self.shutdown().await;
                 return;
             }
@@ -411,7 +383,6 @@ impl DebugSession {
         self.shutdown().await;
     }
 
-    /// Let the script run to completion without the debugger.
     pub async fn detach(self: &Arc<Self>) {
         if !self.closed.is_cancelled() && self.state() != SessionState::Running {
             let _ = self
@@ -429,7 +400,6 @@ impl DebugSession {
         self.on_closed();
     }
 
-    /// Wait until the session is no longer running (paused or ended).
     pub async fn wait_paused(&self, timeout: Duration) -> SessionInfo {
         let mut rx = self.info.subscribe();
         let _ = tokio::time::timeout(timeout, async {
@@ -445,8 +415,6 @@ impl DebugSession {
         .await;
         self.info()
     }
-
-    // -- inspection ---------------------------------------------------------
 
     pub async fn stack(&self) -> Result<Vec<Frame>, String> {
         let el = self.send("stack_get", "", None).await?;
@@ -494,7 +462,6 @@ impl DebugSession {
             .collect())
     }
 
-    /// Expand one variable (`fullname` as returned by Xdebug).
     pub async fn property(
         &self,
         fullname: &str,
@@ -518,18 +485,12 @@ impl DebugSession {
             .ok_or_else(|| format!("no such variable: {fullname}"))
     }
 
-    /// Evaluate a PHP expression in the current frame.
     pub async fn eval(&self, expression: &str) -> Result<Option<Property>, String> {
         self.require_paused()?;
         let el = self.send("eval", "", Some(expression)).await?;
         Ok(el.child("property").map(dbgp::parse_property))
     }
 
-    // -- breakpoints --------------------------------------------------------
-
-    /// Bring the engine's breakpoints in line with `all`. While the script
-    /// runs Xdebug does not read commands, so the list is applied at the next
-    /// pause instead.
     pub async fn sync_breakpoints(&self, all: Vec<Breakpoint>) {
         if self.closed.is_cancelled() {
             return;

@@ -1,5 +1,3 @@
-//! SSE route: `GET /event` — the single global event stream.
-
 use axum::extract::State;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use futures::{Stream, stream};

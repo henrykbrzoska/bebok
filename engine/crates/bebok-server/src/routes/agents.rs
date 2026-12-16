@@ -1,13 +1,3 @@
-//! `GET /session/{id}/agents` (F6-12): live + historical sub-agents of a session.
-//!
-//! The `task`/`fleet` tools spawn real child sessions and keep the *running*
-//! ones in `SessionState::child_tasks` (an in-memory map that was never
-//! exposed over HTTP). Finished children are ordinary sessions in the same
-//! directory whose `parent.0` points back at the spawner, and since F6-12 the
-//! child carries its own `task_status` (persisted when `task.ended` fires).
-//! This endpoint merges both views into one authoritative list so the Agents
-//! panel can refetch it on every `task.started` / `task.ended` SSE event.
-
 use std::collections::HashMap;
 
 use axum::Json;
@@ -26,54 +16,37 @@ use crate::state::AppState;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AgentStatus {
-    /// WP-DELEGATION: registered but waiting for a `delegation.max_concurrent` slot.
     Queued,
-    /// Still in the parent's live task map.
     Running,
-    /// `task.ended` with `status: "completed"`.
     Done,
-    /// `task.ended` with `status: "error"`.
     Failed,
-    /// `task.ended` with `status: "aborted"`.
     Aborted,
-    /// Child session with no persisted outcome (spawned before F6-12, or the
-    /// engine restarted mid-turn); the transcript may still be inspected.
     Unknown,
 }
 
 /// One row of `GET /session/{id}/agents`. Field names follow the existing
 /// `task.started` payload (`taskID`, `childSessionID`, `name`, `agent`) so the
-/// client can reuse its `ActiveTask` DTO shape.
 #[derive(Debug, Clone, Serialize)]
 pub struct AgentEntry {
-    /// Task id while running (`None` for historical children: the id is not
-    /// persisted, only the child session is).
     #[serde(rename = "taskID", skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
     #[serde(rename = "childSessionID")]
     pub child_session_id: String,
-    /// Orchestrator-assigned name (`alias` on the child session).
     pub name: String,
     pub agent: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     pub status: AgentStatus,
-    /// First 80 chars of the delegated prompt (from the live map, or the
-    /// child's first user message once finished).
     pub description: String,
     #[serde(rename = "startedAt")]
     pub started_at: i64,
-    /// `None` while running; the child's `updated_at` afterwards.
     #[serde(rename = "endedAt", skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub usage: UsageTotals,
-    /// WP-DELEGATION: live one-line progress (running children only), the
-    /// same shape `task.progress` events carry.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub progress: Option<bebok_core::agent::TaskProgress>,
-    /// WP-DELEGATION: spawned with `background: true`.
     #[serde(default)]
     pub background: bool,
 }
@@ -86,12 +59,6 @@ pub struct FleetGenerateQuery {
 
 /// `POST /fleet/generate?directory=` — ask a configured LLM to plan a
 /// fleet of sub-agents (min. 3 members per type: code/ask/plan/debug), picking
-/// models from the configured provider pool on merit for each role. A
-/// deterministic fallback (pool order) fills any gap (or the whole fleet when
-/// the LLM call fails), so the response always satisfies the minimum —
-/// `fallback: true` + `warning` say which path was taken.
-///
-/// Body (all optional): `{ "minPerType": 3, "types": ["code","ask","plan","debug"] }`.
 pub async fn generate_fleet(
     State(state): State<AppState>,
     Query(q): Query<FleetGenerateQuery>,
@@ -148,11 +115,7 @@ pub async fn collect_agents(
 
     let mut entries: Vec<AgentEntry> = Vec::with_capacity(children.len() + running.len());
 
-    // (a) live children: authoritative `running`, enriched with the child's
-    // usage so far when its session is known.
     for task in &running {
-        // The child's live state (usage + transcript for the progress line)
-        // when its session is open, else the persisted meta only.
         let (live_session, progress) = match uuid::Uuid::parse_str(&task.child_session_id) {
             Ok(child_id) => match store.open_session(child_id).await {
                 Ok(child) => (
@@ -174,7 +137,6 @@ pub async fn collect_agents(
         ));
     }
 
-    // (b) finished children, skipping anything still in the live map.
     for child in &children {
         let child_id = child.id.to_string();
         if running.iter().any(|t| t.child_session_id == child_id) {
@@ -254,7 +216,6 @@ fn finished_entry(child: &Session, description: String) -> AgentEntry {
     }
 }
 
-/// First 80 chars of the first user message (the delegated prompt).
 fn first_user_text(messages: &[bebok_core::session::Message]) -> String {
     messages
         .iter()
@@ -278,9 +239,6 @@ mod tests {
         base
     }
 
-    /// A `task`-style child goes running -> done through the merged view
-    /// without a live LLM: register it in the parent's live map, then do what
-    /// the tool does on `task.ended` (persist the status, unregister).
     #[tokio::test]
     async fn merged_view_reflects_running_then_done() {
         let base = temp_base("merge");
@@ -300,8 +258,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Nothing registered yet: the child is a finished-looking session
-        // with no persisted outcome -> `unknown`.
         let before = collect_agents(&store, parent.id()).await.unwrap();
         assert_eq!(before.len(), 1);
         assert_eq!(before[0].status, AgentStatus::Unknown);
@@ -336,11 +292,9 @@ mod tests {
         assert_eq!(done[0].description, "please fix the CI");
         assert_eq!(done[0].agent, "code");
 
-        // The transcript stays retrievable through the ordinary session API.
         let transcript = store.open_session(child.id()).await.unwrap();
         assert_eq!(transcript.messages_snapshot().await.len(), 1);
 
-        // Failure + abort map to their own statuses.
         child.set_task_status("error", Some("boom")).await;
         let failed = collect_agents(&store, parent.id()).await.unwrap();
         assert_eq!(failed[0].status, AgentStatus::Failed);
@@ -349,7 +303,6 @@ mod tests {
         let aborted = collect_agents(&store, parent.id()).await.unwrap();
         assert_eq!(aborted[0].status, AgentStatus::Aborted);
 
-        // Wire shape: camelCase ids, lowercase status.
         let json = serde_json::to_value(&aborted[0]).unwrap();
         assert_eq!(json["status"], "aborted");
         assert!(json.get("childSessionID").is_some());
@@ -358,8 +311,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Same raw-socket pattern as `routes::fs` / `routes::projects`: the real
-    /// router with the capability-token layer, over a loopback socket.
     async fn serve() -> (
         std::net::SocketAddr,
         tokio::task::JoinHandle<()>,
@@ -418,8 +369,6 @@ mod tests {
             ),
         )
         .await;
-        // Either 400 (no providers/keys in this environment) or 200 with a
-        // valid FleetGenResult — but never a hang and never HTML/garbage.
         if response.starts_with("HTTP/1.1 200") {
             let json_start = response.find('{').expect("JSON body");
             let parsed: serde_json::Value =

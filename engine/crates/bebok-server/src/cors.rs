@@ -1,41 +1,7 @@
-//! CORS layer (SPEC §8).
-//!
-//! The webview runs on `tauri://localhost` / `http://tauri.localhost` in builds
-//! and on `http://localhost:4200` in browser dev. Extend via `BEBOK_CORS`
-//! (comma separated); the defaults always apply.
-//!
-//! The Companion browser extension (`chrome-extension://<id>` in Chrome/Edge,
-//! `moz-extension://<uuid>` in Firefox — a different value per install) is NOT
-//! in the defaults: add it via
-//! `BEBOK_CORS=chrome-extension://<your-id>` / `BEBOK_CORS=moz-extension://<uuid>`
-//! (Chrome shows the id on `chrome://extensions` with Developer mode on;
-//! Firefox shows the uuid under the add-on in `about:debugging`). Without it
-//! the popup's `fetch` fails at preflight (`net::ERR_FAILED`, not a 401 — CORS
-//! runs before the token layer). The background worker is unaffected (it is
-//! covered by the extension's `host_permissions`), so heartbeat/long-poll
-//! keep working while the popup is blocked — a confusing combination worth
-//! checking first when Options says OK but the popup fails.
-//!
-//! CORS is NOT an authorisation boundary: it only constrains browsers that
-//! choose to respect it, never another local process or `curl`. The actual
-//! boundary is the per-launch capability token in [`crate::auth`]; this layer
-//! merely has to let the `Authorization` header through (and answer preflight
-//! before the token layer sees it, hence it wraps the API router).
-//!
-//! ## Dynamic port
-//!
-//! When `--port 0` or a non-default port is used, the actual listening port
-//! is not known at router-build time. [`cors_layer`] takes the actual port
-//! as a parameter so `http://localhost:<actual>` is always included.
-
 use axum::http::{HeaderValue, Method};
 use tower_http::cors::CorsLayer;
 
 /// CORS origins allowed to talk to the local engine (SPEC §8).
-///
-/// `actual_port` is the port the engine is actually listening on (after
-/// `TcpListener::bind`); it is added to the allowed origins so CORS works
-/// for non-default ports (e.g. `--port 0`, `--port 9999`).
 pub fn cors_layer(actual_port: u16) -> CorsLayer {
     const DEFAULTS: &[&str] = &[
         "http://localhost:4200",
@@ -53,8 +19,6 @@ pub fn cors_layer(actual_port: u16) -> CorsLayer {
             origins.push(v);
         }
     }
-    // Dynamic port: add `http://localhost:<actual>` when it differs from the
-    // hardcoded defaults so that browser CORS checks pass for any port.
     if actual_port != 0 && actual_port != 8787 && actual_port != 4200 {
         let origin = format!("http://localhost:{actual_port}");
         if let Ok(v) = HeaderValue::from_str(&origin) {
@@ -86,10 +50,6 @@ pub fn cors_layer(actual_port: u16) -> CorsLayer {
 
 #[cfg(test)]
 mod tests {
-    //! Regression test for the missing-`PATCH` bug: `PATCH /projects/{id}`
-    //! (WP-PROJ-GROUPS) never made it into `allow_methods`, so a browser
-    //! preflight rejected the method before the request ever reached the
-    //! token layer (`net::ERR_FAILED`, not a 401 — CORS runs first).
     use super::*;
     use crate::routes::build_api_router;
     use crate::state::AppState;
@@ -116,8 +76,6 @@ mod tests {
         build_api_router().layer(cors_layer(8787)).with_state(state)
     }
 
-    /// Every method a route in `build_api_router` actually uses must survive
-    /// a cross-origin preflight, or the browser blocks the real request.
     #[tokio::test]
     async fn preflight_allows_every_method_the_api_uses() {
         for (path, method) in [
@@ -156,8 +114,6 @@ mod tests {
         }
     }
 
-    /// Dynamic port: after building with a custom port, the CORS layer
-    /// includes `http://localhost:<port>` in allowed origins.
     #[tokio::test]
     async fn dynamic_port_origin_is_allowed() {
         let dir = std::env::temp_dir().join(format!("bebok-cors-dynamic-{}", uuid::Uuid::new_v4()));

@@ -27,19 +27,16 @@ import { SafetyCategory, ToolSafetyEntry, ToolSafetyResponse } from './engine.dt
 export class ToolSafetyStore {
   private readonly engine = inject(EngineClient);
 
-  /** Directory the cached list belongs to (`null` before the first load). */
   readonly directory = signal<string | null>(null);
   readonly entries = signal<ToolSafetyEntry[]>([]);
   readonly loading = signal(false);
   readonly saving = signal(false);
   readonly error = signal<string | null>(null);
-  /** Raw per-layer `tool_safety` maps (to tell a project override apart). */
   readonly layerOverrides = signal<{ global: Record<string, string>; project: Record<string, string> }>({
     global: {},
     project: {},
   });
 
-  /** Name -> category for the fast lookup used by every tool dot. */
   private readonly byName = computed(() => {
     const map = new Map<string, SafetyCategory>();
     for (const entry of this.entries()) {
@@ -53,17 +50,10 @@ export class ToolSafetyStore {
   );
   readonly uncategorizedCount = computed(() => this.uncategorized().length);
 
-  /**
-   * Current category of a tool by name, or `null` when the engine does not
-   * list it (a tool removed since the call was recorded, or the list not
-   * loaded yet). Reads a signal, so a `computed` using it re-evaluates once
-   * the list arrives.
-   */
   categoryOf(toolName: string): SafetyCategory | null {
     return this.byName().get(toolName) ?? null;
   }
 
-  /** Where an override for `name` lives, if any. */
   overrideScope(name: string): 'project' | 'global' | null {
     const layers = this.layerOverrides();
     if (name in layers.project) {
@@ -75,7 +65,6 @@ export class ToolSafetyStore {
     return null;
   }
 
-  /** Load (or reload) the list for `directory`. No-op for an empty directory. */
   async load(directory: string | null): Promise<void> {
     if (!directory) {
       return;
@@ -86,7 +75,7 @@ export class ToolSafetyStore {
     try {
       const res = await this.engine.getToolSafety(directory);
       if (this.directory() !== directory) {
-        return; // a faster switch already moved on
+        return;
       }
       this.apply(res);
     } catch (err) {
@@ -96,7 +85,6 @@ export class ToolSafetyStore {
     }
   }
 
-  /** Load only when the cache is for a different directory (cheap to call often). */
   async ensure(directory: string | null): Promise<void> {
     if (!directory || (this.directory() === directory && this.entries().length > 0)) {
       return;
@@ -104,7 +92,6 @@ export class ToolSafetyStore {
     await this.load(directory);
   }
 
-  /** Re-fetch for the cached directory (after `config.changed`). */
   async resync(): Promise<void> {
     const dir = this.directory();
     if (dir) {
@@ -112,10 +99,6 @@ export class ToolSafetyStore {
     }
   }
 
-  /**
-   * Persist one override (global layer by default). The engine returns the
-   * refreshed list, so the dots and the Settings table update at once.
-   */
   async setCategory(
     name: string,
     category: SafetyCategory,
@@ -124,10 +107,6 @@ export class ToolSafetyStore {
     await this.write({ [name]: category }, scope);
   }
 
-  /**
-   * Remove the override for `name` from every layer that has one, so the
-   * built-in/annotation default shows again.
-   */
   async resetCategory(name: string): Promise<void> {
     const layers = this.layerOverrides();
     const patch = { [name]: null };

@@ -1,24 +1,3 @@
-//! Chromium / Chrome / Edge binary discovery for the `browser_*` tools.
-//!
-//! `chromiumoxide` can auto-detect a browser on its own, but its probe order
-//! (env var, `PATH`, registry, fixed paths) is opaque to the user and its
-//! error message is generic. Bebok runs its own, documented probe first so the
-//! "no browser found" text can list exactly what was tried; chromiumoxide's
-//! detection is only the final fallback.
-//!
-//! Probe order:
-//! 1. `BEBOK_BROWSER` — explicit path (any platform).
-//! 2. `CHROME` — chromiumoxide's own env var (kept for compatibility).
-//! 3. Platform-specific:
-//!    * Windows — `%ProgramFiles%` and `%ProgramFiles(x86)%` (plus
-//!      `%LocalAppData%` for per-user Chrome installs):
-//!      `Google\Chrome\Application\chrome.exe`,
-//!      `Microsoft\Edge\Application\msedge.exe`, `Chromium\Application\chrome.exe`.
-//!    * Linux / other unix — `chromium`, `chromium-browser`, `google-chrome`,
-//!      `google-chrome-stable`, `microsoft-edge`, `microsoft-edge-stable` on
-//!      `PATH`.
-//!    * macOS — the usual `/Applications/*.app` bundles, then `PATH`.
-
 use std::path::{Path, PathBuf};
 
 /// Environment variables consulted before any platform probe (in order).
@@ -46,8 +25,6 @@ pub fn probe_description() -> String {
     format!("env {env}; {platform}")
 }
 
-/// Testable core of [`discover_binary`]: the environment, the filesystem
-/// existence check and the `PATH` lookup are injected.
 pub(crate) fn discover_with<E, X, W>(env: E, exists: X, which: W) -> Option<PathBuf>
 where
     E: Fn(&str) -> Option<PathBuf>,
@@ -75,7 +52,6 @@ where
     None
 }
 
-/// Fixed install locations to probe on this platform (before `PATH`).
 #[cfg(windows)]
 pub(crate) fn platform_candidates<E>(env: &E) -> Vec<PathBuf>
 where
@@ -128,12 +104,9 @@ pub(crate) fn platform_candidates<E>(_env: &E) -> Vec<PathBuf>
 where
     E: Fn(&str) -> Option<PathBuf>,
 {
-    // Linux relies on PATH; no fixed locations beyond what `which` finds.
     Vec::new()
 }
 
-/// Executable names looked up on `PATH` (all platforms; on Windows `.exe` is
-/// appended by the lookup).
 pub(crate) fn path_names() -> &'static [&'static str] {
     if cfg!(windows) {
         &["chrome", "msedge", "chromium"]
@@ -149,8 +122,6 @@ pub(crate) fn path_names() -> &'static [&'static str] {
     }
 }
 
-/// Minimal `which`: scan `PATH` for `name` (with `PATHEXT`-style `.exe` on
-/// Windows). No external dependency needed.
 fn which_on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let names: Vec<String> = if cfg!(windows) {
@@ -218,7 +189,6 @@ mod tests {
         assert!(candidates.contains(&chrome), "{candidates:?}");
         assert!(candidates.contains(&edge), "{candidates:?}");
 
-        // The first existing candidate is returned.
         let found = discover_with(env_from(&env), |p| p == edge, |_| None);
         assert_eq!(found, Some(edge));
     }

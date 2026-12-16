@@ -1,21 +1,3 @@
-//! Usage statistics (F7-5): digest persisted sessions once, aggregate per
-//! request.
-//!
-//! Two stages so the expensive part can be cached by the server:
-//!
-//! 1. [`scan`] walks `<data>/instances/*/sessions/*` once and reduces every
-//!    session to a small [`SessionDigest`] (timestamps, per-call token
-//!    counts, tool names, compaction markers). Message bodies (text, images,
-//!    tool output) are dropped immediately, so the digest of a whole data
-//!    directory stays tiny compared to the transcripts.
-//! 2. [`aggregate`] applies the request filter (project directory, time
-//!    range) to a digest list and produces the [`Stats`] payload: totals,
-//!    breakdowns (model / provider / agent / project / day), top sessions,
-//!    tool usage and the average context size at compaction.
-//!
-//! Everything here is pure and synchronous; no dates crate is pulled in
-//! (UTC civil-date arithmetic is a few lines, see `days_from_civil`).
-
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -26,8 +8,6 @@ use crate::session::persist;
 use crate::session::{Message, Part, Role, Session, ToolState};
 use crate::util::normalize_path;
 
-/// Prefix of the compaction marker appended by `POST /session/{id}/compact`
-/// (`[Context compacted: from X to Y tokens (...)]`).
 const COMPACTION_MARKER_PREFIX: &str = "[Context compacted: from ";
 
 /// Number of days covered by `by_day`.
@@ -38,24 +18,16 @@ pub const TOP_SESSIONS: usize = 10;
 
 const DAY_MS: i64 = 86_400_000;
 
-// ---------------------------------------------------------------------------
-// Digest
-// ---------------------------------------------------------------------------
-
 /// One LLM call (one `Usage` part).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CallDigest {
-    /// `created_at` of the assistant message carrying the usage part.
     pub at: i64,
-    /// Full model id as run (`provider/model`).
     pub model: String,
-    /// Agent preset that produced the message (message meta, else session).
     pub agent: String,
     pub input: u64,
     pub output: u64,
     pub cache_read: u64,
     pub cache_write: u64,
-    /// `None` when the model had no pricing (cost "unknown").
     pub cost: Option<f64>,
 }
 
@@ -76,13 +48,10 @@ pub struct SessionDigest {
     pub title: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
-    /// Parent session UUID (delegated sub-agent sessions have one).
     pub parent: Option<String>,
-    /// `created_at` of every user prompt (summary/marker notes excluded).
     pub prompts: Vec<i64>,
     pub calls: Vec<CallDigest>,
     pub tools: Vec<ToolDigest>,
-    /// `(at, context_before)` for every compaction marker in the transcript.
     pub compactions: Vec<(i64, u64)>,
 }
 
@@ -160,7 +129,6 @@ pub fn digest_session(session: &Session, messages: &[Message]) -> SessionDigest 
     d
 }
 
-/// Extract the "from" figure of a compaction marker.
 fn parse_compaction_marker(text: &str) -> Option<u64> {
     let rest = text.trim_start().strip_prefix(COMPACTION_MARKER_PREFIX)?;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
@@ -168,10 +136,6 @@ fn parse_compaction_marker(text: &str) -> Option<u64> {
 }
 
 /// Walk the data directory once and digest every persisted session.
-///
-/// Same layout as `persist::repair`: `<root>/instances/<hash>/sessions/<id>/`
-/// with `session.json` + `msg-NNNNNN.json`. Unreadable sessions or messages
-/// are skipped (a crash mid-write never breaks the stats page).
 pub fn scan(root: &Path) -> Vec<SessionDigest> {
     let mut out = Vec::new();
     let Ok(instances) = std::fs::read_dir(root.join("instances")) else {
@@ -193,10 +157,6 @@ pub fn scan(root: &Path) -> Vec<SessionDigest> {
                 continue;
             };
             let mut digest = digest_session(&session, &load_transcript(&dir));
-            // Older sessions persisted a canonicalised (`\\?\C:\...`)
-            // directory; group them with the plain spelling every other code
-            // path uses, so one project is one row and `?directory=` (which
-            // is normalised the same way) matches them (E2E B5).
             digest.directory = normalize_path(Path::new(&digest.directory));
             out.push(digest);
         }
@@ -206,7 +166,6 @@ pub fn scan(root: &Path) -> Vec<SessionDigest> {
 
 /// Digest every live session from the SQLite mirror. `None` until the import
 /// has completed or when the mirror cannot be read (the caller falls back to
-/// `scan`). Uses the same digest as the file path, so both answer alike.
 pub fn scan_db(root: &Path) -> Option<Vec<SessionDigest>> {
     let rows = match persist::load_live_transcripts(root) {
         Ok(Some(rows)) => rows,
@@ -232,7 +191,6 @@ pub fn scan_preferred(root: &Path) -> Vec<SessionDigest> {
     scan_db(root).unwrap_or_else(|| scan(root))
 }
 
-/// Load `msg-*.json` files of one session in index order.
 fn load_transcript(dir: &Path) -> Vec<Message> {
     let Ok(files) = std::fs::read_dir(dir) else {
         return Vec::new();
@@ -252,10 +210,6 @@ fn load_transcript(dir: &Path) -> Vec<Message> {
         .filter_map(|p| persist::load_message(p))
         .collect()
 }
-
-// ---------------------------------------------------------------------------
-// Filter + aggregate
-// ---------------------------------------------------------------------------
 
 /// Request filter. `directory` must already be normalized
 /// (`util::normalize_path`); bounds are inclusive epoch milliseconds.
@@ -285,18 +239,14 @@ impl StatsFilter {
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct Totals {
     pub sessions: usize,
-    /// User prompts.
     pub turns: usize,
-    /// LLM round-trips (usage parts).
     pub llm_calls: usize,
     pub tool_calls: usize,
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
     pub cache_write_tokens: u64,
-    /// Sum of the calls with known pricing; `None` when no call had a price.
     pub cost: Option<f64>,
-    /// Calls whose model had no pricing entry.
     pub cost_unknown_calls: usize,
 }
 
@@ -313,7 +263,6 @@ impl Totals {
         }
     }
 
-    /// All tokens the provider touched (sort key for "top by tokens").
     pub fn total_tokens(&self) -> u64 {
         self.input_tokens + self.output_tokens + self.cache_read_tokens + self.cache_write_tokens
     }
@@ -330,7 +279,6 @@ pub struct Bucket {
 /// One day of the `by_day` series (UTC).
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct DayBucket {
-    /// `YYYY-MM-DD`.
     pub day: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -365,7 +313,6 @@ pub struct ToolRow {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct Compaction {
     pub count: usize,
-    /// Mean context size (tokens) right before compaction; `None` if none.
     pub avg_context_before: Option<f64>,
 }
 
@@ -374,7 +321,6 @@ pub struct RangeInfo {
     pub directory: Option<String>,
     pub from: Option<i64>,
     pub to: Option<i64>,
-    /// Number of digested sessions before filtering (all projects).
     pub scanned_sessions: usize,
 }
 
@@ -391,7 +337,6 @@ pub struct Stats {
     pub top_sessions: Vec<SessionRow>,
     pub tools: Vec<ToolRow>,
     pub compaction: Compaction,
-    /// Cost/token split between direct and delegated (sub-agent) sessions.
     pub delegation: DelegationStats,
 }
 
@@ -409,7 +354,6 @@ pub fn provider_of(model: &str) -> &str {
     }
 }
 
-/// Accumulates keyed buckets while remembering which sessions touched them.
 #[derive(Default)]
 struct Grouped {
     rows: HashMap<String, (Totals, HashSet<Uuid>)>,
@@ -454,7 +398,6 @@ pub fn aggregate(digests: &[SessionDigest], filter: &StatsFilter, now_ms: i64) -
     let mut top: Vec<SessionRow> = Vec::new();
     let mut compactions: Vec<u64> = Vec::new();
 
-    // Day series: DAYS_WINDOW days ending on the day of `to` (or today).
     let end_day = day_index(filter.to.unwrap_or(now_ms));
     let start_day = end_day - (DAYS_WINDOW as i64 - 1);
     let mut days: Vec<DayBucket> = (0..DAYS_WINDOW as i64)
@@ -602,16 +545,10 @@ pub fn aggregate(digests: &[SessionDigest], filter: &StatsFilter, now_ms: i64) -
     }
 }
 
-// ---------------------------------------------------------------------------
-// UTC civil-date helpers (no chrono)
-// ---------------------------------------------------------------------------
-
-/// Days since the Unix epoch for a UTC timestamp in ms (floor division).
 fn day_index(ms: i64) -> i64 {
     ms.div_euclid(DAY_MS)
 }
 
-/// The `by_day` bucket for a timestamp, if it falls inside the window.
 fn day_slot(days: &mut [DayBucket], start_day: i64, at: i64) -> Option<&mut DayBucket> {
     let idx = day_index(at) - start_day;
     if (0..DAYS_WINDOW as i64).contains(&idx) {
@@ -621,13 +558,11 @@ fn day_slot(days: &mut [DayBucket], start_day: i64, at: i64) -> Option<&mut DayB
     }
 }
 
-/// `YYYY-MM-DD` of a day index.
 fn format_day(days: i64) -> String {
     let (y, m, d) = civil_from_days(days);
     format!("{y:04}-{m:02}-{d:02}")
 }
 
-/// Howard Hinnant's `civil_from_days` (proleptic Gregorian, UTC).
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = z.div_euclid(146_097);
@@ -641,7 +576,6 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// Inverse of `civil_from_days`.
 fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -653,10 +587,6 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 }
 
 /// Parse a query timestamp into epoch milliseconds.
-///
-/// Accepts plain epoch milliseconds, `YYYY-MM-DD` (start of that UTC day) and
-/// RFC 3339 `YYYY-MM-DDTHH:MM[:SS[.fff]][Z|±HH:MM]`. Returns `None` for
-/// anything else.
 pub fn parse_timestamp(text: &str) -> Option<i64> {
     let text = text.trim();
     if text.is_empty() {
@@ -680,7 +610,6 @@ pub fn parse_timestamp(text: &str) -> Option<i64> {
     let Some(rest) = rest else {
         return Some(ms);
     };
-    // Split the zone suffix off the time.
     let (time, offset_ms) = if let Some(t) = rest.strip_suffix('Z') {
         (t, 0)
     } else if let Some(pos) = rest.rfind(['+', '-']) {
@@ -709,17 +638,12 @@ pub fn parse_timestamp(text: &str) -> Option<i64> {
     Some(ms)
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::session::UsageTotals;
 
     const DAY: i64 = DAY_MS;
-    /// 2026-09-10T00:00:00Z as a fixed "now" for deterministic day buckets.
     const NOW: i64 = 1_788_998_400_000;
 
     fn user_at(text: &str, at: i64) -> Message {
@@ -767,9 +691,7 @@ mod tests {
         s
     }
 
-    /// Three sessions across two projects, two providers, one compaction.
     fn fixtures() -> Vec<SessionDigest> {
-        // Session A: today, project P1, anthropic + a tool error.
         let a = session("/p1", "code", NOW - DAY / 2);
         let a_msgs = vec![
             user_at("hello", NOW - DAY / 2),
@@ -795,8 +717,6 @@ mod tests {
                 &[("read", false)],
             ),
         ];
-        // Session B: 10 days ago, project P2, openai with unknown pricing,
-        // agent override on the message, compaction marker.
         let b = session("/p2", "plan", NOW - 10 * DAY);
         let b_msgs = vec![
             user_at("[summary of messages 0..3]", NOW - 10 * DAY),
@@ -816,7 +736,6 @@ mod tests {
                 NOW - 10 * DAY + 3000,
             ),
         ];
-        // Session C: 45 days ago, project P1, outside the day window.
         let c = session("/p1", "code", NOW - 45 * DAY);
         let c_msgs = vec![
             user_at("old", NOW - 45 * DAY),
@@ -873,7 +792,6 @@ mod tests {
 
         let agents: Vec<&str> = stats.by_agent.iter().map(|b| b.key.as_str()).collect();
         assert_eq!(agents, vec!["code", "reviewer", "plan"]);
-        // "plan" owns session B's prompt but its call ran as "reviewer".
         assert_eq!(stats.by_agent[2].totals.turns, 1);
         assert_eq!(stats.by_agent[2].totals.llm_calls, 0);
 
@@ -918,7 +836,6 @@ mod tests {
     fn top_sessions_and_tools_are_ranked() {
         let stats = aggregate(&fixtures(), &StatsFilter::default(), NOW);
         assert_eq!(stats.top_sessions.len(), 3);
-        // A: 1000+200+500 + 2000+300+1500 = 5500 > B: 4100 > C: 15.
         assert_eq!(stats.top_sessions[0].directory, "/p1");
         assert_eq!(stats.top_sessions[0].totals.total_tokens(), 5500);
         assert_eq!(stats.top_sessions[0].parent, None);
@@ -944,7 +861,6 @@ mod tests {
 
     #[test]
     fn delegation_splits_direct_and_child_sessions() {
-        // Session P: parent, project /p1.
         let mut parent = session("/p1", "orchestrator", NOW - DAY / 2);
         parent.parent = None;
         let parent_msgs = vec![
@@ -960,7 +876,6 @@ mod tests {
                 &[],
             ),
         ];
-        // Session D: child of P, same project.
         let mut child = session("/p1", "code", NOW - DAY / 2 + 2000);
         child.parent = Some((parent.id, 0));
         let child_msgs = vec![
@@ -983,33 +898,27 @@ mod tests {
         ];
         let stats = aggregate(&digests, &StatsFilter::default(), NOW);
 
-        // Totals include both sessions.
         assert_eq!(stats.totals.sessions, 2);
         assert_eq!(stats.totals.llm_calls, 2);
         assert_eq!(stats.totals.input_tokens, 3500);
         assert!((stats.totals.cost.unwrap() - 0.035).abs() < 1e-9);
 
-        // Direct = parent only.
         assert_eq!(stats.delegation.direct.sessions, 1);
         assert_eq!(stats.delegation.direct.llm_calls, 1);
         assert_eq!(stats.delegation.direct.input_tokens, 500);
         assert_eq!(stats.delegation.direct.tool_calls, 0);
         assert!((stats.delegation.direct.cost.unwrap() - 0.005).abs() < 1e-9);
 
-        // Delegated = child only.
         assert_eq!(stats.delegation.delegated.sessions, 1);
         assert_eq!(stats.delegation.delegated.llm_calls, 1);
         assert_eq!(stats.delegation.delegated.input_tokens, 3000);
         assert_eq!(stats.delegation.delegated.tool_calls, 1);
         assert!((stats.delegation.delegated.cost.unwrap() - 0.03).abs() < 1e-9);
 
-        // Session rows carry parent.
         let mut rows: Vec<_> = stats.top_sessions.iter().collect();
         rows.sort_by_key(|r| r.totals.input_tokens);
-        // child row
         assert_eq!(rows[1].parent, Some(parent.id.to_string()));
         assert_eq!(rows[1].agent, "code");
-        // parent row
         assert_eq!(rows[0].parent, None);
         assert_eq!(rows[0].agent, "orchestrator");
     }
@@ -1060,7 +969,6 @@ mod tests {
             )
             .unwrap();
         }
-        // A corrupt sibling session must be skipped, not abort the scan.
         let bad = persist::session_dir(&inst, Uuid::new_v4());
         std::fs::create_dir_all(&bad).unwrap();
         std::fs::write(persist::session_meta_path(&bad), b"{not json").unwrap();
@@ -1075,8 +983,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// E2E B5: a session persisted with a `\?\`-prefixed (canonicalised)
-    /// directory must land in the same project bucket as the plain path.
     #[cfg(windows)]
     #[test]
     fn scan_normalises_verbatim_directory_keys() {
@@ -1119,8 +1025,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The SQLite digest path must equal the file path, and the file path
-    /// must answer until the import has run.
     #[test]
     fn scan_db_matches_scan_after_import() {
         use crate::session::Part;

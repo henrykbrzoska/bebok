@@ -32,8 +32,6 @@ function parsePrompt(properties: Record<string, unknown> | undefined): SshPrompt
   if (!properties) {
     return null;
   }
-  // The engine sends `requestID`/`sessionID`; `requestId`/`sessionId` is
-  // accepted too so a plain serde camelCase payload still works.
   const requestID = properties['requestID'] ?? properties['requestId'];
   if (typeof requestID !== 'string' || !requestID) {
     return null;
@@ -47,16 +45,6 @@ function parsePrompt(properties: Record<string, unknown> | undefined): SshPrompt
   };
 }
 
-/**
- * Password dialog for a persistent SSH session.
- *
- * The engine opens one `ssh` process per session and raises an `ssh.prompt`
- * event - with `prompt: "password"` when the host does not accept key auth,
- * and with `prompt: "sudo"` when a command needs root - then blocks the `ssh`
- * tool call until the password arrives. The secret is POSTed straight back to
- * that blocked call: it never enters the transcript, the model context or a
- * log, and the sudo password is remembered for the session only.
- */
 @Component({
   selector: 'app-ssh-prompt',
   template: `
@@ -256,13 +244,11 @@ export class SshPromptPopup implements OnDestroy {
   readonly t = this.i18n.t.bind(this.i18n);
 
   readonly activeSessionID = input<string>();
-  /** Project directory of the open chat; prompts are routed by it. */
   readonly directory = input<string>();
 
   readonly prompts = signal<PendingSshPrompt[]>([]);
   readonly current = () => this.prompts()[0];
   readonly queue = computed(() => this.prompts().length);
-  /** True while a password is still expected: the composer must not send. */
   readonly blocking = computed(() => this.prompts().length > 0);
 
   private readonly passwordInput = viewChild<ElementRef<HTMLInputElement>>('password');
@@ -319,12 +305,10 @@ export class SshPromptPopup implements OnDestroy {
     );
   }
 
-  /** Dialog title for the current prompt. */
   title(item: PendingSshPrompt): string {
     return item.kind === 'sudo' ? this.t('ssh.sudoTitle') : this.t('ssh.title');
   }
 
-  /** One-line explanation of why the password is needed. */
   hint(item: PendingSshPrompt): string {
     return item.kind === 'sudo'
       ? this.t('ssh.sudoHint', { host: item.host })

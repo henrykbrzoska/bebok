@@ -1,10 +1,3 @@
-/**
- * `<app-toast-host>` (F9-5): fixed bottom-right stack of the `ToastStore`
- * messages. Mounted once (bottom of the chat root). Each toast auto-dismisses
- * through the store's timer and can be dismissed early with a click; the
- * container is an `aria-live="polite"` region so screen readers announce
- * new toasts without stealing focus.
- */
 
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 

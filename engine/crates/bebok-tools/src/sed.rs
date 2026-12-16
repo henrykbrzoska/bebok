@@ -5,11 +5,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Regex substitution on a file (a small `sed s///` subset).
-///
-/// Complements `edit_file` (literal replacement) with regex support. Supports
-/// `s/pattern/replacement/flags` where the delimiter is any non-alphanumeric
-/// character, and the flags `g` (global) and `i` (case-insensitive). Backrefs
-/// use `\1`..`\9` (translated to the regex crate's `$1`..`$9`).
 pub struct Sed;
 
 #[async_trait]
@@ -44,7 +39,6 @@ impl Tool for Sed {
     }
 
     fn is_read_only_for(&self, args: &Value) -> bool {
-        // With `in_place: false` this is a pure read/transform.
         args.get("in_place").and_then(|v| v.as_bool()) == Some(false)
     }
 
@@ -119,8 +113,6 @@ impl Tool for Sed {
     }
 }
 
-/// Parse `s<delim>pattern<delim>replacement<delim>flags` into its parts.
-/// The replacement is converted to the regex crate's syntax.
 pub(crate) fn parse_substitution(expr: &str) -> Result<(String, String, bool, bool), String> {
     let expr = expr.trim();
     let chars: Vec<char> = expr.chars().collect();
@@ -134,15 +126,11 @@ pub(crate) fn parse_substitution(expr: &str) -> Result<(String, String, bool, bo
         return Err("the substitution delimiter must be a non-alphanumeric character".to_string());
     }
 
-    // Split the remainder into [pattern, replacement, flags] on unescaped
-    // delimiters. Only two delimiters are required (`s/foo/bar` is valid); a
-    // third starts the flags segment.
     let mut segments: Vec<String> = Vec::new();
     let mut current = String::new();
     let mut escaped = false;
     for &c in &chars[2..] {
         if escaped {
-            // Keep escapes for the regex, but unescape the delimiter itself.
             if c == delimiter {
                 current.push(c);
             } else {
@@ -165,9 +153,8 @@ pub(crate) fn parse_substitution(expr: &str) -> Result<(String, String, bool, bo
     if escaped {
         current.push('\\');
     }
-    segments.push(current); // last segment: flags (possibly empty)
+    segments.push(current);
     if segments.len() == 2 {
-        // `s/foo/bar` (no trailing delimiter) means empty flags.
         segments.push(String::new());
     }
     if segments.len() < 3 {
@@ -187,13 +174,12 @@ pub(crate) fn parse_substitution(expr: &str) -> Result<(String, String, bool, bo
     Ok((pattern, replacement, global, ignore_case))
 }
 
-/// Convert `\1` backrefs and C escapes to the regex crate's replacement syntax.
 fn translate_replacement(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
-            '$' => out.push_str("$$"), // literalize `$` in the replacement
+            '$' => out.push_str("$$"),
             '\\' => match chars.next() {
                 Some(d @ '1'..='9') => {
                     out.push('$');

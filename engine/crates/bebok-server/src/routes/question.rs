@@ -1,11 +1,3 @@
-//! `ask_user` answers: `GET /session/{id}/question` lists the questions a
-//! session's turn is blocked on; `POST /session/{id}/question/{requestID}`
-//! delivers the user's answers and unblocks the tool call.
-//!
-//! The registry and validation live in `bebok_core::agent::question_tool`;
-//! this module only maps them to HTTP. The answer is single-use: the first
-//! POST wins, later ones get 404.
-
 use axum::Json;
 use axum::extract::Path;
 use axum::response::{IntoResponse, Response};
@@ -22,7 +14,6 @@ pub async fn list_questions(Path(id): Path<String>) -> Json<serde_json::Value> {
 
 #[derive(Debug, Deserialize)]
 pub struct AnswerBody {
-    /// `Record<questionId, string | string[]>`. Questions may be left out.
     pub answers: serde_json::Value,
 }
 

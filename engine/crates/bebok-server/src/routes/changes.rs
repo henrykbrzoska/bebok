@@ -1,10 +1,3 @@
-//! Session change-tracking routes (WP-CHANGES / F6-8):
-//! `GET /session/{id}/changes`, `GET /session/{id}/changes/diff?path=`,
-//! `POST /session/{id}/changes/revert`.
-//!
-//! Thin facade over `bebok_core::change_tracking::Tracker`; the tracker does
-//! blocking filesystem + `git` work, so each handler hops to a blocking task.
-
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
@@ -17,7 +10,6 @@ use crate::error::{ApiError, err_response};
 use crate::state::AppState;
 
 /// `?path=&session=` query for the diff endpoint (`session` optional, F9-6:
-/// a child session id from the aggregated listing).
 #[derive(Deserialize)]
 pub struct PathQuery {
     pub path: String,
@@ -33,8 +25,6 @@ pub struct RevertBody {
     pub session: Option<String>,
 }
 
-/// One session of the aggregated tree: its tracker plus the label the
-/// Changes panel shows.
 struct Tracked {
     session_id: String,
     agent: String,
@@ -42,8 +32,6 @@ struct Tracked {
     tracker: Tracker,
 }
 
-/// The listed session first (label `main`), then every descendant session
-/// (label = its alias, else its agent name) in spawn order (F9-6).
 async fn session_tree(
     state: &AppState,
     id: Uuid,
@@ -73,8 +61,6 @@ async fn session_tree(
     Ok(out)
 }
 
-/// Pick the tracker for one `(path, session?)`: the named session, else the
-/// first session of the tree (main first) that tracks the path.
 async fn tracker_for(
     state: &AppState,
     id: Uuid,
@@ -121,8 +107,6 @@ where
 
 /// `GET /session/{id}/changes` -> `{ changes: [ { path, added, removed, baseline, exists,
 /// sessionID, agent, isChild } ] }` — the session's own tracked files first, then
-/// those of every sub-agent session it spawned (recursively), each tagged with
-/// the agent label that made the change (F9-6).
 pub async fn list_changes(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -308,12 +292,10 @@ mod tests {
         let file = fx.root.join("notes.txt");
         std::fs::write(&file, "alpha\nbeta\n").unwrap();
 
-        // Empty until a tracked tool touches something.
         let (status, value) = json(fx.router(), get_auth(&format!("/session/{id}/changes"))).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(value["changes"].as_array().unwrap().len(), 0);
 
-        // Simulate the exec.rs hook + the tool's write.
         let tracker =
             bebok_core::change_tracking::Tracker::new(session.directory(), session.disk_dir());
         tracker.snapshot_before_write("notes.txt").unwrap();
@@ -344,7 +326,6 @@ mod tests {
             Some("git" | "snapshot")
         ));
 
-        // Unknown path -> 400.
         let (status, _) = json(
             fx.router(),
             get_auth(&format!("/session/{id}/changes/diff?path=missing.txt")),
@@ -365,7 +346,6 @@ mod tests {
         assert_eq!(value["exists"], true);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "alpha\nbeta\n");
 
-        // After the revert the entry stays listed with zero deltas.
         let (_, value) = json(fx.router(), get_auth(&format!("/session/{id}/changes"))).await;
         let changes = value["changes"].as_array().unwrap();
         assert_eq!(changes.len(), 1);
@@ -397,9 +377,6 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
     }
 
-    /// F9-6: a sub-agent's writes show up in the parent's listing, tagged
-    /// with the child's alias; diff and revert reach the child's tracker
-    /// (explicitly via `session=` and implicitly by path lookup).
     #[tokio::test]
     async fn parent_listing_aggregates_child_sessions() {
         let fx = Fixture::new("aggregate");
@@ -449,7 +426,6 @@ mod tests {
         assert_eq!(changes[2]["path"], "deep.txt");
         assert_eq!(changes[2]["agent"], "nested");
 
-        // Diff by explicit session and by path lookup.
         let (status, value) = json(
             fx.router(),
             get_auth(&format!(
@@ -468,7 +444,6 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{value}");
         assert!(value["diff"].as_str().unwrap().contains("+x"));
 
-        // Revert a child's new file through the parent.
         let (status, value) = json(
             fx.router(),
             post_auth(
@@ -481,7 +456,6 @@ mod tests {
         assert_eq!(value["exists"], false);
         assert!(!fx.root.join("orders.ts").exists());
 
-        // An unrelated session id is rejected.
         let (status, _) = json(
             fx.router(),
             get_auth(&format!(

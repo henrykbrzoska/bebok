@@ -1,13 +1,7 @@
-//! Argument parsing / validation for the `browser_*` tools.
-//!
-//! Pure functions so they can be unit-tested without a browser. Every error
-//! is a complete, model-facing sentence (the tool output is `error: <msg>`).
-
 use serde_json::Value;
 
 /// URL schemes `browser_open` accepts. `javascript:` and friends are refused
 /// (use `browser_eval` for scripting); anything unknown is refused too so a
-/// typo is reported instead of silently showing `chrome-error://`.
 pub const ALLOWED_SCHEMES: &[&str] = &["http", "https", "file", "data", "about"];
 
 /// Default cap for `browser_get_text` (characters).
@@ -36,7 +30,6 @@ pub struct OpenArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScreenshotArgs {
     pub full_page: bool,
-    /// `png` or `jpeg`.
     pub format: ImageFormat,
 }
 
@@ -67,9 +60,7 @@ pub enum ClickTarget {
 pub struct TypeArgs {
     pub selector: String,
     pub text: String,
-    /// Clear the field before typing.
     pub clear: bool,
-    /// Press Enter afterwards.
     pub submit: bool,
 }
 
@@ -83,11 +74,8 @@ pub struct GetTextArgs {
 /// Validated `browser_solve_captcha` arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandoffArgs {
-    /// The page that shows the challenge.
     pub url: String,
-    /// How long the user gets to solve it.
     pub timeout_secs: u64,
-    /// Optional text that must appear before the page counts as solved.
     pub done_text: Option<String>,
 }
 
@@ -142,8 +130,6 @@ pub fn validate_url(raw: &str) -> Result<String, String> {
         return Err(format!("'{url}' is malformed: expected {scheme}://host"));
     }
     if matches!(scheme_lc.as_str(), "http" | "https") {
-        // Strip exactly the `//` authority marker: `https:///path` must be
-        // seen as an empty host, not as host `path`.
         let host = rest.strip_prefix("//").unwrap_or(rest);
         let host = host.split(['/', '?', '#']).next().unwrap_or("");
         if host.is_empty() {
@@ -278,8 +264,6 @@ pub fn parse_eval(args: &Value) -> Result<String, String> {
     Ok(js.to_string())
 }
 
-// ── WP-AUTOVERIFY (F8-1): browser_console / browser_wait / browser_find ──
-
 /// Default number of console entries returned.
 pub const DEFAULT_CONSOLE_MAX: usize = 100;
 /// Hard cap on console entries returned.
@@ -296,9 +280,7 @@ pub const FIND_MAX_LIMIT: usize = 200;
 /// Validated `browser_console` arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsoleArgs {
-    /// Minimum severity to return (`None` = everything).
     pub min_level: Option<super::console::ConsoleLevel>,
-    /// Newest-N cap on returned entries.
     pub max: usize,
 }
 
@@ -306,13 +288,9 @@ pub struct ConsoleArgs {
 /// given conditions must hold).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitArgs {
-    /// CSS selector that must match a *visible* element.
     pub selector: Option<String>,
-    /// Text that must appear in the page's visible text (case-insensitive).
     pub text: Option<String>,
-    /// Wait until no resource has started loading for a short quiet period.
     pub network_idle: bool,
-    /// Wait for the selector to be *absent/hidden* instead of visible.
     pub hidden: bool,
     pub timeout_ms: u64,
 }
@@ -320,9 +298,7 @@ pub struct WaitArgs {
 /// Validated `browser_find` arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FindArgs {
-    /// Case-insensitive substring filter on role/name/text/selector.
     pub query: Option<String>,
-    /// Optional CSS scope: only elements inside the first match are listed.
     pub within: Option<String>,
     pub max: usize,
 }
@@ -490,8 +466,6 @@ mod tests {
                 .contains("non-negative")
         );
     }
-
-    // ── WP-AUTOVERIFY (F8-1): console / wait / find ──────────────────────
 
     #[test]
     fn wait_accepts_each_condition_and_combinations() {

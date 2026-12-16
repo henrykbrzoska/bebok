@@ -1,22 +1,3 @@
-//! Browser viewer routes (WP-BROWSER2 / F7-6).
-//!
-//! The Bebok "browser viewer" window mirrors the agent's browser and lets the
-//! user drive it by hand. Everything goes through the very same tool objects
-//! the model uses (`browser_open`, `browser_click`, `browser_type`, …) so
-//! behaviour, validation and permission rules are identical:
-//!
-//! * `GET  /session/{id}/browser`            -> state (`open`, `headed`, url, title, display)
-//! * `GET  /session/{id}/browser/frame`      -> one JPEG frame now (also keeps the live
-//!   `browser.frame` SSE stream on for a while in non-viewer display modes)
-//! * `POST /session/{id}/browser/{action}`   -> `navigate` `{url}`, `back`, `forward`,
-//!   `reload`, `click` `{x,y}|{selector}`, `type` `{text, selector?, submit?, clear?}`,
-//!   `screenshot`, `close`
-//!
-//! Permission: each action is evaluated by the instance's permission engine
-//! exactly like the corresponding tool call (`Deny` -> 403). An `Ask` verdict
-//! is *not* re-asked: the request itself is the user's explicit decision for
-//! this one call (it is never cached as a session decision).
-
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
@@ -48,10 +29,6 @@ pub const ACTIONS: &[&str] = &[
 pub const FOCUSED_SELECTOR: &str = ":focus";
 
 /// Map a viewer action to the tool it is gated and executed as.
-///
-/// History actions have no tool of their own; they are gated as
-/// `browser_open` (navigation) with a descriptive argument so a
-/// `browser_open(*)` rule covers them.
 pub fn tool_for(action: &str) -> Option<&'static str> {
     match action {
         "navigate" | "back" | "forward" | "reload" => Some("browser_open"),
@@ -208,8 +185,6 @@ pub async fn browser_action(
     let tool_name = tool_for(&action).expect("every non-close action maps to a tool");
     let args = tool_args(&action, &body);
 
-    // Same gate as the model's calls (agent overrides do not apply: the user
-    // is acting directly, not through an agent preset).
     let read_only = instance
         .tools
         .get(tool_name)
@@ -317,9 +292,6 @@ mod tests {
         assert_eq!(history_action("navigate"), None);
     }
 
-    /// Route-level: an unknown action is a 400 before any session lookup, a
-    /// missing session a 404, and `/browser/frame` for a session without a
-    /// browser a 404 - all through the real router (token layer included).
     #[tokio::test]
     async fn routes_reject_unknown_actions_and_missing_browsers() {
         use axum::body::Body;
@@ -330,7 +302,6 @@ mod tests {
         let auth = format!("Bearer {}", crate::auth::token());
         let dir = crate::auth::tests::temp_project();
 
-        // Create a session to address.
         let res = app
             .clone()
             .oneshot(
@@ -398,7 +369,6 @@ mod tests {
         assert_eq!(v["open"], false);
         assert_eq!(v["display"], "headed");
 
-        // `close` on a session without a browser is a harmless no-op.
         let res = app
             .clone()
             .oneshot(
@@ -411,8 +381,6 @@ mod tests {
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
 
-        // A `type` on a session without a page is reported by the tool itself
-        // (ok:false, "call browser_open first"), not as a transport error.
         let res = app
             .clone()
             .oneshot(
@@ -432,7 +400,6 @@ mod tests {
         assert_eq!(v["ok"], false);
         assert!(v["text"].as_str().unwrap().contains("browser_open first"));
 
-        // Missing token -> 401 like every other route.
         let res = app
             .oneshot(
                 Request::get(format!("/session/{sid}/browser"))

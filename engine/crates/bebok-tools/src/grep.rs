@@ -83,7 +83,6 @@ impl Tool for Grep {
             if matched >= MAX_MATCHES {
                 break;
             }
-            // Filter out files under the engine's data directory.
             if crate::explorer::is_under_data_dir(&file, &ctx.root, &data_dir) {
                 continue;
             }
@@ -113,7 +112,6 @@ impl Tool for Grep {
     }
 }
 
-/// Recursively collect candidate text files, skipping common noise directories.
 fn collect_files(start: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let _ = walk(start, 0, &mut out);
@@ -140,11 +138,8 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> std::io::Result<()>
                 continue;
             }
             let _ = walk(&path, depth + 1, out);
-        } else if path.is_file() {
-            // Only consider plausible text files (skip binaries by extension heuristic).
-            if is_likely_text(&name) {
-                out.push(path);
-            }
+        } else if path.is_file() && is_likely_text(&name) {
+            out.push(path);
         }
     }
     Ok(())

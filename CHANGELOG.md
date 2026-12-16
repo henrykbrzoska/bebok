@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.19.1 — 2026-12-16
+
+### Other
+
+- A fresh install now lists only the OpenRouter and OpenCode Zen providers
+  (default model `opencode/mimo-v2.6-flash-free`); OpenAI, Anthropic, Gemini
+  and the other built-ins are one click away under Settings → Providers →
+  Add provider. The leftover Z.ai provider is gone; providers you already
+  saved stay as they are.
+
+### Fixes
+
+- CLI providers without Bebok's tools mounted now receive your enabled skills
+  and AGENTS.md in the system prompt, same as every other transport.
+- The orchestrator and hub on a CLI provider now always keep the fleet: full
+  delegation prompt plus the Fleet roster, with `task`/`fleet` calls routed
+  through `bebok-server cli-hook delegate` when the `bebok` MCP bridge is not
+  mounted. Sub-agents still never receive delegation tools, and hooks without
+  a valid turn token are still denied fail-closed.
+- Sub-agent sessions on CLI providers no longer fail permission gates with
+  "no active turn": the child's hook token is now active for the duration of
+  its turn, mirroring the main turn runner.
+
 ## 1.19.0 — 2026-12-14
 
 ### Features

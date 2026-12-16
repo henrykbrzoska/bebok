@@ -1,16 +1,3 @@
-//! Persistent SSH sessions: `GET /ssh` and `POST /ssh/prompt/{requestID}`.
-//!
-//! The sessions themselves live in `bebok_tools::SshRegistry` (process-wide,
-//! see `bebok-tools/src/ssh/`). This module only exposes the two things the
-//! UI needs while a `ssh` tool call is blocked:
-//!
-//! * the list of open sessions (a status view), and
-//! * the answer to a password prompt raised as an `ssh.prompt` event.
-//!
-//! Answering is deliberately not tied to a Bebok session: the prompt id is a
-//! single-use capability minted by the engine, and the password travels from
-//! the dialog straight into the `ssh` process — never into the transcript.
-
 use axum::Json;
 use axum::extract::Path;
 use axum::response::IntoResponse;
@@ -27,10 +14,8 @@ pub async fn list_ssh() -> Json<serde_json::Value> {
 
 #[derive(Debug, Deserialize)]
 pub struct AnswerBody {
-    /// The password (or passphrase) the user typed. Absent when `cancel`.
     #[serde(default)]
     pub answer: Option<String>,
-    /// Dismiss the prompt: the pending `connect` fails instead of hanging.
     #[serde(default)]
     pub cancel: bool,
 }

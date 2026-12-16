@@ -42,7 +42,6 @@ pub enum SafetyCategory {
 }
 
 impl SafetyCategory {
-    /// All categories in display order.
     pub const ALL: [SafetyCategory; 4] = [
         SafetyCategory::Safe,
         SafetyCategory::Caution,
@@ -59,8 +58,6 @@ impl SafetyCategory {
         }
     }
 
-    /// Parse a config/API value (case-insensitive). `None` for anything
-    /// that is not one of the four names.
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "safe" => Some(SafetyCategory::Safe),
@@ -74,9 +71,7 @@ impl SafetyCategory {
 
 /// Built-in default table: every built-in tool (plus the core's `task` /
 /// `fleet` dynamic tools) with its category. Anything not listed here and
-/// not carrying an MCP annotation is `Uncategorized`.
 pub const BUILTIN_DEFAULTS: &[(&str, SafetyCategory)] = &[
-    // --- safe: read-only inspection -------------------------------------
     ("read_file", SafetyCategory::Safe),
     ("head", SafetyCategory::Safe),
     ("tail", SafetyCategory::Safe),
@@ -99,39 +94,30 @@ pub const BUILTIN_DEFAULTS: &[(&str, SafetyCategory)] = &[
     ("dirname", SafetyCategory::Safe),
     ("sha256sum", SafetyCategory::Safe),
     ("browser_get_text", SafetyCategory::Safe),
-    // WP-AUTOVERIFY (F8-1): read-only verification helpers.
     ("browser_console", SafetyCategory::Safe),
     ("browser_wait", SafetyCategory::Safe),
     ("browser_find", SafetyCategory::Safe),
-    // --- caution: reaches out / delegates / can write on request --------
     ("fetch", SafetyCategory::Caution),
     ("task", SafetyCategory::Caution),
     ("fleet", SafetyCategory::Caution),
-    // WP-DELEGATION supervision tools: read the parent's own task map.
     ("task_status", SafetyCategory::Safe),
     ("task_wait", SafetyCategory::Safe),
     ("task_cancel", SafetyCategory::Caution),
     ("task_report", SafetyCategory::Safe),
-    // F9-14: stops a background process started by `bash { background: true }`.
     ("bash_kill", SafetyCategory::Caution),
-    // Code-index tools: read-only queries against the local tantivy index.
     ("code_index_status", SafetyCategory::Safe),
     ("code_index_search", SafetyCategory::Safe),
-    // Code-graph tools: read-only queries over the cached dependency graph.
     ("code_graph_depends", SafetyCategory::Safe),
     ("code_graph_dependents", SafetyCategory::Safe),
     ("code_graph_impact", SafetyCategory::Safe),
-    // AST-aware structural search: read-only queries.
     ("code_ast", SafetyCategory::Safe),
     ("base64", SafetyCategory::Caution),
     ("browser_open", SafetyCategory::Caution),
     ("browser_screenshot", SafetyCategory::Caution),
     ("browser_click", SafetyCategory::Caution),
     ("browser_type", SafetyCategory::Caution),
-    // Hands a CAPTCHA page to the user in a visible window and waits.
     ("browser_solve_captcha", SafetyCategory::Caution),
     ("browser_eval", SafetyCategory::Caution),
-    // --- dangerous: writes / deletes / executes --------------------------
     ("write_file", SafetyCategory::Dangerous),
     ("edit_file", SafetyCategory::Dangerous),
     ("append_file", SafetyCategory::Dangerous),
@@ -145,7 +131,6 @@ pub const BUILTIN_DEFAULTS: &[(&str, SafetyCategory)] = &[
     ("ln", SafetyCategory::Dangerous),
     ("gzip", SafetyCategory::Dangerous),
     ("bash", SafetyCategory::Dangerous),
-    // Persistent remote sessions: a remote shell is a full escape hatch.
     ("ssh", SafetyCategory::Dangerous),
 ];
 
@@ -160,12 +145,6 @@ pub fn builtin_default(name: &str) -> Option<SafetyCategory> {
 
 /// Default category for a tool: the built-in table for known names, then
 /// the tool's own declared annotations (MCP `destructiveHint: true` ->
-/// dangerous, `readOnlyHint: true` -> caution), else `Uncategorized`.
-///
-/// Deliberately does **not** fall back to `Tool::is_read_only()`: the
-/// engine's read-only classification defaults to `false` for anything it
-/// cannot classify, which would silently turn every unknown tool into
-/// "dangerous". Unknown must stay visibly gray until someone decides.
 pub fn default_category(tool: &dyn Tool) -> SafetyCategory {
     if let Some(c) = builtin_default(tool.name()) {
         return c;
@@ -179,7 +158,6 @@ pub fn default_category(tool: &dyn Tool) -> SafetyCategory {
     SafetyCategory::Uncategorized
 }
 
-/// One parsed `tool_safety` override: a tool name or a glob over tool names.
 #[derive(Debug, Clone)]
 struct Override {
     pattern: String,
@@ -189,7 +167,6 @@ struct Override {
 
 /// The parsed `tool_safety` config map (global merged with project, project
 /// wins per key). Exact names beat globs; among matching globs the most
-/// specific (longest pattern) wins, so `mcp__github__*` beats `mcp__*`.
 #[derive(Debug, Clone, Default)]
 pub struct SafetyOverrides {
     exact: BTreeMap<String, SafetyCategory>,
@@ -197,9 +174,6 @@ pub struct SafetyOverrides {
 }
 
 impl SafetyOverrides {
-    /// Parse a `tool_safety` section (`{ "<name or glob>": "<category>" }`).
-    /// Entries with an unknown category value are skipped with a warning;
-    /// a non-object section yields no overrides.
     pub fn parse(section: &Value) -> Self {
         let mut out = Self::default();
         let Some(map) = section.as_object() else {
@@ -237,8 +211,6 @@ impl SafetyOverrides {
         self.exact.is_empty() && self.globs.is_empty()
     }
 
-    /// The override that applies to `name`, if any, with the pattern that
-    /// matched.
     pub fn lookup<'a>(&'a self, name: &'a str) -> Option<(SafetyCategory, &'a str)> {
         if let Some(c) = self.exact.get(name) {
             return Some((*c, name));
@@ -261,9 +233,6 @@ pub fn categorize(tool: &dyn Tool, overrides: &SafetyOverrides) -> SafetyCategor
 }
 
 /// Resolve the effective category of a tool by name through the registry.
-/// A name the registry does not know (a tool removed since the call was
-/// recorded, or an MCP server that went away) is `Uncategorized` unless an
-/// override names it.
 pub fn categorize_by_name(
     registry: &ToolRegistry,
     name: &str,
@@ -282,20 +251,16 @@ pub fn categorize_by_name(
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ToolSafetyEntry {
     pub name: String,
-    /// `built-in`, `mcp:<server>` or `plugin`.
     pub source: String,
     pub category: SafetyCategory,
     pub default_category: SafetyCategory,
     pub is_override: bool,
-    /// The `tool_safety` key that produced the override (the name itself
-    /// or a glob), `None` without an override.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub override_pattern: Option<String>,
 }
 
 /// Display source for a registry slice: dynamic tools that are part of the
 /// built-in default table (`task`, `fleet`) are reported as built-in, every
-/// other dynamic tool is a plugin tool; MCP tools carry their server name.
 pub fn source_label(source: ToolSource, name: &str) -> String {
     match source {
         ToolSource::Builtin => "built-in".to_string(),
@@ -399,8 +364,6 @@ mod tests {
         })
     }
 
-    /// Every built-in tool has an explicit default: none may fall through
-    /// to `Uncategorized` by accident.
     #[test]
     fn every_builtin_tool_is_categorized() {
         for tool in builtin_tools() {
@@ -410,10 +373,8 @@ mod tests {
                 tool.name()
             );
         }
-        // And the two core dynamic tools.
         assert_eq!(builtin_default("task"), Some(SafetyCategory::Caution));
         assert_eq!(builtin_default("fleet"), Some(SafetyCategory::Caution));
-        // AST-aware search: read-only, opt-in.
         assert_eq!(builtin_default("code_ast"), Some(SafetyCategory::Safe));
     }
 
@@ -426,16 +387,13 @@ mod tests {
             default_category(destructive.as_ref()),
             SafetyCategory::Dangerous
         );
-        // destructive wins over read-only when a server sets both.
         let both = fake("mcp__srv__weird", Some(true), Some(true));
         assert_eq!(default_category(both.as_ref()), SafetyCategory::Dangerous);
-        // No annotation at all: uncategorized, never inferred from is_read_only.
         let unknown = fake("mcp__srv__mystery", None, None);
         assert_eq!(
             default_category(unknown.as_ref()),
             SafetyCategory::Uncategorized
         );
-        // An explicit `destructiveHint: false` is not a read-only claim.
         let non_destructive = fake("mcp__srv__ping", None, Some(false));
         assert_eq!(
             default_category(non_destructive.as_ref()),
@@ -491,7 +449,6 @@ mod tests {
             categorize_by_name(&registry, "mcp__srv__list", &overrides),
             SafetyCategory::Caution
         );
-        // A historical call of a tool that no longer exists: table, else gray.
         assert_eq!(
             categorize_by_name(&registry, "task", &overrides),
             SafetyCategory::Caution

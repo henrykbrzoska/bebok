@@ -1,9 +1,3 @@
-//! PtyManager: the engine-side registry of terminal sessions.
-//!
-//! Keyed globally by a random `ptyId`. A session survives its GUI connection
-//! (the WS may drop and reconnect with the same id), so the manager is
-//! intentionally decoupled from the HTTP/WS layer.
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -26,15 +20,11 @@ pub struct CommandSpec {
 /// Parameters for spawning a PTY.
 #[derive(Debug, Clone, Default)]
 pub struct SpawnOptions {
-    /// Working directory of the child (project root).
     pub cwd: Option<PathBuf>,
     pub rows: u16,
     pub cols: u16,
-    /// Shell override (config `terminal.shell`); default is per-OS.
     pub shell: Option<String>,
-    /// Optional tab label.
     pub title: Option<String>,
-    /// Run this instead of the shell (used by integration tests).
     pub command: Option<CommandSpec>,
 }
 
@@ -89,7 +79,6 @@ impl PtyManager {
         }
     }
 
-    /// Spawn a new terminal session and return its handle.
     pub fn spawn(&self, opts: SpawnOptions) -> Result<Arc<PtySession>, PtyError> {
         let (rows, cols) = opts.rows_cols();
         let pty_system = portable_pty::native_pty_system();
@@ -121,12 +110,10 @@ impl PtyManager {
         Ok(session)
     }
 
-    /// Look up a session by id.
     pub fn get(&self, id: &str) -> Option<Arc<PtySession>> {
         self.sessions.read().unwrap().get(id).cloned()
     }
 
-    /// All known sessions (for reattach + listing in the GUI).
     pub fn list(&self) -> Vec<PtyInfo> {
         let sessions = self.sessions.read().unwrap();
         sessions
@@ -142,7 +129,6 @@ impl PtyManager {
             .collect()
     }
 
-    /// Issue a one-time, short-lived, scope-bound ticket for a session.
     pub fn issue_ticket(&self, id: &str) -> Result<String, PtyError> {
         if !self.sessions.read().unwrap().contains_key(id) {
             return Err(PtyError::NotFound(id.to_string()));
@@ -150,12 +136,10 @@ impl PtyManager {
         Ok(self.tickets.issue(id))
     }
 
-    /// Atomically consume a connect ticket -> the pty id it was bound to.
     pub fn consume_ticket(&self, token: &str) -> Option<String> {
         self.tickets.consume(token)
     }
 
-    /// Kill the process tree of a session (it is not removed from the registry).
     pub fn kill(&self, id: &str) -> Result<(), PtyError> {
         match self.get(id) {
             Some(session) => session.kill(),
@@ -163,7 +147,6 @@ impl PtyManager {
         }
     }
 
-    /// Remove a session from the registry (cleanup of exited terminals).
     pub fn remove(&self, id: &str) -> Option<Arc<PtySession>> {
         self.sessions.write().unwrap().remove(id)
     }
@@ -175,8 +158,6 @@ impl Default for PtyManager {
     }
 }
 
-/// Build the child command: default shell (or override/command), scrubbed env,
-/// `TERM` set for color support, and the project cwd.
 fn build_command(opts: &SpawnOptions) -> CommandBuilder {
     let mut cmd = match &opts.command {
         Some(spec) => {
@@ -199,7 +180,6 @@ fn build_command(opts: &SpawnOptions) -> CommandBuilder {
     cmd
 }
 
-/// Human-readable command for the session list.
 fn describe_command(opts: &SpawnOptions) -> String {
     match &opts.command {
         Some(spec) => {

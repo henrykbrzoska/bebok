@@ -5,10 +5,6 @@ use crate::pathguard::resolve_in_root;
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Remove a file or directory.
-///
-/// Portable replacement for `rm` / `rm -rf` via the `bash` tool. Without
-/// `recursive` a directory is refused (like plain `rm`); with it the whole
-/// tree is removed.
 pub struct Rm;
 
 #[async_trait]

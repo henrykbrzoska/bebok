@@ -1,7 +1,3 @@
-/**
- * WP-GIT / F6-16: the "New session" dialog round-trips agent, model and the
- * git-worktree option into `EngineClient.createSession` (mocked).
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -49,7 +45,6 @@ describe('NewSessionDialog (F6-16)', () => {
   async function settle(): Promise<void> {
     await fixture.whenStable();
     fixture.detectChanges();
-    // Let the Promise.all in `prepare()` resolve and its signals apply.
     await new Promise((resolve) => setTimeout(resolve, 0));
     fixture.detectChanges();
   }
@@ -100,7 +95,6 @@ describe('NewSessionDialog (F6-16)', () => {
     expect(engine.projectGit).toHaveBeenCalledWith('alpha');
     expect(component.models()).toEqual(['anthropic/claude-sonnet']);
     expect(component.worktreeAvailable()).toBeTrue();
-    // Base branch defaults to the project's current branch.
     expect(component.base()).toBe('main');
     expect(component.branch()).toMatch(/^bebok\/session-[a-z0-9]{6}$/);
   });

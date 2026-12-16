@@ -1,12 +1,3 @@
-//! Plugin download + archive unpacking for asset-based installation.
-//!
-//! When a registry entry or declaration carries `asset_url`, the installer
-//! downloads the pre-built archive, verifies `asset_sha256`, and unpacks it
-//! into the plugin slot — instead of cloning the git repo. The archive is
-//! saved to `<root>/.bebok/plugins/.downloads/` and removed after a
-//! successful unpack. Zip-slip and tar-slip protections reject any path
-//! escape (`..`, absolute, symlink outside the slot).
-
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -16,15 +7,9 @@ use sha2::{Digest, Sha256};
 use crate::error::{CoreError, Result};
 use crate::event::EventBus;
 
-/// Maximum download size: 256 MiB.
 const MAX_DOWNLOAD_BYTES: u64 = 256 * 1024 * 1024;
 
-/// Request timeout for the download.
 const DOWNLOAD_TIMEOUT_SECS: u64 = 60;
-
-// ---------------------------------------------------------------------------
-// Kind detection
-// ---------------------------------------------------------------------------
 
 /// Detected archive format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,10 +29,6 @@ pub fn kind_from_url(url: &str) -> Option<ArchiveKind> {
         None
     }
 }
-
-// ---------------------------------------------------------------------------
-// SHA-256
-// ---------------------------------------------------------------------------
 
 /// Compute SHA-256 hex digest of a file.
 pub fn sha256_hex(path: &Path) -> Result<String> {
@@ -77,12 +58,7 @@ pub fn verify_sha256(path: &Path, expected: &str) -> Result<()> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Download
-// ---------------------------------------------------------------------------
-
 /// Download a file from `url` into `dest`, capped at [`MAX_DOWNLOAD_BYTES`].
-/// Publishes `plugin.install.progress` events when a bus is provided.
 pub async fn download_archive(
     url: &str,
     dest: &Path,
@@ -150,24 +126,15 @@ pub async fn download_archive(
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Unpack helpers — slot validation
-// ---------------------------------------------------------------------------
-
-/// Reject paths that escape the target slot directory (zip-slip / tar-slip
-/// protection) or use symlinks.
 fn validate_entry_path(root: &Path, entry_path: &str) -> Result<PathBuf> {
     use std::path::Component;
 
-    // Reject absolute paths (check entry_path itself, not the joined path,
-    // because Windows doesn't recognise `/etc/passwd` as absolute).
     let entry = Path::new(entry_path);
     if entry.is_absolute() {
         return Err(CoreError::BadRequest(format!(
             "archive entry has absolute path: {entry_path}"
         )));
     }
-    // Also reject paths starting with `/` or `\` (not considered absolute
     // on Windows but still a security concern in archives).
     if let Some(first) = entry_path.chars().next()
         && (first == '/' || first == '\\')
@@ -177,14 +144,11 @@ fn validate_entry_path(root: &Path, entry_path: &str) -> Result<PathBuf> {
         )));
     }
 
-    // Walk the relative path components and reject any `..` that escapes
-    // the slot. We maintain a stack of normal path segments.
     let mut stack: Vec<&str> = Vec::new();
     for comp in entry.components() {
         match comp {
             Component::ParentDir => {
                 if stack.pop().is_none() {
-                    // Trying to go above the root.
                     return Err(CoreError::BadRequest(format!(
                         "archive entry escapes slot directory: {entry_path}"
                     )));
@@ -205,10 +169,6 @@ fn validate_entry_path(root: &Path, entry_path: &str) -> Result<PathBuf> {
     Ok(resolved)
 }
 
-// ---------------------------------------------------------------------------
-// Unpack ZIP
-// ---------------------------------------------------------------------------
-
 /// Unpack a `.zip` archive into `slot_dir`, enforcing slot confinement.
 pub fn unpack_zip(archive: &Path, slot_dir: &Path) -> Result<()> {
     let file = std::fs::File::open(archive).map_err(CoreError::Io)?;
@@ -221,21 +181,18 @@ pub fn unpack_zip(archive: &Path, slot_dir: &Path) -> Result<()> {
             .map_err(|e| CoreError::BadRequest(format!("zip entry error: {e}")))?;
         let entry_name = entry.name().to_string();
 
-        // Skip directory entries.
         if entry_name.ends_with('/') {
             continue;
         }
 
         let dest = validate_entry_path(slot_dir, &entry_name)?;
 
-        // Reject symlinks.
         if entry.is_symlink() {
             return Err(CoreError::BadRequest(format!(
                 "archive contains symlink: {entry_name}"
             )));
         }
 
-        // Ensure parent directory exists.
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(CoreError::Io)?;
         }
@@ -247,24 +204,15 @@ pub fn unpack_zip(archive: &Path, slot_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Unpack tar.gz
-// ---------------------------------------------------------------------------
-
 /// Unpack a `.tar.gz` archive into `slot_dir`, enforcing slot confinement.
 pub fn unpack_tar_gz(archive: &Path, slot_dir: &Path) -> Result<()> {
     let file = std::fs::File::open(archive).map_err(CoreError::Io)?;
     let decoder = GzDecoder::new(file);
     let mut archive = tar::Archive::new(decoder);
 
-    // Unset permissions to avoid issues; we don't need executable bits from
-    // the archive.
     archive.set_unpack_xattrs(false);
-    // Don't follow symlinks — we detect and reject them.
     archive.set_overwrite(true);
 
-    // We need to iterate entries manually to enforce path validation before
-    // extraction.
     let entries = archive
         .entries()
         .map_err(|e| CoreError::BadRequest(format!("failed to read tar.gz entries: {e}")))?;
@@ -278,20 +226,15 @@ pub fn unpack_tar_gz(archive: &Path, slot_dir: &Path) -> Result<()> {
             .to_string_lossy()
             .to_string();
 
-        // Skip the top-level directory entry (if any).
         if entry_path.is_empty() || entry_path == "./" {
             continue;
         }
-        // Strip a single leading directory component (common in tarballs
-        // that wrap everything in `plugin-name-1.0.0/`).
         let stripped = match entry_path.strip_prefix("./") {
             Some(s) => s,
             None => &entry_path,
         };
-        // If there's a single top-level dir, skip it.
         let relative = if let Some((_top, rest)) = stripped.split_once('/') {
             if rest.is_empty() {
-                // This is the top-level dir entry itself.
                 continue;
             }
             rest
@@ -303,7 +246,6 @@ pub fn unpack_tar_gz(archive: &Path, slot_dir: &Path) -> Result<()> {
             continue;
         }
 
-        // Reject symlinks.
         let entry_type = entry.header().entry_type();
         if entry_type.is_symlink() {
             return Err(CoreError::BadRequest(format!(
@@ -327,10 +269,6 @@ pub fn unpack_tar_gz(archive: &Path, slot_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Unpack (dispatch)
-// ---------------------------------------------------------------------------
-
 /// Unpack a downloaded archive into `slot_dir` based on its detected format.
 pub fn unpack(archive: &Path, slot_dir: &Path, kind: ArchiveKind) -> Result<()> {
     match kind {
@@ -338,10 +276,6 @@ pub fn unpack(archive: &Path, slot_dir: &Path, kind: ArchiveKind) -> Result<()> 
         ArchiveKind::TarGz => unpack_tar_gz(archive, slot_dir),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -384,7 +318,6 @@ mod tests {
         std::fs::create_dir_all(&slot).unwrap();
         let archive_path = dir.join("evil.zip");
 
-        // Create a zip that tries to write outside the slot.
         let zip_file = std::fs::File::create(&archive_path).unwrap();
         let mut zip = zip::ZipWriter::new(zip_file);
         zip.start_file(

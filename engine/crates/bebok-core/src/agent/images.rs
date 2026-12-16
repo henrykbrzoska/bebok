@@ -1,21 +1,3 @@
-//! Shared image-attachment validation (single source of truth, Pakiet C3).
-//!
-//! Used by `POST /session/{id}/prompt` (`bebok-server::services::turn`),
-//! the `task` tool and the `fleet` tool. Limits:
-//! - max 5 images per prompt (`MAX_IMAGES_PER_PROMPT`)
-//! - max 5 MiB decoded per image (`MAX_IMAGE_BYTES`)
-//! - MIME allow-list png/jpeg/webp/gif (`ALLOWED_IMAGE_TYPES`)
-//!
-//! Validation is *payload-based*, not client-trust-based: the base64 is
-//! strictly decoded, the decoded byte length is checked, and the magic bytes
-//! must match the declared `media_type`. A JPEG relabelled `image/png` is
-//! rejected instead of being forwarded to the provider.
-//!
-//! For PNG images, non-critical metadata chunks (tEXt, iTXt, zTXt, gAMA,
-//! etc.) are stripped before sending to the provider. Some providers (e.g.
-//! Xiaomi) reject PNGs containing AIGC metadata in tEXt chunks. Only the
-//! critical chunks (IHDR, PLTE, IDAT, IEND) are kept.
-
 use serde::Deserialize;
 
 /// Max images per prompt (client `MAX_IMAGES` mirrors this).
@@ -23,8 +5,6 @@ pub const MAX_IMAGES_PER_PROMPT: usize = 5;
 /// Max decoded bytes per image (5 MiB; client `MAX_IMAGE_BYTES` mirrors this).
 pub const MAX_IMAGE_BYTES: usize = 5 * 1024 * 1024;
 /// Max base64 chars per image: `ceil(5 MiB / 3) * 4 = 6_990_508`.
-/// Cheap pre-decode guard so an oversized payload is rejected before it is
-/// materialized as `Vec<u8>` (the authoritative limit is `MAX_IMAGE_BYTES`).
 pub const MAX_IMAGE_BASE64_LEN: usize = 6_990_508;
 /// Allowed image MIME types (client `ACCEPTED_IMAGE_TYPES` mirrors this).
 pub const ALLOWED_IMAGE_TYPES: &[&str] = &["image/png", "image/jpeg", "image/webp", "image/gif"];
@@ -41,21 +21,14 @@ pub struct AgentImageInput {
 }
 
 /// Pre-flight capability check: does this model accept image input?
-///
-/// The embedded model catalog is authoritative for known models. Unknown
-/// models use the catalog's permissive fallback and are never blocked.
 pub fn model_supports_images(model: &str) -> bool {
     bebok_llm::ModelCatalog::global().get(model).supports_images
 }
 
-/// Strip ASCII whitespace (clients may wrap base64 across lines).
 fn squeeze(input: &str) -> String {
     input.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-/// Strict base64 decode (standard alphabet, `=` padding). Returns `None` for
-/// any non-alphabet byte, bad padding, or a length that is not a multiple of 4.
-/// Hand-rolled to avoid a new dependency for one call site.
 fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let bytes = input.as_bytes();
     if !bytes.len().is_multiple_of(4) {
@@ -74,7 +47,6 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
     for (i, chunk) in bytes.chunks(4).enumerate() {
         let last = (i + 1) * 4 == bytes.len();
-        // Padding is positional: 0/1/2 trailing `=` in the final chunk only.
         let pad = if chunk[3] == b'=' {
             if chunk[2] == b'=' { 2 } else { 1 }
         } else {
@@ -98,8 +70,6 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Base64-encode a byte slice (standard alphabet with `=` padding).
-/// Hand-rolled to stay dependency-free.
 fn encode_base64(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
@@ -124,7 +94,6 @@ fn encode_base64(input: &[u8]) -> String {
     out
 }
 
-/// Detect the image type from magic bytes (payload-based, not client-declared).
 fn detect_image_type(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
         return Some("image/png");
@@ -141,25 +110,9 @@ fn detect_image_type(bytes: &[u8]) -> Option<&'static str> {
     None
 }
 
-// ── PNG metadata stripping ──────────────────────────────────────────────────
-
-/// Critical PNG chunk types that must be preserved.
-/// Per the PNG spec, chunk types whose first letter is uppercase are critical.
 const CRITICAL_PNG_CHUNKS: &[&[u8; 4]] = &[b"IHDR", b"PLTE", b"IDAT", b"IEND"];
 
-/// Strip non-critical metadata chunks from a PNG byte stream.
-///
-/// PNG files consist of an 8-byte signature followed by chunks.
-/// Each chunk: `[4-byte length][4-byte type][data][4-byte CRC]`.
-///
-/// Critical chunks (IHDR, PLTE, IDAT, IEND) are always kept.
-/// Ancillary chunks (tEXt, iTXt, zTXt, gAMA, cHRM, sRGB, iCCP, sBIT,
-/// bKGD, hIST, pHYS, tIME, etc.) are dropped. This is safe per the PNG
-/// spec and strips AIGC / EXIF / author metadata that some providers reject.
-///
-/// Returns the cleaned PNG bytes, or `None` if the input is malformed.
 fn strip_png_metadata(png: &[u8]) -> Option<Vec<u8>> {
-    // PNG signature: 8 bytes.
     if png.len() < 8 {
         return None;
     }
@@ -168,17 +121,16 @@ fn strip_png_metadata(png: &[u8]) -> Option<Vec<u8>> {
     }
 
     let mut out = Vec::with_capacity(png.len());
-    out.extend_from_slice(&png[..8]); // signature
+    out.extend_from_slice(&png[..8]);
 
     let mut pos = 8;
     while pos + 8 <= png.len() {
         let len = u32::from_be_bytes([png[pos], png[pos + 1], png[pos + 2], png[pos + 3]]) as usize;
         let chunk_type = &png[pos + 4..pos + 8];
 
-        // Bounds check: 4 (len) + 4 (type) + len (data) + 4 (crc).
         let end = pos + 12 + len;
         if end > png.len() {
-            return None; // truncated chunk
+            return None;
         }
 
         let is_critical = CRITICAL_PNG_CHUNKS
@@ -188,7 +140,6 @@ fn strip_png_metadata(png: &[u8]) -> Option<Vec<u8>> {
         if is_critical {
             out.extend_from_slice(&png[pos..end]);
         }
-        // else: skip ancillary chunk (tEXt, iTXt, zTXt, gAMA, …)
 
         pos = end;
     }
@@ -196,8 +147,6 @@ fn strip_png_metadata(png: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// CRC-32 (ISO 3309) used by the PNG chunk checksums.
-/// Polynomial 0xEDB88320 (bit-reflected), same as zlib/png.
 #[cfg(test)]
 fn crc32(data: &[u8]) -> u32 {
     let mut table = [0u32; 256];
@@ -228,47 +177,30 @@ fn make_chunk(chunk_type: &[u8; 4], data: &[u8]) -> Vec<u8> {
     chunk
 }
 
-/// Minimal deflate wrapper (stored/raw block, no compression).
 #[cfg(test)]
 fn deflate_minimal(data: &[u8]) -> Vec<u8> {
     let len = data.len() as u16;
     let nlen = !len;
     let mut out = Vec::with_capacity(5 + data.len());
-    out.push(0x08); // BFINAL=1, BTYPE=00 (stored)
+    out.push(0x08);
     out.extend_from_slice(&len.to_le_bytes());
     out.extend_from_slice(&nlen.to_le_bytes());
     out.extend_from_slice(data);
     out
 }
 
-// ── Validation entry point ──────────────────────────────────────────────────
-
 /// Validate raw image attachments into session `Part::Image` values.
-///
-/// - Strips a `data:<mime>;base64,` prefix when present (adopts the MIME
-///   when the field is empty).
-/// - Skips entries with empty data (after strip + trim).
-/// - Rejects disallowed MIME types, invalid base64, payloads whose decoded
-///   size exceeds 5 MB, and payloads whose magic bytes disagree with the
-///   declared MIME. More than 5 images is rejected too.
-/// - For PNG images, strips non-critical metadata chunks (tEXt, gAMA, etc.)
-///   before re-encoding to base64. Some providers reject PNGs containing AIGC
-///   metadata.
-/// - Errors are human-readable (`5 MB` / `images` appear verbatim) so the
-///   HTTP layer can map them to 400 and the tools can surface them.
 pub fn validate_agent_images(
     images: Vec<AgentImageInput>,
 ) -> Result<Vec<crate::session::Part>, String> {
     let mut out = Vec::new();
     for mut img in images {
         let mut data = img.data.trim().to_string();
-        // Accept a data: URL prefix: data:<mime>;base64,<payload>.
         if let Some(rest) = data.strip_prefix("data:")
             && let Some(comma) = rest.find(',')
         {
             let (meta, payload) = rest.split_at(comma);
             let payload = payload[1..].trim().to_string();
-            // Adopt the MIME from the prefix when the field is empty.
             if img.media_type.trim().is_empty() {
                 img.media_type = meta.split(';').next().unwrap_or("").trim().to_string();
             }
@@ -276,7 +208,7 @@ pub fn validate_agent_images(
         }
         data = squeeze(&data);
         if data.is_empty() {
-            continue; // skip empty data
+            continue;
         }
         let name = img
             .name
@@ -322,14 +254,11 @@ pub fn validate_agent_images(
             Some(_) => {}
         }
 
-        // Strip non-critical PNG metadata chunks (tEXt with AIGC, gAMA, etc.)
-        // and re-encode to base64. This fixes rejections from providers (e.g.
-        // Xiaomi) that choke on ancillary PNG metadata.
         let final_data = if media_type == "image/png" {
             if let Some(clean) = strip_png_metadata(&decoded) {
                 encode_base64(&clean)
             } else {
-                data // malformed PNG; keep original — validation will catch it later
+                data
             }
         } else {
             data
@@ -347,13 +276,9 @@ pub fn validate_agent_images(
 /// Minimal, decodable image payloads for tests (real magic bytes).
 #[cfg(test)]
 pub mod fixtures {
-    /// 1x1 PNG (68 bytes, valid PNG signature).
     pub const PNG_1X1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
-    /// Minimal JPEG: SOI + APP0/JFIF header + EOI (22 bytes).
     pub const JPEG_MIN: &str = "/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==";
-    /// Minimal GIF89a header + trailer (44 bytes).
     pub const GIF_MIN: &str = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==";
-    /// Minimal RIFF/WEBP header (18 bytes).
     pub const WEBP_MIN: &str = "UklGRhoAAABXRUJQVlA4IA==";
 }
 
@@ -412,7 +337,6 @@ mod tests {
                 media_type, data, ..
             } => {
                 assert_eq!(media_type, "image/png");
-                // data may differ from original if metadata was stripped
                 assert!(!data.is_empty());
             }
             other => panic!("expected image part, got {other:?}"),
@@ -421,7 +345,6 @@ mod tests {
 
     #[test]
     fn decoded_size_limit_is_authoritative() {
-        // Valid base64 whose decoded size exceeds 5 MiB.
         let big = "A".repeat((MAX_IMAGE_BYTES / 3 + 2) * 4);
         let err = validate_agent_images(vec![img("image/png", &big)]).unwrap_err();
         assert!(err.contains("max 5 MB"), "{err}");
@@ -429,7 +352,6 @@ mod tests {
 
     #[test]
     fn mime_spoof_rejected_by_magic_bytes() {
-        // A JPEG payload declared as PNG must not reach the provider.
         let err = validate_agent_images(vec![img("image/png", JPEG_MIN)]).unwrap_err();
         assert!(err.contains("declares 'image/png'"), "{err}");
         assert!(err.contains("'image/jpeg'"), "{err}");
@@ -437,7 +359,6 @@ mod tests {
 
     #[test]
     fn non_image_payload_rejected() {
-        // "eA==" decodes to the single byte 'x' - valid base64, not an image.
         let err = validate_agent_images(vec![img("image/png", "eA==")]).unwrap_err();
         assert!(
             err.contains("not a valid png/jpeg/webp/gif payload"),
@@ -471,41 +392,22 @@ mod tests {
         assert!(!model_supports_images("deepseek/deepseek-chat"));
         assert!(!model_supports_images("deepseek-reasoner"));
         assert!(!model_supports_images("groq/llama-3.3-70b-versatile"));
-        assert!(model_supports_images("zai/glm-4.6"));
+        assert!(model_supports_images("openrouter/z-ai/glm-5.3-flash"));
         assert!(model_supports_images("openai/gpt-4o"));
         assert!(model_supports_images("anthropic/claude-sonnet-4-5"));
-        // This nested OpenRouter id is catalog data and does not rely on a
-        // recognizable model-name fragment.
         assert!(model_supports_images("openrouter/acme/custom-vision"));
-        // Unknown/custom models retain the permissive fallback.
         assert!(model_supports_images("my-custom-local-model"));
     }
 
-    // ── PNG metadata stripping tests ────────────────────────────────────
-
-    /// Build a PNG with an ancillary tEXt chunk containing AIGC metadata,
-    /// then verify it is stripped while the image remains valid.
     fn make_png_with_text_chunk(text: &[u8]) -> Vec<u8> {
-        // Minimal valid IHDR (1x1, 8-bit RGB).
-        let ihdr_data: [u8; 13] = [
-            0, 0, 0, 1, // width = 1
-            0, 0, 0, 1, // height = 1
-            8, // bit depth
-            2, // color type = RGB
-            0, // compression = deflate
-            0, // filter = adaptive
-            0, // interlace = none
-        ];
+        let ihdr_data: [u8; 13] = [0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0];
         let ihdr = make_chunk(b"IHDR", &ihdr_data);
 
-        // tEXt chunk: keyword\0text
         let mut text_data = b"Description".to_vec();
         text_data.push(0);
         text_data.extend_from_slice(text);
         let text_chunk = make_chunk(b"tEXt", &text_data);
 
-        // Minimal IDAT: deflate-compressed 1x1 RGB (all zero).
-        // Raw: filter byte 0 + 3 bytes RGB = [0, 0, 0, 0]
         let raw = [0, 0, 0, 0];
         let compressed = deflate_minimal(&raw);
         let idat = make_chunk(b"IDAT", &compressed);
@@ -527,10 +429,8 @@ mod tests {
         let original_len = png.len();
         let cleaned = strip_png_metadata(&png).expect("strip should succeed");
 
-        // The cleaned PNG should be smaller (tEXt chunk removed).
         assert!(cleaned.len() < original_len, "cleaned should be shorter");
 
-        // IHDR, IDAT, IEND should still be present.
         assert!(
             cleaned.windows(4).any(|w| w == b"IHDR"),
             "IHDR must be present"
@@ -544,7 +444,6 @@ mod tests {
             "IEND must be present"
         );
 
-        // tEXt should be gone.
         assert!(
             !cleaned.windows(4).any(|w| w == b"tEXt"),
             "tEXt must be stripped"
@@ -553,8 +452,6 @@ mod tests {
 
     #[test]
     fn validate_strips_aigc_metadata_before_provider() {
-        // Build a PNG with "AIGC" tEXt metadata and verify the output
-        // base64 differs from input (metadata was stripped).
         let aigc_png = make_png_with_text_chunk(b"AIGC\x00generated");
         let original_b64 = encode_base64(&aigc_png);
         let out = validate_agent_images(vec![img("image/png", &original_b64)])
@@ -563,7 +460,6 @@ mod tests {
         match &out[0] {
             crate::session::Part::Image { data, .. } => {
                 assert_ne!(data, &original_b64, "base64 should differ after stripping");
-                // The output should decode to a valid PNG without tEXt.
                 let decoded = decode_base64(data).unwrap();
                 assert!(
                     !decoded.windows(4).any(|w| w == b"tEXt"),

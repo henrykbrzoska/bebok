@@ -1,9 +1,3 @@
-/**
- * Code intelligence card specs: the toggles persist a
- * `{ <section>: { enabled } }` config delta via `PUT /config` and mirror the
- * resolved config back into the row state; the regenerate buttons call the
- * dedicated endpoints and surface cache counts when they succeed.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -16,8 +10,8 @@ import { SettingsStore } from './settings.store';
 function configResponse(sections?: Record<string, unknown>): ConfigResponse {
   return {
     config: {
-      model: 'zai/glm-4.6',
-      provider: 'zai',
+      model: 'opencode/glm-4.6',
+      provider: 'opencode',
       max_tokens: 4096,
       models: {},
       permission: { rules: [] },

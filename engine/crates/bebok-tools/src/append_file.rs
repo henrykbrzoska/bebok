@@ -5,10 +5,6 @@ use crate::pathguard::resolve_in_root;
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Append text to a file (creating it if needed) without rewriting the rest.
-///
-/// Portable replacement for `>>` redirection via the `bash` tool. Useful for
-/// growing logs/manifests where a full `write_file` would mean re-sending the
-/// entire content through the model.
 pub struct AppendFile;
 
 #[async_trait]

@@ -102,8 +102,6 @@
   font-size: var(--fs-13);
 }
 
-/* --- Status row (F2-2: connecting / live / error) ---------------------- */
-
 .status-row {
   display: flex;
   align-items: center;
@@ -146,7 +144,6 @@
 }
 
 .status-row app-status-dot {
-  /* The dot component inherits this color for its label. */
   font-size: var(--fs-11-5);
 }
 
@@ -171,8 +168,6 @@
   color: var(--text-muted);
   font-style: italic;
 }
-
-/* --- Project directory card -------------------------------------------- */
 
 .row {
   display: flex;
@@ -351,7 +346,6 @@
   overflow-wrap: anywhere;
 }
 
-/* F5-7: recent-project chips under the directory input. */
 .recent-row {
   display: flex;
   flex-direction: column;
@@ -385,8 +379,6 @@
   color: var(--text);
 }
 
-/* WP-GIT (F6-16): worktree-removal offer next to the armed delete confirm,
-   and the transient "worktree removed" notice. */
 .worktree-check {
   display: inline-flex;
   align-items: center;
@@ -410,7 +402,6 @@
   font-size: var(--fs-12);
 }
 
-/* --- Global mode card -------------------------------------------------- */
 .global-mode-card {
   margin-top: var(--space-16);
   border-color: var(--accent);

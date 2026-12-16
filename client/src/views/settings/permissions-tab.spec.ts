@@ -1,7 +1,3 @@
-/**
- * Permissions tab specs - WP-BROWSER2 (F7-6): the "Browser display" control
- * reads `config.browser.display` and saves it to the *global* config layer.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -45,8 +41,8 @@ function safetyResponse(
 function configResponse(browser?: Record<string, unknown>): ConfigResponse {
   return {
     config: {
-      model: 'zai/glm-4.6',
-      provider: 'zai',
+      model: 'opencode/glm-4.6',
+      provider: 'opencode',
       max_tokens: 4096,
       models: {},
       permission: { rules: [] },
@@ -279,7 +275,6 @@ describe('PermissionsTab - Tool safety (F7-7)', () => {
     expect(bash.querySelector('.default')!.textContent).toContain('Dangerous');
     expect(bash.querySelector('.override-badge')!.textContent).toContain('override');
     expect(bash.querySelector('[data-testid="safety-reset-bash"]')).not.toBeNull();
-    // A non-overridden row has no reset button.
     const fetch = caution.querySelector('[data-tool="fetch"]')!;
     expect(fetch.querySelector('button')).toBeNull();
     expect(root().querySelector('[data-testid="tool-safety-group-dangerous"]')).toBeNull();

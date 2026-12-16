@@ -1,15 +1,3 @@
-/**
- * Settings state (WP-SETTINGS / F2-22).
- *
- * The redesigned Settings screen is a left rail + a detail pane whose content
- * is a separate component per tab. All of them need the same loaded config and
- * the same save helpers, so the state that used to live inside `SettingsView`
- * moved here. The store is provided by `SettingsView` (not `root`), so it is
- * created with the screen and thrown away with it.
- *
- * Nothing here is new data logic: every save is still a `PUT /config` delta on
- * the engine, exactly as before.
- */
 
 import { Injectable, computed, inject, signal } from '@angular/core';
 
@@ -85,67 +73,40 @@ export class SettingsStore {
 
   readonly config = signal<ConfigResponse | null>(null);
 
-  /** Active tab of the left rail. */
   readonly tab = signal<SettingsTab>('providers');
 
-  /** Selected row inside a list+detail tab. */
   readonly selectedProvider = signal<string | null>(null);
   readonly selectedAgent = signal<string | null>(null);
   readonly selectedMcp = signal<string | null>(null);
   readonly selectedSkill = signal<string | null>(null);
   readonly selectedTool = signal<string | null>(null);
 
-  /** Native file pickers are only available in the Tauri desktop shell. */
   readonly isTauri = this.engine.isTauri;
-
-  // --- providers -----------------------------------------------------------
 
   readonly providers = signal<ProviderDraft[]>([]);
   readonly checkedModels = signal<Record<string, string[]>>({});
   readonly checkingProvider = signal<string | null>(null);
   readonly providerModelsError = signal<string | null>(null);
 
-  /**
-   * Per-provider API-key drafts. The stored key is NEVER bound into the DOM:
-   * the field starts empty and shows whether a key is configured, and only a
-   * non-empty draft replaces the saved value on save.
-   */
   readonly keyDrafts = signal<Record<string, string>>({});
 
-  // --- agents --------------------------------------------------------------
-
-  /** agent types with a per-type model override in `config.models`. */
   readonly agentTypes = ['code', 'ask', 'plan', 'debug', 'orchestrator'];
   readonly typeModels = signal<Record<string, string>>({});
   readonly systemPrompts = signal<Record<string, string>>({});
 
-  /** Parallel-agents fleet: enabled flag + editable member list. */
   readonly fleetEnabled = signal(false);
   readonly fleetMembers = signal<FleetMember[]>([]);
-  /** True while `POST /fleet/generate` is in flight. */
   readonly generatingFleet = signal(false);
-  /** Non-fatal note from the last generation (engine fell back to a default list). */
   readonly fleetNotice = signal<string | null>(null);
 
-  /** Validation error for the fleet list (null = valid). */
   readonly fleetError = signal<string | null>(null);
 
-  // --- tools ---------------------------------------------------------------
-
-  /** Every tool the engine exposes for this project (`GET /tools/list`). */
   readonly toolConfigs = signal<ResolvedTool[]>([]);
-  /** True while the tool list is being fetched. */
   readonly loadingTools = signal(false);
-  /** Tool-tab-local error (the global banner is reserved for config saves). */
   readonly toolsError = signal<string | null>(null);
 
-  // --- permissions ---------------------------------------------------------
-
   readonly rules = signal<PermissionRule[]>([]);
-  /** YOLO mode: auto-allow every tool call (dangerous). */
   readonly yolo = signal(false);
-
-  // --- appearance ----------------------------------------------------------
 
   readonly pythonPath = signal('');
   readonly python3Path = signal('');
@@ -158,26 +119,18 @@ export class SettingsStore {
   readonly dockerStatus = signal<DockerStatus | null>(null);
   readonly checkingDocker = signal(false);
 
-  // --- raw json ------------------------------------------------------------
-
   readonly rawTab = signal<'project' | 'global'>('project');
   readonly rawProjectText = signal('{}');
   readonly rawGlobalText = signal('{}');
   readonly rawProjectExists = signal(false);
   readonly rawGlobalExists = signal(false);
-  /** Scope keys of the raw layers (`project:<dir>` / `global`). */
   readonly rawProjectScope = signal('');
   readonly rawGlobalScope = signal('global');
 
-  /**
-   * Flat list of selectable models (`provider/model`): only usable providers
-   * (key resolvable or keyless, e.g. Ollama) and only non-blank model names.
-   */
   readonly availableModels = computed<string[]>(() =>
     selectableModels(this.providers()),
   );
 
-  /** MCP server entries from the raw `config.mcp` object. */
   readonly mcpConfig = computed<Record<string, McpServerConfig>>(() => {
     const raw = this.config()?.config?.mcp;
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
@@ -216,12 +169,8 @@ export class SettingsStore {
     }
   }
 
-  /** Fan a loaded `GET /config` response out into the per-tab signals. */
   applyConfig(cfg: ConfigResponse): void {
     this.config.set(cfg);
-    // WP-SEC redacts `api_key` server-side (null + `has_key`); drop it here too
-    // so an older engine's response can never put a key into the GUI state.
-    // `PUT /config` restores an unchanged null placeholder by provider name.
     this.providers.set((cfg.providers ?? []).map((p) => ({ ...p, api_key: null })));
     this.keyDrafts.set({});
     this.rules.set(readRules(cfg.config.permission));
@@ -238,8 +187,6 @@ export class SettingsStore {
           }))
         : [],
     );
-    // Surface (do not block on) fleet members whose model is not listed by
-    // any provider - they may fall back to another fleet model at runtime.
     if (this.fleetNotice() === null) {
       const warning = this.fleetModelWarning(this.fleetMembers());
       if (warning) {
@@ -268,7 +215,6 @@ export class SettingsStore {
     this.rawProjectScope.set(cfg.scopes?.project?.scope ?? '');
     this.rawGlobalScope.set(cfg.scopes?.global?.scope ?? 'global');
 
-    // Keep the list selections valid after a reload.
     if (!this.providers().some((p) => p.name === this.selectedProvider())) {
       this.selectedProvider.set(this.providers()[0]?.name ?? null);
     }
@@ -286,12 +232,6 @@ export class SettingsStore {
     }
   }
 
-  // --- provider actions ----------------------------------------------------
-
-  /**
-   * The providers list as it should be persisted: the saved key is kept unless
-   * the user typed a new one into the (always empty) key field.
-   */
   providersToPersist(): ProviderDraft[] {
     const drafts = this.keyDrafts();
     return this.providers().map((p) => {
@@ -312,7 +252,6 @@ export class SettingsStore {
     this.error.set(null);
     this.saved.set(null);
     try {
-      // Providers are global-only: one provider config for every project.
       await this.engine.putConfig(dir, { providers: this.providersToPersist() }, { scope: 'global' });
       this.saved.set(this.i18n.t('settings.savedProviders'));
       await this.reload();
@@ -329,17 +268,10 @@ export class SettingsStore {
     );
   }
 
-  /** Set one `extra` field of a provider (catalog-declared dynamic field). */
   updateProviderExtra(name: string, key: string, value: string): void {
     this.updateProviderExtraValue(name, key, value.trim().length === 0 ? undefined : value);
   }
 
-  /**
-   * Set one `extra` field to a raw JSON value. CLI providers need it: the
-   * engine reads `allow_write` as a bool, `timeout_secs` as a number and
-   * `args` as an array, so a string-only setter would write unusable config.
-   * `undefined`/`null` removes the key (the engine then uses its default).
-   */
   updateProviderExtraValue(name: string, key: string, value: unknown): void {
     this.providers.update((list) =>
       list.map((p) => {
@@ -381,12 +313,6 @@ export class SettingsStore {
     }
   }
 
-  /**
-   * Delete a provider and persist right away. The engine merges the stored
-   * list over its built-ins, so a built-in provider dropped here comes back
-   * with its defaults (stored key / endpoint / extras are gone); a custom
-   * provider disappears for good.
-   */
   async deleteProvider(name: string): Promise<void> {
     if (this.saving()) {
       return;
@@ -394,8 +320,6 @@ export class SettingsStore {
     this.removeProvider(name);
     await this.saveProviders();
   }
-
-  // --- agents actions ------------------------------------------------------
 
   setTypeModel(type: string, value: string): void {
     this.typeModels.update((m) => ({ ...m, [type]: value }));
@@ -450,10 +374,6 @@ export class SettingsStore {
     });
   }
 
-  /**
-   * First fleet member whose non-empty, non-`heavy` model is not in
-   * `availableModels()` (`provider/model`), as a localized warning - or null.
-   */
   private fleetModelWarning(
     members: readonly { name: string; model: string }[],
   ): string | null {
@@ -490,7 +410,6 @@ export class SettingsStore {
         model: m.model.trim(),
       }))
       .filter((m) => m.name.length > 0 || m.agent.length > 0 || m.model.length > 0);
-    // Unique non-empty names; agent required; model optional (empty = parent model).
     const seen = new Set<string>();
     for (const m of members) {
       if (!m.name) {
@@ -511,8 +430,6 @@ export class SettingsStore {
         return;
       }
     }
-    // Non-blocking: warn about models missing from every provider's list,
-    // but still save (the engine records the same as a context note).
     const modelWarning = this.fleetModelWarning(members);
     this.saving.set(true);
     this.error.set(null);
@@ -532,15 +449,6 @@ export class SettingsStore {
     }
   }
 
-  /**
-   * Ask the engine to propose fleet members from the configured providers
-   * (`POST /fleet/generate`). The reply only fills the editable list and flips
-   * the enable flag - nothing is persisted here, the user still presses Save
-   * (`PUT /config`) like before.
-   *
-   * One provider with a resolvable key is enough (the engine answers 400 on an
-   * empty pool); the pre-check below just avoids a pointless round-trip.
-   */
   async generateFleet(): Promise<void> {
     const dir = this.directory();
     if (!dir || this.saving() || this.generatingFleet()) {
@@ -576,8 +484,6 @@ export class SettingsStore {
     }
   }
 
-  // --- mcp / skills --------------------------------------------------------
-
   async toggleMcp(server: McpStatus, enabled: boolean): Promise<void> {
     const dir = this.directory();
     if (!dir) {
@@ -598,7 +504,6 @@ export class SettingsStore {
     }
   }
 
-  /** Persist one MCP server's command/args back into `config.mcp.<name>`. */
   async saveMcpServer(name: string, patch: Partial<McpServerConfig>): Promise<boolean> {
     const dir = this.directory();
     if (!dir || this.saving()) {
@@ -621,11 +526,6 @@ export class SettingsStore {
     }
   }
 
-  /**
-   * Create one MCP server (`POST /mcp`, with the `PUT /config` fallback in
-   * the engine client). Returns true on success so the tab can close its
-   * dialog; the error lands in the shared banner otherwise.
-   */
   async addMcpServer(name: string, server: McpServerConfig): Promise<boolean> {
     const dir = this.directory();
     if (!dir || this.saving()) {
@@ -648,7 +548,6 @@ export class SettingsStore {
     }
   }
 
-  /** Replace one MCP server definition (`PUT /mcp/{name}` + fallback). */
   async updateMcpServer(name: string, server: McpServerConfig): Promise<boolean> {
     const dir = this.directory();
     if (!dir || this.saving()) {
@@ -670,7 +569,6 @@ export class SettingsStore {
     }
   }
 
-  /** Remove one MCP server (`DELETE /mcp/{name}` + fallback). */
   async deleteMcpServer(name: string): Promise<boolean> {
     const dir = this.directory();
     if (!dir || this.saving()) {
@@ -717,13 +615,6 @@ export class SettingsStore {
     }
   }
 
-  // --- tools actions -------------------------------------------------------
-
-  /**
-   * `GET /tools/list` -> the per-tool rows of the Tools tab. Kept separate
-   * from `GET /config` because the list depends on the instance's live tool
-   * registry (MCP servers, plugins, conditional tools).
-   */
   async loadTools(): Promise<void> {
     const dir = this.directory();
     if (!dir || this.loadingTools()) {
@@ -744,11 +635,6 @@ export class SettingsStore {
     }
   }
 
-  /**
-   * Enable/disable one tool. Like `toggleSkill`, the save is a merge: every
-   * known tool keeps its current state and only the clicked one flips, so a
-   * project config this tab has not seen can never be wiped by accident.
-   */
   async toggleTool(name: string, enabled: boolean): Promise<void> {
     const dir = this.directory();
     if (!dir) {
@@ -768,7 +654,6 @@ export class SettingsStore {
     }
   }
 
-  /** Persist one tool's user-facing description (empty restores the default). */
   async saveToolDescription(name: string, description: string): Promise<void> {
     const dir = this.directory();
     if (!dir) {
@@ -786,7 +671,6 @@ export class SettingsStore {
     }
   }
 
-  /** Current per-tool state as a merge patch (all flags, no descriptions). */
   private toolsPatch(): Record<string, ToolConfigPatch> {
     const patch: Record<string, ToolConfigPatch> = {};
     for (const tool of this.toolConfigs()) {
@@ -809,8 +693,6 @@ export class SettingsStore {
       await this.loadTools();
     }
   }
-
-  // --- permissions ---------------------------------------------------------
 
   updateRule(index: number, patch: Partial<PermissionRule>): void {
     this.rules.update((list) => {
@@ -870,8 +752,6 @@ export class SettingsStore {
       this.saving.set(false);
     }
   }
-
-  // --- appearance ----------------------------------------------------------
 
   async saveRuntimes(): Promise<void> {
     const dir = this.directory();
@@ -945,7 +825,6 @@ export class SettingsStore {
     }
   }
 
-  /** Browse for a runtime executable with the native file picker (Tauri only). */
   async browseRuntime(
     field: 'python' | 'python3' | 'node' | 'php' | 'docker' | 'git',
   ): Promise<void> {
@@ -963,8 +842,6 @@ export class SettingsStore {
     };
     targets[field].set(picked);
   }
-
-  // --- raw json ------------------------------------------------------------
 
   rawText(): string {
     return this.rawTab() === 'project' ? this.rawProjectText() : this.rawGlobalText();
@@ -984,7 +861,6 @@ export class SettingsStore {
     this.saved.set(null);
   }
 
-  /** Save the active layer: the whole editor text replaces the stored scope. */
   async saveRaw(): Promise<void> {
     const dir = this.directory();
     if (!dir || this.saving()) {
@@ -1021,7 +897,6 @@ export class SettingsStore {
   }
 }
 
-/** Read `config.permission.rules` into a typed list (tolerant of junk). */
 function readRules(permission: unknown): PermissionRule[] {
   if (!permission || typeof permission !== 'object') {
     return [];

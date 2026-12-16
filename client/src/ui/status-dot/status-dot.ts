@@ -1,11 +1,3 @@
-/**
- * Status dot (WP-SHELL): a colored dot that is ALWAYS paired with a text
- * label - the design handoff forbids conveying status by color alone.
- *
- * `label` is required and rendered next to the dot; pass `labelHidden` only
- * for dense rails where the label would not fit, in which case it is still
- * exposed to assistive tech through `aria-label`/`title`.
- */
 
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 
@@ -99,9 +91,7 @@ export type StatusTone = 'success' | 'warning' | 'danger' | 'muted' | 'accent' |
   ],
 })
 export class StatusDot {
-  /** Required: the textual status shown next to the dot. */
   readonly label = input.required<string>();
   readonly tone = input<StatusTone>('muted');
-  /** Visually hide the label (still announced); use only in icon rails. */
   readonly labelHidden = input(false);
 }

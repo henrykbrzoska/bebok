@@ -1,19 +1,4 @@
 #!/usr/bin/env node
-// bump-version.mjs — set the release version in every manifest at once.
-//
-//   cd client && npm run version:bump -- 1.5.0
-//
-// Edits (all must agree, .github/workflows/release.yml preflight enforces it):
-//   client/package.json             "version"
-//   client/package-lock.json        root "version" + packages[""].version
-//   client/src-tauri/tauri.conf.json "version"   (used for bundle file names)
-//   client/src-tauri/Cargo.toml     [package] version
-//   client/src-tauri/Cargo.lock     bebok-desktop entry
-//   engine/Cargo.toml               [workspace.package] version
-//   engine/Cargo.lock               every workspace crate entry (bebok-*)
-//
-// Lockfiles are patched in place so `cargo build --locked` (used by the
-// release workflow) keeps working without a network round-trip.
 import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,14 +31,12 @@ function patch(path, fn) {
   console.log(`  * ${rel(path)}`);
 }
 
-// JSON files: string-replace the top-level "version" so formatting is preserved.
 function jsonTopLevelVersion(text) {
   const re = /^(\s*"version"\s*:\s*")([^"]+)(")/m;
   if (!re.test(text)) throw new Error('no top-level "version" field');
   return text.replace(re, `$1${version}$3`);
 }
 
-// TOML: version = "..." inside the given [section].
 function tomlSectionVersion(text, section) {
   const lines = text.split('\n');
   let inSection = false;
@@ -71,8 +54,6 @@ function tomlSectionVersion(text, section) {
   return lines.join('\n');
 }
 
-// Cargo.lock: bump `version` of the [[package]] entries whose name matches
-// (CRLF-safe: lockfiles may be checked out with Windows line endings).
 function cargoLockVersions(text, isWorkspaceCrate) {
   const re = /(\[\[package\]\]\r?\nname = "([^"]+)"\r?\nversion = ")[^"]*(")/g;
   let hits = 0;
@@ -85,7 +66,6 @@ function cargoLockVersions(text, isWorkspaceCrate) {
   return out;
 }
 
-// Workspace crate names from engine/crates/*/Cargo.toml.
 function engineCrateNames() {
   const engineToml = readFileSync(join(engineDir, 'Cargo.toml'), 'utf8');
   const names = new Set();
@@ -104,8 +84,6 @@ console.log(`bumping to ${version}`);
 
 patch(join(clientDir, 'package.json'), jsonTopLevelVersion);
 patch(join(clientDir, 'package-lock.json'), (text) => {
-  // root "version" (line 3) and packages[""].version — both are the first two
-  // "version" occurrences that sit directly under the root / "" package.
   const rootRe = /^(\{\s*\n\s*"name"\s*:\s*"[^"]*",\s*\n\s*"version"\s*:\s*")([^"]+)(")/;
   const pkgRe = /("packages"\s*:\s*\{\s*\n\s*""\s*:\s*\{\s*\n\s*"name"\s*:\s*"[^"]*",\s*\n\s*"version"\s*:\s*")([^"]+)(")/;
   if (!rootRe.test(text) || !pkgRe.test(text)) throw new Error('unexpected package-lock.json layout');

@@ -1,11 +1,3 @@
-//! SSH reverse tunnel for remote debug servers.
-//!
-//! `ssh -N -R <remote_port>:127.0.0.1:<local_port> <target>`: Xdebug on the
-//! remote host connects to its own `127.0.0.1:<remote_port>` and lands on the
-//! local DBGp listener - no inbound firewall rule or VPN-routable address on
-//! the developer's machine needed. Runs with `BatchMode=yes` (key / agent
-//! auth only; a password prompt would hang invisibly).
-
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,7 +14,6 @@ pub struct TunnelStatus {
     pub server: String,
     pub target: String,
     pub remote_port: u16,
-    /// `starting` | `up` | `failed` | `closed`.
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -140,9 +131,6 @@ pub fn spawn(
         {
             cmd.creation_flags(0x0800_0000);
         }
-        // `kill_on_drop` does not run when the engine is killed by a signal; an
-        // orphaned `ssh -R` would keep the remote port and make every later
-        // tunnel fail with "remote port forwarding failed".
         #[cfg(target_os = "linux")]
         // SAFETY: prctl is async-signal-safe and touches no Rust state.
         unsafe {

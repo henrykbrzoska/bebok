@@ -1,7 +1,3 @@
-/**
- * F5-3/F5-4: the one-time last-directory migration, `recent`'s sort+cap, and
- * the directory-picker platform strategy.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -81,8 +77,6 @@ describe('ProjectsStore (F5-3)', () => {
   });
 
   it('groups() sorts named groups alphabetically, keeps pinned/recent order within a group, and puts "Ungrouped" last', async () => {
-    // Already in the registry's own pinned -> recent -> name order (as the
-    // server would return it) - groups() must not re-sort within a bucket.
     const projects = [
       entry('pinned', null, 'pinned', { group: 'Zeta', pinned: true }),
       entry('newer', 20, 'newer', { group: 'Zeta' }),
@@ -99,7 +93,6 @@ describe('ProjectsStore (F5-3)', () => {
     expect(groups.map((g) => g.name)).toEqual(['alpha', 'Zeta', null]);
 
     const zeta = groups.find((g) => g.name === 'Zeta')!;
-    // Same pinned -> recent -> name order the registry itself returns, just filtered into the bucket.
     expect(zeta.projects.map((p) => p.id)).toEqual(['pinned', 'newer', 'older', 'never']);
 
     const ungrouped = groups.find((g) => g.name === null)!;

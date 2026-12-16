@@ -1,5 +1,3 @@
-//! Model capabilities and prices sourced from the vendored models.dev snapshot.
-
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -21,8 +19,6 @@ pub struct ModelCapabilities {
 impl Default for ModelCapabilities {
     fn default() -> Self {
         Self {
-            // Unknown and custom models remain usable. The provider is the
-            // authority when no catalog record exists.
             supports_images: true,
             supports_tools: true,
             supports_thinking: false,
@@ -165,8 +161,6 @@ impl ModelCatalog {
         if let Some(entry) = self.models.get(&key) {
             return Some(entry);
         }
-        // Unprefixed model ids are accepted when they identify one snapshot
-        // entry uniquely. This preserves existing callers such as cost.rs.
         let suffix = format!("/{key}");
         let mut matches = self
             .models

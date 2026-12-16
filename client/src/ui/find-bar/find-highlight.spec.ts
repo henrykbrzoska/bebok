@@ -1,8 +1,3 @@
-/**
- * DOM helpers of the find bar: the `<mark class="find-hit">` fallback must be
- * reversible (text restored, nodes merged) and must never throw on a missing
- * API or an out-of-range slice.
- */
 
 import {
   FIND_HIT_CLASS,
@@ -12,8 +7,6 @@ import {
   wrapRangesWithMarks,
 } from './find-highlight';
 
-/** Hosts created by a test; removed afterwards (never clear `document.body`,
- * the Jasmine HTML reporter lives there and would break on teardown). */
 const mounted: HTMLElement[] = [];
 
 function host(text: string): { root: HTMLElement; node: Text } {

@@ -1,30 +1,3 @@
-//! WP-DELEGATION (F8-2): shared sub-agent runner + supervision plumbing.
-//!
-//! Before this module the `task` and `fleet` tools each carried their own
-//! copy of "create child session -> register task -> run turn -> persist
-//! outcome -> `task.ended`". Both now build a [`ChildSpec`] and call
-//! [`run_child`], which adds three things on top of the old sequence:
-//!
-//! * **Concurrency cap** - a per-session [`SlotGate`] sized by
-//!   `delegation.max_concurrent`. A child registers (and is announced with
-//!   `task.started`) immediately, but its turn loop only starts once a slot is
-//!   free; until then it is `queued` (visible as such in the Agents panel).
-//! * **Live progress** - a bus subscriber per child turns the child's own
-//!   `message.*` events into `task.progress` events on the *parent* session,
-//!   throttled to at most one per second per child ([`ProgressThrottle`]).
-//!   Each carries the last tool called, a one-line summary and token totals,
-//!   so the Agents panel, the transcript viewer and the parent's tool row can
-//!   show what a child is doing without opening its transcript.
-//! * **Result capture** - background children (`task` with
-//!   `background: true`) push a [`TaskResult`] onto the parent so `task_wait`
-//!   / `task_status` can hand it to the model later.
-//!
-//! Abort propagation: every child token is `ctx.abort.child_token()`, so
-//! cancelling the parent turn cancels every running or queued child via
-//! tokio's token tree. `task_cancel` cancels one child token only.
-//! The HTTP route `POST /session/{id}/task/{taskID}/abort` cancels both
-//! the child and the parent turn.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,14 +9,8 @@ use crate::event::{Event, EventBus};
 use crate::session::{Message, Part, Role, ToolState};
 use crate::store::{ChildTask, InstanceStore, SessionState, TaskResult};
 
-// ---------------------------------------------------------------------------
-// Concurrency gate
-// ---------------------------------------------------------------------------
-
 /// Counting gate with a *dynamic* limit: the cap is passed on every acquire,
 /// so a `delegation.max_concurrent` change applies to the next child without
-/// rebuilding anything. Unlike a `tokio::sync::Semaphore` it cannot be
-/// over-subscribed by lowering the limit while permits are out.
 pub struct SlotGate {
     running: std::sync::Mutex<usize>,
     freed: Notify,
@@ -63,12 +30,10 @@ impl SlotGate {
         }
     }
 
-    /// Number of slots currently held.
     pub fn running(&self) -> usize {
         *self.running.lock().unwrap()
     }
 
-    /// Non-blocking attempt to take a slot under `max`.
     pub fn try_acquire(&self, max: usize) -> bool {
         let mut n = self.running.lock().unwrap();
         if *n < max.max(1) {
@@ -79,12 +44,8 @@ impl SlotGate {
         }
     }
 
-    /// Wait until a slot under `max` is free, or `abort` fires (returns
-    /// `false` in that case, holding nothing).
     pub async fn acquire(&self, max: usize, abort: &CancellationToken) -> bool {
         loop {
-            // Arm the wake-up *before* checking, so a release that happens
-            // between the check and the await is not lost.
             let notified = self.freed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
@@ -98,7 +59,6 @@ impl SlotGate {
         }
     }
 
-    /// Give a slot back and wake one waiter.
     pub fn release(&self) {
         let mut n = self.running.lock().unwrap();
         *n = n.saturating_sub(1);
@@ -106,10 +66,6 @@ impl SlotGate {
         self.freed.notify_one();
     }
 
-    /// Force the held-slot count to `held` (the number of children that are
-    /// really running) and wake every waiter. Used by the fleet revive
-    /// action to recover slots leaked by a child that died without releasing
-    /// its permit. Returns the previous count.
     pub fn reconcile(&self, held: usize) -> usize {
         let mut n = self.running.lock().unwrap();
         let before = *n;
@@ -120,30 +76,19 @@ impl SlotGate {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Progress
-// ---------------------------------------------------------------------------
-
 /// Minimum gap between two `task.progress` events of one child.
 pub const PROGRESS_MIN_GAP: Duration = Duration::from_secs(1);
 
 /// What to do with a progress trigger (pure; testable without a runtime).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThrottleAction {
-    /// Enough time has passed: emit right away.
     EmitNow,
-    /// Too soon: emit at the given instant (a trailing edge). Only returned
-    /// once per burst - later triggers in the same window get `Pending`.
     Defer(std::time::Instant),
-    /// A trailing emit is already scheduled; nothing to do.
     Pending,
 }
 
 /// Leading + trailing throttle: the first trigger after a quiet period emits
 /// immediately, further triggers inside `min_gap` collapse into one trailing
-/// emit at `last + min_gap`. Nothing is ever dropped silently - the trailing
-/// emit always reflects the newest state because the emitter re-reads the
-/// transcript when it fires.
 #[derive(Debug)]
 pub struct ProgressThrottle {
     min_gap: Duration,
@@ -160,7 +105,6 @@ impl ProgressThrottle {
         }
     }
 
-    /// Register a trigger at `now`.
     pub fn mark(&mut self, now: std::time::Instant) -> ThrottleAction {
         if self.pending {
             return ThrottleAction::Pending;
@@ -177,7 +121,6 @@ impl ProgressThrottle {
         }
     }
 
-    /// The deferred emit fired at `now`.
     pub fn emitted(&mut self, now: std::time::Instant) {
         self.last_emit = Some(now);
         self.pending = false;
@@ -192,32 +135,20 @@ impl ProgressThrottle {
 /// `task.progress` and of `AgentEntry.progress`).
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct TaskProgress {
-    /// Name of the most recent tool call in the child's transcript.
     #[serde(rename = "lastTool", skip_serializing_if = "Option::is_none")]
     pub last_tool: Option<String>,
-    /// `pending` | `running` | `completed` | `error` of that call.
     #[serde(rename = "lastToolState", skip_serializing_if = "Option::is_none")]
     pub last_tool_state: Option<String>,
-    /// Last non-empty line of the child's latest assistant text (<= 160 chars).
     pub summary: String,
-    /// Total tool calls so far.
     #[serde(rename = "toolCalls")]
     pub tool_calls: usize,
-    /// Assistant messages so far (LLM round-trips).
     pub steps: usize,
-    /// Set when the last [`LOOP_WINDOW`] closed calls repeat one
-    /// normalized call [`LOOP_MIN_REPEAT`] or more times.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub looping: Option<LoopHit>,
-    /// Set when the child reads a lot of distinct paths without advancing
-    /// (no write/edit/bash in the tail).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wandering: Option<WanderHit>,
-    /// `looping` / `wandering` markers, in detection order. Empty when clean.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub flags: Vec<String>,
-    /// `ok` | `looping` | `wandering`. Skipped when `ok` so clean payloads
-    /// stay byte-identical to before supervision signals existed.
     #[serde(default = "default_verdict", skip_serializing_if = "is_ok_verdict")]
     pub verdict: String,
 }
@@ -277,7 +208,6 @@ pub struct WanderHit {
     pub read_ratio: f32,
 }
 
-/// Tools whose calls count as *reads* (inspection) for wandering.
 const READ_TOOLS: &[&str] = &[
     "read_file",
     "head",
@@ -298,7 +228,6 @@ const READ_TOOLS: &[&str] = &[
     "grep",
 ];
 
-/// Tools whose calls count as *advancing* (mutating) for wandering.
 const ADVANCE_TOOLS: &[&str] = &["write_file", "edit_file", "append_file", "sed", "bash"];
 
 fn str_field(input: &Value, key: &str) -> Option<String> {
@@ -308,9 +237,6 @@ fn str_field(input: &Value, key: &str) -> Option<String> {
         .map(|s| s.to_string())
 }
 
-/// Normalize one tool call to a grouping key: path tools collapse to their
-/// path/file (`read_file` also pins the offset, `bash` to its command);
-/// anything else falls back to canonical JSON of the input.
 fn normalize_call(name: &str, input: &Value) -> String {
     if name == "bash" {
         let cmd = input
@@ -335,19 +261,12 @@ fn normalize_call(name: &str, input: &Value) -> String {
     }
 }
 
-/// Pure supervision detector over closed `(tool name, input)` calls in
-/// transcript order. Single pass, O(n). Returns
-/// `(looping, wandering, flags, verdict)`.
 fn analyze_supervision(
     calls: &[(String, Value)],
 ) -> (Option<LoopHit>, Option<WanderHit>, Vec<String>, String) {
-    // Looping: group the last LOOP_WINDOW calls by normalized key.
     let mut looping = None;
     let window_start = calls.len().saturating_sub(LOOP_WINDOW);
     {
-        // Small fixed scan: at most LOOP_WINDOW distinct keys, each counted
-        // by one pass over the window - O(LOOP_WINDOW^2) worst case on a
-        // tiny constant, no allocation beyond the keys.
         let mut keys: Vec<(String, String, usize)> = Vec::new();
         for (name, input) in &calls[window_start..] {
             let key = normalize_call(name, input);
@@ -367,8 +286,6 @@ fn analyze_supervision(
         }
     }
 
-    // Wandering: distinct normalized paths read vs. all closed calls, plus
-    // no advancing call in the tail.
     let mut wandering = None;
     {
         let total = calls.len();
@@ -472,7 +389,6 @@ fn truncate_chars(s: &str, max: usize) -> String {
     out
 }
 
-/// Progress event payload for one child (`task.progress` on the parent).
 async fn progress_properties(child: &SessionState, task: &ChildTask) -> Value {
     let messages = child.messages_snapshot().await;
     let meta = child.meta_snapshot().await;
@@ -507,7 +423,6 @@ pub async fn emit_progress(
 
 /// F9-7: decides when a progress *row* (a transcript line, not an SSE
 /// event) is due: on the first tool call, then every
-/// [`status_rows::PROGRESS_ROW_EVERY`]. Pure, so it is unit-testable.
 #[derive(Debug)]
 pub struct MilestoneTracker {
     first_tool_seen: bool,
@@ -524,7 +439,6 @@ impl MilestoneTracker {
         }
     }
 
-    /// Whether a row should be written for the given progress at `now`.
     pub fn due(&mut self, progress: &TaskProgress, now: std::time::Instant) -> bool {
         if !self.first_tool_seen && progress.tool_calls > 0 {
             self.first_tool_seen = true;
@@ -537,9 +451,7 @@ impl MilestoneTracker {
                 true
             }
             Some(_) => false,
-            // Nothing happened yet: no row, no clock.
             None if progress.tool_calls == 0 && progress.steps == 0 => false,
-            // The child answered without a tool: start the clock silently.
             None => {
                 self.last_row = Some(now);
                 false
@@ -550,7 +462,6 @@ impl MilestoneTracker {
 
 /// Follow `child`'s own bus events and re-publish them as throttled
 /// `task.progress` events on the parent until `stop` fires. Also writes
-/// the F9-7 progress rows into the parent transcript at milestones.
 pub fn spawn_progress_reporter(
     bus: EventBus,
     child: Arc<SessionState>,
@@ -565,8 +476,6 @@ pub fn spawn_progress_reporter(
         let mut throttle = ProgressThrottle::new(PROGRESS_MIN_GAP);
         let mut deadline: Option<tokio::time::Instant> = None;
         let mut milestones = MilestoneTracker::new(super::status_rows::PROGRESS_ROW_EVERY);
-        // Periodic tick so the "every ~60 s" row fires even when the child
-        // is quiet (a long build, a slow provider call).
         let mut tick = tokio::time::interval(Duration::from_secs(15));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -593,7 +502,6 @@ pub fn spawn_progress_reporter(
                             ev.session_id == child_id
                                 && (ev.kind == "message.part.updated" || ev.kind == "message.updated")
                         }
-                        // Fell behind the bus: treat it as "something changed".
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => true,
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     };
@@ -616,8 +524,6 @@ pub fn spawn_progress_reporter(
     })
 }
 
-/// Write a `task.progress` row into the parent transcript when a milestone
-/// is due (F9-7).
 async fn maybe_progress_row(
     bus: &EventBus,
     child: &Arc<SessionState>,
@@ -638,17 +544,11 @@ async fn maybe_progress_row(
     super::status_rows::push_status(bus, parent, "task.progress", text, Some(task)).await;
 }
 
-// ---------------------------------------------------------------------------
-// Depth
-// ---------------------------------------------------------------------------
-
 /// Nesting depth of `session_id` in the delegation tree (0 = a user session,
 /// 1 = its direct sub-agent, ...). Walks the persisted `parent` links, so it
-/// counts *nesting*, not how many siblings are running at the same time.
 pub async fn delegation_depth(store: &InstanceStore, session_id: uuid::Uuid) -> usize {
     let mut depth = 0;
     let mut current = session_id;
-    // Bounded walk: a corrupt cycle must not hang the tool.
     for _ in 0..16 {
         let Ok(meta) = store.session_meta(current).await else {
             break;
@@ -664,38 +564,24 @@ pub async fn delegation_depth(store: &InstanceStore, session_id: uuid::Uuid) -> 
     depth
 }
 
-// ---------------------------------------------------------------------------
-// Child runner
-// ---------------------------------------------------------------------------
-
 /// Everything needed to run one child to completion.
 pub struct ChildSpec {
     pub store: Arc<InstanceStore>,
     pub instance: Arc<crate::store::Instance>,
     pub parent: Arc<SessionState>,
-    /// Resolved preset, prompt already assembled.
     pub agent: super::preset::Agent,
-    /// Preset name as the model asked for it (`code`, `ask`, ...).
     pub agent_name: String,
     pub model: String,
-    /// Where the child's provider comes from. A CLI provider is built once the
-    /// child session exists, so its hooks get a token scoped to that session
-    /// (see [`crate::provider::ChildProvider`]).
     pub provider: crate::provider::ChildProvider,
-    /// Unique child name (already allocated on the parent).
     pub name: String,
     pub prompt: String,
     pub images: Vec<Part>,
-    /// Parent turn's abort token; the child gets a child token of it.
     pub parent_abort: CancellationToken,
     pub parent_session_id: String,
     pub directory: String,
     pub max_concurrent: usize,
     pub background: bool,
-    /// `task` | `fleet` - only used in messages.
     pub origin: &'static str,
-    /// Effective sampling params (resolved at spawn; see
-    /// `task_tool::resolve_subagent_sampling`).
     pub sampling: bebok_llm::Sampling,
 }
 
@@ -704,10 +590,8 @@ pub struct ChildOutcome {
     pub task_id: String,
     pub name: String,
     pub child_session_id: String,
-    /// `completed` | `error` | `aborted`.
     pub status: String,
     pub error: Option<String>,
-    /// Final assistant text (empty unless `completed`).
     pub text: String,
     pub input_tokens: u64,
     pub output_tokens: u64,
@@ -740,7 +624,6 @@ impl ChildOutcome {
 
 /// Prepared child: session created, task registered and announced. Split
 /// from [`run_child`] so a background `task` can return the task id to the
-/// model *before* the turn runs.
 pub struct PreparedChild {
     pub spec: ChildSpec,
     pub child: Arc<SessionState>,
@@ -750,7 +633,6 @@ pub struct PreparedChild {
 
 /// Create the child session, record the brief, claim its turn slot and
 /// register + announce it on the parent (`task.started`, status `queued` or
-/// `running` depending on whether a concurrency slot is free right now).
 pub async fn prepare_child(spec: ChildSpec) -> Result<PreparedChild, String> {
     let child = spec
         .store
@@ -780,9 +662,6 @@ pub async fn prepare_child(spec: ChildSpec) -> Result<PreparedChild, String> {
     let slot_now = spec.parent.child_slots().try_acquire(spec.max_concurrent);
     let status = if slot_now { "running" } else { "queued" };
 
-    // Only `task` spawns carry the prompt hash used for duplicate
-    // detection (`fleet` broadcast fans one prompt out to N members by
-    // design; `spec.origin` is "task" or "fleet").
     let prompt_for_hash = if spec.origin == "task" {
         Some(spec.prompt.as_str())
     } else {
@@ -808,7 +687,6 @@ pub async fn prepare_child(spec: ChildSpec) -> Result<PreparedChild, String> {
         Event::new("task.started", &spec.directory, &spec.parent_session_id)
             .with_properties(serde_json::to_value(&info).unwrap_or_default()),
     );
-    // F9-7: a visible line in the parent's chat, right away.
     super::status_rows::push_status(
         &spec.store.bus(),
         &spec.parent,
@@ -818,8 +696,6 @@ pub async fn prepare_child(spec: ChildSpec) -> Result<PreparedChild, String> {
     )
     .await;
 
-    // `prepare_child` took the slot when one was free; `run_child` takes it
-    // otherwise. Encode that in the status so `run_child` knows.
     Ok(PreparedChild {
         spec,
         child,
@@ -828,16 +704,6 @@ pub async fn prepare_child(spec: ChildSpec) -> Result<PreparedChild, String> {
     })
 }
 
-/// Run one child turn under the orchestrator watchdog. The watchdog loop
-/// (see `super::watchdog`) ticks every `watchdog_secs` and signals through
-/// a channel when the child loops, wanders or goes silent. On signal the
-/// turn is aborted and the child is respawned IN THE SAME SESSION (history
-/// is kept so the model sees it looped; the prompt gains a "change
-/// strategy" note) — a fresh session is used only when the child produced
-/// no ticks at all. A restart never takes a new `SlotGate` slot: the child
-/// keeps the one it already holds. After `max_restarts` the turn ends with
-/// an error for the orchestrator ("child X got stuck N times, take over
-/// yourself") instead of restarting.
 #[allow(clippy::too_many_arguments)]
 async fn run_child_turn_with_watchdog(
     spec: &ChildSpec,
@@ -853,13 +719,6 @@ async fn run_child_turn_with_watchdog(
     let watchdog_secs = spec.parent.config_snapshot().delegation.watchdog_secs;
 
     loop {
-        // One token per *attempt*, derived from the child's registered token.
-        // Cancelling the registered token (task_cancel, parent turn abort)
-        // still cascades into the attempt; cancelling the attempt on a
-        // watchdog restart must NOT touch the registered one, or the respawned
-        // turn would see an already-cancelled token and abort instantly —
-        // which turned every restart into a burn of `max_restarts` and a hard
-        // error for the orchestrator.
         let attempt_abort = abort.child_token();
         let stop = CancellationToken::new();
         let reporter = spawn_progress_reporter(
@@ -870,16 +729,11 @@ async fn run_child_turn_with_watchdog(
             stop.clone(),
         );
 
-        // Watchdog: snapshot tool_calls + steps + verdict each tick.
         let (wd_tx, mut wd_rx) = tokio::sync::mpsc::channel::<String>(1);
         let wd_done = stop.clone();
         let wd_child = child.clone();
         let wd_handle = tokio::spawn(super::watchdog::watchdog_loop(
             move || {
-                // Best-effort sync snapshot: the loop only needs counters.
-                // `activity` is read independently of the transcript lock (it
-                // is an atomic), so a contended transcript can no longer look
-                // like a silent child.
                 let activity = wd_child.activity();
                 let (tool_calls, steps, verdict) = match wd_child.try_read_messages_snapshot() {
                     Some(messages) => {
@@ -925,7 +779,6 @@ async fn run_child_turn_with_watchdog(
             r = &mut turn_fut => TurnEnd::Done(r),
             reason = wd_rx.recv() => match reason {
                 Some(reason) => TurnEnd::Restart(reason),
-                // Watchdog exited without a signal (child done).
                 None => TurnEnd::Done((&mut turn_fut).await),
             },
         };
@@ -935,8 +788,6 @@ async fn run_child_turn_with_watchdog(
         match end {
             TurnEnd::Done(r) => return r,
             TurnEnd::Restart(reason) => {
-                // Stop the stuck attempt before respawning. Only this
-                // attempt's token: the child keeps its identity and its slot.
                 attempt_abort.cancel();
                 if restarts >= max_restarts {
                     return Err(crate::error::CoreError::BadRequest(format!(
@@ -962,8 +813,6 @@ async fn run_child_turn_with_watchdog(
                     Some(info),
                 )
                 .await;
-                // Same session + strategy note (fresh session only
-                // when the child produced no ticks at all).
                 let had_ticks = child
                     .try_read_messages_snapshot()
                     .is_some_and(|m| !m.is_empty());
@@ -973,7 +822,6 @@ async fn run_child_turn_with_watchdog(
                     );
                     let _ = child.append_user_message(&note).await;
                 }
-                // The slot is kept (no new acquire); loop respawns the turn.
             }
         }
     }
@@ -981,7 +829,6 @@ async fn run_child_turn_with_watchdog(
 
 /// Run a prepared child to completion: wait for a slot if queued, stream
 /// progress, run the turn, persist the outcome, emit `task.ended`, and record
-/// the result on the parent when it was a background task.
 pub async fn run_child(prepared: PreparedChild) -> ChildOutcome {
     let PreparedChild {
         spec,
@@ -995,7 +842,6 @@ pub async fn run_child(prepared: PreparedChild) -> ChildOutcome {
     let child_session_id = info.child_session_id.clone();
     let name = info.name.clone();
 
-    // Concurrency cap: a queued child waits here (abortable).
     let mut holds_slot = info.status == "running";
     if !holds_slot {
         holds_slot = spec
@@ -1011,15 +857,15 @@ pub async fn run_child(prepared: PreparedChild) -> ChildOutcome {
         }
     }
 
-    // Build the provider now that the child session exists: a CLI child's
-    // managed profile calls back into the engine for every tool call, and the
-    // hook token is scoped to the session it was issued for.
     let (provider, hook_token) = match spec.provider.resolve(&child_session_id) {
         Ok(resolved) => resolved,
         Err(e) => {
             if holds_slot {
                 spec.parent.child_slots().release();
             }
+            // The hook token was issued inside `resolve`; revoke it so it
+            // does not linger until TTL when the child never runs.
+            crate::cli_turn_token::TurnTokenStore::global().revoke_session(&child_session_id);
             child.clear_abort().await;
             child.end_turn();
             child.set_task_status("error", Some(&e)).await;
@@ -1041,12 +887,19 @@ pub async fn run_child(prepared: PreparedChild) -> ChildOutcome {
     let result = if abort.is_cancelled() {
         Ok(())
     } else {
+        // CLI children get their hook token issued inactive (fail-closed).
+        // Activate it for the duration of the child turn — mirroring the main
+        // turn runner in bebok-server services/turn.rs — so `pre` hooks for
+        // the child's calls (including the `bebok` MCP bridge) validate.
+        if let Some(token) = hook_token.as_deref() {
+            crate::cli_turn_token::TurnTokenStore::global().set_active(token, true);
+        }
         run_child_turn_with_watchdog(&spec, &provider, &child, &info, &bus, &abort, &task_id, 0)
             .await
     };
 
-    // The child's turn is over: its hook token must not outlive it.
     if let Some(token) = hook_token.as_deref() {
+        crate::cli_turn_token::TurnTokenStore::global().set_active(token, false);
         crate::cli_turn_token::revoke_hook_token(token);
     }
 
@@ -1080,8 +933,6 @@ pub async fn run_child(prepared: PreparedChild) -> ChildOutcome {
         }
     };
 
-    // Persist the outcome on the child (F6-12: `GET /session/{id}/agents`
-    // reads it back once the task is no longer in the live map).
     child.set_task_status(&status, error_msg.as_deref()).await;
 
     let text = if status == "completed" {
@@ -1109,15 +960,11 @@ pub async fn run_child(prepared: PreparedChild) -> ChildOutcome {
         ended_at: crate::util::now_ms(),
     };
 
-    // Background results are collected later via `task_wait`; blocking
-    // callers get the outcome back directly, but the parent keeps a copy so
-    // `task_status` can list it too.
     let mut record = outcome.to_result(&spec.agent_name);
     record.collected = !spec.background;
     spec.parent.push_task_result(record).await;
 
     spec.parent.unregister_child_task(&task_id).await;
-    // F9-7: the closing line ("finished in 4m20s · 151k tok · 3 files changed").
     let files_changed =
         crate::change_tracking::Tracker::new(child.directory(), child.disk_dir()).tracked_count();
     super::status_rows::push_status(
@@ -1160,7 +1007,6 @@ mod tests {
         let t0 = Instant::now();
         let mut t = ProgressThrottle::new(Duration::from_secs(1));
         assert_eq!(t.mark(t0), ThrottleAction::EmitNow);
-        // Burst inside the window: one deferred emit, later ones pending.
         let d = match t.mark(t0 + Duration::from_millis(200)) {
             ThrottleAction::Defer(at) => at,
             other => panic!("expected Defer, got {other:?}"),
@@ -1171,21 +1017,17 @@ mod tests {
             ThrottleAction::Pending
         );
         assert!(t.is_pending());
-        // The trailing emit fires: window restarts from there.
         t.emitted(d);
         assert!(!t.is_pending());
         assert!(matches!(
             t.mark(d + Duration::from_millis(100)),
             ThrottleAction::Defer(_)
         ));
-        // A quiet period -> immediate again.
         let mut t = ProgressThrottle::new(Duration::from_secs(1));
         assert_eq!(t.mark(t0), ThrottleAction::EmitNow);
         assert_eq!(t.mark(t0 + Duration::from_secs(3)), ThrottleAction::EmitNow);
     }
 
-    /// F9-7: a progress row on the first tool call, then one per interval,
-    /// never for a child that has done nothing yet.
     #[test]
     fn milestones_first_tool_then_every_interval() {
         let t0 = Instant::now();
@@ -1202,7 +1044,6 @@ mod tests {
         assert!(m.due(&one, t0 + Duration::from_secs(61)), "interval");
         assert!(!m.due(&one, t0 + Duration::from_secs(90)));
         assert!(m.due(&one, t0 + Duration::from_secs(122)));
-        // A child that only talks (no tool) starts the clock silently.
         let mut m = MilestoneTracker::new(Duration::from_secs(60));
         let talk = TaskProgress {
             steps: 1,
@@ -1286,7 +1127,6 @@ mod tests {
         assert!(p.wandering.is_none());
         assert!(p.flags.is_empty());
         assert_eq!(p.verdict, "ok");
-        // Clean payloads skip the new fields entirely.
         let v = serde_json::to_value(&p).expect("serialize");
         assert!(v.get("looping").is_none());
         assert!(v.get("wandering").is_none());
@@ -1315,7 +1155,6 @@ mod tests {
     async fn slot_gate_caps_concurrency_and_queues_extra() {
         let gate = Arc::new(SlotGate::new());
         let abort = CancellationToken::new();
-        // Two slots taken immediately, the third has to wait.
         assert!(gate.acquire(2, &abort).await);
         assert!(gate.acquire(2, &abort).await);
         assert!(!gate.try_acquire(2));
@@ -1326,7 +1165,6 @@ mod tests {
             let abort = abort.clone();
             tokio::spawn(async move { gate.acquire(2, &abort).await })
         };
-        // Not done until a slot is released.
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(!waiter.is_finished());
         gate.release();
@@ -1338,7 +1176,6 @@ mod tests {
         );
         assert_eq!(gate.running(), 2);
 
-        // Raising the limit admits more without releasing anything.
         assert!(gate.try_acquire(3));
         assert_eq!(gate.running(), 3);
         gate.release();
@@ -1366,7 +1203,6 @@ mod tests {
         let gate = Arc::new(SlotGate::new());
         assert!(gate.try_acquire(2));
         assert!(gate.try_acquire(2));
-        // Both holders "died" without releasing: a waiter is stuck.
         let waiter = {
             let gate = gate.clone();
             tokio::spawn(async move { gate.acquire(2, &CancellationToken::new()).await })
@@ -1380,8 +1216,6 @@ mod tests {
 
     #[tokio::test]
     async fn slot_gate_release_before_wait_is_not_lost() {
-        // Regression guard for the classic lost-wakeup: release happens
-        // between try_acquire failing and the await.
         let gate = Arc::new(SlotGate::new());
         let abort = CancellationToken::new();
         assert!(gate.try_acquire(1));

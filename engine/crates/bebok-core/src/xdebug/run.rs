@@ -1,11 +1,3 @@
-//! "Debug this request": Bebok itself starts the PHP request (an HTTP call
-//! with the Xdebug trigger cookie, or a CLI command such as
-//! `ddev exec php bin/job.php` with `XDEBUG_TRIGGER` set) in the background,
-//! so the caller (the agent or the Debug panel) is never blocked by a script
-//! paused on a breakpoint. The outcome lands in `lastRun` of
-//! `GET /xdebug/status` and in `xdebug.run` events
-//! (`{ id, kind, target, state: running|done|failed, status?, ms?, error?, output? }`).
-
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
@@ -18,23 +10,17 @@ use tokio::sync::Notify;
 
 use super::XdebugManager;
 
-/// Longest a triggered request may run (a script can sit on a breakpoint).
 const RUN_TIMEOUT: Duration = Duration::from_secs(1800);
-/// Output / response body kept for the caller.
 const OUTPUT_CAP: usize = 8_000;
 
 /// What to start. Exactly one of `url` / `command`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct RunSpec {
-    /// `https://myproject.ddev.site/path?x=1`
     pub url: Option<String>,
-    /// HTTP method (default GET, or POST when `body` is set).
     pub method: Option<String>,
     pub body: Option<String>,
-    /// Extra request headers (`Cookie` is merged with the trigger cookie).
     pub headers: Vec<(String, String)>,
-    /// Shell command run in the project root (`ddev exec php bin/x.php`, `php t.php`).
     pub command: Option<String>,
 }
 
@@ -55,7 +41,6 @@ impl RunHandle {
         self.snapshot()["state"] != "running"
     }
 
-    /// Wait until the request / command finished (or `timeout`).
     pub async fn wait_done(&self, timeout: Duration) -> bool {
         if self.is_done() {
             return true;
@@ -74,8 +59,6 @@ impl RunHandle {
     }
 }
 
-/// Hosts that use local / self-signed certificates (ddev's mkcert CA is not
-/// in the bundled root store).
 fn local_host(url: &reqwest::Url) -> bool {
     let h = url.host_str().unwrap_or("").to_ascii_lowercase();
     h == "localhost"
@@ -97,9 +80,6 @@ fn cap(s: &str) -> String {
     format!("…{}", &s[cut..])
 }
 
-/// `ddev exec php x.php` -> `ddev exec XDEBUG_TRIGGER=… XDEBUG_SESSION=… php x.php`
-/// (ddev runs the joined arguments through `bash -c` inside the web
-/// container, where the host environment does not reach).
 fn with_trigger(command: &str, key: &str) -> String {
     let trimmed = command.trim_start();
     for prefix in ["ddev exec ", "ddev php "] {
@@ -114,15 +94,11 @@ fn with_trigger(command: &str, key: &str) -> String {
     }
     if let Some(alias) = ssh_alias(command) {
         let rest = trimmed["ssh ".len()..].trim_start()[alias.len()..].trim_start();
-        // ssh joins its arguments into one remote shell line, so the export
-        // covers `cd dir && php x.php` too. Double quotes work in sh and cmd.
         return format!("ssh {alias} \"export XDEBUG_TRIGGER={key} XDEBUG_SESSION={key};\" {rest}");
     }
     command.to_string()
 }
 
-/// `ssh <alias> <remote command>` -> `alias` (plain form only: no options
-/// before the host, a remote command after it).
 fn ssh_alias(command: &str) -> Option<&str> {
     let rest = command.trim_start().strip_prefix("ssh ")?.trim_start();
     let alias = rest.split_whitespace().next()?;
@@ -157,8 +133,6 @@ mod platform {
 }
 
 impl XdebugManager {
-    /// Start `spec` in the background (listening first, so the debug
-    /// connection has somewhere to go). Returns at once.
     pub async fn run(&self, root: &Path, spec: RunSpec) -> Result<Arc<RunHandle>, String> {
         let url = spec.url.as_deref().map(str::trim).filter(|u| !u.is_empty());
         let command = spec
@@ -172,8 +146,6 @@ impl XdebugManager {
             _ => return Err("give exactly one of `url` or `command`".into()),
         };
         self.listen(root).await?;
-        // A remote host reaches us only through its reverse tunnel: do not
-        // fire the request before ssh has it up.
         for _ in 0..100 {
             let starting = self.with_project(root, |p| {
                 p.tunnels.iter().any(|t| t.snapshot().state == "starting")
@@ -218,8 +190,6 @@ impl XdebugManager {
                     .timeout(RUN_TIMEOUT)
                     .build()
                     .map_err(|e| e.to_string())?;
-                // A server whose site host matches and that sets `trigger_value`
-                // (Xdebug then ignores any other trigger value).
                 let key = cfg
                     .servers
                     .iter()

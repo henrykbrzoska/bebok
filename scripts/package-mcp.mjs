@@ -1,21 +1,4 @@
 #!/usr/bin/env node
-// package-mcp.mjs — build portable `bebok-server mcp` bundles for Claude Code.
-//
-// Produces dist/bebok-mcp-<version>-<platform>.{zip,tar.gz}, each holding the
-// release binary plus an installer that registers it with Claude Code at user
-// scope (`claude mcp add bebok -s user -- <bin> mcp`). No --project is baked
-// in: Claude Code starts stdio servers in the session's working directory and
-// `bebok-server mcp` defaults its project to the cwd, so one registration
-// serves every project.
-//
-//   node scripts/package-mcp.mjs [--targets linux,windows,macos] [--skip-build]
-//
-// Default targets: the host platform, plus Windows when building on Linux.
-//
-// Windows from Linux: needs `cargo-zigbuild` (cargo install --locked
-// cargo-zigbuild; zig on PATH) or a mingw-w64 gcc (x86_64-w64-mingw32-gcc).
-// Linux is built with plain cargo against the host glibc + OpenSSL 3 (needs
-// libssl-dev), so it runs on distros at least as new as the build host.
 
 import { spawnSync } from 'node:child_process';
 import {
@@ -69,18 +52,11 @@ const wanted = targetsArg
 
 const zigbuild = has('cargo', ['zigbuild', '--help']);
 
-// ---------------------------------------------------------------------------
-// per-target build plans
-// ---------------------------------------------------------------------------
-
 function plan(platform) {
   const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
   switch (platform) {
     case 'linux': {
       if (host !== 'linux') fail('linux bundles must be built on Linux');
-      // Plain cargo, not zigbuild: openssl-sys needs the host's OpenSSL headers
-      // (Debian/Ubuntu keep opensslconf.h under /usr/include/<multiarch>/),
-      // which zig's sysroot does not see.
       const triple = `${arch}-unknown-linux-gnu`;
       return { triple, cmd: 'build', buildTarget: triple, exe: 'bebok-server', env: {} };
     }
@@ -92,7 +68,6 @@ function plan(platform) {
     case 'windows': {
       if (host === 'windows') {
         const triple = 'x86_64-pc-windows-msvc';
-        // Static CRT: no "VCRUNTIME140.dll missing" on a clean machine.
         return {
           triple, cmd: 'build', buildTarget: triple, exe: 'bebok-server.exe',
           env: { [`CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS`]: '-C target-feature=+crt-static' },
@@ -128,10 +103,6 @@ function plan(platform) {
       fail(`unknown target "${platform}" (linux | windows | macos)`);
   }
 }
-
-// ---------------------------------------------------------------------------
-// bundle contents
-// ---------------------------------------------------------------------------
 
 const README = (platform, exe) => `# Bebok MCP server ${version} (${platform})
 
@@ -216,10 +187,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1"\r
 pause\r
 `;
 
-// ---------------------------------------------------------------------------
-// build + package
-// ---------------------------------------------------------------------------
-
 mkdirSync(DIST, { recursive: true });
 const produced = [];
 
@@ -250,7 +217,6 @@ for (const platform of wanted) {
     chmodSync(join(dir, 'install.sh'), 0o755);
   }
 
-  // Archive: zip for Windows (Explorer opens it natively), tar.gz elsewhere.
   let archive;
   if (platform === 'windows') {
     archive = join(DIST, `${name}.zip`);

@@ -1,6 +1,3 @@
-/**
- * EventsStore lifecycle: the idle state before and after a run.
- */
 
 import { TestBed } from '@angular/core/testing';
 

@@ -1,16 +1,3 @@
-//! Claude Code (`claude`) backend.
-//!
-//! Claude Code runs its own agent loop: it decides to run Bash, edit files,
-//! read the tree. That activity is *displayed*, never re-executed — see
-//! [`crate::backend`] for the hard rule that a CLI's tool use must never
-//! surface as [`bebok_llm::StreamEvent::ToolCall`]. This module therefore maps
-//! `tool_use` / `tool_result` blocks to [`CliEvent::ToolActivity`] only.
-//!
-//! The shapes below were verified against `claude` 2.1.318 (`-p`,
-//! `--output-format stream-json`, `--verbose`, `--model`,
-//! `--append-system-prompt`, `--resume`, `--permission-mode`,
-//! `--disallowedTools`; `--max-turns` is accepted but hidden from `--help`).
-
 use std::path::Path;
 
 use serde_json::{Value, json};
@@ -25,31 +12,14 @@ use crate::profile::{
 };
 use crate::spec::{CliSpec, ProfileMode, SystemPromptMode};
 
-/// How much of a tool input / result we keep for the one-line UI row: long
-/// enough to recognise the call, short enough not to flood the transcript.
 const DETAIL_CAP: usize = 200;
 
-/// Bytes of prompt text allowed on the command line. Only used when the prompt
-/// cannot go on stdin. Windows runs the shim through `cmd /C`, whose whole line
-/// is capped at 8191 characters; Linux allows 128 KiB per argument.
 const ARGV_TEXT_BUDGET: usize = if cfg!(windows) { 6_000 } else { 100_000 };
 
-/// Tools that can mutate the workspace. Denied explicitly in read-only mode in
-/// addition to `--permission-mode plan`: permission *modes* are a policy of the
-/// CLI and have changed between releases, while an explicit tool denial is
-/// enforced by its tool dispatcher.
 const MUTATING_TOOLS: [&str; 3] = ["Edit", "Write", "Bash"];
 
-/// The CLI's own read and search tools. Withheld when Bebok's `mcp__bebok__*`
-/// tools are mounted (`read_file`, `grep`, `glob`, `list_dir` replace them),
-/// so the model cannot quietly read the project around Bebok's engine.
 const NATIVE_READ_TOOLS: [&str; 4] = ["Read", "Grep", "Glob", "LS"];
 
-/// The CLI's own write and shell tools, withheld in a write turn once Bebok's
-/// tools are mounted: `mcp__bebok__write_file` / `edit_file` / `bash` replace
-/// them and run through Bebok's permission engine and change tracking. A
-/// native `Bash` left in place is how the model slipped back to `grep -rn` /
-/// `rg` / `cat` instead of the code index.
 const NATIVE_WRITE_TOOLS: [&str; 8] = [
     "Bash",
     "BashOutput",
@@ -61,16 +31,10 @@ const NATIVE_WRITE_TOOLS: [&str; 8] = [
     "NotebookEdit",
 ];
 
-/// Whether this turn mounts Bebok's tools: the profile gates them (see
-/// [`CliSpec::bebok_mcp_active_for`]) and the binary can read the `mcp.json` that
-/// carries them. Both the argv and the managed-profile paths use this one check.
 fn bebok_mcp_mounted(spec: &CliSpec, probe: &CliProbe) -> bool {
     spec.bebok_mcp_active_for(true) && probe.has("--mcp-config")
 }
 
-/// The system prompt for one turn: the request's text and the project's
-/// `system.append.md`, plus [`BEBOK_TOOLS_PREFERENCE`] when Bebok's tools are
-/// mounted.
 fn turn_system(
     req_system: Option<&str>,
     project_append: Option<&str>,
@@ -86,9 +50,6 @@ fn turn_system(
     })
 }
 
-/// Appended to the system prompt when Bebok's tools are mounted. Core already
-/// renames the preset's tool mentions to `mcp__bebok__*`; this line states the
-/// preference outright; the CLI's own file and shell tools are withheld too.
 pub(crate) const BEBOK_TOOLS_PREFERENCE: &str = "Project files, search and shell: use ONLY the `bebok` MCP tools \
     (`mcp__bebok__read_file`, `mcp__bebok__grep`, `mcp__bebok__glob`, `mcp__bebok__list_dir`, \
     `mcp__bebok__edit_file`, `mcp__bebok__write_file`, `mcp__bebok__bash`, \
@@ -99,13 +60,6 @@ pub(crate) const BEBOK_TOOLS_PREFERENCE: &str = "Project files, search and shell
     `mcp__bebok__` tool is listed as deferred, load its schema first (ToolSearch with \
     `select:<name>`) before calling it.";
 
-/// Pre-granted tool list for a write-enabled turn (`extra.allow_write`).
-///
-/// Shell tools lead the list on purpose: a CLI that may edit files but not run
-/// anything spends its whole budget reading and re-reading the tree, which
-/// looks exactly like a stuck agent. Everything here is a capability the user
-/// already opted into; nothing outside it is loosened, and
-/// `bypassPermissions` stays banned.
 const WRITE_TOOLS: [&str; 9] = [
     "Bash",
     "BashOutput",
@@ -136,9 +90,6 @@ impl CliBackend for ClaudeBackend {
             system_prompt: true,
             tool_events: true,
             usage: true,
-            // Images travel as `image` content blocks on stdin when the binary
-            // accepts stream-json input. On the argv fallback they become
-            // placeholders (see `transcript::render_prompt`).
             images: true,
             mcp: true,
             permission_hooks: true,
@@ -157,11 +108,6 @@ impl CliBackend for ClaudeBackend {
         &["claude"]
     }
 
-    /// The interactive `/model` picker. Its screens: the trust-folder gate
-    /// (answered in the probe's empty temp dir), the `> ` input box, then the
-    /// `Select model` list. The list shows aliases (`Default (recommended)`,
-    /// `Opus`, `Sonnet`, `Haiku`, `Opus Plan`), which
-    /// `tui_probe::screens::parse_model_picker` maps to `--model` values.
     #[cfg(not(target_os = "android"))]
     fn tui_model_probe(&self) -> Option<crate::tui_probe::TuiModelProbe> {
         Some(crate::tui_probe::TuiModelProbe {
@@ -178,15 +124,10 @@ impl CliBackend for ClaudeBackend {
         Some(self)
     }
 
-    /// `--resume` is only used when the installed binary's own `--help`
-    /// advertises it (see `build_command`).
     fn resume_flag_available(&self, probe: &CliProbe) -> bool {
         probe.has("--resume")
     }
 
-    /// Claude mounts Bebok's tools per turn (`--mcp-config`) inside a managed
-    /// profile (`--settings`). Nothing is installed globally, so both flags
-    /// must be listed by this binary's `--help`.
     fn bebok_tools_readiness(&self, probe: &CliProbe) -> ToolReadiness {
         let help_answered = !probe.features().help.is_empty();
         let missing = |flag: &str| {
@@ -215,25 +156,6 @@ impl CliBackend for ClaudeBackend {
         ))
     }
 
-    /// Build `claude <flags>`, with the prompt on stdin or, as a fallback, on
-    /// the command line.
-    ///
-    /// The program is the bare `"claude"` name: path resolution
-    /// (`extra.command`, [`Self::env_override`], `PATH`) belongs to the runner,
-    /// which is also the place that reports [`CliError::BinaryMissing`] with the
-    /// right env var.
-    ///
-    /// Preferred transport: `--input-format stream-json`, the prompt as one
-    /// JSON user message on stdin ([`Self::stdin_payload`]). The runner closes
-    /// stdin after the write, which is what lets `claude -p` start. The command
-    /// line then carries no transcript, so OS argument limits stop applying.
-    ///
-    /// Fallback, when the installed binary does not advertise stream-json
-    /// input: the prompt is a positional argument after `--`. An oversized one
-    /// is refused with [`CliError::Config`] rather than failing with E2BIG.
-    ///
-    /// Every flag here is gated on the binary's own `--help` ([`CliProbe`]):
-    /// a flag the probe does not show is never emitted.
     fn build_command(
         &self,
         spec: &CliSpec,
@@ -243,8 +165,6 @@ impl CliBackend for ClaudeBackend {
     ) -> Result<(String, Vec<String>), CliError> {
         let stdin_input = supports_stream_input(probe);
 
-        // Non-interactive streaming. `--verbose` is not optional:
-        // `-p --output-format stream-json` is rejected without it.
         let mut args: Vec<String> = vec![
             "-p".to_string(),
             "--output-format".to_string(),
@@ -257,8 +177,6 @@ impl CliBackend for ClaudeBackend {
             args.push("stream-json".to_string());
         }
         if probe.has("--include-partial-messages") {
-            // Token deltas as they are generated. `parse_line` drops the full
-            // message that follows a block it already showed from deltas.
             args.push("--include-partial-messages".to_string());
         }
 
@@ -267,10 +185,7 @@ impl CliBackend for ClaudeBackend {
             args.push(model.to_string());
         }
 
-        // Bytes of system prompt that have to travel on the command line.
         let mut argv_bytes = 0usize;
-        // A managed profile hands the system prompt over as a file of its own
-        // (see `render`); in that case this function emits nothing for it.
         let project_append = read_project_layer(&req.cwd, self.id(), "system.append.md")?;
         let bebok_mcp = bebok_mcp_mounted(spec, probe);
         let system = turn_system(req.system.as_deref(), project_append.as_deref(), bebok_mcp);
@@ -280,7 +195,6 @@ impl CliBackend for ClaudeBackend {
             && let Some(system) = system.as_deref()
         {
             if supports_system_prompt_file(probe) {
-                // The file lives as long as the process stream (see `runner`).
                 let path = scratch.write_file("system-prompt.txt", system)?;
                 args.push("--append-system-prompt-file".to_string());
                 args.push(path.to_string_lossy().into_owned());
@@ -304,38 +218,11 @@ impl CliBackend for ClaudeBackend {
         }
 
         // SECURITY. A CLI edits files without going through Bebok's permission
-        // engine or change tracking, so writing is opt-in (`extra.allow_write`,
-        // folded into `req.write` by the runner). Without it the CLI gets the
-        // most restrictive policy it offers: `plan` mode *and* an explicit
-        // denial of the file/shell tools — belt and braces, because a mode
-        // alone is one config key away from being the wrong one.
-        //
-        // `--permission-mode bypassPermissions` (and
-        // `--dangerously-skip-permissions`) is deliberately NEVER emitted: it
-        // would disable the CLI's own guard rails on a machine where Bebok has
-        // no say, which is strictly worse than Bebok's YOLO mode. Even when
-        // writing is allowed we use `acceptEdits`, which still keeps the CLI's
-        // prompts for shell escalation.
-        // `--permission-mode acceptEdits` on its own is NOT enough for a
-        // non-interactive turn: under `-p` there is nobody to answer a
-        // permission prompt, so every tool that would still ask — `Bash` above
-        // all — is denied outright and simply reported back as a
-        // `permission_denials` entry. The CLI then re-reads the tree instead of
-        // running the command, and the turn looks hung. `--allowedTools`
-        // pre-grants exactly the capability the user opted into with
-        // `extra.allow_write`; nothing is granted that `acceptEdits` would not
-        // have approved interactively, and `bypassPermissions` stays banned.
-        //
-        // Bebok's own tools (the `bebok` MCP server, see the profile writer)
-        // are pre-granted the same way: under `-p` an unlisted MCP tool is
-        // denied outright. Each call is still gated by Bebok's `PreToolUse`
-        // hook, and a read-only turn mounts the server with `--read-only`.
         if req.write {
             args.push("--permission-mode".to_string());
             args.push("acceptEdits".to_string());
             args.push("--allowedTools".to_string());
             if bebok_mcp {
-                // Bebok's own write/shell tools replace the native ones.
                 args.push(BEBOK_MCP_ALLOW.to_string());
                 args.push("TodoWrite".to_string());
             } else {
@@ -354,17 +241,12 @@ impl CliBackend for ClaudeBackend {
                 args.extend(NATIVE_READ_TOOLS.iter().map(|t| (*t).to_string()));
             }
         }
-        // With Bebok's tools mounted, every native file and shell tool is
-        // withheld so the model reaches the project only through
-        // `mcp__bebok__*` (code index, permission hook, change tracking).
         if req.write && bebok_mcp {
             args.push("--disallowedTools".to_string());
             args.extend(NATIVE_READ_TOOLS.iter().map(|t| (*t).to_string()));
             args.extend(NATIVE_WRITE_TOOLS.iter().map(|t| (*t).to_string()));
         }
 
-        // User flags last, so they can override our defaults (their own
-        // `--permission-mode`, an extra `--add-dir`, ...).
         args.extend(spec.args.iter().cloned());
 
         if !stdin_input {
@@ -382,11 +264,6 @@ impl CliBackend for ClaudeBackend {
         }
 
         if !stdin_input {
-            // `--disallowedTools` takes a *variadic* value list, so a trailing
-            // bare positional would be swallowed as another tool name
-            // (verified: claude then fails with "Input must be provided ...").
-            // `--` terminates option parsing and hands the prompt over intact;
-            // with it the prompt is still the last argument.
             args.push("--".to_string());
             args.push(req.prompt.clone());
         }
@@ -394,8 +271,6 @@ impl CliBackend for ClaudeBackend {
         Ok(("claude".to_string(), args))
     }
 
-    /// One user message in the stream-json input format, newline-terminated.
-    /// Images travel as base64 `image` blocks, the form the API takes.
     fn stdin_payload(&self, req: &CliRequest, probe: &CliProbe) -> Option<Vec<u8>> {
         if !supports_stream_input(probe) {
             return None;
@@ -414,9 +289,6 @@ impl CliBackend for ClaudeBackend {
         Some(line)
     }
 
-    /// A mid-turn message: same stream-json user line as the first prompt.
-    /// Claude folds it into the running turn at the next tool boundary and
-    /// still emits a single `result` (verified with `claude` 2.1.x).
     fn live_message(&self, text: &str, probe: &CliProbe) -> Option<Vec<u8>> {
         if !supports_stream_input(probe) {
             return None;
@@ -430,26 +302,14 @@ impl CliBackend for ClaudeBackend {
         Some(line)
     }
 
-    /// The `result` line is the only one parsed into [`CliEvent::Usage`], and
-    /// Claude prints exactly one per turn (a mid-turn message is folded into
-    /// the same turn, see [`Self::live_message`]); it closes the turn.
     fn is_turn_end(&self, ev: &CliEvent) -> bool {
         matches!(ev, CliEvent::Usage(_))
     }
 
-    /// `-p --input-format stream-json` keeps reading user messages from stdin
-    /// until EOF and answers each with its own `result`.
     fn supports_persistent(&self, probe: &CliProbe) -> bool {
         supports_stream_input(probe)
     }
 
-    /// The stream-json control protocol's interrupt (what the Agent SDK sends
-    /// for `interrupt()`): the CLI stops the running turn, still prints its
-    /// `result` and keeps reading stdin.
-    /// Verified on a live `claude`: it answers `control_response` success, a
-    /// `[Request interrupted by user]` user line and a normal `result`, and the
-    /// process stays alive. The pool still tree-kills it when no `result`
-    /// arrives within its grace period.
     fn interrupt_message(&self, probe: &CliProbe) -> Option<Vec<u8>> {
         if !supports_stream_input(probe) {
             return None;
@@ -466,9 +326,6 @@ impl CliBackend for ClaudeBackend {
         Some(line)
     }
 
-    /// The init line names the model exactly (`claude-opus-5`); aliases such as
-    /// `opus` or `sonnet` are resolved to the newest catalog entry of that
-    /// family.
     fn catalog_model(&self, cli_model: &str, init_model: Option<&str>) -> Option<String> {
         let catalog = bebok_llm::ModelCatalog::global();
         let known: Vec<String> = catalog.provider_models("anthropic");
@@ -497,8 +354,6 @@ impl CliBackend for ClaudeBackend {
             .map(|name| format!("anthropic/{name}"))
     }
 
-    /// Token deltas (`--include-partial-messages`) arrive one per token; the
-    /// complete `assistant` / `result` lines carry the same content.
     fn log_line(&self, line: &str) -> bool {
         !line.trim_start().starts_with(r#"{"type":"stream_event""#)
     }
@@ -513,8 +368,6 @@ impl CliBackend for ClaudeBackend {
             return Ok(None);
         }
 
-        // A CLI may print warnings or progress on stdout. Those must not fail a
-        // turn — they are dropped with a debug log instead.
         let value: Value = match serde_json::from_str(line) {
             Ok(v) => v,
             Err(err) => {
@@ -542,8 +395,6 @@ impl CliBackend for ClaudeBackend {
                     tracing::debug!(subtype, "claude: ignoring system event");
                     return Ok(None);
                 }
-                // The conversation id lives on `session_id`; it is what
-                // `--resume` takes on the next turn.
                 let Some(session_id) = non_empty(value.get("session_id").and_then(Value::as_str))
                 else {
                     tracing::debug!("claude: init event without session_id");
@@ -555,7 +406,6 @@ impl CliBackend for ClaudeBackend {
 
             "assistant" => Ok(assistant_event(&value, st)),
 
-            // Token deltas, present with `--include-partial-messages`.
             "stream_event" => Ok(stream_event(&value, st)),
 
             "user" => {
@@ -600,8 +450,6 @@ impl CliBackend for ClaudeBackend {
                 let usage = value.get("usage");
                 let number = |key: &str| usage.and_then(|u| u.get(key)).and_then(Value::as_u64);
 
-                // Denied tools are reported as a note: the user should see
-                // that the CLI could not do something, even on a successful run.
                 let denied = permission_denials(&value);
                 if !denied.is_empty() {
                     st.pending.push_back(CliEvent::Thinking(format!(
@@ -609,8 +457,6 @@ impl CliBackend for ClaudeBackend {
                         denied.join(", ")
                     )));
                 }
-                // The usage below is still emitted first, so the cost of a
-                // failed run is counted before the failure surfaces.
                 st.failure = run_failure(&value);
 
                 Ok(Some(CliEvent::Usage(bebok_llm::Usage {
@@ -619,13 +465,10 @@ impl CliBackend for ClaudeBackend {
                     cost: value.get("total_cost_usd").and_then(Value::as_f64),
                     cache_read_input_tokens: number("cache_read_input_tokens"),
                     cache_creation_input_tokens: number("cache_creation_input_tokens"),
-                    // The window fill is the last API call, not this turn's sum.
                     context_tokens: st.context_tokens,
                 })))
             }
 
-            // `rate_limit_event`, `stream_event`, hook output, future
-            // additions: unknown shapes are normal and must never break a turn.
             other => {
                 tracing::debug!(kind = other, "claude: ignoring unknown event type");
                 Ok(None)
@@ -634,17 +477,6 @@ impl CliBackend for ClaudeBackend {
     }
 }
 
-/// Collapse one `assistant` message into the event the client renders first.
-///
-/// A message carries an ordered `content` array. Blocks already shown from
-/// partial deltas are skipped (see [`stream_event`]), so text is never rendered
-/// twice; tool use in the same message is still processed. Prose is preferred
-/// over reasoning over tool use. Every tool call in the message is shown:
-/// the first is the returned event (or queued after the prose), and the rest
-/// go to `st.pending`, because Grok emits parallel calls in one message.
-///
-/// The message's usage is the prompt size of this API call, so it is kept as
-/// the latest context size (the `result` line sums the whole turn instead).
 fn assistant_event(value: &Value, st: &mut CliStreamState) -> Option<CliEvent> {
     let message = value.get("message")?;
     if let Some(tokens) = message.get("usage").and_then(prompt_tokens) {
@@ -652,8 +484,6 @@ fn assistant_event(value: &Value, st: &mut CliStreamState) -> Option<CliEvent> {
     }
 
     let content = message.get("content").and_then(Value::as_array)?;
-    // Current Claude Code emits the `assistant` line *before* the block's
-    // `content_block_stop`, so the block still streaming counts as shown too.
     let streamed: Vec<String> = match message.get("id").and_then(Value::as_str) {
         Some(id) if st.message_id.as_deref() == Some(id) => st
             .streamed
@@ -684,7 +514,6 @@ fn assistant_event(value: &Value, st: &mut CliStreamState) -> Option<CliEvent> {
         .filter(|b| b.get("type").and_then(Value::as_str) == Some("thinking"))
         .find_map(|b| non_empty(b.get("thinking").and_then(Value::as_str)));
 
-    // Record tool_use for fallback pairing with tool_result
     for block in content
         .iter()
         .filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_use"))
@@ -732,7 +561,6 @@ fn tool_activity(block: &Value) -> CliEvent {
     CliEvent::ToolActivity { name, detail }
 }
 
-/// One-line summary of a tool call: the argument a human would recognise.
 fn tool_detail(name: &str, input: Option<&Value>) -> String {
     let Some(input) = input else {
         return String::new();
@@ -753,7 +581,6 @@ fn tool_detail(name: &str, input: Option<&Value>) -> String {
         return truncate(text);
     }
 
-    // Unknown tool or missing argument: fall back to the compact input object.
     truncate(&input.to_string())
 }
 
@@ -771,7 +598,6 @@ fn tool_result_block_text(block: &Value) -> String {
     }
 }
 
-/// Text of the `tool_result` blocks, joined when the content is an array.
 fn tool_result_text(content: Option<&Value>) -> String {
     let Some(content) = content else {
         return String::new();
@@ -803,9 +629,6 @@ fn tool_result_text(content: Option<&Value>) -> String {
     }
 }
 
-/// Token-level events (`--include-partial-messages`). Text and thinking deltas
-/// are shown as they arrive. A finished block is remembered by content, so the
-/// full `assistant` message that follows does not show it again.
 fn stream_event(value: &Value, st: &mut CliStreamState) -> Option<CliEvent> {
     let event = value.get("event")?;
     match event.get("type").and_then(Value::as_str)? {
@@ -855,8 +678,6 @@ fn stream_event(value: &Value, st: &mut CliStreamState) -> Option<CliEvent> {
     }
 }
 
-/// True when a full-message block is a text/thinking block that was already
-/// shown from deltas. Compared on trimmed content, as the full message is.
 fn already_streamed(block: &Value, streamed: &[String]) -> bool {
     let text = match block.get("type").and_then(Value::as_str) {
         Some("text") => block.get("text").and_then(Value::as_str),
@@ -866,16 +687,12 @@ fn already_streamed(block: &Value, streamed: &[String]) -> bool {
     text.is_some_and(|text| streamed.iter().any(|shown| shown == text.trim()))
 }
 
-/// Prompt size of one API call: fresh input plus both cache buckets. Missing
-/// cache buckets count as zero; a usage object without `input_tokens` gives
-/// `None`.
 fn prompt_tokens(usage: &Value) -> Option<u64> {
     let input = usage.get("input_tokens").and_then(Value::as_u64)?;
     let cached = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or(0);
     Some(input + cached("cache_read_input_tokens") + cached("cache_creation_input_tokens"))
 }
 
-/// Stream-json encoding of one prompt block.
 fn prompt_block_json(block: &PromptBlock) -> Value {
     match block {
         PromptBlock::Text(text) => json!({ "type": "text", "text": text }),
@@ -886,31 +703,18 @@ fn prompt_block_json(block: &PromptBlock) -> Value {
     }
 }
 
-/// The binary accepts the prompt as stream-json on stdin. Both halves must be
-/// advertised: the flag, and a `stream-json` choice in its help. The choice is
-/// matched case-insensitively, because help formatting (quotes, casing) varies
-/// between releases and a miss here silently falls back to argv.
 fn supports_stream_input(probe: &CliProbe) -> bool {
     probe.has("--input-format") && probe.mentions_ci("stream-json")
 }
 
-/// The binary takes the system prompt from a file. Accepts both the literal
-/// flag and the `[-file]` notation the help text uses for the pair.
 fn supports_system_prompt_file(probe: &CliProbe) -> bool {
     probe.mentions("--append-system-prompt-file") || probe.mentions("--append-system-prompt[-file]")
 }
 
-/// The binary takes a replacement system prompt from a file.
 fn supports_replace_file(probe: &CliProbe) -> bool {
     probe.has("--system-prompt-file") || probe.mentions("--system-prompt[-file]")
 }
 
-/// The flag that hands the system prompt to the CLI by file, when a managed
-/// profile owns it. `None` means the profile does not own it: `build_command`
-/// keeps its historical path (a scratch file, or argv on old binaries).
-///
-/// `user` mode never owns it. `replace` mode without file support is an error,
-/// not a quiet downgrade to append: the user asked for a replaced prompt.
 fn system_file_flag(spec: &CliSpec, probe: &CliProbe) -> Result<Option<&'static str>, CliError> {
     if spec.profile == ProfileMode::User {
         return Ok(None);
@@ -927,31 +731,10 @@ fn system_file_flag(spec: &CliSpec, probe: &CliProbe) -> Result<Option<&'static 
     }
 }
 
-/// The Bebok side of `settings.json`'s `hooks` block: every tool call is gated
-/// by `bebok-server cli-hook <event>` before it runs and reported after it.
-///
-/// The hook child finds the engine through `BEBOK_HOOK_URL` /
-/// `BEBOK_HOOK_TOKEN`, which the runner puts in the CLI's environment for each
-/// turn (see `bebok_core::cli_turn_token`); nothing engine-side is baked into
-/// the profile, so the cached settings file stays valid across restarts.
-///
-/// `timeout` is the CLI's own hook timeout. `pre` answers itself 5 s earlier
-/// (`routes::cli_hook::PRE_ANSWER_TIMEOUT`), so the CLI receives a real `deny`
-/// with a reason instead of "hook timed out".
-///
-/// [verify] shape checked against the Claude Code hooks documentation
-/// (`hooks.<Event>[].hooks[].{type,command,timeout}`); a `Stop` hook takes no
-/// matcher.
 fn hook_settings() -> Value {
-    // The hook must run *this* binary: a bundled sidecar and `cargo run` both
-    // land on the engine executable, and a rename keeps working because the
-    // path is resolved at profile-write time.
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "bebok-server".to_string());
-    // Quoted: the path may contain spaces (`C:\Program Files\…`) and the CLI
-    // runs the command through a shell. A `.exe` suffix is harmless on Unix and
-    // required on Windows.
     let command = |event: &str| format!("\"{exe}\" cli-hook {event}");
     let entry = |event: &str, timeout: u32| {
         json!([{
@@ -968,18 +751,11 @@ fn hook_settings() -> Value {
     })
 }
 
-/// Name of Bebok's MCP server in the CLI's `mcp.json`; the CLI exposes its
-/// tools as `mcp__bebok__<tool>` (see `bebok_core::agent::tool_ref`).
 const BEBOK_MCP_SERVER: &str = "bebok";
 
-/// `--allowedTools` entry granting every tool of [`BEBOK_MCP_SERVER`].
 const BEBOK_MCP_ALLOW: &str = "mcp__bebok";
 
-/// The `mcp.json` entry that mounts Bebok's own tools: this binary in
-/// `mcp` mode, rooted at the project. A read-only turn gets a read-only server,
-/// so the mutating tools are not even listed.
 pub(crate) fn bebok_mcp_server(project: &Path, write: bool) -> Value {
-    // Same reasoning as `hook_settings`: run *this* engine binary.
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "bebok-server".to_string());
@@ -994,9 +770,6 @@ pub(crate) fn bebok_mcp_server(project: &Path, write: bool) -> Value {
     json!({ "type": "stdio", "command": exe, "args": args })
 }
 
-/// `settings.json` values Bebok puts under its own control for a managed
-/// profile. `write` selects the permission posture; `bebok_mcp` (Bebok's tools
-/// mounted) withholds every native file/shell tool; the rest is fixed.
 fn managed_base(write: bool, bebok_mcp: bool) -> Value {
     let (default_mode, allow, deny) = match (write, bebok_mcp) {
         (true, false) => ("acceptEdits", json!(WRITE_TOOLS), json!([])),
@@ -1024,21 +797,16 @@ fn managed_base(write: bool, bebok_mcp: bool) -> Value {
     };
     json!({
         "permissions": { "defaultMode": default_mode, "allow": allow, "deny": deny },
-        // AGENTS.md §6: no attribution trailers in anything Bebok makes.
         "includeCoAuthoredBy": false,
-        // Deterministic, quiet runs: no self-update, no nonessential traffic.
         "env": {
             "DISABLE_AUTOUPDATER": "1",
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
             "DISABLE_TELEMETRY": "1",
         },
-        // Bebok's own hook entries: every CLI tool call is gated by Bebok
-        // before it runs. The validator refuses overrides that drop them.
         "hooks": hook_settings(),
     })
 }
 
-/// Parse a project `settings.json` layer; it must be a JSON object.
 fn parse_settings_layer(text: &str, path: &Path) -> Result<Value, CliError> {
     let value: Value = serde_json::from_str(text)
         .map_err(|e| CliError::Config(format!("{}: not valid JSON ({e})", path.display())))?;
@@ -1056,9 +824,6 @@ fn abs_path(dir: &Path, name: &str) -> String {
     dir.join(name).display().to_string()
 }
 
-/// Renders the Claude Code profile. Order of layers, lowest first: Bebok's
-/// managed base, `extra.profile_overrides`, the project's own
-/// `.bebok/cli/claude/settings.json`. Validation runs on the result.
 impl ProfileWriter for ClaudeBackend {
     fn render(&self, input: &ProfileInput<'_>) -> Result<RenderedProfile, CliError> {
         let ProfileInput {
@@ -1091,7 +856,6 @@ impl ProfileWriter for ClaudeBackend {
 
         let managed = spec.profile != ProfileMode::User;
         if !managed && settings == json!({}) {
-            // `user` mode with nothing to add: today's behaviour, no files.
             return Ok(out);
         }
         if !probe.has("--settings") {
@@ -1118,9 +882,6 @@ impl ProfileWriter for ClaudeBackend {
             return Ok(out);
         }
 
-        // Bebok mode: only the user's *user* settings, never the repository's
-        // own `.claude/` (it would duplicate AGENTS.md). Isolated mode reads
-        // nothing but its own config dir, so the flag is not needed there.
         if spec.profile == ProfileMode::Bebok && probe.has("--setting-sources") {
             out.args.push("--setting-sources".into());
             out.args.push("user".into());
@@ -1128,10 +889,6 @@ impl ProfileWriter for ClaudeBackend {
         }
 
         if probe.has("--mcp-config") {
-            // Strict MCP: none of the user's own servers, only Bebok's tools
-            // (when `extra.bebok_tools` is on). Every call still passes Bebok's
-            // `PreToolUse` hook, which maps `mcp__bebok__*` onto the native
-            // tool names so the usual permission rules apply.
             let servers = if spec.bebok_mcp_active_for(true) {
                 json!({ BEBOK_MCP_SERVER: bebok_mcp_server(project, req.write) })
             } else {
@@ -1174,7 +931,6 @@ impl ProfileWriter for ClaudeBackend {
     }
 }
 
-/// Tool names Claude Code refused to run in a `result` line.
 fn permission_denials(value: &Value) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let denials = value.get("permission_denials").and_then(Value::as_array);
@@ -1188,9 +944,6 @@ fn permission_denials(value: &Value) -> Vec<String> {
     names
 }
 
-/// The failure message for a `result` line Claude Code reports as an error:
-/// `is_error`, or an `error_*` subtype. Hitting the turn limit gets a hint,
-/// because the provider setting is the one thing the user can change.
 fn run_failure(value: &Value) -> Option<String> {
     let subtype = value
         .get("subtype")
@@ -1213,8 +966,6 @@ fn run_failure(value: &Value) -> Option<String> {
         match non_empty(value.get("result").and_then(Value::as_str)) {
             Some(text) => text.to_string(),
             None => {
-                // Grok reports failures in an `errors` array with an empty
-                // `result` (e.g. "Not signed in..."), so surface those first.
                 let errors = value
                     .get("errors")
                     .and_then(Value::as_array)
@@ -1243,8 +994,6 @@ fn non_empty(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|s| !s.is_empty())
 }
 
-/// Char-boundary-safe truncation; keeps the head, which is where a command or a
-/// patch header lives.
 fn truncate(text: &str) -> String {
     let text = text.trim();
     if text.chars().count() <= DETAIL_CAP {
@@ -1261,8 +1010,6 @@ mod tests {
     use crate::backend::{CliMode, ProfileDir};
     use std::path::PathBuf;
     use std::time::Duration;
-
-    // --- fixtures: verbatim shapes of `claude --output-format stream-json` ---
 
     const ASSISTANT_BASH_LINE: &str = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cargo test --workspace","description":"run tests"},"caller":{"type":"direct"}}]},"session_id":"733f80f1","uuid":"d7e2c547"}"#;
 
@@ -1309,8 +1056,6 @@ mod tests {
         args_with(spec, req, &CliProbe::default())
     }
 
-    /// A probe for a binary whose `--help` advertises the given flags. The
-    /// words mirror the real `claude` 2.1.325 help text.
     fn probe_with(flags: &[&str]) -> CliProbe {
         let mut help = String::from("Usage: claude [options]\n");
         for flag in flags {
@@ -1381,8 +1126,6 @@ mod tests {
 
     #[test]
     fn write_mode_pre_grants_shell_tools_so_bash_actually_runs() {
-        // Without `--allowedTools`, `-p` denies every prompting tool and the
-        // CLI reports `permission_denials: ["Bash"]` instead of executing.
         let mut req = request();
         req.write = true;
         let args = args_of(&spec_with(&[]), &req);
@@ -1396,7 +1139,6 @@ mod tests {
         assert!(granted.iter().any(|t| t == "Edit"));
         assert!(granted.iter().any(|t| t == "Write"));
 
-        // The variadic list must stop before the prompt, which `--` guards.
         let sep = position(&args, "--");
         assert!(allowed < sep, "allowedTools must come before `--`");
         assert_eq!(args.last().unwrap(), "explain the store module");
@@ -1410,7 +1152,6 @@ mod tests {
         req.max_turns = Some(7);
         req.resume_key = Some("abc-123".to_string());
         let spec = spec_with(&["--add-dir", "/tmp/other"]);
-        // `--resume` is only emitted when the binary advertises it.
         let probe = probe_with(&["--resume"]);
 
         let args = args_with(&spec, &req, &probe);
@@ -1423,21 +1164,16 @@ mod tests {
         assert_eq!(args[position(&args, "--max-turns") + 1], "7");
         assert_eq!(args[position(&args, "--resume") + 1], "abc-123");
 
-        // User flags are appended after ours, still ahead of the prompt.
         let extra = position(&args, "--add-dir");
         assert_eq!(args[extra + 1], "/tmp/other");
         assert!(extra < args.len() - 2);
 
-        // The prompt is the last argument, guarded by `--` so the variadic
-        // `--disallowedTools` cannot swallow it.
         assert_eq!(args.last().unwrap(), "explain the store module");
         assert_eq!(args[args.len() - 2], "--");
     }
 
     #[test]
     fn tool_use_never_becomes_a_bebok_tool_call() {
-        // A CLI's tool use is presentation only: the parse surface has no
-        // variant that the agent loop would execute.
         let mut st = CliStreamState::default();
         let event = ClaudeBackend
             .parse_line(ASSISTANT_BASH_LINE, &mut st)
@@ -1473,7 +1209,6 @@ mod tests {
             other => panic!("expected ToolActivity, got {other:?}"),
         }
 
-        // Array content is joined from its text blocks.
         match ClaudeBackend
             .parse_line(USER_TOOL_RESULT_BLOCKS_LINE, &mut st)
             .unwrap()
@@ -1536,7 +1271,6 @@ mod tests {
                 .is_none()
         );
         assert!(ClaudeBackend.parse_line("   ", &mut st).unwrap().is_none());
-        // A half-written line (the runner hands us whole lines, but be safe).
         assert!(
             ClaudeBackend
                 .parse_line(r#"{"type":"assistant","#, &mut st)
@@ -1549,21 +1283,18 @@ mod tests {
     fn half_formed_events_do_not_panic() {
         let mut st = CliStreamState::default();
 
-        // Init without a usable session id.
         assert!(
             ClaudeBackend
                 .parse_line(r#"{"type":"system","subtype":"init"}"#, &mut st)
                 .unwrap()
                 .is_none()
         );
-        // Assistant without a content array.
         assert!(
             ClaudeBackend
                 .parse_line(r#"{"type":"assistant","message":{}}"#, &mut st)
                 .unwrap()
                 .is_none()
         );
-        // Empty text block yields nothing rather than an empty message part.
         assert!(
             ClaudeBackend
                 .parse_line(
@@ -1573,7 +1304,6 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
-        // Result without usage still reports zeroed counters.
         match ClaudeBackend
             .parse_line(r#"{"type":"result","subtype":"error_max_turns"}"#, &mut st)
             .unwrap()
@@ -1603,8 +1333,6 @@ mod tests {
         }
     }
 
-    // --- 1.1: prompt on stdin, system prompt by file, argv fallback ---
-
     #[test]
     fn stream_input_keeps_the_transcript_off_the_command_line() {
         let probe = probe_with(&["stream-input"]);
@@ -1618,7 +1346,6 @@ mod tests {
             "prompt leaked into argv: {args:?}"
         );
         assert!(!args.iter().any(|a| a == "--"), "{args:?}");
-        // No file flag advertised, so the (short) system prompt stays on argv.
         assert_eq!(
             args[position(&args, "--append-system-prompt") + 1],
             "be terse"
@@ -1684,8 +1411,6 @@ mod tests {
         let probe = probe_with(&["system-file"]);
         let mut req = request();
         req.system = Some("be terse".to_string());
-        // The managed profile owns the prompt by default; the scratch-file path
-        // belongs to the `user` mode.
         let mut spec = spec_with(&[]);
         spec.profile = ProfileMode::User;
         let mut scratch = TurnScratch::default();
@@ -1699,8 +1424,6 @@ mod tests {
         drop(scratch);
         assert!(!path.exists(), "the turn file must go with the turn");
     }
-
-    // --- 1.3: token streaming ---
 
     #[test]
     fn streamed_deltas_are_shown_once_even_when_the_full_message_follows() {
@@ -1724,8 +1447,6 @@ mod tests {
 
     #[test]
     fn full_message_before_block_stop_is_not_shown_twice() {
-        // Real Claude Code order: the `assistant` line lands between the last
-        // delta and `content_block_stop`.
         let mut st = CliStreamState::default();
         let lines = [
             r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_7"}}}"#,
@@ -1767,8 +1488,6 @@ mod tests {
         }
     }
 
-    // --- 1.2: failed and denied runs ---
-
     #[test]
     fn error_results_emit_usage_first_and_then_the_failure() {
         let cases = [
@@ -1788,7 +1507,6 @@ mod tests {
                 r#"{"type":"result","subtype":"success","is_error":true,"result":"Invalid API key"}"#,
                 "Invalid API key",
             ),
-            // Grok reports failures in `errors` with an empty `result`.
             (
                 r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["Not signed in. To authenticate without a browser, run:\n  grok login --device-code"]}"#,
                 "Not signed in",
@@ -1808,8 +1526,6 @@ mod tests {
             assert!(failure.contains(expected), "{failure}");
         }
     }
-
-    // --- 1.4: context size and catalog ids ---
 
     #[test]
     fn result_context_is_the_last_api_call_not_the_turn_total() {
@@ -1841,9 +1557,6 @@ mod tests {
         }
     }
 
-    // --- 07A: managed profile ---
-
-    /// Flags a claude 2.1.325-style binary advertises for the managed profile.
     const PROFILE_FLAGS: [&str; 5] = [
         "--settings",
         "--setting-sources",
@@ -1852,8 +1565,6 @@ mod tests {
         "system-file",
     ];
 
-    /// Render against a fixed, non-existent project (so no project layer is
-    /// read) and a made-up profile directory.
     fn render_with(
         spec: &CliSpec,
         req: &CliRequest,
@@ -1876,7 +1587,6 @@ mod tests {
             .unwrap_or_else(|| panic!("{name} was not rendered"))
     }
 
-    /// A fresh project directory under the temp dir; removed by the caller.
     fn temp_project(tag: &str) -> PathBuf {
         let dir =
             std::env::temp_dir().join(format!("bebok-claude-profile-{}-{tag}", std::process::id()));
@@ -1945,7 +1655,6 @@ mod tests {
         let writable = args_with(&spec, &write, &probe);
         assert!(writable.iter().any(|a| a == "mcp__bebok"));
 
-        // Off, or in `user` mode (no hook to gate the calls): nothing granted.
         let off = args_with(&spec_with(&[]), &request(), &probe);
         assert!(off.iter().all(|a| a != "mcp__bebok"));
         let user = CliSpec {
@@ -1974,8 +1683,6 @@ mod tests {
             ["Edit", "Write", "Bash", "Read", "Grep", "Glob", "LS"]
         );
 
-        // Write mode grants only Bebok's tools and withholds every native
-        // file and shell tool: Bebok's write_file / edit_file / bash replace them.
         let write = CliRequest {
             write: true,
             ..request()
@@ -2001,7 +1708,6 @@ mod tests {
                 "NotebookEdit"
             ]
         );
-        // The managed profile's settings.json carries the same posture.
         let rendered = render_with(&spec, &write, &probe_with(&PROFILE_FLAGS)).expect("renders");
         let settings: Value =
             serde_json::from_str(file_of(&rendered, "settings.json")).expect("json");
@@ -2017,7 +1723,6 @@ mod tests {
                 .any(|v| v == "Bash")
         );
 
-        // Without mounted Bebok tools, the native tools stay as they were.
         let off = args_with(&spec_with(&[]), &request(), &probe);
         assert!(off.iter().all(|a| a != "Read" && a != "Grep"));
         let user = CliSpec {
@@ -2029,7 +1734,6 @@ mod tests {
                 .iter()
                 .all(|a| a != "Grep")
         );
-        // A binary without --mcp-config cannot mount them either.
         let no_mcp = args_with(&spec, &request(), &probe_with(&[]));
         assert!(no_mcp.iter().all(|a| a != "Grep"));
     }
@@ -2072,6 +1776,52 @@ mod tests {
     }
 
     #[test]
+    fn golden_profile_delivers_the_turn_system_prompt_verbatim_through_system_md() {
+        let probe = probe_with(&PROFILE_FLAGS);
+        let system = "Skill: demo\nUse the demo workflow: read, then edit.";
+        let req = CliRequest {
+            system: Some(system.to_string()),
+            ..request()
+        };
+        let rendered = render_with(&spec_with(&[]), &req, &probe).expect("renders");
+
+        let system_md = file_of(&rendered, "system.md");
+        assert!(
+            system_md.starts_with(system),
+            "system.md must start with the turn system text, got:\n{system_md}"
+        );
+        assert_eq!(system_md, format!("{system}\n"));
+        assert!(
+            rendered
+                .files
+                .iter()
+                .all(|f| f.name == "system.md" || !f.contents.contains("Skill: demo")),
+            "nothing but system.md may carry the skill text"
+        );
+        let flag = rendered
+            .args
+            .iter()
+            .position(|a| a == "--append-system-prompt-file")
+            .expect("system.md must be passed to the CLI");
+        assert_eq!(
+            rendered.args[flag + 1],
+            PathBuf::from("/profiles/claude")
+                .join("system.md")
+                .display()
+                .to_string()
+        );
+
+        let on = CliSpec {
+            bebok_tools: true,
+            ..spec_with(&[])
+        };
+        let mounted_out = render_with(&on, &req, &probe).expect("renders");
+        let mounted = file_of(&mounted_out, "system.md");
+        assert!(mounted.starts_with(&format!("{system}\n\n")));
+        assert!(mounted.contains(BEBOK_TOOLS_PREFERENCE));
+    }
+
+    #[test]
     fn read_only_profile_golden_settings_and_argv() {
         let probe = probe_with(&PROFILE_FLAGS);
         let out = render_with(&spec_with(&[]), &request(), &probe).expect("renders");
@@ -2082,8 +1832,6 @@ mod tests {
                 "DISABLE_AUTOUPDATER": "1",
                 "DISABLE_TELEMETRY": "1",
             },
-            // Bebok's hook entries are exercised on their own below; the
-            // command embeds this test binary's path, so it is not golden.
             "hooks": hook_settings(),
             "includeCoAuthoredBy": false,
             "permissions": {
@@ -2092,7 +1840,6 @@ mod tests {
                 "deny": ["Edit", "Write", "Bash"],
             },
         });
-        // Compared as values: key order is not part of the contract.
         let settings: Value = serde_json::from_str(file_of(&out, "settings.json")).unwrap();
         assert_eq!(settings, expected);
         assert!(file_of(&out, "settings.json").ends_with('\n'));
@@ -2272,14 +2019,12 @@ mod tests {
                 "{event} needs an explicit timeout"
             );
         }
-        // The pre hook must outlive Bebok's own answer deadline.
         assert!(
             hooks["PreToolUse"][0]["hooks"][0]["timeout"]
                 .as_u64()
                 .unwrap()
                 > 60
         );
-        // Stop takes no matcher (it is not a tool event).
         assert!(hooks["Stop"][0].get("matcher").is_none());
 
         let commands: Vec<String> = ["PreToolUse", "PostToolUse", "Stop"]
@@ -2295,7 +2040,6 @@ mod tests {
         assert!(commands[1].contains("cli-hook post"), "{}", commands[1]);
         assert!(commands[2].contains("cli-hook stop"), "{}", commands[2]);
         for command in &commands {
-            // Quoted executable: the path may contain spaces.
             assert!(command.starts_with('"'), "{command}");
             assert!(command.contains("\" cli-hook "), "{command}");
         }

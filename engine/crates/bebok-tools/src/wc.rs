@@ -4,8 +4,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Count lines, words, characters and bytes in a file.
-///
-/// Portable replacement for `wc` via the `bash` tool.
 pub struct Wc;
 
 #[async_trait]

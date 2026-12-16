@@ -9,11 +9,6 @@ use crate::plugin::{BebokPlugin, Hook, HookResult};
 
 /// In-process plugin that debounces file-write events and nudges the
 /// built-in code index ([`CodeIndexManager::notify`]) for the affected
-/// project directory.
-///
-/// Multiple writes within a short window are coalesced into a single
-/// notification per directory (3-second debounce from the first event);
-/// the index adds its own 1.5 s debounce before the incremental rescan.
 pub struct IndexRescanPlugin {
     tx: tokio::sync::mpsc::UnboundedSender<String>,
 }
@@ -33,7 +28,6 @@ impl IndexRescanPlugin {
     async fn debounce_loop(mut rx: mpsc::UnboundedReceiver<String>) {
         let mut pending: HashSet<String> = HashSet::new();
         loop {
-            // Wait for the first write of the next batch.
             let first = match rx.recv().await {
                 Some(dir) => dir,
                 None => return,
@@ -60,7 +54,6 @@ impl IndexRescanPlugin {
             }
 
             for dir in pending.drain() {
-                // The config read hits the DB: keep it off the async loop.
                 tokio::task::spawn_blocking(move || {
                     let root = Path::new(&dir);
                     let settings = IndexSettings::for_root(root);

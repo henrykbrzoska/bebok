@@ -31,10 +31,8 @@ export class ToolsTab implements OnInit {
     () => this.tools().find((tool) => tool.name === this.store.selectedTool()) ?? null,
   );
 
-  /** Local edit draft, tied to the tool it was typed for. */
   private readonly draft = signal<{ name: string; text: string } | null>(null);
 
-  /** Textarea value: the draft if it belongs to the selected tool, else its saved description. */
   readonly description = computed<string>(() => {
     const tool = this.selected();
     if (!tool) {

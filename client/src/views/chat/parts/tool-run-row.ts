@@ -15,7 +15,6 @@ import {
 
 /** Everything `ToolRunRowComponent` needs, pre-computed from the merged turns. */
 export interface ToolRunSummary {
-  /** First message's id - stable across the run's lifetime (see `buildToolRun`). */
   key: string;
   rows: GroupRow[];
   state: ToolStateKind;
@@ -28,20 +27,7 @@ export interface ToolRunSummary {
   cost: number | null;
 }
 
-/**
- * F6-1c: fold a run of >= 2 consecutive tool-only assistant turns (no text
- * part - only tool calls/results, optionally thinking, see
- * `chat.ts#isToolOnlyTurn`) into one `ToolRunSummary`: the combined tool-name
- * summary and worst state across every turn (same rules as a single
- * message's group, `summarizeToolRun`), the token/cost totals, and the
- * expanded body's rows - each turn's own non-usage parts, preceded by a
- * `TurnStrip` divider carrying that turn's own token counts (so they stay
- * visible once expanded even though the header only shows the sum).
- *
- * `toolIndex` is numbered continuously across the whole run purely for
- * consistency with `groupParts`; it no longer affects any default open state
- * (F6-1b - every call starts collapsed regardless).
- */
+/** F6-1c: fold a run of >= 2 consecutive tool-only assistant turns (no text */
 export function buildToolRun(
   messages: readonly Message[],
   resolve?: SafetyResolver,
@@ -96,20 +82,6 @@ export function buildToolRun(
   };
 }
 
-/**
- * One row in the transcript for a merged run of consecutive tool-only
- * assistant turns (F6-1c): a single "ASSISTANT agent · model · first
- * timestamp" header (from the run's first message) above one
- * `<app-tool-group>` covering every turn's tool calls, and one usage line
- * with the summed tokens/cost - the per-turn numbers stay available as small
- * labels inside the expanded group (see `TurnStrip`).
- *
- * The group's open/closed state is a single flag, not the per-call record
- * `MessageRowComponent` keeps: a run is one collapsible unit. It resets when
- * the run's identity (`messages()[0].id`) or the expand-by-default
- * preference changes; a streaming turn appended to the *same* run keeps that
- * identity, so an open/closed choice survives new tool calls arriving mid-run.
- */
 @Component({
   selector: 'app-tool-run-row',
   imports: [ToolGroupComponent],
@@ -210,11 +182,6 @@ export class ToolRunRowComponent {
     buildToolRun(this.messages(), (name) => this.toolSafety.categoryOf(name)),
   );
 
-  /**
-   * Single open/closed override for the whole run. Reset when the run's
-   * first-message id changes (a genuinely different run took this slot) or
-   * the pref flips; unaffected by more turns appending to the same run.
-   */
   private readonly openOverride = linkedSignal<
     { id: string; expand: boolean },
     boolean | null
@@ -223,8 +190,6 @@ export class ToolRunRowComponent {
       id: this.messages()[0]?.id ?? '',
       expand: this.prefs.expandToolCallsByDefault(),
     }),
-    // The computation re-runs on every `messages()` change; keep the user's
-    // choice unless the run identity or the pref actually changed.
     computation: (src, prev) =>
       prev && prev.source.id === src.id && prev.source.expand === src.expand ? prev.value : null,
   });

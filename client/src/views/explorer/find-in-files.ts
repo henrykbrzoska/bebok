@@ -1,13 +1,3 @@
-/**
- * "Find in Files" dialog (Explorer, Ctrl/Cmd+Shift+F) - IntelliJ-style.
- *
- * Query field with Match case / Words / Regex toggles and a file mask, two
- * tabs - Text (gitignore-aware scan, file order ranked by the built-in
- * code index when enabled) and Symbols (tree-sitter definitions whose name
- * contains the query) - both from one `GET /fs/search` call. The result list
- * is keyboard driven (Up/Down, Enter opens, Esc closes) and the lower half
- * previews the selected hit in its file with surrounding lines.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -41,12 +31,9 @@ export interface FindRow {
   path: string;
   line: number;
   column: number;
-  /** Line text / declaration snippet. */
   text: string;
-  /** Match span inside `text` (characters) - `null` when unknown. */
   matchStart: number | null;
   matchLength: number;
-  /** Symbol name + kind (Symbols tab only). */
   symbol?: string;
   kind?: string;
 }
@@ -95,9 +82,7 @@ export class FindInFilesComponent {
   readonly t = this.i18n.t.bind(this.i18n);
 
   readonly directory = input.required<string>();
-  /** Prefill (the editor selection). */
   readonly initialQuery = input('');
-  /** Folders / files selected in the tree when the dialog opened. */
   readonly initialScopes = input<string[]>([]);
 
   readonly opened = output<FindInFilesTarget>();
@@ -108,7 +93,6 @@ export class FindInFilesComponent {
   readonly wholeWord = signal(false);
   readonly regex = signal(false);
   readonly mask = signal('');
-  /** Search scope ("In: src/, lib/"); empty = the whole project. */
   readonly scopes = signal<string[]>([]);
   readonly tab = signal<'text' | 'symbols'>('text');
 
@@ -117,7 +101,6 @@ export class FindInFilesComponent {
   readonly response = signal<FsSearchResponse | null>(null);
   readonly index = signal(0);
 
-  /** Lines of the previewed file (`null` while loading / none). */
   readonly previewLines = signal<string[] | null>(null);
   private readonly fileCache = new Map<string, string[]>();
 
@@ -177,7 +160,6 @@ export class FindInFilesComponent {
     return res.text.truncated ? `${base} ${this.t('findInFiles.truncated')}` : base;
   });
 
-  /** Preview window around the selected hit: `{ n, text, hit }` rows. */
   readonly previewRows = computed(() => {
     const lines = this.previewLines();
     const sel = this.selected();
@@ -207,7 +189,6 @@ export class FindInFilesComponent {
         }
       });
     });
-    // Re-run when any option changes (query edits debounce via `onQuery`).
     effect(() => {
       this.caseSensitive();
       this.wholeWord();
@@ -237,7 +218,6 @@ export class FindInFilesComponent {
     this.schedule();
   }
 
-  /** Drop one folder from the scope (the last one gone = whole project). */
   removeScope(path: string): void {
     this.scopes.update((s) => s.filter((p) => p !== path));
   }
@@ -283,7 +263,6 @@ export class FindInFilesComponent {
       if (this.regex() && this.tab() === 'symbols') {
         this.tab.set('text');
       }
-      // Nothing textual but symbols found: show them.
       if (this.tab() === 'text' && res.text.results.length === 0 && res.symbols.length > 0) {
         this.tab.set('symbols');
       }

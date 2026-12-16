@@ -20,7 +20,6 @@ const GAMMA: ProjectEntry = {
 };
 const ALL = [ALPHA, BETA, GAMMA];
 
-/** Mirrors `ProjectsStore.groups()`'s ordering contract for the mock. */
 const GROUPS: ProjectGroup[] = [
   { name: 'Backend', projects: [BETA] },
   { name: 'Frontend', projects: [GAMMA] },

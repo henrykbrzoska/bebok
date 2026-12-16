@@ -37,20 +37,14 @@ pub fn is_tracked_tool(tool: &str) -> bool {
     TRACKED_TOOLS.contains(&tool)
 }
 
-/// Serialises index read-modify-write across concurrent sessions in-process.
 static INDEX_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SnapshotMeta {
-    /// Project-relative path, forward slashes.
     path: String,
-    /// False when the file did not exist before the first write.
     existed: bool,
-    /// Snapshot file name inside `changes/` (only when `existed`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     file: Option<String>,
-    /// Who made the change when it was not the host's agent (session
-    /// sharing: `guest:<nick>`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     author: Option<String>,
 }
@@ -78,26 +72,17 @@ pub struct ChangeEntry {
     pub added: usize,
     pub removed: usize,
     pub baseline: BaselineKind,
-    /// Whether the file currently exists on disk.
     pub exists: bool,
-    /// F9-6: the session whose tracker recorded this change (the parent's
-    /// listing aggregates its sub-agent sessions). Filled by the route.
     #[serde(rename = "sessionID")]
     pub session_id: String,
-    /// F9-6: label of the agent that made the change (`main` for the
-    /// listed session itself, the child's alias for a sub-agent).
     pub agent: String,
-    /// F9-6: true when the change came from a descendant session.
     #[serde(rename = "isChild")]
     pub is_child: bool,
-    /// Session sharing: who made the change when it was a guest
-    /// (`guest:<nick>`); absent for the host's own agent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
 }
 
 impl ChangeEntry {
-    /// Tag an entry with its originating session (F9-6).
     pub fn tagged(mut self, session_id: &str, agent: &str, is_child: bool) -> Self {
         self.session_id = session_id.to_string();
         self.agent = agent.to_string();
@@ -121,13 +106,11 @@ pub struct ChangeDiff {
 pub struct RevertResult {
     pub path: String,
     pub baseline: BaselineKind,
-    /// False when the baseline was "did not exist" and the file was removed.
     pub exists: bool,
 }
 
 enum Baseline {
     Git(Vec<u8>),
-    /// `None` = the file did not exist before the session touched it.
     Snapshot(Option<Vec<u8>>),
 }
 
@@ -154,15 +137,10 @@ impl Tracker {
         }
     }
 
-    /// Capture the pre-write state of `input` (an agent-supplied path) unless
-    /// a snapshot already exists for it. Returns `Ok(true)` when a new snapshot
-    /// was captured, `Ok(false)` when one existed already.
     pub fn snapshot_before_write(&self, input: &str) -> Result<bool, String> {
         self.snapshot_before_write_by(input, None)
     }
 
-    /// [`Self::snapshot_before_write`] that also records who made the change
-    /// (session-sharing guests). An existing entry without an author gets it.
     pub fn snapshot_before_write_by(
         &self,
         input: &str,
@@ -209,7 +187,6 @@ impl Tracker {
         Ok(true)
     }
 
-    /// Every tracked path with `+`/`-` line counts against its baseline.
     pub fn list(&self) -> Vec<ChangeEntry> {
         let index = self.read_index();
         let git = GitProbe::new(&self.root);
@@ -239,20 +216,16 @@ impl Tracker {
             .collect()
     }
 
-    /// Number of tracked paths (cheap: index only, no diffing). Used for the
-    /// "N files changed" status rows (F9-7).
     pub fn tracked_count(&self) -> usize {
         self.read_index().entries.len()
     }
 
-    /// Whether `input` is a tracked path of this session.
     pub fn tracks(&self, input: &str) -> bool {
         normalize_rel(input)
             .map(|rel| self.read_index().entries.iter().any(|e| e.path == rel))
             .unwrap_or(false)
     }
 
-    /// Unified diff of one tracked path against its baseline.
     pub fn diff(&self, input: &str) -> Result<ChangeDiff, String> {
         let rel = normalize_rel(input)?;
         let meta = self.entry(&rel)?;
@@ -270,8 +243,6 @@ impl Tracker {
         })
     }
 
-    /// Restore one tracked path to its baseline (exact bytes, or absence).
-    /// This is not a tracked write: the snapshot stays as it was.
     pub fn revert(&self, input: &str) -> Result<RevertResult, String> {
         let rel = normalize_rel(input)?;
         let meta = self.entry(&rel)?;
@@ -323,8 +294,6 @@ impl Tracker {
             .file
             .as_ref()
             .and_then(|name| std::fs::read(self.changes_dir.join(name)).ok());
-        // A vanished snapshot file degrades to "did not exist" rather than
-        // failing the whole listing.
         Baseline::Snapshot(bytes)
     }
 
@@ -367,9 +336,6 @@ pub fn normalize_rel(input: &str) -> Result<String, String> {
     if parts.is_empty() {
         return Err("path escapes project root".into());
     }
-    // A Windows drive spelling (`C:\x`, `C:x`) is only a `Prefix` component
-    // on Windows; elsewhere it parses as a plain `C:` directory, so reject it
-    // explicitly to keep the rule identical on every platform.
     if is_drive_component(&parts[0]) {
         return Err("path escapes project root".into());
     }
@@ -381,7 +347,6 @@ fn is_drive_component(part: &str) -> bool {
     bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
-/// Render the unified diff for one path, or `None` when nothing changed.
 fn render_diff(rel: &str, baseline: &Baseline, current: Option<&[u8]>) -> Option<String> {
     let (old_text, old_label) = match baseline {
         Baseline::Git(bytes) | Baseline::Snapshot(Some(bytes)) => (
@@ -419,8 +384,6 @@ pub fn count_lines(diff: &str) -> (usize, usize) {
     (added, removed)
 }
 
-/// One-shot git probe for a project root: answers "is this a work tree?" once
-/// and fetches `HEAD:<path>` for tracked files.
 struct GitProbe {
     root: PathBuf,
     is_work_tree: bool,
@@ -436,8 +399,6 @@ impl GitProbe {
         }
     }
 
-    /// `HEAD` bytes of `rel` when the project is a git work tree, the file is
-    /// tracked and `HEAD` has it; `None` otherwise (fall back to the snapshot).
     fn head_bytes(&self, rel: &str) -> Option<Vec<u8>> {
         if !self.is_work_tree {
             return None;
@@ -447,15 +408,12 @@ impl GitProbe {
         if !tracked {
             return None;
         }
-        // `./<rel>` is resolved relative to the command's cwd (the project
-        // root), which may itself sit below the repository root.
         let spec = format!("HEAD:./{rel}");
         let out = git(&self.root, &["show", &spec])?;
         out.status.success().then_some(out.stdout)
     }
 }
 
-/// Run `git` in `cwd`; `None` when the executable is missing or fails to spawn.
 fn git(cwd: &Path, args: &[&str]) -> Option<std::process::Output> {
     let mut cmd = Command::new("git");
     cmd.args(args)
@@ -464,7 +422,6 @@ fn git(cwd: &Path, args: &[&str]) -> Option<std::process::Output> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        // CREATE_NO_WINDOW: never flash a console when the engine runs headless.
         cmd.creation_flags(0x0800_0000);
     }
     cmd.output().ok()
@@ -527,7 +484,6 @@ mod tests {
         std::fs::write(fx.root.join("a.txt"), "one\ntwo\n").unwrap();
         let tracker = fx.tracker();
         assert!(tracker.snapshot_before_write("a.txt").unwrap());
-        // Simulate the tool write, then a second write: no new snapshot.
         std::fs::write(fx.root.join("a.txt"), "one\nTWO\nthree\n").unwrap();
         assert!(!tracker.snapshot_before_write("./a.txt").unwrap());
         assert!(fx.session.join(CHANGES_DIR).join("0001.snap").exists());
@@ -555,11 +511,9 @@ mod tests {
         let fx = Fixture::new("newfile");
         let tracker = fx.tracker();
         assert!(tracker.snapshot_before_write("sub/new.txt").unwrap());
-        // The changes dir exists lazily, without a snapshot file.
         assert!(fx.session.join(CHANGES_DIR).join(INDEX_FILE).exists());
         assert!(!fx.session.join(CHANGES_DIR).join("0001.snap").exists());
 
-        // Nothing written yet: the file is listed as absent with 0/0.
         let list = tracker.list();
         assert_eq!(list[0].path, "sub/new.txt");
         assert!(!list[0].exists);
@@ -574,7 +528,6 @@ mod tests {
         let reverted = tracker.revert("sub/new.txt").unwrap();
         assert!(!reverted.exists);
         assert!(!fx.root.join("sub/new.txt").exists());
-        // Reverting twice is harmless.
         assert!(tracker.revert("sub/new.txt").is_ok());
     }
 
@@ -589,7 +542,6 @@ mod tests {
         let reverted = tracker.revert("bin.dat").unwrap();
         assert!(reverted.exists);
         assert_eq!(std::fs::read(fx.root.join("bin.dat")).unwrap(), original);
-        // A tracked path can be reverted after the agent deleted the file.
         std::fs::remove_file(fx.root.join("bin.dat")).unwrap();
         assert!(!tracker.list()[0].exists);
         tracker.revert("bin.dat").unwrap();
@@ -626,8 +578,6 @@ mod tests {
         std::fs::write(fx.root.join("untracked.txt"), "loose\n").unwrap();
         run(&["add", "tracked.txt"]);
         run(&["commit", "-q", "-m", "init"]);
-        // The session's first write sees a working copy that already drifted
-        // from HEAD: the diff must still be against HEAD, not the snapshot.
         std::fs::write(fx.root.join("tracked.txt"), "committed\nlocal edit\n").unwrap();
 
         let tracker = fx.tracker();

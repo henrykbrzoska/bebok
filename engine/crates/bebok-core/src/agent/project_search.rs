@@ -1,12 +1,3 @@
-//! Project-wide text search for the Explorer "Find in Files" dialog
-//! (Ctrl/Cmd+Shift+F, IntelliJ-style).
-//!
-//! A gitignore-aware walk over the project with a literal / whole-word /
-//! regex matcher and an optional file mask (`*.rs, *.ts`). When the caller
-//! already knows which files are most relevant (the built-in code index
-//! ranking) they are passed in `priority` and searched first, so a capped
-//! result set still shows the best files.
-
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -14,8 +5,6 @@ use regex::{Regex, RegexBuilder};
 
 /// Every project file (gitignore-aware, `.git` / `node_modules` / `target` /
 /// `.bebok` skipped) as project-relative `/` paths, sorted - the Explorer
-/// "Go to File" dialog (Ctrl/Cmd+Shift+N) fuzzy-matches over this list.
-/// The flag is `true` when `max_files` cut the walk short.
 pub fn list_files(root: &Path, max_files: usize) -> (Vec<String>, bool) {
     let (files, truncated) = super::goto_definition::source_files(root, &[], max_files.max(1));
     let mut out: Vec<String> = files.into_iter().map(|(_, rel)| rel).collect();
@@ -29,15 +18,9 @@ pub struct TextSearchOptions {
     pub case_sensitive: bool,
     pub whole_word: bool,
     pub regex: bool,
-    /// Comma/space separated globs over the file *name* (`*.rs, *.ts`);
-    /// empty = all files. A leading `!` excludes.
     pub file_mask: String,
-    /// Max matches returned.
     pub limit: usize,
-    /// Max files walked.
     pub max_files: usize,
-    /// Project-relative directories / files to search in ("Find in Path"
-    /// scope from the Explorer tree selection); empty = the whole project.
     pub scopes: Vec<String>,
 }
 
@@ -49,7 +32,6 @@ pub fn normalize_scopes<I: IntoIterator<Item = S>, S: AsRef<str>>(raw: I) -> Vec
         let s = s.as_ref().trim().replace('\\', "/");
         let s = s.trim_start_matches("./").trim_matches('/');
         if s.is_empty() || s == "." {
-            // The root is selected: the whole project is in scope.
             return Vec::new();
         }
         if !out.iter().any(|o| o == s) {
@@ -75,23 +57,17 @@ pub fn in_scope(rel: &str, scopes: &[String]) -> bool {
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
 pub struct TextHit {
     pub path: String,
-    /// 1-based line.
     pub line: usize,
-    /// 1-based column (in characters) of the first match on the line.
     pub column: usize,
-    /// Match length in characters.
     pub length: usize,
-    /// The line, trimmed to 300 chars.
     pub text: String,
 }
 
 #[derive(Debug, serde::Serialize)]
 pub struct TextSearchResponse {
     pub results: Vec<TextHit>,
-    /// Distinct files with at least one match.
     pub files_matched: usize,
     pub files_searched: usize,
-    /// True when `limit` or `max_files` cut the search short.
     pub truncated: bool,
 }
 
@@ -114,7 +90,6 @@ pub fn build_matcher(query: &str, opts: &TextSearchOptions) -> Result<Regex, Str
         .map_err(|e| format!("invalid pattern: {e}"))
 }
 
-/// Parsed file mask: include and exclude glob sets.
 struct Mask {
     include: Option<globset::GlobSet>,
     exclude: Option<globset::GlobSet>,
@@ -178,7 +153,6 @@ pub fn search_text(
     let (files, walk_truncated) =
         super::goto_definition::source_files(root, &[], opts.max_files.max(1));
 
-    // Priority files first (only those the walk also saw: respects .gitignore).
     let known: HashSet<&str> = files.iter().map(|(_, r)| r.as_str()).collect();
     let mut order: Vec<&str> = Vec::with_capacity(files.len());
     let mut seen: HashSet<&str> = HashSet::new();
@@ -208,7 +182,6 @@ pub fn search_text(
         let Ok(bytes) = std::fs::read(root.join(rel)) else {
             continue;
         };
-        // Skip binaries and huge files (minified bundles, dumps).
         if bytes.len() > 4 * 1024 * 1024 || bytes.iter().take(8192).any(|b| *b == 0) {
             continue;
         }
@@ -295,7 +268,7 @@ mod tests {
         write(&d.0, "bin.dat", "foo\0\0");
 
         let r = search_text(&d.0, "foo", &opts(), &[]).unwrap();
-        assert_eq!(r.results.len(), 3, "{r:?}"); // binary skipped, one hit per line
+        assert_eq!(r.results.len(), 3, "{r:?}");
         assert_eq!(r.files_matched, 2);
 
         let mut o = opts();
@@ -353,13 +326,11 @@ mod tests {
             p.sort();
             p
         };
-        // `src` must not match the sibling `src2`.
         assert_eq!(paths(normalize_scopes(["./src/"])), ["src/a.rs"]);
         assert_eq!(
             paths(normalize_scopes(["src", "top.rs"])),
             ["src/a.rs", "top.rs"]
         );
-        // The root (or nothing) selected = the whole project.
         assert_eq!(paths(normalize_scopes(["lib", "."])).len(), 4);
         assert_eq!(paths(Vec::new()).len(), 4);
     }

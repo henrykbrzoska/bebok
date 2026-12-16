@@ -1,14 +1,3 @@
-//! ODT / EPUB / RTF text extraction (ZIP + quick-xml for ODT and EPUB, a
-//! hand-written tokenizer for RTF).
-//!
-//! - ODT: one unit with the body of `content.xml`; title from `meta.xml`.
-//! - EPUB: one unit per spine document, in spine order; title from the OPF.
-//! - RTF: one unit; title from `{\info{\title ...}}`.
-//!
-//! All XML is read leniently (mismatched or dangling end tags, bare `&`): a
-//! parse error mid-document keeps the text read so far and adds a warning.
-//! Non-breaking spaces are emitted as plain spaces (never collapsed).
-
 use std::collections::{HashMap, HashSet};
 
 use quick_xml::escape::resolve_predefined_entity;
@@ -26,11 +15,6 @@ pub(super) fn extract(kind: DocKind, bytes: &[u8]) -> DocResult<Extracted> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Shared XML helpers
-// ---------------------------------------------------------------------------
-
-/// A reader that tolerates the sloppiness found in real-world XHTML/ODF.
 fn xml_reader(xml: &str) -> Reader<&[u8]> {
     let mut r = Reader::from_str(xml.strip_prefix('\u{feff}').unwrap_or(xml));
     let c = r.config_mut();
@@ -40,7 +24,6 @@ fn xml_reader(xml: &str) -> Reader<&[u8]> {
     r
 }
 
-/// Walk all events; on a parse error stop and return its description.
 fn walk_xml<'a>(xml: &'a str, mut f: impl FnMut(Event<'a>)) -> Option<String> {
     let mut r = xml_reader(xml);
     loop {
@@ -52,7 +35,6 @@ fn walk_xml<'a>(xml: &'a str, mut f: impl FnMut(Event<'a>)) -> Option<String> {
     }
 }
 
-/// Attribute value by exact (qualified) name, entities resolved where possible.
 fn attr(e: &BytesStart, name: &str) -> Option<String> {
     let a = e.try_get_attribute(name).ok()??;
     let v = a
@@ -70,8 +52,6 @@ fn local_lower(e: &BytesStart) -> String {
     e.local_name().as_ref().to_ascii_lowercase()
 }
 
-/// Resolve `&name;` / `&#N;`. With `html`, common HTML entities are known too.
-/// Unknown entities are kept literally.
 fn resolve_ref(r: &BytesRef, html: bool) -> String {
     let name: &str = r;
     if r.is_char_ref() {
@@ -89,13 +69,11 @@ fn resolve_ref(r: &BytesRef, html: bool) -> String {
     format!("&{name};")
 }
 
-/// Latin-1 entities for U+00A0..=U+00BF.
 const LATIN1_SYMBOLS: [&str; 32] = [
     "nbsp", "iexcl", "cent", "pound", "curren", "yen", "brvbar", "sect", "uml", "copy", "ordf",
     "laquo", "not", "shy", "reg", "macr", "deg", "plusmn", "sup2", "sup3", "acute", "micro",
     "para", "middot", "cedil", "sup1", "ordm", "raquo", "frac14", "frac12", "frac34", "iquest",
 ];
-/// Latin-1 entities for U+00C0..=U+00FF.
 const LATIN1_LETTERS: [&str; 64] = [
     "Agrave", "Aacute", "Acirc", "Atilde", "Auml", "Aring", "AElig", "Ccedil", "Egrave", "Eacute",
     "Ecirc", "Euml", "Igrave", "Iacute", "Icirc", "Iuml", "ETH", "Ntilde", "Ograve", "Oacute",
@@ -171,7 +149,6 @@ fn collapse_ws(s: &str) -> String {
         .join(" ")
 }
 
-/// Text of the first element whose qualified name is `name` (whitespace collapsed).
 fn element_text(xml: &str, name: &str) -> Option<String> {
     let mut depth = 0usize;
     let mut buf = String::new();
@@ -204,7 +181,6 @@ fn element_text(xml: &str, name: &str) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-/// Trim line ends, squeeze runs of blank lines to one, trim blank edges.
 fn tidy(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut blank = 0usize;
@@ -222,10 +198,6 @@ fn tidy(text: &str) -> String {
     }
     out
 }
-
-// ---------------------------------------------------------------------------
-// ODT
-// ---------------------------------------------------------------------------
 
 fn odt(bytes: &[u8]) -> DocResult<Extracted> {
     let mut zip = Zip::open(bytes)?;
@@ -251,7 +223,6 @@ fn odt(bytes: &[u8]) -> DocResult<Extracted> {
     Ok(out)
 }
 
-/// True when the manifest lists `encryption-data` for `content.xml`.
 fn odt_content_encrypted(manifest: &str) -> bool {
     let mut current: Option<String> = None;
     let mut encrypted = false;
@@ -269,11 +240,8 @@ fn odt_content_encrypted(manifest: &str) -> bool {
     encrypted
 }
 
-/// A paragraph being built with ODF whitespace rules (runs collapse to one
-/// space, leading/trailing collapsed space dropped; `text:s` is literal).
 struct Para {
     text: String,
-    /// Last char is a collapsed space, or nothing was written yet.
     soft: bool,
 }
 
@@ -325,13 +293,10 @@ enum OdtFrame {
 struct OdtWalker {
     lines: Vec<String>,
     stack: Vec<OdtFrame>,
-    /// Depth inside skipped subtrees (annotations, tracked deletions).
     skip: usize,
 }
 
 impl OdtWalker {
-    /// Emit a finished block (paragraph or table row) into the innermost
-    /// paragraph or cell, or as a new line at the top level.
     fn emit_block(&mut self, text: String) {
         for frame in self.stack.iter_mut().rev() {
             match frame {
@@ -459,7 +424,6 @@ impl OdtWalker {
         }
     }
 
-    /// Flush unclosed frames (truncated or malformed input).
     fn finish(mut self) -> String {
         while let Some(frame) = self.stack.pop() {
             let text = match frame {
@@ -493,10 +457,6 @@ fn odt_text(content: &str) -> (String, Option<String>) {
     });
     (w.finish(), err)
 }
-
-// ---------------------------------------------------------------------------
-// EPUB
-// ---------------------------------------------------------------------------
 
 fn epub(bytes: &[u8]) -> DocResult<Extracted> {
     let mut zip = Zip::open(bytes)?;
@@ -563,9 +523,7 @@ fn container_rootfile(container: &str) -> Option<String> {
 }
 
 struct SpineItem {
-    /// Percent-decoded, normalised archive path.
     path: String,
-    /// Normalised but not percent-decoded (fallback for odd archives).
     raw: String,
 }
 
@@ -642,7 +600,6 @@ fn parse_opf(opf: &str, opf_path: &str) -> DocResult<Package> {
     })
 }
 
-/// Archive paths listed as encrypted in `META-INF/encryption.xml`.
 fn encrypted_uris(enc: &str) -> HashSet<String> {
     let mut set = HashSet::new();
     walk_xml(enc, |ev| {
@@ -657,7 +614,6 @@ fn encrypted_uris(enc: &str) -> HashSet<String> {
     set
 }
 
-/// Decode `%XX` escapes (invalid escapes are kept literally).
 fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -681,9 +637,6 @@ fn hex_val(c: u8) -> Option<u8> {
     (c as char).to_digit(16).map(|d| d as u8)
 }
 
-/// Join `href` onto `base` (both archive-relative) and resolve `.` / `..`
-/// purely in-string. A leading `/` means the archive root. `..` never climbs
-/// above the root.
 fn normalize_path(base: &str, href: &str) -> String {
     let joined = if let Some(abs) = href.strip_prefix('/') {
         abs.to_string()
@@ -749,11 +702,9 @@ const HTML_BLOCKS: &[&str] = &[
 struct HtmlWalker {
     out: String,
     pending_space: bool,
-    /// Depth inside script/style/template.
     skip: usize,
     in_head: bool,
     pre: usize,
-    /// Cell counters for open `<tr>`s.
     rows: Vec<usize>,
     cell_depth: usize,
     title_buf: Option<String>,
@@ -921,14 +872,8 @@ fn xhtml_text(doc: &str) -> XhtmlText {
     }
 }
 
-// ---------------------------------------------------------------------------
-// RTF
-// ---------------------------------------------------------------------------
-
-/// Maximum group nesting accepted before the document is declared corrupt.
 const RTF_MAX_DEPTH: usize = 1000;
 
-/// Destinations whose content is never text.
 const RTF_SKIP_DESTS: &[&str] = &[
     "colortbl",
     "stylesheet",
@@ -973,9 +918,7 @@ enum Dest {
 #[derive(Clone, Copy)]
 struct RtfGroup {
     dest: Dest,
-    /// `\ucN`: fallback chars to skip after `\uN`.
     uc: usize,
-    /// Codepage selected by the current font (`None` = document `\ansicpg`).
     cp: Option<u16>,
 }
 
@@ -1102,7 +1045,6 @@ impl Rtf<'_> {
 
         self.i += 1;
         if self.skip_chars > 0 {
-            // A control symbol counts as one fallback character.
             self.skip_chars -= 1;
             if c == b'\'' {
                 self.i = (self.i + 2).min(self.b.len());
@@ -1246,7 +1188,6 @@ impl Rtf<'_> {
     }
 }
 
-/// Windows codepage for an RTF `\fcharsetN` (None = use the document codepage).
 fn charset_cp(charset: i64) -> Option<u16> {
     match charset {
         238 => Some(1250),
@@ -1272,31 +1213,24 @@ fn decode_cp1252(b: u8) -> char {
     }
 }
 
-/// Windows-1252 0x80..=0x9F (0xA0..=0xFF equals Latin-1).
 const CP1252_80_9F: [u16; 32] = [
     0x20AC, 0xFFFD, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039,
     0x0152, 0xFFFD, 0x017D, 0xFFFD, 0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
     0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0xFFFD, 0x017E, 0x0178,
 ];
 
-/// Windows-1250 0x80..=0xFF.
 const CP1250: [u16; 128] = [
-    0x20AC, 0xFFFD, 0x201A, 0xFFFD, 0x201E, 0x2026, 0x2020, 0x2021, //
-    0xFFFD, 0x2030, 0x0160, 0x2039, 0x015A, 0x0164, 0x017D, 0x0179, //
-    0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, //
-    0xFFFD, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A, //
-    0x00A0, 0x02C7, 0x02D8, 0x0141, 0x00A4, 0x0104, 0x00A6, 0x00A7, //
-    0x00A8, 0x00A9, 0x015E, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x017B, //
-    0x00B0, 0x00B1, 0x02DB, 0x0142, 0x00B4, 0x00B5, 0x00B6, 0x00B7, //
-    0x00B8, 0x0105, 0x015F, 0x00BB, 0x013D, 0x02DD, 0x013E, 0x017C, //
-    0x0154, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0139, 0x0106, 0x00C7, //
-    0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E, //
-    0x0110, 0x0143, 0x0147, 0x00D3, 0x00D4, 0x0150, 0x00D6, 0x00D7, //
-    0x0158, 0x016E, 0x00DA, 0x0170, 0x00DC, 0x00DD, 0x0162, 0x00DF, //
-    0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7, //
-    0x010D, 0x00E9, 0x0119, 0x00EB, 0x011B, 0x00ED, 0x00EE, 0x010F, //
-    0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7, //
-    0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9, //
+    0x20AC, 0xFFFD, 0x201A, 0xFFFD, 0x201E, 0x2026, 0x2020, 0x2021, 0xFFFD, 0x2030, 0x0160, 0x2039,
+    0x015A, 0x0164, 0x017D, 0x0179, 0xFFFD, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+    0xFFFD, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A, 0x00A0, 0x02C7, 0x02D8, 0x0141,
+    0x00A4, 0x0104, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x015E, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x017B,
+    0x00B0, 0x00B1, 0x02DB, 0x0142, 0x00B4, 0x00B5, 0x00B6, 0x00B7, 0x00B8, 0x0105, 0x015F, 0x00BB,
+    0x013D, 0x02DD, 0x013E, 0x017C, 0x0154, 0x00C1, 0x00C2, 0x0102, 0x00C4, 0x0139, 0x0106, 0x00C7,
+    0x010C, 0x00C9, 0x0118, 0x00CB, 0x011A, 0x00CD, 0x00CE, 0x010E, 0x0110, 0x0143, 0x0147, 0x00D3,
+    0x00D4, 0x0150, 0x00D6, 0x00D7, 0x0158, 0x016E, 0x00DA, 0x0170, 0x00DC, 0x00DD, 0x0162, 0x00DF,
+    0x0155, 0x00E1, 0x00E2, 0x0103, 0x00E4, 0x013A, 0x0107, 0x00E7, 0x010D, 0x00E9, 0x0119, 0x00EB,
+    0x011B, 0x00ED, 0x00EE, 0x010F, 0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7,
+    0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
 ];
 
 #[cfg(test)]
@@ -1464,7 +1398,6 @@ z</pre></body></html>"#;
 
     #[test]
     fn rtf_cp1250_unicode_and_destinations() {
-        // \'9c is ś in Windows-1250.
         let src = "{\\rtf1\\ansi\\ansicpg1250{\\fonttbl{\\f0 Arial;}}{\\info{\\title Tytu\\'b3}{\\author Ktos}}{\\*\\generator Writer}Za\\'bf\\'f3\\'b3\\'e6 g\\u281?\\'9cl\\u261?\\par Druga\\tab x\\~y\\-z \\{\\}\\\\}";
         let e = extract(DocKind::Rtf, src.as_bytes()).unwrap();
         assert_eq!(e.title.as_deref(), Some("Tytuł"));
@@ -1478,7 +1411,6 @@ z</pre></body></html>"#;
 
     #[test]
     fn rtf_negative_unicode_uc_and_bin() {
-        // \u-3913 = U+F0B7; \uc2 skips two fallback chars (one \'hh, one plain).
         let src = "{\\rtf1\\ansi \\u-3913?A{\\uc2\\u8212\\'97-B}{\\pict\\bin4 {}{}}C}";
         let e = extract(DocKind::Rtf, src.as_bytes()).unwrap();
         assert_eq!(e.units[0].text, "\u{F0B7}A\u{2014}BC");

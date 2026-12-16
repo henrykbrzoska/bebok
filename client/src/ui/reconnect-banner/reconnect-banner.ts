@@ -1,15 +1,3 @@
-/**
- * Blocking "engine token rejected" prompt.
- *
- * The engine mints a fresh capability token on every launch, so after an
- * engine restart in browser mode every request quietly comes back 401 with
- * the token the client still holds. `EngineClient.unauthorized` flips on the
- * first such answer; this overlay then covers the shell (it cannot be
- * dismissed - nothing works until the token is right) and asks for the new
- * `BEBOK_READY` address, using the same address form as the Start screen.
- * On the desktop shell there is nothing to paste: the sidecar's current
- * address is re-read from Tauri instead.
- */
 
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -140,7 +128,6 @@ export class ReconnectBanner {
   readonly t = this.i18n.t.bind(this.i18n);
 
   readonly isTauri = this.engine.isTauri;
-  /** The pasted `BEBOK_READY` line; prefilled with the last known address. */
   readonly address = signal(this.engine.remoteDefaults().baseUrl);
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
@@ -154,8 +141,6 @@ export class ReconnectBanner {
     this.error.set(null);
     try {
       await this.engine.reconnect(this.isTauri() ? undefined : this.address());
-      // The parked SSE stream resumes against the new token; its
-      // `reconnectVersion` bump makes open views re-sync.
       this.events.restart();
     } catch (err) {
       this.error.set(

@@ -1,17 +1,3 @@
-//! Project code map generation: scan the project tree, derive one sentence
-//! per directory and cache the result in `<project>/.bebok/code-map.json`.
-//!
-//! The map answers "what is where" for the model up front (orientation),
-//! complementing the code index which answers "where is X?" at query time.
-//! Descriptions come, in priority order, from `Cargo.toml` -> `package.json`
-//! -> `README.md` -> `AGENTS.md` -> `mod.rs`/`lib.rs`/`index.rs` module docs
-//! -> a seeded title-case fallback derived from the directory name; manual
-//! `code_map.overrides` from the config win over all of them.
-//!
-//! Kept in its own module (pure, synchronous) so `code_map_prompt.rs` only
-//! does read-or-generate -> truncate -> render, and the HTTP route can force
-//! a regeneration without touching the prompt path.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -26,9 +12,7 @@ pub const CACHE_FILE: &str = "code-map.json";
 /// Heading rendered above the entries (re-exported as
 /// `code_map_prompt::SECTION_HEADING`).
 pub const SECTION_HEADING: &str = "Project code map";
-/// Longest description we keep from a file (README first lines can be long).
 const MAX_DESCRIPTION_LEN: usize = 240;
-/// Directories never worth mapping (VCS state, deps, build output, own data).
 const SKIP_DIRS: &[&str] = &[
     ".git",
     ".bebok",
@@ -48,8 +32,6 @@ const SKIP_DIRS: &[&str] = &[
     "coverage",
     "vendor",
 ];
-/// Directory-name -> description seeds for names whose title-case would be
-/// bland nonsense ("src" -> "Source").
 const SEEDS: &[(&str, &str)] = &[
     ("src", "Source"),
     ("lib", "Library"),
@@ -72,9 +54,7 @@ const SEEDS: &[(&str, &str)] = &[
 /// One directory entry of the map.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodeMapEntry {
-    /// Project-relative path with a trailing `/` (`engine/crates/bebok-core/`).
     pub path: String,
-    /// One-sentence description of what lives there.
     pub description: String,
 }
 
@@ -82,9 +62,7 @@ pub struct CodeMapEntry {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CodeMapCache {
     pub version: u32,
-    /// RFC 3339 UTC timestamp of the scan (drives the staleness check).
     pub generated_at: String,
-    /// Absolute project root the map was generated for.
     pub root: String,
     pub entries: Vec<CodeMapEntry>,
 }
@@ -101,7 +79,6 @@ pub fn estimate_tokens(text: &str) -> usize {
 
 /// Scan `root` up to `config.max_depth` and build the map. Returns `None`
 /// when `root` is not a directory; an empty project yields a cache with an
-/// empty `entries` list (never a crash).
 pub fn generate_code_map(root: &Path, config: &CodeMapConfig) -> Option<CodeMapCache> {
     if !root.is_dir() {
         return None;
@@ -117,8 +94,6 @@ pub fn generate_code_map(root: &Path, config: &CodeMapConfig) -> Option<CodeMapC
     })
 }
 
-/// Depth-first scan: every non-empty, non-skipped child directory up to
-/// `max_depth` (root children are depth 1) becomes one entry, sorted by name.
 fn walk(dir: &Path, rel: &str, depth: usize, max_depth: usize, out: &mut Vec<CodeMapEntry>) {
     if depth > max_depth {
         return;
@@ -142,7 +117,6 @@ fn walk(dir: &Path, rel: &str, depth: usize, max_depth: usize, out: &mut Vec<Cod
     for (name, path) in subdirs {
         let child_rel = format!("{rel}{name}/");
         let (grandchildren, child_files) = dir_counts(&path);
-        // Empty directories carry no information: skip them.
         if child_files == 0 && grandchildren == 0 {
             continue;
         }
@@ -155,12 +129,10 @@ fn walk(dir: &Path, rel: &str, depth: usize, max_depth: usize, out: &mut Vec<Cod
     }
 }
 
-/// Directories skipped everywhere (dotfiles + deps + build output).
 fn is_skipped(name: &str) -> bool {
     name.starts_with('.') || SKIP_DIRS.contains(&name)
 }
 
-/// (kept subdirectory count, file count) of a directory — decides emptiness.
 fn dir_counts(dir: &Path) -> (usize, usize) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return (0, 0);
@@ -180,7 +152,6 @@ fn dir_counts(dir: &Path) -> (usize, usize) {
     (dirs, files)
 }
 
-/// Derive the description for one directory (file-based, then fallback).
 fn describe(dir: &Path, name: &str) -> String {
     read_cargo_description(dir)
         .or_else(|| read_package_description(dir))
@@ -190,7 +161,6 @@ fn describe(dir: &Path, name: &str) -> String {
         .unwrap_or_else(|| auto_description(name))
 }
 
-/// `description = "..."` from a `Cargo.toml` (crate metadata).
 fn read_cargo_description(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
     for line in text.lines() {
@@ -215,7 +185,6 @@ fn read_cargo_description(dir: &Path) -> Option<String> {
     None
 }
 
-/// `"description": "..."` from a `package.json`.
 fn read_package_description(dir: &Path) -> Option<String> {
     let text = std::fs::read_to_string(dir.join("package.json")).ok()?;
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
@@ -226,7 +195,6 @@ fn read_package_description(dir: &Path) -> Option<String> {
     Some(clean_description(desc))
 }
 
-/// First non-empty line of a `README.md`, with the `#` heading stripped.
 fn read_readme_line(dir: &Path) -> Option<String> {
     for name in ["README.md", "readme.md", "README.MD", "README"] {
         if let Some(line) = first_content_line(&dir.join(name)) {
@@ -236,7 +204,6 @@ fn read_readme_line(dir: &Path) -> Option<String> {
     None
 }
 
-/// First content line of an `AGENTS.md` after its leading heading.
 fn read_agents_line(dir: &Path) -> Option<String> {
     let path = dir.join("AGENTS.md");
     let text = std::fs::read_to_string(path).ok()?;
@@ -261,7 +228,6 @@ fn read_agents_line(dir: &Path) -> Option<String> {
     None
 }
 
-/// First `//!` module doc line of `mod.rs` / `lib.rs` / `index.rs`.
 fn read_module_doc(dir: &Path) -> Option<String> {
     for name in ["mod.rs", "lib.rs", "index.rs"] {
         let Ok(text) = std::fs::read_to_string(dir.join(name)) else {
@@ -280,7 +246,6 @@ fn read_module_doc(dir: &Path) -> Option<String> {
     None
 }
 
-/// First meaningful line of a file (heading markers stripped).
 fn first_content_line(path: &Path) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     for line in text.lines() {
@@ -292,8 +257,6 @@ fn first_content_line(path: &Path) -> Option<String> {
     None
 }
 
-/// Collapse whitespace and cap length so one entry stays one sentence-ish
-/// line in the prompt.
 fn clean_description(raw: &str) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out: String = collapsed.chars().take(MAX_DESCRIPTION_LEN).collect();
@@ -307,8 +270,6 @@ fn clean_description(raw: &str) -> String {
 }
 
 /// Last-resort description derived from the directory name:
-/// `"bebok-core"` -> `"Bebok core"`, `"code_index_tools"` -> `"Code index
-/// tools"`, `"codeMap"` -> `"Code map"` (seeded names win over title-case).
 pub fn auto_description(dir_name: &str) -> String {
     if let Some((_, desc)) = SEEDS.iter().find(|(k, _)| k.eq_ignore_ascii_case(dir_name)) {
         return desc.to_string();
@@ -393,13 +354,10 @@ pub fn is_stale(cache: &CodeMapCache) -> bool {
     }
 }
 
-/// Rendered depth of an entry (number of path components).
 fn depth_of(path: &str) -> usize {
     path.trim_end_matches('/').matches('/').count()
 }
 
-/// One rendered line: `- <indent>- path/ → description` (an empty `path`
-/// renders as a plain bullet, used for the truncation marker).
 fn render_line(entry: &CodeMapEntry) -> String {
     if entry.path.is_empty() {
         return format!("- {}", entry.description);
@@ -414,9 +372,6 @@ fn render_line(entry: &CodeMapEntry) -> String {
 
 /// Trim the entry list to `max_tokens` (rough estimate). Deepest entries go
 /// first, then the shortest descriptions; root-level entries are removed
-/// last and the first one is never dropped, so a top-level view always
-/// survives. When anything was cut, a `… (N more entries omitted)` marker
-/// is appended.
 pub fn truncate_to_budget(entries: &[CodeMapEntry], max_tokens: usize) -> Vec<CodeMapEntry> {
     if entries.is_empty() {
         return Vec::new();
@@ -429,8 +384,6 @@ pub fn truncate_to_budget(entries: &[CodeMapEntry], max_tokens: usize) -> Vec<Co
         return entries.to_vec();
     }
 
-    // Removal order: non-root first (deepest, then shortest description),
-    // root-level entries after them.
     let depth = |i: usize| depth_of(&entries[i].path);
     let is_root = |i: usize| depth(i) == 0;
     let mut order: Vec<usize> = (0..entries.len()).collect();
@@ -447,7 +400,6 @@ pub fn truncate_to_budget(entries: &[CodeMapEntry], max_tokens: usize) -> Vec<Co
             ))
     });
 
-    // Keep at least one root-level entry (always a top-level view).
     let protected = entries.iter().position(|e| depth_of(&e.path) == 0);
     let mut removed = vec![false; entries.len()];
     let mut budget = used;
@@ -650,17 +602,14 @@ mod tests {
             .map(|e| estimate_tokens(&render_line(e)))
             .sum();
         let cut = truncate_to_budget(&entries, full - 5);
-        // Root-level entries survive, a deep one does not.
         assert!(cut.iter().any(|e| e.path == "engine/"));
         assert!(cut.iter().any(|e| e.path == "client/"));
         assert!(
             cut.iter()
                 .any(|e| e.description.contains("more entries omitted"))
         );
-        // Count only real entries: the appended marker is not an entry.
         let real = cut.iter().filter(|e| !e.path.is_empty()).count();
         assert!(real < entries.len(), "a real entry was removed: {real}");
-        // The removed one is a deepest entry, never the top-level view.
         assert!(
             !cut.iter()
                 .any(|e| e.path == "engine/crates/bebok-core-deep/"),
@@ -668,10 +617,8 @@ mod tests {
             cut
         );
 
-        // Under budget: untouched.
         assert_eq!(truncate_to_budget(&entries, full), entries);
 
-        // Extreme budget still keeps one root-level entry.
         let kept = truncate_to_budget(&entries, 1);
         assert!(
             kept.iter().any(|e| e.path == "engine/"),

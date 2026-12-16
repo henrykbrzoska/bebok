@@ -1,16 +1,3 @@
-//! `code_graph_*` tools: query the per-project module dependency graph.
-//!
-//! The graph is built by [`crate::code_graph::build_graph`] (scan of `use` /
-//! `mod` declarations) and cached at `<project>/.bebok/code_graph.json`.
-//! These tools only *read* that cache — a missing file means the graph was
-//! never built (or `code_graph.enabled` is off), which is reported as
-//! `{ok: false}` rather than an error.
-//!
-//! Three tools, one per query direction:
-//! - `code_graph_depends` — what does `module` depend on (outgoing edges);
-//! - `code_graph_dependents` — what depends on `module` (incoming edges);
-//! - `code_graph_impact` — blast-radius BFS over reverse edges.
-
 use async_trait::async_trait;
 use bebok_tools::{Tool, ToolCtx, ToolOutput};
 use serde_json::{Value, json};
@@ -35,10 +22,6 @@ fn edge_json(e: &DepEdge, other: &str, other_crate: &str) -> Value {
         "kind": format!("{:?}", e.kind),
     })
 }
-
-// ---------------------------------------------------------------------------
-// code_graph_depends
-// ---------------------------------------------------------------------------
 
 /// What does `module` depend on (outgoing edges).
 pub struct CodeGraphDepends;
@@ -99,10 +82,6 @@ impl Tool for CodeGraphDepends {
     }
 }
 
-// ---------------------------------------------------------------------------
-// code_graph_dependents
-// ---------------------------------------------------------------------------
-
 /// What depends on `module` (incoming edges).
 pub struct CodeGraphDependents;
 
@@ -160,10 +139,6 @@ impl Tool for CodeGraphDependents {
         )
     }
 }
-
-// ---------------------------------------------------------------------------
-// code_graph_impact
-// ---------------------------------------------------------------------------
 
 /// Blast-radius analysis: what breaks if `module` changes.
 pub struct CodeGraphImpact;

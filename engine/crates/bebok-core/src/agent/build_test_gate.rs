@@ -1,27 +1,12 @@
-//! Build-test gate: blocks bash commands that look like test runners when
-//! `verify.buildTest` is `Off`.
-//!
-//! This is a hard gate — it runs *before* the permission engine so that
-//! test commands are rejected even when the user has a catch-all `allow`
-//! rule for `bash(*)`.  The denial message explains the policy and
-//! suggests switching to `auto` or `ask`.
-
 use super::exec::ToolOutcome;
 use crate::config::{BuildTestMode, ResolvedConfig};
 
 /// Check whether a `bash` command looks like it runs a test suite.
-///
-/// The check is intentionally conservative: it looks for well-known
-/// test-runner invocations after stripping prefixes (`sudo`, `nice`,
-/// `env VAR=x`, etc.) and splitting on shell operators (`|`, `&&`,
-/// `||`, `;`).
 pub fn looks_like_test_command(command: &str) -> bool {
     let segments: Vec<&str> = split_shell_segments(command);
     segments.iter().any(|seg| segment_looks_like_test(seg))
 }
 
-/// Split a shell command on common operators (`|`, `||`, `&&`, `;`),
-/// yielding the individual segments.  Empty segments are dropped.
 fn split_shell_segments(command: &str) -> Vec<&str> {
     let mut result: Vec<&str> = Vec::new();
     let bytes = command.as_bytes();
@@ -62,29 +47,22 @@ fn split_shell_segments(command: &str) -> Vec<&str> {
     result
 }
 
-/// Does a single (already-split) segment look like a test command?
 fn segment_looks_like_test(seg: &str) -> bool {
     let seg = seg.trim_start();
     if seg.is_empty() {
         return false;
     }
 
-    // Strip well-known non-command prefixes.
     let after_prefixes = strip_prefixes(seg);
 
-    // Strip `python -m <mod>`, `npx`, `pnpm exec`, `npm exec`.
     let after_wrappers = strip_tool_wrappers(after_prefixes);
 
-    // Determine the first token (the runner command, possibly with a
-    // leading `./` or `/path/to/`).
     let first_token = normalize_runner(after_wrappers.split_whitespace().next().unwrap_or(""));
 
-    // Bare POSIX `test` / `[` / `[[` are NOT test runners.
     if matches!(first_token.as_str(), "test" | "[" | "[[") {
         return false;
     }
 
-    // --- Single-level runners: the command itself IS the test runner.
     if matches!(
         first_token.as_str(),
         "pytest"
@@ -104,9 +82,8 @@ fn segment_looks_like_test(seg: &str) -> bool {
         return true;
     }
 
-    // --- Multi-level runners: need a test-related subcommand.
     let mut tokens = after_wrappers.split_whitespace();
-    let _runner = tokens.next(); // skip runner (already validated above)
+    let _runner = tokens.next();
     let sub = tokens.next().unwrap_or("");
 
     match first_token.as_str() {
@@ -128,19 +105,12 @@ fn segment_looks_like_test(seg: &str) -> bool {
     }
 }
 
-/// Normalize a runner name: strip leading `./` and path prefixes so
-/// `./gradlew`, `../bin/pytest`, etc. match on the bare command name.
 fn normalize_runner(token: &str) -> String {
-    // `./gradlew` → `gradlew`, `/usr/bin/make` → `make`.
     let base = token.rsplit('/').next().unwrap_or(token);
     let base = base.strip_prefix("./").unwrap_or(base);
     base.to_string()
 }
 
-// ── Prefix stripping ──────────────────────────────────────────────
-
-/// Strip leading `env`, `sudo`, `nice`, `nohup`, and `VAR=val`
-/// assignments.
 fn strip_prefixes(mut s: &str) -> &str {
     loop {
         s = s.trim_start();
@@ -160,7 +130,6 @@ fn strip_prefixes(mut s: &str) -> &str {
             s = rest;
             continue;
         }
-        // VAR=value  (identifier before `=`)
         if let Some(sp) = s.find(' ') {
             let candidate = &s[..sp];
             if let Some(eq_pos) = candidate.find('=') {
@@ -181,18 +150,13 @@ fn strip_prefixes(mut s: &str) -> &str {
     s
 }
 
-/// Strip `python -m <mod>`, `python3 -m <mod>`, `npx`, `pnpm exec`,
-/// `npm exec`.
 fn strip_tool_wrappers(mut s: &str) -> &str {
     s = s.trim_start();
     if let Some(rest) = strip_one_of(s, &["python ", "python3 "]) {
         let rest_trimmed = rest.trim_start();
         if let Some(after_flag) = rest_trimmed.strip_prefix("-m ") {
-            // `python -m <mod> [args...]` → return `<mod> [args...]`
-            // so the caller sees the module name as the runner.
             return after_flag;
         } else {
-            // `python <script>` — the script is the command.
             s = rest;
         }
     }
@@ -210,8 +174,6 @@ fn strip_one_of<'a>(s: &'a str, prefixes: &[&str]) -> Option<&'a str> {
     }
     None
 }
-
-// ── Public gate ───────────────────────────────────────────────────
 
 /// The high-level gate: returns `Some(Denied)` when the tool call should
 /// be blocked by the build-test policy, `None` otherwise.
@@ -247,8 +209,6 @@ mod tests {
             .verify(serde_json::json!({ "buildTest": mode }))
             .build()
     }
-
-    // ── looks_like_test_command: positive ─────────────────────────────
 
     #[test]
     fn cargo_test() {
@@ -328,8 +288,6 @@ mod tests {
         assert!(looks_like_test_command("cargo test || echo failed"));
     }
 
-    // ── looks_like_test_command: negative ─────────────────────────────
-
     #[test]
     fn cargo_non_test_subcommands() {
         assert!(!looks_like_test_command("cargo build"));
@@ -362,8 +320,6 @@ mod tests {
         assert!(!looks_like_test_command("[[ -d dir ]]"));
     }
 
-    // ── looks_like_test_command: real-world ───────────────────────────
-
     #[test]
     fn real_world_commands() {
         assert!(looks_like_test_command(
@@ -379,8 +335,6 @@ mod tests {
         assert!(!looks_like_test_command("git status"));
         assert!(!looks_like_test_command("cargo fmt -- --check"));
     }
-
-    // ── check_build_test_policy ───────────────────────────────────────
 
     #[test]
     fn off_blocks_bash_cargo_test() {

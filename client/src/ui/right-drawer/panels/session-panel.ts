@@ -1,13 +1,3 @@
-/**
- * Right-drawer "Session" panel (F2-12).
- *
- * The stacked replacement for the old left-hand `ui/session-sidebar`: TOKENS
- * grid, COST, SUB-AGENTS and an "Active in this session" chip list of the
- * enabled MCP servers and skills
- * (chips toggle them, as the old sidebar's checkboxes did), plus the YOLO
- * switch. The numbers come from `ChatSessionStore`, which the chat view
- * publishes into - the panel never refetches the transcript.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -404,12 +394,10 @@ export class SessionPanel {
 
   readonly totals = this.session.totals;
   readonly models = computed(() => this.session.modelsUsed());
-  /** F6-3: bar width for the context meter (clamped to 0..100). */
   readonly contextFill = computed(() =>
     Math.min(100, Math.max(0, this.session.contextPercent() ?? 0)),
   );
 
-  /** Sub-agent sessions delegated from this session (via the `task` tool). */
   readonly subagents = signal<SessionMeta[]>([]);
   readonly mcp = signal<McpStatus[]>([]);
   readonly skills = signal<ResolvedSkill[]>([]);
@@ -422,7 +410,6 @@ export class SessionPanel {
         void this.loadEnvironment(dir);
       }
     });
-    // Sub-agents are created during a turn: refresh when the turn settles.
     effect(() => {
       const meta = this.session.meta();
       this.session.running();
@@ -434,12 +421,10 @@ export class SessionPanel {
     this.destroyRef.onDestroy(unsubscribe);
   }
 
-  /** Thousands separator for the token cells. */
   format(value: number): string {
     return value.toLocaleString();
   }
 
-  /** First 8 chars of a UUID (title fallback for sub-agent links). */
   shortId(id: string): string {
     return id.slice(0, 8);
   }
@@ -474,7 +459,6 @@ export class SessionPanel {
       }
       this.subagents.set(sessions.filter((s) => s.parent?.[0] === parentId));
     } catch {
-      /* sub-agent list is non-critical */
     }
   }
 
@@ -485,7 +469,6 @@ export class SessionPanel {
       this.skills.set(cfg.skills);
       this.yolo.set(!!cfg.config.yolo);
     } catch {
-      /* environment list is non-critical */
     }
   }
 
@@ -497,7 +480,6 @@ export class SessionPanel {
     try {
       this.mcp.set(await this.engine.toggleMcp(dir, server.name, !server.enabled));
     } catch {
-      /* keep last state */
     }
   }
 
@@ -510,7 +492,6 @@ export class SessionPanel {
       await this.engine.putConfig(dir, { skills: { [skill.name]: !skill.enabled } });
       await this.loadEnvironment(dir);
     } catch {
-      /* keep last state */
     }
   }
 
@@ -523,7 +504,6 @@ export class SessionPanel {
       await this.engine.putConfig(dir, { yolo: enabled });
       this.yolo.set(enabled);
     } catch {
-      /* keep last state */
     }
   }
 }

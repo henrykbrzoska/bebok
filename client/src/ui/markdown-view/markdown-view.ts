@@ -1,16 +1,3 @@
-/**
- * Shared markdown renderer (F6-10): headings, fenced code, tables and links,
- * rendered to HTML and bound with `[innerHTML]` - see `markdown-view.render.ts`
- * for why this is safe (the source is always escaped first; only structural
- * markup is ever emitted, so this never becomes a sink for a tool's raw
- * untrusted output).
- *
- * A relative link (no URI scheme) is intercepted on click and resolved against
- * `[basePath]` (the engine path of the document currently shown); the
- * resolved path is emitted via `(linkClick)` instead of letting the browser
- * navigate away. An absolute/external link (`http(s)://`, `mailto:`, ...) is
- * left alone and opens as a normal link.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -38,9 +25,6 @@ export interface MarkdownLinkTarget {
 @Component({
   selector: 'app-markdown-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  // Rendered nodes come from innerHTML and do not receive Angular's scoped
-  // attributes - scope the rules by the host element selector instead (matches
-  // the pattern already used by `text-part.ts`'s `.md` block).
   encapsulation: ViewEncapsulation.None,
   template: `<div class="markdown-view" [innerHTML]="html()" (click)="onClick($event)"></div>`,
   styles: `
@@ -128,14 +112,10 @@ export interface MarkdownLinkTarget {
   `,
 })
 export class MarkdownViewComponent {
-  /** Raw markdown source (untrusted-content-safe - see file header). */
   readonly source = input.required<string>();
-  /** Engine path of the document being rendered, for resolving relative links. */
   readonly basePath = input<string | null>(null);
 
-  /** Emits the resolved engine path when a relative link is clicked. */
   readonly linkClick = output<string>();
-  /** The same click as `linkClick`, plus the "go to line" part of the href. */
   readonly linkTarget = output<MarkdownLinkTarget>();
 
   readonly html = computed(() => renderMarkdownView(this.source()));
@@ -146,9 +126,6 @@ export class MarkdownViewComponent {
 
   onClick(event: MouseEvent): void {
     const target = event.target as HTMLElement | null;
-    // A fenced code block carries a copy affordance (see
-    // `ui/code-highlight`: `.code-block` + `.code-copy`); it wins over any
-    // link the block might sit next to.
     const copy = target?.closest?.('.code-copy') as HTMLElement | null;
     if (copy) {
       event.preventDefault();
@@ -182,7 +159,6 @@ export class MarkdownViewComponent {
       return;
     }
     const href = anchor.getAttribute('href') ?? '';
-    // `src/a.rs#L23` / `src/a.rs:23`: resolve the file part, keep the line.
     const ref = splitLineRef(href);
     const resolved = resolveRelativePath(this.basePath(), ref.line !== undefined ? ref.path : href);
     if (resolved === null) {

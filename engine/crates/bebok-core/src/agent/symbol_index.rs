@@ -1,27 +1,3 @@
-//! In-memory project symbol index for editor completion (`POST /fs/complete`)
-//! and Explorer "Go to Symbol" (`GET /fs/symbols`).
-//!
-//! `goto_definition::find_symbols` re-parses the whole project on every call,
-//! which is fine for Ctrl+Shift+F but too slow per keystroke. This keeps
-//! `rel path → (mtime, size, symbols)` per instance:
-//!
-//! - built **off the request path**: [`SymbolIndex::refresh_in_background`]
-//!   schedules a walk on a background thread (at most one at a time, at most
-//!   once per [`REFRESH_EVERY`]) and returns at once, so completion answers
-//!   from whatever is indexed and never waits for a walk;
-//! - a file is re-parsed only when its mtime or size changed, so agent writes
-//!   and external edits are picked up on the next walk;
-//! - [`SymbolIndex::reindex_file`] re-parses one file right after an editor
-//!   save, without a full walk;
-//! - symbols are bucketed by language family ([`LangFamily`]) with the
-//!   lowercase name computed once, so a keystroke scans only the symbols of
-//!   the open file's language and allocates nothing per candidate.
-//!
-//! It also caches the last parsed editor buffer ([`SymbolIndex::buffer`]):
-//! a request with an unchanged buffer (caret move, re-trigger) is not parsed
-//! again. Respects `.gitignore` and the same file cap as the other symbol
-//! searches.
-
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -33,9 +9,7 @@ use tree_sitter::Tree;
 
 use super::goto_definition::{self, Lang, LangFamily, SymbolHit};
 
-/// Minimum time between two project walks.
 const REFRESH_EVERY: Duration = Duration::from_secs(5);
-/// Same cap as `find_symbols` / `find_definitions`.
 const MAX_FILES: usize = 20_000;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -44,16 +18,13 @@ struct Stamp {
     len: u64,
 }
 
-/// One indexed symbol with its lowercase name (computed once at index time).
 pub(crate) struct NameEntry {
     pub lower: Box<str>,
     pub hit: SymbolHit,
 }
 
-/// The symbols of one file. Never empty inside a bucket.
 pub(crate) type FileSymbols = Arc<[NameEntry]>;
 
-/// Every file of one language family that has symbols.
 pub(crate) type Bucket = Arc<Vec<FileSymbols>>;
 
 struct Entry {
@@ -70,7 +41,6 @@ struct State {
 }
 
 impl State {
-    /// Rebuild the buckets of `families` from `files` (Arc clones only).
     fn rebuild(&mut self, families: &HashSet<LangFamily>) {
         for fam in families {
             let bucket: Vec<FileSymbols> = self
@@ -84,7 +54,6 @@ impl State {
     }
 }
 
-/// Last parsed editor buffer.
 struct BufferCache {
     rel: String,
     hash: u64,
@@ -96,9 +65,7 @@ struct BufferCache {
 #[derive(Default)]
 pub struct SymbolIndex {
     state: Mutex<State>,
-    /// Serialises project walks (background and blocking).
     walk: Mutex<()>,
-    /// A background walk is scheduled or running.
     building: AtomicBool,
     buffer: Mutex<Option<BufferCache>>,
 }
@@ -117,7 +84,6 @@ fn stamp_of(path: &Path) -> Option<Stamp> {
     })
 }
 
-/// Parse one file into an index entry (`None` = unreadable / unsupported).
 fn parse_entry(path: &Path, rel: &str, stamp: Stamp) -> Option<Entry> {
     let family = Lang::from_path(rel)?.family();
     let content = std::fs::read_to_string(path).ok()?;
@@ -140,7 +106,6 @@ impl SymbolIndex {
         Self::default()
     }
 
-    /// True once the first project walk has finished.
     pub fn is_built(&self) -> bool {
         self.state.lock().unwrap().refreshed_at.is_some()
     }
@@ -150,9 +115,6 @@ impl SymbolIndex {
         st.refreshed_at.is_none_or(|t| t.elapsed() >= REFRESH_EVERY)
     }
 
-    /// Schedule a walk on a background thread when one is due; returns
-    /// immediately. Call it when a project is opened (warm-up) and from every
-    /// completion request (cheap when nothing is due).
     pub fn refresh_in_background(self: &Arc<Self>, root: &Path) {
         if !self.due() || self.building.swap(true, Ordering::AcqRel) {
             return;
@@ -170,11 +132,6 @@ impl SymbolIndex {
         }
     }
 
-    /// Bring the index up to date with the files under `root`.
-    ///
-    /// Blocking (walks and parses); call from `spawn_blocking` or a thread.
-    /// A no-op when the last walk happened less than [`REFRESH_EVERY`] ago.
-    /// The state lock is held only to diff and publish, never while parsing.
     pub fn refresh(&self, root: &Path) {
         let _walk = self.walk.lock().unwrap();
         if !self.due() {
@@ -234,8 +191,6 @@ impl SymbolIndex {
         );
     }
 
-    /// Re-parse one project-relative file now (after an editor save); a
-    /// vanished or unsupported file is dropped. No project walk.
     pub fn reindex_file(&self, root: &Path, rel: &str) {
         let rel = rel.replace('\\', "/");
         let Some(family) = Lang::from_path(&rel).map(Lang::family) else {
@@ -255,14 +210,10 @@ impl SymbolIndex {
         st.rebuild(&HashSet::from([family]));
     }
 
-    /// Symbols of one language family (shared, no copy). Empty until the
-    /// first walk has finished.
     pub(crate) fn bucket(&self, family: LangFamily) -> Option<Bucket> {
         self.state.lock().unwrap().buckets.get(&family).cloned()
     }
 
-    /// Parse tree and definitions of an editor buffer, reusing the previous
-    /// result when `rel` and `text` did not change.
     pub(crate) fn buffer(
         &self,
         lang: Lang,
@@ -289,10 +240,6 @@ impl SymbolIndex {
         Some((tree, symbols))
     }
 
-    /// Indexed symbols (all languages) whose name contains `query` as a
-    /// case-insensitive subsequence (Explorer "Go to Class / Symbol": `FiF`
-    /// finds `FindInFiles`). Ranked exact → prefix → substring → subsequence,
-    /// then shorter names, name, path and line; the client re-scores the list.
     pub fn fuzzy(&self, query: &str, limit: usize) -> Vec<SymbolHit> {
         let needle: Vec<char> = query
             .chars()
@@ -343,20 +290,17 @@ impl SymbolIndex {
             .collect()
     }
 
-    /// Run `f` while holding the walk lock (simulates a slow walk).
     #[cfg(test)]
     pub(crate) fn hold_walk_for_test(&self, f: impl FnOnce()) {
         let _walk = self.walk.lock().unwrap();
         f();
     }
 
-    /// Number of indexed files (diagnostics / tests).
     pub fn file_count(&self) -> usize {
         self.state.lock().unwrap().files.len()
     }
 }
 
-/// `needle` (lowercase chars) appears in order inside `lower`.
 pub(crate) fn is_subsequence(needle: &[char], lower: &str) -> bool {
     let mut it = needle.iter().peekable();
     for c in lower.chars() {

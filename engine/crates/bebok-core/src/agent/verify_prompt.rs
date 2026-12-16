@@ -1,16 +1,3 @@
-//! "Verification capabilities" system-prompt section (WP-AUTOVERIFY / F8-1).
-//!
-//! Agents only use the browser when they know it exists. This section tells
-//! the model, on every assembled prompt, that a real browser is one tool
-//! call away, that dev servers can be started from `bash`, and — depending
-//! on the `verify.frontend` policy — that it is expected to verify frontend
-//! changes on its own (`auto`), to ask once (`ask`), or nothing at all
-//! (`off`, no section text beyond the capability facts).
-//!
-//! Kept in its own file so the prompt assemblers (`services/turn.rs`,
-//! `agent/task_tool.rs`, `agent/fleet_tool.rs`) each add exactly one line
-//! and concurrent work on those assemblers stays conflict-free.
-
 use std::sync::OnceLock;
 
 use crate::config::{FrontendVerify, ResolvedConfig};
@@ -21,8 +8,6 @@ use super::Agent;
 pub const SECTION_HEADING: &str = "Verification capabilities";
 
 /// Whether a Chrome / Edge / Chromium executable is installed on this host.
-/// Probed once per process (a handful of `stat` calls) and cached: the
-/// answer does not change while the engine runs.
 pub fn browser_available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
     *AVAILABLE.get_or_init(|| bebok_tools::browser::resolve_executable().is_ok())
@@ -66,7 +51,6 @@ pub fn verification_section_for_transport(
 
 /// Render the section for a policy. `browser_installed = false` keeps the
 /// capability facts honest (the tools exist but every `browser_open` would
-/// fail) and downgrades the policy to "verify by other means".
 pub fn render(mode: FrontendVerify, browser_installed: bool) -> String {
     render_for_transport(mode, browser_installed, bebok_llm::Transport::Http)
 }
@@ -165,8 +149,6 @@ pub fn render_for_transport(
 
 /// The `auto` policy (F8-1, deepened in F9-8): every dependency started,
 /// data loaded, the feature exercised, the API checked separately, failures
-/// fixed and re-verified, and an explicit acceptance gate on the final
-/// answer.
 pub const AUTO_POLICY: &str = "- Policy (frontend verification: auto) — MANDATORY: whenever you modify frontend/web \
 code (components, templates, styles, routes, client-side state) you must look at the result in \
 the browser AND use it before you answer. A passing build, lint or unit test is NOT verification \
@@ -246,7 +228,6 @@ mod tests {
         assert!(auto.contains("frontend verification: auto"));
         assert!(ask.contains("frontend verification: ask"));
         assert!(!off.contains("Policy ("));
-        // Default (no section) is auto.
         let default = verification_section(&ResolvedConfig::default(), &code).unwrap();
         assert!(default.contains("frontend verification: auto"));
     }

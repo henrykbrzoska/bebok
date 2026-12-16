@@ -51,11 +51,6 @@ use bebok_core::permission::CompiledLayer;
 use crate::state::AppState;
 
 /// How long Bebok waits for a user decision on a `pre` hook.
-///
-/// The generated profile asks the CLI for a 600 s hook timeout; answering 5 s
-/// earlier means the CLI gets a real `deny` with a readable reason instead of
-/// "hook timed out", which it reports as a tool failure. Overridable for tests
-/// and for users who want a shorter leash.
 pub const PRE_ANSWER_TIMEOUT: Duration = Duration::from_secs(595);
 
 /// Environment variable overriding [`PRE_ANSWER_TIMEOUT`] (whole seconds).
@@ -63,19 +58,11 @@ pub const PRE_TIMEOUT_ENV: &str = "BEBOK_CLI_HOOK_TIMEOUT_SECS";
 
 /// The engine's own listening URL, e.g. `http://127.0.0.1:8787`. Set once by
 /// `server::serve` after binding (the desktop sidecar binds a random port).
-///
-/// The registry itself lives in `bebok_core::cli_turn_token`, so the delegation
-/// path (`fleet` / `task`, which is core-side) can issue hook credentials too.
 pub fn set_engine_base_url(url: impl Into<String>) {
     bebok_core::cli_turn_token::set_engine_base_url(url);
 }
 
 /// Issue the per-turn hook environment for a CLI session.
-///
-/// Returns `(token, env)`: the token so the caller can revoke it when the turn
-/// ends, and the environment (`BEBOK_HOOK_URL`, `BEBOK_HOOK_TOKEN`) the CLI
-/// child must see. `None` when the engine does not know its own address — then
-/// no hooks are wired at all, which is safer than a URL pointing nowhere.
 pub fn issue_hook_env(session: &str) -> Option<(String, Vec<(String, String)>)> {
     bebok_core::cli_turn_token::issue_hook_env(session)
 }
@@ -85,22 +72,12 @@ pub fn revoke_hook_token(token: &str) {
     bebok_core::cli_turn_token::revoke_hook_token(token);
 }
 
-/// One hook event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HookEvent {
-    /// Before a tool call: gate it (build-test policy, permission engine, jev,
-    /// popup) and snapshot files about to be written.
     Pre,
-    /// After a tool call: record/publish the change.
     Post,
-    /// End of the CLI turn.
     Stop,
-    /// `ask_user` forwarded by the CLI's `bebok` MCP server: that process has
-    /// no UI session of its own, so the engine shows the question popup.
     Ask,
-    /// `task` / `fleet` / `task_*` forwarded by that same MCP server. They
-    /// need this session's children and slot gate, which the MCP process
-    /// does not have.
     Delegate,
 }
 
@@ -117,24 +94,16 @@ impl HookEvent {
     }
 }
 
-/// A CLI tool call translated into Bebok's vocabulary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct MappedCall {
-    /// Tool name as the permission engine sees it, e.g. `cli:Bash`.
     engine_tool: String,
-    /// Arguments shaped so the engine's canonical call string reads naturally:
-    /// `cli:Bash(npm test)`, `cli:Edit(src/x.rs)`.
     args: Value,
-    /// Read-only tools default to `Allow`; anything that can mutate does not.
     read_only: bool,
-    /// Project-relative path the CLI is about to write, for the change tracker.
     tracked_path: Option<String>,
 }
 
-/// Tools that can change the tree (everything else is treated as read-only).
 const MUTATING: &[&str] = &["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"];
 
-/// Tools whose `tool_input` carries a single project path.
 const PATH_TOOLS: &[&str] = &[
     "Edit",
     "Write",
@@ -147,11 +116,8 @@ const PATH_TOOLS: &[&str] = &[
     "LS",
 ];
 
-/// Prefix the CLI gives the tools of Bebok's own MCP server (`mcp.json`
-/// entry `bebok`, see the Claude profile writer).
 const BEBOK_MCP_PREFIX: &str = "mcp__bebok__";
 
-/// Bebok tools (reached through the MCP bridge) that can change the tree.
 const BEBOK_MUTATING: &[&str] = &[
     "bash",
     "bash_kill",
@@ -169,7 +135,6 @@ const BEBOK_MUTATING: &[&str] = &[
     "gzip",
 ];
 
-/// Bebok tools whose `path` argument is the file they rewrite in place.
 const BEBOK_WRITE_PATH_TOOLS: &[&str] = &["write_file", "edit_file", "append_file", "sed"];
 
 /// A call to Bebok's own tool through the CLI's `bebok` MCP server.
@@ -195,11 +160,6 @@ fn map_bebok_call(native: &str, input: &Value, root: &std::path::Path) -> Mapped
     }
 }
 
-/// Translate `(tool_name, tool_input)` into the engine's rule text.
-///
-/// The `cli:` prefix is deliberate: a rule written for Bebok's own `bash` tool
-/// must not silently authorise an arbitrary command line the CLI assembled, and
-/// vice versa. Users who want one rule for both write it twice.
 fn map_call(tool_name: &str, input: &Value, root: &std::path::Path) -> MappedCall {
     if let Some(native) = tool_name.strip_prefix(BEBOK_MCP_PREFIX) {
         return map_bebok_call(native, input, root);
@@ -243,8 +203,6 @@ fn map_call(tool_name: &str, input: &Value, root: &std::path::Path) -> MappedCal
         };
     }
 
-    // Anything else: match on the serialised input, so a rule can still pin a
-    // specific call (`cli:WebSearch({"query":"…"})`).
     MappedCall {
         engine_tool,
         args: Value::String(serde_json::to_string(input).unwrap_or_default()),
@@ -253,12 +211,6 @@ fn map_call(tool_name: &str, input: &Value, root: &std::path::Path) -> MappedCal
     }
 }
 
-/// The tracker and the permission engine work with project-relative paths; the
-/// CLI hands us absolute ones. Already-relative inputs pass through unchanged.
-///
-/// Both sides are canonicalized before comparison: the CLI may hand us a
-/// spelling with symlinks or 8.3 components (`RUNNER~1`) while the session
-/// root is already canonical (and vice versa on Windows vs Unix temp dirs).
 fn project_relative(raw: &str, root: &std::path::Path) -> String {
     if raw.is_empty() {
         return String::new();
@@ -274,9 +226,6 @@ fn project_relative(raw: &str, root: &std::path::Path) -> String {
     raw.to_string()
 }
 
-/// The answer a hook prints. Shape of `PreToolUse`'s decision output
-/// ([verify] against the installed CLI; JSON decision output is the documented
-/// alternative to exit code 2).
 fn decision_answer(decision: &str, reason: &str) -> Value {
     json!({
         "hookSpecificOutput": {
@@ -322,23 +271,14 @@ fn pre_answer_timeout() -> Duration {
         .unwrap_or(PRE_ANSWER_TIMEOUT)
 }
 
-/// Largest hook payload we accept. `tool_input` can carry a whole file (the CLI
-/// sends `Write`'s new contents), so this is generous but still bounded.
 const MAX_HOOK_BODY: usize = 32 * 1024 * 1024;
 
 /// `POST /cli-hook/{session}/{event}`.
-///
-/// Takes the raw [`Request`] (rather than a `String` body extractor) so the
-/// peer address can be read from the connection info the server installs.
 pub async fn hook(
     State(state): State<AppState>,
     Path((session, event)): Path<(String, String)>,
     req: Request,
 ) -> Response {
-    // 1. Transport check: the turn token is a per-turn credential, but a
-    //    non-loopback peer has no business here at all. When the transport
-    //    does not report a peer (unit tests, a Unix socket) this is skipped —
-    //    the turn token still gates the call.
     if let Some(ConnectInfo(addr)) = req.extensions().get::<ConnectInfo<SocketAddr>>()
         && !is_loopback(addr)
     {
@@ -346,7 +286,6 @@ pub async fn hook(
         return status_json(StatusCode::FORBIDDEN, "CLI hooks are loopback only");
     }
 
-    // 2. Turn token: unknown/expired -> 401, wrong session -> 403.
     let token_str = bearer(req.headers()).map(str::to_string);
     let Some(scope) = token_str
         .as_deref()
@@ -360,8 +299,6 @@ pub async fn hook(
             "hook token is scoped to another session",
         );
     }
-    // 2b. Active-turn gate: `pre` outside an active turn is denied fail-closed.
-    // `post`/`stop`/`ask` are not gated — they are bookkeeping / UI.
     let event_for_gate = HookEvent::parse(&event);
     if event_for_gate == Some(HookEvent::Pre)
         && let Some(tok) = token_str.as_deref()
@@ -383,8 +320,6 @@ pub async fn hook(
         Ok(bytes) => bytes,
         Err(_) => return status_json(StatusCode::PAYLOAD_TOO_LARGE, "hook payload too large"),
     };
-    // An empty or unparsable body is not fatal for `post`/`stop`; a `pre` hook
-    // without a tool name simply denies (fail-closed).
     let payload: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
 
     match event {
@@ -414,12 +349,6 @@ pub async fn hook(
     }
 }
 
-/// Run `ask_user` on behalf of the CLI's `bebok` MCP server, in the real UI
-/// session, and hand the tool's text output back (`{"text": ...}`).
-///
-/// The tool runs in its own task under a token cancelled when this request is
-/// dropped (the CLI turn aborted, the MCP process died): the question then
-/// resolves as `aborted` and its popup closes instead of dangling.
 async fn run_ask(state: &AppState, session_id: Uuid, args: Value) -> Result<Value, String> {
     let session = state
         .store
@@ -448,9 +377,6 @@ async fn run_ask(state: &AppState, session_id: Uuid, args: Value) -> Result<Valu
     Ok(json!({ "text": out.text }))
 }
 
-/// Run a delegation tool (`task`, `fleet`, `task_*`) in the CLI turn's real
-/// session. Only the orchestrator and `hub` own those tools, and a sub-agent
-/// never does — the same rule as `request.rs`.
 async fn run_delegate(state: &AppState, session_id: Uuid, args: Value) -> Result<Value, String> {
     let name = args
         .get("name")
@@ -498,7 +424,6 @@ async fn run_delegate(state: &AppState, session_id: Uuid, args: Value) -> Result
     Ok(json!({ "text": out.text }))
 }
 
-/// Gate one CLI tool call. `Err` is the deny reason.
 async fn run_pre(state: &AppState, session_id: Uuid, payload: &Value) -> Result<Value, String> {
     let tool_name = payload
         .get("tool_name")
@@ -528,8 +453,6 @@ async fn run_pre(state: &AppState, session_id: Uuid, payload: &Value) -> Result<
         std::path::Path::new(session.directory()),
     );
 
-    // 1. Build & test policy: a hard gate that runs before the permission
-    //    engine, exactly like the in-process agent loop does (`turn.rs`).
     if (tool_name == "Bash" || mapped.engine_tool == "bash")
         && let Some(denied) =
             bebok_core::agent::check_build_test_policy(&config, "bash", &mapped.args)
@@ -540,20 +463,14 @@ async fn run_pre(state: &AppState, session_id: Uuid, payload: &Value) -> Result<
         });
     }
 
-    // 2. Change tracking: capture the pre-write state so the Changes panel can
-    //    diff (and revert) what the CLI is about to do.
     if let Some(path) = mapped.tracked_path.as_deref().filter(|p| !p.is_empty()) {
         let tracker = Tracker::new(session.directory(), session.disk_dir());
         match tracker.snapshot_before_write(path) {
             Ok(_) => {}
-            // Refusing the call because tracking failed would be overreach: the
-            // user still gets the diff baseline from git in most projects.
             Err(e) => tracing::warn!(%session_id, path, "CLI pre hook could not snapshot: {e}"),
         }
     }
 
-    // 3. Permission engine -> jev plugin -> user popup, synchronously (the hook
-    //    blocks the CLI until we answer).
     let bus = state.store.bus();
     let abort = CancellationToken::new();
     let meta = session.meta_snapshot().await;
@@ -571,7 +488,6 @@ async fn run_pre(state: &AppState, session_id: Uuid, payload: &Value) -> Result<
         tools: &instance.tools,
         abort: &abort,
         agent_name: &agent.name,
-        // CLI tool calls are not message parts: nothing to stamp the verdict on.
         assistant_idx: 0,
     };
     let call_id = format!("cli-hook-{tool_name}-{}", Uuid::new_v4());
@@ -597,8 +513,6 @@ async fn run_pre(state: &AppState, session_id: Uuid, payload: &Value) -> Result<
     }
 }
 
-/// Register a finished CLI tool call: the tracker already holds the baseline
-/// from `pre`, so this publishes the change and reports it.
 async fn run_post(state: &AppState, session_id: Uuid, payload: &Value) -> Result<Value, String> {
     let session = state
         .store
@@ -630,9 +544,6 @@ async fn run_post(state: &AppState, session_id: Uuid, payload: &Value) -> Result
         })
         .collect();
 
-    // Presentation only: a real `ExternalTool` stream event is phase 05's job
-    // (`StreamEvent` has no such variant yet), so this is an SSE event the
-    // client can ignore today and render later.
     state.store.bus().publish(
         bebok_core::event::Event::new(
             "tool.external",
@@ -651,7 +562,6 @@ async fn run_post(state: &AppState, session_id: Uuid, payload: &Value) -> Result
     Ok(json!({}))
 }
 
-/// End of the CLI turn: report what the user has to look at.
 async fn run_stop(state: &AppState, session_id: Uuid, _payload: &Value) -> Result<Value, String> {
     let session = state
         .store
@@ -676,8 +586,6 @@ async fn run_stop(state: &AppState, session_id: Uuid, _payload: &Value) -> Resul
 mod tests {
     use super::*;
 
-    /// A root that is absolute on every platform (`/proj` is not absolute
-    /// on Windows, so `strip_prefix` never matches there).
     fn test_root() -> std::path::PathBuf {
         std::env::temp_dir().join("proj")
     }
@@ -764,16 +672,11 @@ mod tests {
         let root = test_root();
         assert_eq!(project_relative(&test_path("a/b.rs"), &root), "a/b.rs");
         assert_eq!(project_relative("a/b.rs", &root), "a/b.rs");
-        // A path outside the root keeps its `..` escape visible (whatever
-        // the platform's absolute form is); the permission engine and
-        // pathguard judge the result downstream.
         let outside = root.join("..").join("elsewhere").join("b.rs");
         let outside_str = outside.to_string_lossy().replace('\\', "/");
         assert_eq!(project_relative(&outside_str, &root), "../elsewhere/b.rs");
         assert_eq!(project_relative("", &root), "");
     }
-
-    // ── end to end over the router ────────────────────────────────────────
 
     use std::sync::Arc;
 
@@ -788,15 +691,12 @@ mod tests {
     }
 
     impl Fixture {
-        /// A project whose permission rules make CLI calls decidable without a
-        /// popup: `cli:*` is allowed unless a test overrides `rules`.
         fn new(tag: &str, rules: &str) -> Self {
             let base =
                 std::env::temp_dir().join(format!("bebok-cli-hook-{tag}-{}", uuid::Uuid::new_v4()));
             let root = base.join("root");
             std::fs::create_dir_all(&root).unwrap();
             let store = bebok_core::InstanceStore::with_data_dir(base.join("data"));
-            // Config lives in the store's database (no config file any more).
             bebok_core::config::store::write_delta_at(
                 &store.config_db_path(),
                 &bebok_core::config::project_scope(&root),
@@ -832,8 +732,6 @@ mod tests {
                 .create_session(&self.root.to_string_lossy(), "code", None)
                 .await
                 .unwrap();
-            // Materialise the instance (config, permission engine, tools), as
-            // the first hook would.
             self.state
                 .store
                 .get_or_create_instance(session.directory())
@@ -881,9 +779,6 @@ mod tests {
             .unwrap_or_default()
     }
 
-    /// A project path embedded in a JSON test body. Backslashes would form
-    /// invalid JSON escapes on Windows, so they become forward slashes (the
-    /// hook normalises them the same way in `project_relative`).
     fn json_path(path: &std::path::Path) -> String {
         path.to_string_lossy().replace('\\', "/")
     }
@@ -964,8 +859,6 @@ mod tests {
     async fn pre_allows_a_rule_matched_call_and_denies_a_denied_one() {
         let fx = Fixture::new(
             "decide",
-            // Rule order matters (first match wins within a layer), so the
-            // narrow deny comes first — exactly as a user would write it.
             r#"{ "pattern": "cli:Bash(rm *)", "action": "deny" },
                { "pattern": "cli:*", "action": "allow" }"#,
         );
@@ -986,8 +879,6 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(decision(&value), "allow", "{value}");
 
-        // The deny rule is matched on `cli:Bash(...)` — Bebok's own `bash(...)`
-        // rules deliberately do not apply to a CLI-assembled command line.
         let (status, value) = send(
             fx.router(),
             hook_request(
@@ -1005,8 +896,6 @@ mod tests {
 
     #[tokio::test]
     async fn pre_without_an_answer_denies_after_the_timeout() {
-        // No rule for `cli:Edit`, so the engine would ask the user — and there
-        // is nobody to answer in a test. The hook must deny instead of hanging.
         let fx = Fixture::new("timeout", r#""#);
         let session = fx.session().await;
         let id = session.id().to_string();
@@ -1060,8 +949,6 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(decision(&value), "allow", "{value}");
 
-        // The baseline exists before the edit happens: the tracker recorded the
-        // pre-write bytes, so the Changes panel can diff what the CLI does.
         let tracker = Tracker::new(session.directory(), session.disk_dir());
         assert!(
             tracker.tracks("src/x.rs"),
@@ -1092,7 +979,6 @@ mod tests {
         .await;
         assert_eq!(decision(&value), "allow", "{value}");
 
-        // The CLI does the edit; the post hook records it.
         std::fs::write(&path, "before\nafter\n").unwrap();
         let mut events = fx.state.store.bus().subscribe();
         let (status, _) = send(
@@ -1107,8 +993,6 @@ mod tests {
         assert_eq!(entry.path, "src/x.rs");
         assert_eq!(entry.added, 1, "the new line is counted");
 
-        // The change is announced so a client (phase 05 will render it as a
-        // tool row) can show it.
         let event = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
             .await
             .expect("an event arrives")
@@ -1122,8 +1006,6 @@ mod tests {
     #[tokio::test]
     async fn pre_denies_a_test_command_when_the_build_test_policy_is_off() {
         let fx = Fixture::new("buildtest", r#"{ "pattern": "cli:*", "action": "allow" }"#);
-        // Re-write the project scope with `verify.buildTest = off` before the
-        // instance is created.
         bebok_core::config::store::write_delta_at(
             &fx.state.store.config_db_path(),
             &bebok_core::config::project_scope(&fx.root),
@@ -1178,7 +1060,6 @@ mod tests {
         );
         let session = fx.session().await;
         let id = session.id().to_string();
-        // Issue without activating — pre must be denied fail-closed.
         let (token, _) = TurnTokenStore::global().issue(&id);
         assert!(!TurnTokenStore::global().is_active(&token));
         let (status, value) = send(
@@ -1197,7 +1078,6 @@ mod tests {
             .as_str()
             .unwrap_or_default();
         assert!(reason.contains("no active turn"), "{reason}");
-        // Activating then allows.
         TurnTokenStore::global().set_active(&token, true);
         let (status, value) = send(
             fx.router(),
@@ -1215,6 +1095,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn delegate_with_valid_inactive_token_reaches_run_delegate() {
+        let fx = Fixture::new(
+            "delegate-inactive",
+            r#"{ "pattern": "cli:*", "action": "allow" }"#,
+        );
+        let session = fx
+            .state
+            .store
+            .create_session(&fx.root.to_string_lossy(), "orchestrator", None)
+            .await
+            .unwrap();
+        fx.state
+            .store
+            .get_or_create_instance(session.directory())
+            .await
+            .unwrap();
+        let id = session.id().to_string();
+        let (token, _) = TurnTokenStore::global().issue(&id);
+        assert!(!TurnTokenStore::global().is_active(&token));
+        let (status, value) = send(
+            fx.router(),
+            hook_request(&id, "delegate", Some(&token), r#"{}"#),
+        )
+        .await;
+        assert_ne!(status, StatusCode::UNAUTHORIZED);
+        assert_ne!(status, StatusCode::FORBIDDEN);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{value}");
+        TurnTokenStore::global().revoke(&token);
+    }
+
+    #[tokio::test]
     async fn pre_after_revoke_session_is_401() {
         let fx = Fixture::new(
             "revoke-session",
@@ -1223,7 +1134,6 @@ mod tests {
         let session = fx.session().await;
         let id = session.id().to_string();
         let (token, _) = TurnTokenStore::global().issue_active(&id);
-        // Simulate process close / session delete.
         TurnTokenStore::global().revoke_session(&id);
         let (status, _) = send(
             fx.router(),
@@ -1244,7 +1154,6 @@ mod tests {
         let session = fx.session().await;
         let id = session.id().to_string();
         let (token, _) = TurnTokenStore::global().issue_persistent(&id);
-        // Outside turn -> deny
         let (status, value) = send(
             fx.router(),
             hook_request(
@@ -1257,7 +1166,6 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(decision(&value), "deny", "{value}");
-        // Inside turn -> allow
         TurnTokenStore::global().set_turn_active(&id, true);
         let (status, value) = send(
             fx.router(),
@@ -1271,7 +1179,6 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(decision(&value), "allow", "{value}");
-        // After turn -> deny again
         TurnTokenStore::global().set_turn_active(&id, false);
         let (status, value) = send(
             fx.router(),

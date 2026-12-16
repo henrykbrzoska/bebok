@@ -18,7 +18,6 @@ import { I18nService } from '../../i18n/i18n.service';
 import { ToastStore } from '../toast/toast.store';
 
 export interface PendingAsk {
-  /** Session that raised the ask (the sub-agent's child session for `task`). */
   sessionID: string;
   requestID: string;
   messageIndex: number;
@@ -26,13 +25,9 @@ export interface PendingAsk {
   agent: string;
   pattern: string;
   input: unknown;
-  /** F9-5: alias of the asking session (sub-agent name), absent for a main session. */
   sessionAlias?: string;
-  /** F9-5: present when the asking session is a child (sub-agent). */
   parentSessionID?: string;
-  /** F9-5: the rule "Always allow" will write (e.g. `write_file(*)`). */
   suggestedRule?: string;
-  /** Short display of the arguments. */
   inputText: string;
   askedAt: number;
   busy: boolean;
@@ -65,19 +60,6 @@ function parseAsked(properties: Record<string, unknown> | undefined): Permission
 
 let dialogSeq = 0;
 
-/**
- * Permission prompt (SPEC §7 / M3, redesigned in F2-8, fixes B15).
- *
- * Rendered **inline in the transcript**, attached below the tool call that
- * raised it: prompt text plus Allow (success fill) / Always allow (outline) /
- * Deny (danger outline, right-aligned). It still behaves as a dialog for
- * assistive tech - `role="dialog"`, `aria-modal`, initial focus on Allow, a
- * Tab focus trap and Escape (= Deny) - and the chat composer refuses to send
- * while it is open.
- *
- * The decision is sent to `POST /session/{id}/permission/{requestID}` - the
- * engine (not the GUI) decides what happens next.
- */
 @Component({
   selector: 'app-permission-popup',
   template: `
@@ -294,19 +276,12 @@ export class PermissionPopup implements OnDestroy {
   readonly t = this.i18n.t.bind(this.i18n);
 
   readonly activeSessionID = input<string>();
-  /**
-   * Working directory of the open chat. Asks raised by a delegated sub-agent
-   * carry the *child* session id, so the prompt also matches by directory -
-   * otherwise sub-agent permission prompts would be invisible on the parent.
-   */
   readonly directory = input<string>();
 
   readonly asks = signal<PendingAsk[]>([]);
   readonly current = () => this.asks()[0];
-  /** True while a decision is outstanding: the composer must not send. */
   readonly blocking = computed(() => this.asks().length > 0);
 
-  /** Tooltip of "Always allow": the rule the engine will write (F9-5). */
   readonly alwaysTitle = computed(() => {
     const item = this.current();
     if (!item) {
@@ -328,9 +303,6 @@ export class PermissionPopup implements OnDestroy {
 
   constructor() {
     this.unsubscribe = this.events.onEvent((event: EngineEvent) => this.handle(event));
-    // Switching to a different directory (or a new chat view) must not show
-    // asks from the previous one. Within the same directory we keep asks so
-    // sub-agent (child-session) prompts survive parent tab switches.
     effect(() => {
       const directory = this.directory();
       this.asks.set([]);
@@ -339,7 +311,6 @@ export class PermissionPopup implements OnDestroy {
         void this.restorePending(directory);
       }
     });
-    // A new prompt takes focus so keyboard users land on Allow (B15).
     effect(() => {
       const id = this.current()?.requestID;
       if (!id) {
@@ -383,11 +354,9 @@ export class PermissionPopup implements OnDestroy {
         return restored;
       });
     } catch {
-      // The live SSE path remains usable if a reconnect snapshot fails.
     }
   }
 
-  /** Focus trap + Escape (= Deny), keeping the prompt keyboard-complete. */
   onKeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -462,7 +431,6 @@ export class PermissionPopup implements OnDestroy {
     if (!item) {
       return;
     }
-    // Resolve against the session that asked (child session for sub-agents).
     const sessionID = item.sessionID;
     this.asks.update((list) =>
       list.map((a) => (a.requestID === item.requestID ? { ...a, busy: true } : a)),

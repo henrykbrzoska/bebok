@@ -1,12 +1,3 @@
-/**
- * Schedules screen: list and manage scheduled tasks.
- *
- * Features:
- * - List tasks (GET /schedules?directory=<current project>)
- * - Add new task (name, prompt textarea, agent select, schedule mode, enabled toggle)
- * - Actions: run-now, delete, toggle enabled
- * - Signal-based state with engine-client REST calls
- */
 
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -41,7 +32,6 @@ export class SchedulesView {
 
   readonly showAddForm = signal(false);
 
-  // New task form
   readonly newName = signal('');
   readonly newPrompt = signal('');
   readonly newAgent = signal('code');
@@ -57,7 +47,6 @@ export class SchedulesView {
   readonly agentOptions = computed(() => this.agents());
 
   constructor() {
-    // Reload tasks whenever directory changes
     effect(() => {
       const dir = this.directory();
       if (dir) {

@@ -34,7 +34,6 @@
       <option value="project">{{ t('settings.buildTestScopeProject') }}</option>
     </select>
     @if (projectOverride(); as override) {
-      <!-- Language-neutral notation: the project layer's own value. -->
       <span class="small faint mono" data-testid="build-test-override">
         project override: verify.buildTest = {{ override }}
       </span>

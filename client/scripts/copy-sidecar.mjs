@@ -1,19 +1,4 @@
 #!/usr/bin/env node
-// copy-sidecar.mjs — odporna kopia sidecara (fix na Os 5 PermissionDenied).
-// Czysty Node:fs — zamiennik shellowych cp/copy/del/icacls.
-// Użycie: node scripts/copy-sidecar.mjs [--target <triple>]
-//   --target <triple>  (lub env BEBOK_TARGET / CARGO_BUILD_TARGET) — nazwa sidecara
-//                      i zrodlo: engine/target/<triple>/release/ (cargo build --target).
-//                      Bez flagi: host triple z `rustc -vV`, zrodlo engine/target/release/.
-//
-// Naprawa Os 5 w tauri-build (copy_binaries: remove_file(dest).unwrap()):
-// tauri-build kopiuje binaries/bebok-server-<triple>.exe -> target/release/bebok-server.exe
-// i najpierw robi remove_file(dest). Dlatego odblokowujemy OBA pliki:
-//   1. binaries/bebok-server-<triple>.exe (cel tej kopii),
-//   2. target/release/bebok-server.exe (+ .pdb) — cel kopii tauri-build.
-// Jesli ktorys jest zablokowany (dziala bebok-desktop.exe / bebok-server.exe,
-// skan AV, read-only), padamy WCZESNIE z czytelnym komunikatem zamiast
-// cryptic panic w build-scripcie.
 import { execSync } from 'node:child_process';
 import { cpSync, mkdirSync, existsSync, chmodSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -39,7 +24,7 @@ function rustcTriple() {
   try {
     const m = execSync('rustc -vV', { encoding: 'utf8' }).match(/host: (\S+)/);
     if (m) return m[1];
-  } catch { /* fallback ponizej */ }
+  } catch { }
   const arch = process.arch === 'x64' ? 'x86_64' : process.arch === 'arm64' ? 'aarch64' : process.arch;
   if (isWindows) return `${arch}-pc-windows-msvc`;
   if (process.platform === 'darwin') return `${arch}-apple-darwin`;
@@ -48,8 +33,6 @@ function rustcTriple() {
 
 const explicitTarget = parseTargetArg();
 const host = explicitTarget || rustcTriple();
-// `cargo build --release --target <triple>` -> target/<triple>/release/;
-// plain `cargo build --release` -> target/release/. Prefer the explicit one.
 const candidates = explicitTarget
   ? [
       join(engineDir, 'target', explicitTarget, 'release', `bebok-server${exe}`),
@@ -71,7 +54,7 @@ function unlock(path) {
   if (!existsSync(path)) return true;
   try {
     chmodSync(path, 0o666);
-  } catch { /* ignoruj — plik moze byc zablokowany */ }
+  } catch { }
   try {
     rmSync(path, { force: true });
     return true;
@@ -88,7 +71,6 @@ const outDir = join(tauriDir, 'binaries');
 mkdirSync(outDir, { recursive: true });
 const out = join(outDir, `bebok-server-${host}${exe}`);
 
-// 1. Odblokuj cel w binaries/ (Windows: read-only / blokada .exe / skan AV).
 if (!unlock(out)) process.exit(1);
 
 try {
@@ -98,17 +80,14 @@ try {
   process.exit(1);
 }
 
-// 2. Pre-clean celu tauri-build, zeby jego remove_file(dest) nie panikowal.
-//    Brak tego kroku = Os 5 w lib.rs:80 przy `npm run tauri:build`.
 if (isWindows) {
-  // With `tauri build --target <triple>` cargo writes to target/<triple>/release/.
   const destDir = explicitTarget
     ? join(tauriDir, 'target', explicitTarget, 'release')
     : join(tauriDir, 'target', 'release');
   const dest = join(destDir, `bebok-server${exe}`);
   const pdb = join(destDir, 'bebok-server.pdb');
   if (!unlock(dest)) process.exit(1);
-  unlock(pdb); // .pdb nieblokujacy — ignoruj wynik
+  unlock(pdb);
 }
 
 const bytes = statSync(out).size;

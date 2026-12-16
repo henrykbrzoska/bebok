@@ -1,8 +1,3 @@
-/**
- * One node of the Xdebug Variables tree. Arrays and objects load their
- * children lazily (`GET /xdebug/session/{id}/property?name=<fullname>`), one
- * page at a time ("more" when `numchildren` exceeds what is loaded).
- */
 
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 
@@ -162,14 +157,12 @@ export class XdebugVar {
   readonly t = this.i18n.t.bind(this.i18n);
 
   readonly prop = input.required<XdebugProperty>();
-  /** DBGp context id (0 = Locals, 1 = Superglobals, ...). */
   readonly context = input(0);
   readonly level = input(0);
 
   readonly open = signal(false);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
-  /** Children fetched on expand (null = use what came with the parent). */
   private readonly loaded = signal<XdebugProperty[] | null>(null);
   private page = 0;
 

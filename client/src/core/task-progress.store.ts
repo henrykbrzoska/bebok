@@ -1,18 +1,3 @@
-/**
- * WP-DELEGATION (F8-2): live progress of delegated sub-agents.
- *
- * The engine publishes `task.started` / `task.progress` (throttled to at most
- * one per second per child) / `task.ended` / `task.aborted` on the *parent*
- * session. This root store folds them into one map keyed by task id so any
- * view can show "what is that child doing right now" without its own SSE
- * plumbing: the chat's `task`/`fleet` tool rows (a one-line sub-row), the
- * Agents drawer panel and the read-only transcript overlay.
- *
- * Entries stay after the child finished (status `done`/`failed`/`aborted`)
- * so a row can keep showing the final line; they are dropped when the parent
- * session's turn settles plus a grace period, or when the map grows past
- * `MAX_ENTRIES` (oldest first). Nothing here talks to the engine.
- */
 
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 
@@ -23,18 +8,15 @@ export type LiveTaskStatus = 'queued' | 'running' | 'done' | 'failed' | 'aborted
 
 export interface LiveTaskEntry {
   taskID: string;
-  /** Parent session the child was spawned from. */
   sessionID: string;
   childSessionID: string;
   name: string;
   agent: string;
-  /** First 80 chars of the delegated prompt (from `task.started`). */
   description: string;
   status: LiveTaskStatus;
   progress: TaskProgress | null;
   tokens: { input: number; output: number };
   startedAt: number;
-  /** Unix ms of the last event that touched this entry. */
   updatedAt: number;
   background: boolean;
 }
@@ -48,11 +30,7 @@ export const FINISHED_GRACE_MS = 60_000;
 /** Characters of the prompt the engine keeps as `description`. */
 export const DESCRIPTION_CHARS = 80;
 
-/**
- * Engine-side child-name normalisation (`SessionState::allocate_child_name`):
- * lowercase, non-alphanumerics -> `-`, trimmed, <= 32 chars. Used to match a
- * tool call's `name` argument against the name the engine actually assigned.
- */
+/** Engine-side child-name normalisation (`SessionState::allocate_child_name`): */
 export function normalizeChildName(raw: string): string {
   let out = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   if (out.length > 32) {
@@ -81,7 +59,6 @@ export class TaskProgressStore {
 
   private readonly entriesMap = signal<Map<string, LiveTaskEntry>>(new Map());
 
-  /** Every remembered entry, newest first. */
   readonly entries = computed<LiveTaskEntry[]>(() =>
     [...this.entriesMap().values()].sort((a, b) => b.startedAt - a.startedAt),
   );
@@ -98,12 +75,10 @@ export class TaskProgressStore {
     });
   }
 
-  /** Entries spawned by one parent session (newest first). */
   forSession(sessionID: string): LiveTaskEntry[] {
     return this.entries().filter((e) => e.sessionID === sessionID);
   }
 
-  /** Live (queued/running) entries of one parent session. */
   liveForSession(sessionID: string): LiveTaskEntry[] {
     return this.forSession(sessionID).filter(
       (e) => e.status === 'queued' || e.status === 'running',
@@ -118,12 +93,6 @@ export class TaskProgressStore {
     return this.entries().find((e) => e.childSessionID === childSessionID) ?? null;
   }
 
-  /**
-   * Find the entry a `task` tool call refers to. A tool part does not know
-   * its task id, so this matches what the engine derives from the call's
-   * arguments: the explicit `name` (normalised, `-2`/`-3` suffix tolerated)
-   * or, failing that, the first 80 characters of the prompt.
-   */
   matchTaskCall(input: Record<string, unknown> | undefined, sessionID?: string): LiveTaskEntry | null {
     if (!input) {
       return null;
@@ -143,7 +112,6 @@ export class TaskProgressStore {
     return pool.find((e) => e.description === description) ?? null;
   }
 
-  /** Apply one engine event (public for tests). */
   handleEvent(ev: EngineEvent): void {
     const props = ev.properties;
     switch (ev.type) {
@@ -224,8 +192,6 @@ export class TaskProgressStore {
         break;
       }
       case 'task.aborted': {
-        // The engine follows up with `task.ended{status:"aborted"}`; nothing
-        // to do here beyond an optimistic status flip.
         const taskID = str(props?.['taskID']);
         const prev = taskID ? this.entriesMap().get(taskID) : undefined;
         if (prev && (prev.status === 'queued' || prev.status === 'running')) {

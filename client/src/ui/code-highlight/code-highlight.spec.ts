@@ -1,10 +1,3 @@
-/**
- * F7-4: the shared syntax-highlighting core. Covers language resolution
- * (fence hint / extension / `Dockerfile`-style filename), the lazy-load ->
- * `highlightLanguagesVersion` bump -> re-highlight cycle, the large-file
- * skip guard, and that untrusted code is always HTML-escaped one way or
- * another (tokenized or not).
- */
 
 import {
   extensionOf,
@@ -77,7 +70,6 @@ describe('highlightCode (F7-4)', () => {
     const { html, language } = highlightCode('def f():\n    return 1\n', { language: 'py' });
     expect(language).toBe('python');
     expect(html).toContain('hljs-keyword');
-    // Still safe: no raw `<`/`>` outside of the spans hljs itself authors.
     expect(html).not.toMatch(/<(?!\/?span)/);
   });
 

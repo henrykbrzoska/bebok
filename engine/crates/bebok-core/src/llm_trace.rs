@@ -1,8 +1,3 @@
-//! Last-N LLM call trace (memory-only ring, never flushed to disk).
-//!
-//! Stores the last 2 complete request/response JSON payloads for inspection
-//! in the Debug tab. The ring is a global static so `turn.rs` (bebok-core)
-//! can push without threading `AppState` through the call stack.
 use std::collections::VecDeque;
 use std::sync::{Arc, LazyLock, RwLock};
 
@@ -15,18 +10,10 @@ pub static LLM_TRACE: LazyLock<Arc<LlmTrace>> = LazyLock::new(|| Arc::new(LlmTra
 /// One captured LLM call: request body + response summary (or error).
 #[derive(Debug, Clone, Serialize)]
 pub struct LlmCall {
-    /// Monotonically increasing call id (1, 2, 3, …).
     pub id: u64,
-    /// Unix ms timestamp.
     pub ts: i64,
-    /// Model string sent to the provider.
     pub model: String,
-    /// Full wire request body (ChatRequest serialized as JSON).
     pub request: serde_json::Value,
-    /// Response summary: `{ model, message: <assembled Message JSON>,
-    ///   usage: { input_tokens, output_tokens, … } }`,
-    /// `{ model, error: "…" }` on failure, or `{ pending: true }` while the
-    /// call is still streaming.
     pub response: serde_json::Value,
 }
 
@@ -47,13 +34,11 @@ impl LlmTrace {
         }
     }
 
-    /// Atomically allocate the next monotonically increasing call id.
     pub fn next_id(&self) -> u64 {
         self.counter
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Append a call, evicting the oldest when at capacity.
     pub fn push(&self, call: LlmCall) {
         let mut q = self.inner.write().unwrap();
         if q.len() >= self.capacity {
@@ -62,7 +47,6 @@ impl LlmTrace {
         q.push_back(call);
     }
 
-    /// Update the response of an in-flight call (no-op when already evicted).
     pub fn complete(&self, id: u64, response: serde_json::Value) {
         let mut q = self.inner.write().unwrap();
         if let Some(call) = q.iter_mut().find(|c| c.id == id) {
@@ -70,12 +54,10 @@ impl LlmTrace {
         }
     }
 
-    /// Snapshot of all stored calls (newest last).
     pub fn list(&self) -> Vec<LlmCall> {
         self.inner.read().unwrap().iter().cloned().collect()
     }
 
-    /// Clear the ring (called from DELETE /debug/log).
     pub fn clear(&self) {
         self.inner.write().unwrap().clear();
     }
@@ -88,8 +70,6 @@ pub fn push_llm_call(call: LlmCall) {
 
 /// Begin a call: visible in `GET /debug/log` immediately with
 /// `response = { pending: true }`, so the in-flight (last) request is never
-/// missing while streaming. Returns the allocated call id — pass it to
-/// [`complete_llm_call`] when the stream finishes or fails.
 pub fn begin_llm_call(model: String, request: serde_json::Value) -> u64 {
     let id = LLM_TRACE.next_id();
     LLM_TRACE.push(LlmCall {

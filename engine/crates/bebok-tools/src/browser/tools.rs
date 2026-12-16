@@ -1,22 +1,3 @@
-//! The six core `browser_*` tools (WP-BROWSER / F6-17); the verification
-//! trio lives in [`super::verify_tools`] (WP-AUTOVERIFY / F8-1) and reuses
-//! the `pub(super)` helpers below.
-//!
-//! All share one [`BrowserDriver`] (per-session page, headless or headed). Every call:
-//! * validates its arguments through [`super::args`] (errors are returned as
-//!   `error: ...` text, never panics),
-//! * is bounded by [`CALL_TIMEOUT`] and cancelled by the turn's abort token,
-//! * reports the current URL/title as `structured` JSON so the client's
-//!   Browser panel can render state without parsing text.
-//!
-//! `browser_screenshot` additionally returns the capture through
-//! [`ToolOutput::image`], which `bebok-core` turns into an image part the
-//! model can actually see.
-//!
-//! Every call holds a [`BrowserDriver::activity`] guard for its duration so
-//! the viewer window's frame stream runs while the page is being driven
-//! (WP-BROWSER2 / F7-6).
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -40,9 +21,6 @@ pub(super) fn state_json(url: &str, title: &str) -> Value {
     json!({ "url": url, "title": title })
 }
 
-/// Run `fut` under the call timeout and the turn's abort token.
-// `ToolOutput` is the tool-result envelope; the Err path is rare and boxing it
-// would ripple through every browser tool.
 #[allow(clippy::result_large_err)]
 pub(super) async fn bounded<T, F>(ctx: &ToolCtx, title: &str, fut: F) -> Result<T, ToolOutput>
 where
@@ -68,10 +46,6 @@ pub(super) async fn page_for(
     driver.page(&ctx.session_id, &ctx.root).await
 }
 
-/// Turn a Chrome navigation error (`net::ERR_*`) or a `chrome-error://`
-/// landing into a clear, actionable message (WP-AUTOVERIFY / F8-1): a
-/// refused localhost connection almost always means "the dev server is not
-/// running yet", so say so and say what to do.
 pub(super) fn explain_navigation_error(url: &str, raw: &str) -> String {
     let host_hint = |what: &str| {
         let local = url.contains("localhost") || url.contains("127.0.0.1") || url.contains("[::1]");
@@ -123,8 +97,6 @@ pub(super) fn explain_navigation_error(url: &str, raw: &str) -> String {
     format!("navigation to {url} failed: {raw}")
 }
 
-// ── browser_open ────────────────────────────────────────────────────────
-
 pub struct BrowserOpen {
     pub driver: Arc<BrowserDriver>,
 }
@@ -168,14 +140,11 @@ impl Tool for BrowserOpen {
             let _live = driver.activity(&ctx.session_id);
             let page = page_for(&driver, &ctx).await?;
             page.goto(url.as_str()).await?;
-            // Best effort: the load event may already have fired.
             let _ = page.wait_for_navigation().await;
             if wait_ms > 0 {
                 tokio::time::sleep(Duration::from_millis(wait_ms)).await;
             }
             let (final_url, page_title) = page_state(&page).await;
-            // Chrome shows its own error page for some failures instead of
-            // failing `Page.navigate`; treat that landing as the error it is.
             if final_url.starts_with("chrome-error://") {
                 let code = error_code_on_page(&page).await;
                 return Err(explain_navigation_error(&url, &code));
@@ -196,7 +165,6 @@ impl Tool for BrowserOpen {
     }
 }
 
-/// Read the `net::ERR_*` code Chrome prints on its error page (best effort).
 async fn error_code_on_page(page: &impl BrowserPage) -> String {
     page.evaluate("(document.body && document.body.innerText) || ''")
         .await
@@ -209,8 +177,6 @@ async fn error_code_on_page(page: &impl BrowserPage) -> String {
         })
         .unwrap_or_else(|| "chrome-error page".to_string())
 }
-
-// ── browser_screenshot ──────────────────────────────────────────────────
 
 pub struct BrowserScreenshot {
     pub driver: Arc<BrowserDriver>,
@@ -290,8 +256,6 @@ impl Tool for BrowserScreenshot {
     }
 }
 
-// ── browser_click ───────────────────────────────────────────────────────
-
 pub struct BrowserClick {
     pub driver: Arc<BrowserDriver>,
 }
@@ -354,8 +318,6 @@ impl Tool for BrowserClick {
         }
     }
 }
-
-// ── browser_type ────────────────────────────────────────────────────────
 
 pub struct BrowserType {
     pub driver: Arc<BrowserDriver>,
@@ -421,8 +383,6 @@ impl Tool for BrowserType {
     }
 }
 
-// ── browser_get_text ────────────────────────────────────────────────────
-
 pub struct BrowserGetText {
     pub driver: Arc<BrowserDriver>,
 }
@@ -486,8 +446,6 @@ impl Tool for BrowserGetText {
         }
     }
 }
-
-// ── browser_eval ────────────────────────────────────────────────────────
 
 pub struct BrowserEval {
     pub driver: Arc<BrowserDriver>,
@@ -567,7 +525,6 @@ mod tests {
         Arc::new(BrowserDriver::default())
     }
 
-    /// Argument errors never touch the browser: no session is created.
     #[tokio::test]
     async fn invalid_args_are_reported_without_launching() {
         let d = driver();
@@ -603,8 +560,6 @@ mod tests {
         assert!(!d.has_session("test-session").await);
     }
 
-    /// Everything except `browser_open` refuses to launch a browser on its
-    /// own: without a page the call is an error, not a silent blank tab.
     #[tokio::test]
     async fn tools_other_than_open_require_an_open_page() {
         let d = driver();
@@ -634,8 +589,6 @@ mod tests {
         assert!(!d.has_session("test-session").await);
     }
 
-    /// WP-AUTOVERIFY (F8-1): a refused localhost connection tells the model
-    /// to start the dev server instead of surfacing a raw `net::ERR_*`.
     #[test]
     fn connection_refused_suggests_starting_the_dev_server() {
         let msg = explain_navigation_error(
@@ -658,7 +611,6 @@ mod tests {
         assert!(msg.contains("cannot resolve the host"), "{msg}");
         let msg = explain_navigation_error("http://localhost:1/", "net::ERR_CONNECTION_TIMED_OUT");
         assert!(msg.contains("still be starting"), "{msg}");
-        // Unknown codes keep the raw text so nothing is hidden.
         let msg = explain_navigation_error("http://x/", "net::ERR_SOMETHING_ODD");
         assert_eq!(
             msg,

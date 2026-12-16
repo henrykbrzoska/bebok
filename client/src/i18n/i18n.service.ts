@@ -1,10 +1,3 @@
-/**
- * i18n service: a tiny signal-based translator (no Angular localize build step).
- *
- * The selected language is a signal, so any template that calls `t()` re-renders
- * when the language changes (zoneless change detection tracks the read).
- * Selection is persisted to localStorage and defaults to English.
- */
 
 import { Injectable, signal } from '@angular/core';
 
@@ -23,10 +16,8 @@ const STORAGE_KEY = 'bebok.lang';
 export class I18nService {
   private readonly current = signal<Language>(this.loadInitial());
 
-  /** Reactive current language code. */
   readonly lang = this.current.asReadonly();
 
-  /** Translate a key, optionally interpolating `{name}` placeholders. */
   t(key: MessageKey, params?: Record<string, unknown>): string {
     const dict = translations[this.current()] ?? translations.en;
     let message: string = dict[key] ?? translations.en[key] ?? key;
@@ -43,11 +34,9 @@ export class I18nService {
     try {
       localStorage.setItem(STORAGE_KEY, lang);
     } catch {
-      /* localStorage unavailable - keep in memory only */
     }
   }
 
-  /** Language list for the selector (self-named). */
   languages(): LanguageOption[] {
     return LANGUAGES;
   }
@@ -59,7 +48,6 @@ export class I18nService {
         return saved as Language;
       }
     } catch {
-      /* ignore */
     }
     return DEFAULT_LANGUAGE;
   }

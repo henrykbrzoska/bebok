@@ -1,8 +1,3 @@
-/**
- * F8-4: locale fallback for the "What is Bebok?" page's markdown fetch.
- * `loadAboutMarkdown` takes an injectable `fetchImpl` precisely so this can
- * be pinned without a real network call or TestBed - see `about.ts`.
- */
 
 import { loadAboutMarkdown } from './about';
 
@@ -26,7 +21,6 @@ describe('loadAboutMarkdown', () => {
 
   it('falls back to English when the localized file is missing (404)', async () => {
     const fetchImpl = fakeFetch({ 'about/bebok.en.md': '# What is Bebok?' });
-    // 'xx' has no translation on disk - only the English file resolves.
     const text = await loadAboutMarkdown('xx', fetchImpl);
     expect(text).toBe('# What is Bebok?');
   });
@@ -35,7 +29,6 @@ describe('loadAboutMarkdown', () => {
     const fetchImpl = (async () => {
       throw new Error('network down');
     }) as unknown as typeof fetch;
-    // Every request throws, including the English fallback - still rejects.
     await expectAsync(loadAboutMarkdown('pl', fetchImpl)).toBeRejected();
   });
 

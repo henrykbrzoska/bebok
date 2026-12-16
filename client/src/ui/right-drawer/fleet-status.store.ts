@@ -1,12 +1,3 @@
-/**
- * Fleet availability of the open chat session (`GET /session/{id}/fleet`).
- *
- * Root store so the right drawer can show the indicator on the "Agents" pill
- * even while the Agents panel is closed, and the panel can render the full
- * bar with the revive action. Refetches (debounced) on the session's task /
- * turn events, on `fleet.revived`, on `config.changed` for its directory and
- * after an SSE reconnect - never polls.
- */
 
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 
@@ -41,7 +32,6 @@ export class FleetStatusStore {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private lastReconnect = this.events.reconnectVersion();
 
-  /** Dot state derived from the status. */
   readonly indicator = computed<FleetIndicator | null>(() => {
     const s = this.status();
     if (!s) {
@@ -51,8 +41,6 @@ export class FleetStatusStore {
       const degraded = s.stale > 0 || s.members.some((m) => !m.modelListed);
       return degraded ? 'warn' : 'ok';
     }
-    // Not the orchestrator / a sub-agent / a CLI turn: the fleet simply does
-    // not apply here - neutral, not an error.
     if (s.reason === 'notOrchestrator' || s.reason === 'subagent' || s.reason === 'cli') {
       return 'off';
     }
@@ -77,7 +65,6 @@ export class FleetStatusStore {
     this.events.onEvent((ev) => this.handleEvent(ev));
   }
 
-  /** Repair the fleet; `switchAgent` also moves the session to the orchestrator. */
   async revive(switchAgent = false): Promise<FleetReviveResult | null> {
     const id = this.sessionId();
     if (!id || this.reviving()) {
@@ -131,7 +118,6 @@ export class FleetStatusStore {
         this.status.set(status);
       }
     } catch {
-      /* non-critical; the next event retries */
     }
   }
 }

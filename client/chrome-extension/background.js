@@ -1,44 +1,10 @@
-/**
- * Bebok browser extension - background script.
- *
- * Runs as an MV3 service worker in Chrome/Edge/Brave and as an event page
- * (`background.scripts`, `persistent: false`) in Firefox — the same file serves
- * both, see `manifest.firefox.json` and `scripts/build-firefox-extension.mjs`.
- * The keepalive alarm below is what brings the worker/event page back after
- * the browser suspends it.
- *
- * Owns every HTTP call to the local Bebok engine (only the worker is covered
- * by the extension's `host_permissions`). Message types served:
- *
- *   { type: 'bebok.ask', question, directory, engineUrl, screenshot? }
- *     -> { ok: true, answer, sessionID }
- *        { ok: false, error }
- *   { type: 'bebok.testConnection', engineUrl, directory, pinnedToken? }
- *     -> { ok: true, model }
- *        { ok: false, error }
- *   { type: 'bebok.searchLocal', engineUrl, directory, pinnedToken? }
- *     -> { ok: true, engineUrl }   (working URL with ?token=, ready to save)
- *        { ok: false, needsToken, error }
- *   { type: 'bebok.remoteStatus', engineUrl, directory }
- *     -> { ok: true, status }      (GET /browser/remote/status body)
- *        { ok: false, error }
- *   { type: 'bebok.discoveryStatus', directory }
- *     -> { ok: true, port, version } | { ok: false, error }
- *
- * `pinnedToken` is the user's copy of the engine's BEBOK_TOKEN env value
- * (variant 5: pinned token). When the Engine URL carries no `?token=` of its
- * own, the pinned token is appended before probing — so with a stable token
- * the search finds the engine on ANY port after a restart.
- */
 'use strict';
 
-/** Shared storage keys. */
 const STORAGE_KEY_ENGINE_URL = 'engineUrl';
 const STORAGE_KEY_DIRECTORY = 'directory';
 const STORAGE_KEY_REMOTE_ENABLED = 'remoteEnabled';
 const STORAGE_KEY_PINNED_TOKEN = 'pinnedToken';
 const STORAGE_KEY_LAST_PORT = 'lastGoodPort';
-// Phase 1: status/controls
 const STORAGE_KEY_AUTO_DETECT_ENABLED = 'autoDetectEnabled';
 const STORAGE_KEY_PORT_SCAN_RANGE = 'portScanRange';
 const STORAGE_KEY_LAST_SCAN_TIME = 'lastScanTime';
@@ -46,14 +12,6 @@ const STORAGE_KEY_BEBOK_TOKEN = 'bebokToken';
 const STORAGE_KEY_FIXED_PORT = 'fixedPort';
 const STORAGE_KEY_USE_FIXED_PORT = 'useFixedPort';
 
-/**
- * Engine base URL helpers.
- *
- * `path` may carry its own query (`'/config?directory=x'`): the pathname part
- * is appended to the base (keeping any `?token=` the base already has) and the
- * query is merged into the URL's search params. Assigning the whole string to
- * `url.pathname` would percent-encode the `?` into `%3F` and 404.
- */
 function buildEngineUrl(base, path) {
   const trimmed = String(base || '').trim();
   const url = new URL(trimmed);
@@ -67,15 +25,6 @@ function buildEngineUrl(base, path) {
   return url.toString();
 }
 
-/**
- * Promise wrapper around callback-style extension APIs.
- *
- * Chrome MV3 returns a promise when the callback is omitted; Firefox's
- * `chrome` namespace is callback-based and only settles the call you hand a
- * callback to. Passing a callback every time works on both, so every awaited
- * API call in this file goes through here. Rejects with `runtime.lastError`
- * (the extension equivalent of an HTTP error).
- */
 function callApi(fn, ...args) {
   return new Promise((resolve, reject) => {
     let settled = false;
@@ -97,7 +46,6 @@ function callApi(fn, ...args) {
   });
 }
 
-/** Try to parse and read JSON from a fetch response. */
 async function readJsonSafe(res) {
   try {
     return await res.json();
@@ -106,17 +54,12 @@ async function readJsonSafe(res) {
   }
 }
 
-/** Throw if response is not ok. */
 async function throwUnlessOk(res, msg) {
   if (!res.ok) {
     throw new Error(`${msg}: ${res.status} ${res.statusText}`);
   }
 }
 
-/**
- * POST `{id, session_id, result?|error?}` to the engine.
- * Silently swallows network errors — the engine will time out.
- */
 async function submitResult(id, sessionId, payload) {
   if (!_engineUrl) return;
   try {
@@ -131,10 +74,6 @@ async function submitResult(id, sessionId, payload) {
   }
 }
 
-/**
- * GET `/browser/remote/pending` with a 30 s fetch timeout (engine holds
- * the connection for up to 25 s).
- */
 async function fetchPendingCommands() {
   const url = buildEngineUrl(_engineUrl, '/browser/remote/pending');
   const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
@@ -143,12 +82,6 @@ async function fetchPendingCommands() {
   return (body && body.commands) || [];
 }
 
-// ── Command handlers ─────────────────────────────────────────────────────
-
-/**
- * Resolve the active tab in the last-focused window.
- * Returns `{tabId, url, title}` or throws.
- */
 async function requireActiveTab() {
   const [tab] = await callApi(chrome.tabs.query, {
     active: true,
@@ -158,7 +91,6 @@ async function requireActiveTab() {
   return { tabId: tab.id, url: tab.url || '', title: tab.title || '' };
 }
 
-// Strip unexpected keys (e.g. bare strings) so chrome.tabs.query never throws.
 function normalizeTabsParams(params) {
   if (!params || typeof params !== 'object' || Array.isArray(params)) return {};
   const out = { ...params };
@@ -167,18 +99,36 @@ function normalizeTabsParams(params) {
   return out;
 }
 
-const handlers = {
-  // ── Navigation ──────────────────────────────────────────────────────
+async function executeInAllFrames(tabId, func, args) {
+  try {
+    const results = await callApi(chrome.scripting.executeScript, {
+      target: { tabId, allFrames: true },
+      func,
+      args,
+    });
+    return Array.isArray(results) ? results : [];
+  } catch (_) {
+    const results = await callApi(chrome.scripting.executeScript, {
+      target: { tabId },
+      func,
+      args,
+    });
+    return Array.isArray(results) ? results : [];
+  }
+}
 
+function frameIds(results) {
+  return results.map((r) => (r && typeof r.frameId === 'number' ? r.frameId : 0));
+}
+
+const handlers = {
   navigate: async (params) => {
     const { tabId } = await requireActiveTab();
     const url = params.url;
     if (!url) throw new Error('navigate: missing url');
 
-    // chrome.tabs.update navigates and returns the tab.
     const updated = await callApi(chrome.tabs.update, tabId, { url });
 
-    // Wait for the page to finish loading.
     await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         chrome.tabs.onUpdated.removeListener(listener);
@@ -194,12 +144,9 @@ const handlers = {
       chrome.tabs.onUpdated.addListener(listener);
     });
 
-    // Re-read tab metadata after load.
     const tab = await callApi(chrome.tabs.get, updated.id);
     return { url: tab.url || '', title: tab.title || '' };
   },
-
-  // ── Screenshots ─────────────────────────────────────────────────────
 
   screenshot: async (params) => {
     const format = params.format === 'jpeg' ? 'jpeg' : 'png';
@@ -214,56 +161,100 @@ const handlers = {
     return { data, media_type: mediaType };
   },
 
-  // ── JavaScript evaluation ───────────────────────────────────────────
-
   evaluate: async (params) => {
     const { tabId } = await requireActiveTab();
     const js = params.js;
     if (!js) throw new Error('evaluate: missing js');
 
-    const results = await callApi(chrome.scripting.executeScript, {
-      target: { tabId },
-      func: (code) => {
+    const results = await executeInAllFrames(tabId, (code) => {
         try {
           return { value: eval(code) };
         } catch (err) {
           return { error: String(err) };
         }
-      },
-      args: [js],
-    });
+      }, [js]);
 
     if (!results || !results.length) {
       throw new Error('evaluate: no result');
     }
-    const outcome = results[0].result;
-    if (outcome && outcome.error) throw new Error(outcome.error);
-    return outcome || { value: null };
+    let lastError = null;
+    for (const r of results) {
+      const outcome = r && r.result;
+      if (outcome && !outcome.error) return outcome;
+      if (outcome && outcome.error) lastError = outcome.error;
+    }
+    if (lastError) throw new Error(lastError);
+    return { value: null };
   },
-
-  // ── Input ───────────────────────────────────────────────────────────
 
   click: async (params) => {
     const { tabId, url, title } = await requireActiveTab();
 
-    await callApi(chrome.scripting.executeScript, {
-      target: { tabId },
-      func: (selector, x, y) => {
+    const index = params.index ?? params.nth;
+    if (params.selector && index != null && Number(index) >= 0) {
+      const wantId = params.frameId ?? params.frame_id;
+      const clickResults = await executeInAllFrames(tabId, (selector, idx, frameId) => {
+        if (frameId != null && Number(frameId) !== 0 &&
+            window.__bebokFrameId !== undefined && window.__bebokFrameId !== Number(frameId)) return false;
+        const list = document.querySelectorAll(selector);
+        const el = list[Number(idx)];
+        if (!el) return false;
+        el.scrollIntoView({ block: 'center', inline: 'center' });
+        el.click();
+        return true;
+      }, [params.selector, Number(index), wantId ?? null]);
+      if (!clickResults.some((r) => r && r.result === true)) {
+        throw new Error('click: no match #' + Number(index) + ' for selector in any frame: ' + params.selector);
+      }
+      await new Promise((r) => setTimeout(r, params.wait_ms || 150));
+      return { url, title };
+    }
+
+    const frameId = params.frameId ?? params.frame_id;
+    if (!params.selector && frameId != null && Number(frameId) !== 0 && params.x != null && params.y != null) {
+      const wantId = Number(frameId);
+      const px = params.x, py = params.y;
+      const clickResults = await executeInAllFrames(tabId, (px, py, frameId) => {
+        if (window.__bebokFrameId !== undefined && window.__bebokFrameId !== Number(frameId)) return false;
+        if (!document.elementFromPoint(px, py) && typeof window.scrollBy === 'function') {
+          document.documentElement.scrollBy(0, py - window.innerHeight / 2);
+        }
+        const el = document.elementFromPoint(px, py);
+        if (!el) return false;
+        el.scrollIntoView({ block: 'center', inline: 'center' });
+        el.click();
+        return true;
+      }, [px, py, wantId]);
+      if (!clickResults.some((r) => r && r.result === true)) {
+        throw new Error('click: no element at (' + params.x + ', ' + params.y + ') in frame ' + wantId);
+      }
+      await new Promise((r) => setTimeout(r, params.wait_ms || 150));
+      return { url, title };
+    }
+
+    const { x, y } = params;
+    const clickResults = await executeInAllFrames(tabId, (selector, x, y) => {
         if (selector) {
           const el = document.querySelector(selector);
-          if (!el) throw new Error('click: element not found: ' + selector);
+          if (!el) return false;
           el.scrollIntoView({ block: 'center', inline: 'center' });
           el.click();
+          return true;
         } else if (x !== undefined && y !== undefined) {
           const el = document.elementFromPoint(x, y);
-          if (!el) throw new Error('click: no element at (' + x + ', ' + y + ')');
+          if (!el) return false;
           el.click();
-        } else {
-          throw new Error('click: provide selector or x,y');
+          return true;
         }
-      },
-      args: [params.selector || null, params.x, params.y],
-    });
+        return false;
+      }, [params.selector || null, x ?? null, y ?? null]);
+    if (!clickResults.some((r) => r && r.result === true)) {
+      throw new Error(
+        params.selector
+          ? 'click: element not found in any frame: ' + params.selector
+          : 'click: no element at (' + params.x + ', ' + params.y + ') in any frame'
+      );
+    }
 
     if (params.wait_ms) {
       await new Promise((r) => setTimeout(r, params.wait_ms));
@@ -280,11 +271,9 @@ const handlers = {
     const text = params.text || '';
     if (!selector) throw new Error('type: missing selector');
 
-    await callApi(chrome.scripting.executeScript, {
-      target: { tabId },
-      func: (sel, txt, clear, submit) => {
+    const typeResults = await executeInAllFrames(tabId, (sel, txt, clear, submit) => {
         const el = document.querySelector(sel);
-        if (!el) throw new Error('type: element not found: ' + sel);
+        if (!el) return false;
         el.focus();
         if (clear) {
           el.value = '';
@@ -304,44 +293,54 @@ const handlers = {
             })
           );
         }
-      },
-      args: [selector, text, Boolean(params.clear), Boolean(params.submit)],
-    });
+        return true;
+      }, [selector, text, Boolean(params.clear), Boolean(params.submit)]);
+    if (!typeResults.some((r) => r && r.result === true)) {
+      throw new Error('type: element not found in any frame: ' + selector);
+    }
 
     await new Promise((r) => setTimeout(r, 100));
     return { url, title };
   },
 
-  // ── Text extraction ─────────────────────────────────────────────────
-
   getText: async (params) => {
     const { tabId, url, title } = await requireActiveTab();
 
-    const results = await callApi(chrome.scripting.executeScript, {
-      target: { tabId },
-      func: (selector, maxChars) => {
+    const maxChars = params.max_chars || 20000;
+    const results = await executeInAllFrames(tabId, (selector, cap) => {
         const el = selector
           ? document.querySelector(selector)
           : document.body;
         if (!el) return { text: '', truncated: false };
         let text = el.innerText || '';
-        const truncated = text.length > maxChars;
-        if (truncated) text = text.slice(0, maxChars);
+        const truncated = text.length > cap;
+        if (truncated) text = text.slice(0, cap);
         return { text, truncated };
-      },
-      args: [params.selector || null, params.max_chars || 20000],
-    });
+      }, [params.selector || null, maxChars]);
 
-    const r = results && results[0] ? results[0].result : { text: '', truncated: false };
-    return { text: r.text, url, title, truncated: r.truncated };
+    const frames = frameIds(results);
+    const parts = [];
+    let truncated = false;
+    let total = 0;
+    results.forEach((res, i) => {
+      const r = (res && res.result) || { text: '', truncated: false };
+      if (r.truncated) truncated = true;
+      if (!r.text) return;
+      const header = frames[i] === 0 ? '' : '\n[frame ' + frames[i] + ']\n';
+      const room = maxChars - total;
+      if (room <= 0) { truncated = true; return; }
+      const chunk = (header + r.text).slice(0, room);
+      parts.push(chunk);
+      total += chunk.length;
+      if (chunk.length < header.length + r.text.length) truncated = true;
+    });
+    return { text: parts.join('\n'), url, title, truncated };
   },
 
   getPageContext: async (params) => {
     const { tabId } = await requireActiveTab();
 
-    const results = await callApi(chrome.scripting.executeScript, {
-      target: { tabId },
-      func: (maxChars) => {
+    const results = await executeInAllFrames(tabId, (maxChars) => {
         const NOISE =
           'script,style,noscript,svg,canvas,template,nav,header,footer,aside,form,iframe,[aria-hidden],[hidden]';
         const CONTAINERS =
@@ -374,14 +373,39 @@ const handlers = {
           metaDescription:
             (document.querySelector('meta[name="description"]') || {}).content || '',
         };
-      },
-      args: [params.max_chars || 4000],
-    });
+      }, [params.max_chars || 4000]);
 
-    return results && results[0] ? results[0].result : { url: '', title: '', text: '' };
+    let best = null;
+    for (const res of results) {
+      const r = res && res.result;
+      if (r && (!best || (r.text || '').length > (best.text || '').length)) best = r;
+    }
+    return best || { url: '', title: '', text: '' };
   },
 
-  // ── History ─────────────────────────────────────────────────────────
+  seek: async (params) => {
+    const { tabId, url, title } = await requireActiveTab();
+    const delta = Number(params.seconds ?? 0);
+    const absolute = params.absolute != null ? Number(params.absolute) : null;
+
+    const results = await executeInAllFrames(tabId, (d, abs) => {
+        const vids = [...document.querySelectorAll('video')];
+        if (!vids.length) return null;
+        let v = vids[0];
+        for (const c of vids) {
+          if ((c.duration || 0) > (v.duration || 0)) v = c;
+        }
+        if (abs != null && !Number.isNaN(abs)) {
+          v.currentTime = Math.max(0, Math.min(abs, (v.duration || abs) - 0.5));
+        } else if (!Number.isNaN(d) && d !== 0) {
+          v.currentTime = Math.max(0, Math.min(v.currentTime + d, (v.duration || Infinity) - 0.5));
+        }
+        return { currentTime: v.currentTime, duration: v.duration || null, paused: v.paused };
+      }, [delta, absolute]);
+    const hit = results.map((r) => r && r.result).find(Boolean);
+    if (!hit) throw new Error('seek: no <video> element in any frame');
+    return { ...hit, url, title };
+  },
 
   history: async (params) => {
     const { tabId } = await requireActiveTab();
@@ -402,8 +426,6 @@ const handlers = {
     const tab = await callApi(chrome.tabs.get, tabId);
     return { url: tab.url || '', title: tab.title || '' };
   },
-
-  // ── Tabs ──────────────────────────────────────────────
 
   tabs: async (params) => {
     let q;
@@ -432,9 +454,6 @@ const handlers = {
     }
   },
 
-  // Activate another tab so every subsequent command (requireActiveTab)
-  // targets it. Accepts `tab_id` / `tabId` / `id` as a number or numeric
-  // string — ids come from the `tabs` action.
   switchTab: async (params) => {
     const raw = params.tab_id ?? params.tabId ?? params.id;
     const tabId = Number(raw);
@@ -444,8 +463,6 @@ const handlers = {
 
     let tab;
     try {
-      // {active:true} switches to the tab; focus its window as well so the
-      // user sees the switch when the tab lives in another window.
       tab = await callApi(chrome.tabs.update, tabId, { active: true });
     } catch (err) {
       const msg = String(err?.message || err);
@@ -459,11 +476,9 @@ const handlers = {
       try {
         await callApi(chrome.windows.update, tab.windowId, { focused: true });
       } catch (_) {
-        // Focusing the window is best-effort; the tab is active either way.
       }
     }
 
-    // Re-read metadata: url/title are only populated after the update.
     const fresh = tab && tab.id != null ? await callApi(chrome.tabs.get, tab.id) : tab;
     return {
       id: fresh.id,
@@ -474,14 +489,10 @@ const handlers = {
     };
   },
 
-  // ── Element discovery ───────────────────────────────────────────────
-
   find: async (params) => {
     const { tabId } = await requireActiveTab();
 
-    const results = await callApi(chrome.scripting.executeScript, {
-      target: { tabId },
-      func: (query) => {
+    const results = await executeInAllFrames(tabId, (query) => {
         const interactive =
           'a,button,input,textarea,select,[role="button"],[role="link"],[onclick]';
         const elements = [...document.querySelectorAll(interactive)];
@@ -516,44 +527,38 @@ const handlers = {
         }).filter(
           (e) => !query || e.name.toLowerCase().includes(query.toLowerCase())
         );
-      },
-      args: [params.query || null],
+      }, [params.query || null]);
+
+    const elements = [];
+    results.forEach((res, i) => {
+      const frameId = res && typeof res.frameId === 'number' ? res.frameId : 0;
+      const list = (res && res.result) || [];
+      for (const el of list) elements.push({ ...el, frameId });
     });
-
-    return { elements: results && results[0] ? results[0].result : [] };
+    return { elements };
   },
-
-  // ── Waiting ─────────────────────────────────────────────────────────
 
   wait: async (params) => {
     const { tabId } = await requireActiveTab();
     const deadline = Date.now() + (params.timeout_ms || 5000);
 
     while (Date.now() < deadline) {
-      const results = await callApi(chrome.scripting.executeScript, {
-        target: { tabId },
-        func: (selector, text) => {
+      const results = await executeInAllFrames(tabId, (selector, text) => {
           if (selector && !document.querySelector(selector)) return false;
           if (text && !document.body.innerText.includes(text)) return false;
           return true;
-        },
-        args: [params.selector || null, params.text || null],
-      });
-      const met = results && results[0] ? results[0].result : false;
+        }, [params.selector || null, params.text || null]);
+      const met = results.some((r) => r && r.result === true);
       if (met) return { met: true };
       await new Promise((r) => setTimeout(r, 200));
     }
     return { met: false };
   },
 
-  // ── Console (placeholder — requires chrome.debugger in phase 5) ─────
-
   console: async (_params) => {
     return { entries: [] };
   },
 };
-
-// ── Command dispatch ─────────────────────────────────────────────────────
 
 async function dispatchCommand(cmd) {
   const handler = handlers[cmd.method];
@@ -567,8 +572,6 @@ async function dispatchCommand(cmd) {
     return { error: String(err.message || err) };
   }
 }
-
-// ── Polling loop ─────────────────────────────────────────────────────────
 
 async function startPollingLoop() {
   if (_pollingActive) return;
@@ -612,8 +615,6 @@ function stopPollingLoop() {
   _pollingActive = false;
 }
 
-// ── Registration + heartbeat ─────────────────────────────────────────────
-
 async function registerExtension() {
   if (!_engineUrl || !_directory) return;
   try {
@@ -622,7 +623,6 @@ async function registerExtension() {
     urlObj.searchParams.set('directory', _directory);
     await fetch(urlObj.toString(), { method: 'POST' });
   } catch (_) {
-    // Best-effort; heartbeat will retry.
   }
 }
 
@@ -659,7 +659,6 @@ async function sendHeartbeat() {
   }
 }
 
-/** `action` (MV3) with a `browserAction` (MV2-style) fallback for Firefox. */
 function actionApi() {
   if (chrome.action) return chrome.action;
   if (chrome.browserAction) return chrome.browserAction;
@@ -694,7 +693,7 @@ async function maybeAutoRecover(reason) {
       try {
         const port = new URL(result.engineUrl).port;
         _lastGoodPort = port ? Number(port) : 0;
-      } catch (_) { /* keep previous */ }
+      } catch (_) { }
       saveKey(STORAGE_KEY_ENGINE_URL, result.engineUrl);
       if (_lastGoodPort) saveKey(STORAGE_KEY_LAST_PORT, _lastGoodPort);
       _hbFailures = 0;
@@ -702,11 +701,10 @@ async function maybeAutoRecover(reason) {
       _lastBeatAt = Date.now();
       try {
         await registerExtension();
-      } catch (_) { /* heartbeat will retry */ }
+      } catch (_) { }
       console.info(`[bebok] auto-recovered engine (${reason}): ${result.engineUrl}`);
     }
   } catch (_) {
-    // Best-effort; next cooldown window retries.
   }
 }
 
@@ -725,13 +723,6 @@ function stopHeartbeat() {
   }
 }
 
-// ── Keepalive (Firefox event page / MV3 service worker suspension) ────────
-//
-// Both Firefox event pages and Chrome service workers get suspended when the
-// browser decides the extension is idle, which silently kills the heartbeat
-// and the long-poll loop. A periodic alarm wakes the script again; the init
-// block at the bottom then re-reads storage and resumes remote piloting.
-
 const KEEPALIVE_ALARM = 'bebok.keepalive';
 
 function startKeepaliveAlarm() {
@@ -748,7 +739,6 @@ function stopKeepaliveAlarm() {
   try {
     chrome.alarms.clear(KEEPALIVE_ALARM);
   } catch (_) {
-    // ignore
   }
 }
 
@@ -756,13 +746,10 @@ if (chrome.alarms && chrome.alarms.onAlarm) {
   chrome.alarms.onAlarm.addListener((alarm) => {
     if (!alarm || alarm.name !== KEEPALIVE_ALARM) return;
     if (!_remoteEnabled) return;
-    // This tick may have started the worker from scratch; resume the loops.
     startHeartbeat();
     startPollingLoop();
   });
 }
-
-// ── Engine discovery (Phase 1) ────────────────────────────────────────────
 
 async function probeVersion(port, token) {
   try {
@@ -805,9 +792,6 @@ async function handleSearchLocal(payload) {
         signal: AbortSignal.timeout(1000),
       });
       if (res.ok) {
-        // Keep whatever `?token=` the URL already carried; only append the
-        // pinned token when there is one (an empty `&token=` would shadow
-        // the real token on the next request).
         let out = finalUrl;
         if (tryToken && !out.includes('token=')) {
           out += (out.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(tryToken);
@@ -831,7 +815,6 @@ async function handleSearchLocal(payload) {
   const res = await tryOne(port, pinnedToken);
   if (res.ok) return res;
 
-  // Phase 1: scan range
   const autoDetect = await new Promise((resolve) => {
     chrome.storage.sync.get({ [STORAGE_KEY_AUTO_DETECT_ENABLED]: true }, (vals) => {
       resolve(vals[STORAGE_KEY_AUTO_DETECT_ENABLED]);
@@ -894,8 +877,6 @@ async function handleSetEnginePort(payload) {
   return { ok: true };
 }
 
-// ── Shared state ─────────────────────────────────────────────────────────
-
 let _engineUrl = '';
 let _directory = '';
 let _pinnedToken = '';
@@ -947,13 +928,9 @@ function saveKey(key, value) {
       chrome.storage.sync.set({ [key]: value }, () => undefined);
     }
   } catch (_) {
-    // ignore
   }
 }
 
-// ── Message dispatch (popup + options → worker) ──────────────────────────
-
-/** Normalise an exception to a message the Options page can match on. */
 function errorMessage(err) {
   if (err && (err.name === 'TimeoutError' || err.name === 'AbortError')) {
     return 'Failed to fetch (timeout)';
@@ -961,7 +938,6 @@ function errorMessage(err) {
   return String((err && err.message) || err || 'unknown error');
 }
 
-/** Keep the base URL's own `?token=`, else fall back to the pinned token. */
 function withToken(base, pinnedToken) {
   try {
     const url = new URL(base);
@@ -974,7 +950,6 @@ function withToken(base, pinnedToken) {
   }
 }
 
-/** `fetch` an engine endpoint and parse JSON (throws on non-2xx). */
 async function engineFetch(base, path, init, pinnedToken) {
   const url = withToken(buildEngineUrl(base, path), pinnedToken || '');
   const res = await fetch(url, {
@@ -989,7 +964,6 @@ async function engineFetch(base, path, init, pinnedToken) {
   return res.json().catch(() => null);
 }
 
-/** `bebok.testConnection` -> `{ ok, model }`. */
 async function handleTestConnection(payload) {
   const { engineUrl, directory, pinnedToken } = payload || {};
   const base = String(engineUrl || '').trim() || 'http://127.0.0.1:8787';
@@ -1007,7 +981,6 @@ async function handleTestConnection(payload) {
   }
 }
 
-/** `bebok.remoteStatus` -> `{ ok, status }` (live /browser/remote/status). */
 async function handleRemoteStatus(payload) {
   const { engineUrl, pinnedToken } = payload || {};
   const stored = await readStorage();
@@ -1029,14 +1002,6 @@ async function handleRemoteStatus(payload) {
   }
 }
 
-/**
- * `bebok.ask` -> `{ ok, answer, sessionID }`.
- *
- * Ask path per README: `POST /session` -> `POST /session/{id}/prompt`
- * (+ optional `captureVisibleTab` PNG in `images[]`) -> poll
- * `GET /session/{id}` until `running === false` -> last assistant `text`
- * parts from `GET /session/{id}/message`.
- */
 async function handleAsk(payload) {
   const { question, directory, engineUrl, screenshot } = payload || {};
   const stored = await readStorage();
@@ -1076,7 +1041,6 @@ async function handleAsk(payload) {
         const data = String(dataUrl || '').split(',')[1];
         if (data) body.images = [{ media_type: 'image/png', data }];
       } catch (_) {
-        // Screenshot is optional — the prompt still goes out.
       }
     }
 
@@ -1150,11 +1114,9 @@ if (chrome.runtime && chrome.runtime.onMessage) {
       .then(() => handler(message))
       .then(sendResponse)
       .catch((err) => sendResponse({ ok: false, error: errorMessage(err) }));
-    return true; // keep the channel open for the async response
+    return true;
   });
 }
-
-// ── Context menu: right-click selection → popup prefill ──────────────────
 
 function installContextMenu() {
   if (!chrome.contextMenus) return;
@@ -1167,7 +1129,6 @@ function installContextMenu() {
       });
     });
   } catch (_) {
-    // Menu creation is best-effort.
   }
 }
 
@@ -1187,7 +1148,6 @@ if (chrome.contextMenus && chrome.contextMenus.onClicked) {
       title: (tab && tab.title) || '',
     };
     if (chrome.storage) {
-      // storage.session (Chrome 102+/Firefox 115+) with a local fallback.
       const area = chrome.storage.session || chrome.storage.local;
       if (area) {
         area.set({ pendingSelection: pending }, () => {
@@ -1202,12 +1162,9 @@ if (chrome.contextMenus && chrome.contextMenus.onClicked) {
         if (opened && typeof opened.catch === 'function') opened.catch(() => {});
       }
     } catch (_) {
-      // Popup may refuse to open without a gesture — the prefill is stored.
     }
   });
 }
-
-// ── Lifecycle: respond to storage changes ────────────────────────────────
 
 function applyRemotePilotingState(remoteEnabled) {
   _remoteEnabled = Boolean(remoteEnabled);
@@ -1241,8 +1198,6 @@ if (chrome.storage && chrome.storage.onChanged) {
   });
 }
 
-// ── Bootstrap: read storage and start if enabled ─────────────────────────
-
 (async function initRemotePiloting() {
   try {
     const { engineUrl, directory, remoteEnabled, pinnedToken, lastPort } = await readStorage();
@@ -1255,6 +1210,5 @@ if (chrome.storage && chrome.storage.onChanged) {
       maybeAutoRecover('startup');
     }
   } catch (_) {
-    // Non-fatal; remote piloting stays disabled.
   }
 })();

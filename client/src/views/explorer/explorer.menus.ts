@@ -1,16 +1,3 @@
-/**
- * Explorer context-menu providers (WP-CTXMENU).
- *
- * Two targets: tree rows (`explorer.file`) and the content pane header
- * (`explorer.pane`). The view passes its own callbacks through the payload,
- * so the providers stay free of engine calls — every side effect (open,
- * edit, preview, copy path) lives in `ExplorerView`.
- *
- * Forward-looking (IDE): the file provider already branches on `isDir`,
- * `ext` and `writable`, so later work (new file/folder, rename, delete,
- * "ask agent about this file") slots in as new items without touching the
- * overlay or the directive.
- */
 
 import type { ContextMenuItem, ContextMenuProvider } from '../../ui/context-menu/context-menu.types';
 
@@ -32,7 +19,6 @@ export interface ExplorerFilePayload {
     startRename: () => void;
     requestDelete: () => void;
     revealInTree?: () => void;
-    /** Find in Files scoped to this folder (and the rest of the tree selection). */
     findInPath?: () => void;
   };
 }
@@ -80,8 +66,6 @@ export const EXPLORER_FILE_PROVIDER: ContextMenuProvider<ExplorerFilePayload> = 
         icon: data.expanded ? '▾' : '▸',
         separated: items.length > 0,
         run: () => {
-          // NB: `toggleExpand` returns void, so `?.() ?? open()` would run
-          // BOTH (toggle twice = no visible change). Call exactly one.
           if (data.actions.toggleExpand) {
             data.actions.toggleExpand();
           } else {
@@ -247,11 +231,7 @@ export const EXPLORER_PANE_PROVIDER: ContextMenuProvider<ExplorerPanePayload> = 
   },
 };
 
-/**
- * Payload for empty tree background (`explorer.tree`). Right-clicking the
- * gap below the rows (or the empty-tree note) offers tree-wide actions:
- * create at the project root, refresh, expand/collapse all, find in files.
- */
+/** Payload for empty tree background (`explorer.tree`). Right-clicking the */
 export interface ExplorerTreePayload {
   actions: {
     newFile: () => void;
@@ -308,15 +288,10 @@ export const EXPLORER_TREE_PROVIDER: ContextMenuProvider<ExplorerTreePayload> = 
   ],
 };
 
-/**
- * Payload for the editor textarea (`explorer.editor`). State is read lazily
- * through `state()` at right-click time - a binding-time snapshot would show
- * the caret/selection of the previous change detection, not of the click.
- */
+/** Payload for the editor textarea (`explorer.editor`). State is read lazily */
 export interface ExplorerEditorPayload {
   state: () => {
     hasSelection: boolean;
-    /** Identifier under the caret, when go-to-definition applies. */
     symbol: string | null;
     dirty: boolean;
   };

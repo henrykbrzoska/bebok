@@ -1,14 +1,3 @@
-/**
- * Context menu service (WP-CTXMENU): owns the single open menu.
- *
- * The menu itself is one DOM overlay (`ContextMenuComponent`, mounted in
- * `AppShell`), so it renders identically in the web browser and in the
- * Tauri webview — no native-menu plugin involved. Views register a
- * `ContextMenuProvider` per right-click target (e.g. `'explorer.file'`,
- * `'chat.message'`) and attach it with the `appContextMenu` directive;
- * the service only handles open / position / close mechanics plus a
- * clipboard helper with a non-secure-context fallback.
- */
 
 import { Injectable, signal } from '@angular/core';
 
@@ -26,7 +15,6 @@ export interface OpenMenu {
 export class ContextMenuService {
   private readonly providers = new Map<string, ContextMenuProvider<never>>();
 
-  /** The currently open menu, or null when closed. */
   readonly openMenu = signal<OpenMenu | null>(null);
 
   register<T>(provider: ContextMenuProvider<T>): void {
@@ -37,10 +25,6 @@ export class ContextMenuService {
     return (this.providers.get(id) as ContextMenuProvider<unknown> | undefined) ?? null;
   }
 
-  /** Open the menu for `providerId` at the mouse position. Always
-   *  suppresses the native menu (also in the Tauri webview); returns false
-   *  when no provider is registered so the directive can still swallow the
-   *  event instead of showing the webview's Back/Forward/Reload menu. */
   open(providerId: string, event: MouseEvent, data: unknown = undefined): boolean {
     event.preventDefault();
     event.stopPropagation();
@@ -63,10 +47,6 @@ export class ContextMenuService {
 
   readonly isOpen = this.openMenu.asReadonly;
 
-  /**
-   * `navigator.clipboard.writeText` with a textarea + `execCommand` fallback
-   * (non-secure contexts, older webviews). Returns whether the copy worked.
-   */
   async copyText(text: string): Promise<boolean> {
     if (!text) {
       return false;
@@ -75,7 +55,6 @@ export class ContextMenuService {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      /* fall through to the legacy path */
     }
     try {
       const area = document.createElement('textarea');
@@ -93,7 +72,6 @@ export class ContextMenuService {
     }
   }
 
-  /** Best-effort paste via the async Clipboard API (null when unavailable). */
   async readText(): Promise<string | null> {
     try {
       return await navigator.clipboard.readText();
@@ -103,7 +81,6 @@ export class ContextMenuService {
   }
 }
 
-/** Text the user had selected inside the right-clicked element, if any. */
 function selectedTextInside(event: MouseEvent): string {
   try {
     const selection = window.getSelection();

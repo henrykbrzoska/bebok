@@ -1,23 +1,5 @@
 name: Release
 
-# Multi-OS release builds. Two ways in, one pipeline:
-#
-#   git tag 1.5.0 && git push origin 1.5.0    -> builds + publishes release "1.5.0"
-#   workflow_dispatch (Actions tab)           -> same pipeline, draft release by default
-#
-# Nothing else triggers this workflow: no pull_request, no push to main.
-# Normal flow: `node scripts/release.mjs X.Y.Z` -> merge the release PR ->
-# tag the merge commit and push the tag (the one and only release build).
-# Full runbook: scripts/release.md
-#
-# Signing is OPTIONAL and gated on repository secrets (see scripts/release.md):
-#   WINDOWS_CERT_PFX_BASE64 + WINDOWS_CERT_PASSWORD  -> Authenticode-sign .exe/.msi
-#   GPG_PRIVATE_KEY + GPG_PASSPHRASE                  -> .asc detached signatures (Linux + SHA256SUMS)
-# The updater signature is NOT optional: installed apps only accept bundles
-# signed with the key whose public half sits in tauri.conf.json:
-#   TAURI_SIGNING_PRIVATE_KEY (+ _PASSWORD)           -> Tauri updater .sig artifacts + latest.json
-# macOS builds are never signed/notarized: Gatekeeper will warn on first launch.
-
 on:
   push:
     tags:
@@ -49,9 +31,6 @@ env:
   NODE_VERSION: 22
 
 jobs:
-  # --------------------------------------------------------------------------
-  # Resolve ref/tag/version and make sure every manifest agrees with the tag.
-  # --------------------------------------------------------------------------
   preflight:
     name: preflight (version consistency)
     runs-on: ubuntu-22.04
@@ -94,7 +73,6 @@ jobs:
 
           case "$EVENT_NAME" in
             push)
-              # Only tag pushes reach this workflow (see `on:` above).
               tag="$REF_NAME"
               draft=false
               ;;
@@ -102,7 +80,6 @@ jobs:
               if [ -n "$INPUT_TAG" ]; then
                 tag="$INPUT_TAG"
               else
-                # Dispatched from a branch without a tag: release tag = manifest version.
                 tag="$pkg_version"
               fi
               draft="$INPUT_DRAFT"
@@ -110,9 +87,6 @@ jobs:
           esac
 
           version="${tag#v}"
-          # The pre-release suffix must be numeric: the MSI bundler rejects
-          # anything else ("optional pre-release identifier in app version
-          # must be numeric-only and cannot be greater than 65535").
           if ! echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]{1,5})?$'; then
             echo "::error::'$tag' is not a release tag (expected X.Y.Z or vX.Y.Z, optional numeric -N pre-release suffix, e.g. 1.7.0-1 - MSI rejects -rc.1)"
             exit 1
@@ -134,9 +108,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Release $tag (version $version, draft=$draft, prerelease=$prerelease) from $(git rev-parse --short HEAD)"
 
-  # --------------------------------------------------------------------------
-  # Build engine + Tauri bundles per OS/arch.
-  # --------------------------------------------------------------------------
   build:
     name: build (${{ matrix.platform }})
     needs: preflight
@@ -153,8 +124,6 @@ jobs:
             target: x86_64-pc-windows-msvc
             platform: windows-x64
             bundles: msi,nsis
-          # macos-13 (Intel) was retired by GitHub; macos-15-intel is the
-          # current free x86_64 label. macos-15 is Apple silicon.
           - os: macos-15
             target: aarch64-apple-darwin
             platform: macos-arm64
@@ -169,14 +138,9 @@ jobs:
       VERSION: ${{ needs.preflight.outputs.version }}
       TARGET: ${{ matrix.target }}
       PLATFORM: ${{ matrix.platform }}
-      # sccache compiler cache (binary via mozilla-actions/sccache-action below):
-      # 1G fits the GHA cache limits; rust-cache (target/) stays as-is.
-      # RUSTC_WRAPPER is set explicitly (not left to the action) so every
-      # cargo step is guaranteed to go through the cache.
       SCCACHE_CACHE_SIZE: 1G
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: sccache
-      # Secrets mapped to env so steps can test for presence with `env.*`.
       WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
       WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
       GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
@@ -197,15 +161,11 @@ jobs:
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
-          # Same shared-key scheme as ci.yml so release builds restore CI caches.
           shared-key: ${{ matrix.os }}-${{ matrix.target }}
           workspaces: |
             engine -> target
             client/src-tauri -> target
 
-      # Compiler-object cache (second layer next to rust-cache's target/):
-      # warms dependency objects (chromiumoxide, reqwest/rustls, tree-sitter*).
-      # CARGO_INCREMENTAL: 0 (job env above) is required for sccache hits.
       - uses: mozilla-actions/sccache-action@v0.0.11
 
       - name: Node
@@ -237,7 +197,6 @@ jobs:
         working-directory: client
         run: npm ci
 
-      # ---- optional: Windows code signing certificate -----------------------
       - name: Import Windows signing certificate (optional)
         id: wincert
         if: runner.os == 'Windows' && env.WINDOWS_CERT_PFX_BASE64 != '' && env.WINDOWS_CERT_PASSWORD != ''
@@ -262,7 +221,6 @@ jobs:
         shell: bash
         run: echo "::notice title=Windows signing skipped::WINDOWS_CERT_PFX_BASE64 / WINDOWS_CERT_PASSWORD not set - .exe/.msi will be unsigned (SmartScreen will warn)."
 
-      # ---- optional: GPG key for Linux artifact signatures ------------------
       - name: Import GPG key (optional)
         if: runner.os == 'Linux' && env.GPG_PRIVATE_KEY != '' && env.GPG_PASSPHRASE != ''
         shell: bash
@@ -273,7 +231,6 @@ jobs:
           if [ -z "$fpr" ]; then echo "::error::GPG_PRIVATE_KEY did not import a secret key"; exit 1; fi
           {
             echo "GPG_FINGERPRINT=$fpr"
-            # Tauri's AppImage bundler honours these to embed a GPG signature.
             echo "SIGN=1"
             echo "SIGN_KEY=$fpr"
             echo "APPIMAGETOOL_SIGN_PASSPHRASE=$GPG_PASSPHRASE"
@@ -293,7 +250,6 @@ jobs:
           echo "::error title=Updater signing key missing::TAURI_SIGNING_PRIVATE_KEY is not set. Installed desktop apps only accept signed bundles (tauri.conf.json plugins.updater.pubkey); see scripts/release.md."
           exit 1
 
-      # ---- engine -----------------------------------------------------------
       - name: Build engine (release, ${{ matrix.target }})
         working-directory: engine
         run: cargo build --release --locked -p bebok-server --target ${{ matrix.target }}
@@ -309,7 +265,6 @@ jobs:
         working-directory: client
         run: npm run sidecar:copy -- --target ${{ matrix.target }}
 
-      # ---- Tauri bundles ----------------------------------------------------
       - name: Compose Tauri config overrides
         id: tauricfg
         shell: bash
@@ -322,7 +277,6 @@ jobs:
           if [ -n "${WIN_SIGN_THUMBPRINT:-}" ]; then
             cfg=$(node -e 'const c=JSON.parse(process.argv[1]); c.bundle=c.bundle||{}; c.bundle.windows={certificateThumbprint:process.argv[2],digestAlgorithm:"sha256",timestampUrl:"http://timestamp.digicert.com"}; console.log(JSON.stringify(c))' "$cfg" "$WIN_SIGN_THUMBPRINT")
           fi
-          # Passed as a file: quoted JSON does not survive the npx.cmd shim on Windows.
           echo "$cfg" > client/tauri-release-override.json
           echo "override=$([ "$cfg" != "{}" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "tauri config override: $cfg"
@@ -341,7 +295,6 @@ jobs:
           fi
           npx tauri "${args[@]}"
 
-      # ---- collect ----------------------------------------------------------
       - name: Collect artifacts
         shell: bash
         run: |
@@ -352,15 +305,10 @@ jobs:
           stage="stage/bebok-$VERSION"
           rm -rf "$out" stage && mkdir -p "$out" "$stage"
           exe=""; [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
-          # The sidecar tauri-build copies from binaries/ into $bin is not
-          # reliable (a missing source is silently skipped), so use the engine
-          # binary built earlier in this job - same file sidecar:copy used.
           sidecar="engine/target/$TARGET/release/bebok-server$exe"
           [ -f "$sidecar" ] || { echo "::error::engine binary not found: $sidecar"; exit 1; }
-          # Tauri 2 keeps the Cargo binary name (bebok-desktop); fall back to productName.
           app="$bin/bebok-desktop$exe"; [ -f "$app" ] || app="$bin/bebok$exe"
           [ -f "$app" ] || { echo "::error::desktop binary not found in $bin"; ls -la "$bin"; exit 1; }
-          # Standalone headless engine (browser mode / remote engine for mobile).
           cp "$sidecar" "$out/bebok-server-$VERSION-$PLATFORM$exe"
           case "$PLATFORM" in
             linux-x64)
@@ -387,9 +335,6 @@ jobs:
               arch=$(basename "$bundle"/dmg/*.dmg .dmg | sed -E "s/^bebok_${VERSION}_//")
               cp "$bundle"/dmg/*.dmg "$out"/
               if ls "$bundle"/macos/*.app.tar.gz > /dev/null 2>&1; then
-                # Produced by Tauri when updater artifacts are enabled (with .sig),
-                # named after the product (bebok.app.tar.gz): version + arch it
-                # like the dmg so both macOS legs can share one release.
                 cp "$bundle"/macos/*.app.tar.gz "$out/bebok_${VERSION}_${arch}.app.tar.gz"
                 cp "$bundle"/macos/*.app.tar.gz.sig "$out/bebok_${VERSION}_${arch}.app.tar.gz.sig"
               else
@@ -454,9 +399,6 @@ jobs:
           $tp = '${{ steps.wincert.outputs.thumbprint }}'
           Get-ChildItem Cert:\CurrentUser\My | Where-Object { $_.Thumbprint -eq $tp } | Remove-Item -Force
 
-  # --------------------------------------------------------------------------
-  # Merge checksums and create/update the GitHub Release.
-  # --------------------------------------------------------------------------
   release:
     name: release (${{ needs.preflight.outputs.tag }})
     needs: [preflight, build]
@@ -489,7 +431,6 @@ jobs:
         with:
           node-version: ${{ env.NODE_VERSION }}
 
-      # The desktop updater manifest: fails when any signed bundle is missing.
       - name: Compose latest.json (updater manifest)
         shell: bash
         env:

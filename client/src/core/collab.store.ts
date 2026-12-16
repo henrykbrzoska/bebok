@@ -1,20 +1,3 @@
-/**
- * Collaboration in a shared session (session sharing cz. 2): file locks,
- * the host <-> guest chat, who is there, and the conflicts (`share_negotiate`)
- * waiting for an answer.
- *
- * One store per panel (provided by the component, not root). It serves both
- * sides:
- * - host: the routes of the open session (`/session/{id}/locks`,
- *   `/session/{id}/share/{chat,presence,conflicts}`), refreshed on the
- *   engine's `share.*` events;
- * - guest: a session joined on another Bebok, through the engine's
- *   `/share/remote/{id}/collab/*` proxy, polled while attached.
- *
- * The master switch (`share.guest_policy.enabled`) decides everything: while
- * it is off `enabled()` stays false and the store sends no request and holds
- * no subscription or timer.
- */
 
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 
@@ -38,7 +21,6 @@ export type CollabTarget =
 
 /** Guest-side poll period (the proxied host has no push channel here). */
 export const COLLAB_POLL_MS = 4000;
-/** Host-side event bursts are folded into one refresh after this delay. */
 const EVENT_DEBOUNCE_MS = 150;
 
 /** `share.enabled && share.guest_policy.enabled` of a `GET /config` reply. */
@@ -96,14 +78,12 @@ export class CollabStore {
   private readonly engine = inject(EngineClient);
   private readonly events = inject(EventsStore);
 
-  /** The master switch as seen for the attached target. */
   readonly enabled = signal(false);
   readonly target = signal<CollabTarget | null>(null);
 
   readonly presence = signal<CollabPresence | null>(null);
   readonly locks = signal<CollabLock[]>([]);
   readonly messages = signal<CollabChatMessage[]>([]);
-  /** The chat route answered (false = chat disabled on the host). */
   readonly chatAvailable = signal(true);
   readonly conflicts = signal<CollabConflict[]>([]);
   readonly error = signal<string | null>(null);
@@ -120,7 +100,6 @@ export class CollabStore {
     inject(DestroyRef).onDestroy(() => this.detach());
   }
 
-  /** Host side: read the switch from the project config, then attach. */
   async attachHost(directory: string, sessionID: string): Promise<void> {
     let on = false;
     try {
@@ -131,12 +110,10 @@ export class CollabStore {
     this.attach({ kind: 'host', sessionID }, on);
   }
 
-  /** Guest side: the joined session carries the host's switch. */
   attachRemote(share: RemoteShare): void {
     this.attach({ kind: 'remote', shareID: share.id }, share.collab === true);
   }
 
-  /** Attach to a target; with `enabled` false nothing at all is started. */
   attach(target: CollabTarget, enabled: boolean): void {
     this.detach();
     this.target.set(target);
@@ -152,7 +129,6 @@ export class CollabStore {
     void this.refresh();
   }
 
-  /** Stop listening/polling and forget the state. */
   detach(): void {
     this.unlisten?.();
     this.unlisten = null;
@@ -178,7 +154,6 @@ export class CollabStore {
     if (!target || target.kind !== 'host' || !ev.type.startsWith('share.')) {
       return;
     }
-    // Locks are per project: a lock change of another session matters too.
     if (ev.type !== 'share.lock.changed' && ev.sessionID && ev.sessionID !== target.sessionID) {
       return;
     }
@@ -191,7 +166,6 @@ export class CollabStore {
     }, EVENT_DEBOUNCE_MS);
   }
 
-  /** Re-read presence (with locks), chat and conflicts. */
   async refresh(): Promise<void> {
     const target = this.target();
     if (!target || !this.enabled() || this.refreshing) {
@@ -218,7 +192,6 @@ export class CollabStore {
         this.locks.set(presence.value.locks ?? []);
         this.error.set(null);
       } else if (isNotFound(presence.reason)) {
-        // Switched off on the engine since we attached: go quiet.
         this.detach();
         return;
       } else {
@@ -238,12 +211,10 @@ export class CollabStore {
     }
   }
 
-  /** Take a manual lock on a project-relative path. */
   async lock(path: string, reason = ''): Promise<boolean> {
     return this.act('POST', 'locks', '', { path: path.trim(), reason });
   }
 
-  /** Release a lock; the host may `force` someone else's. */
   async unlock(path: string, force = false): Promise<boolean> {
     const target = this.target();
     if (target?.kind === 'remote') {
@@ -252,7 +223,6 @@ export class CollabStore {
     return this.act('DELETE', 'locks', '', { path, force });
   }
 
-  /** Post a chat message (`toModel`: also shown to the session's model). */
   async send(text: string, toModel: boolean): Promise<boolean> {
     if (!text.trim()) {
       return false;
@@ -260,7 +230,6 @@ export class CollabStore {
     return this.act('POST', 'chat', '', { text, to_model: toModel });
   }
 
-  /** Answer a conflict: one of its option ids plus an optional note. */
   async answer(requestID: string, decision: string, note = ''): Promise<boolean> {
     const answers: Record<string, string> = { decision };
     if (note.trim()) {
@@ -304,7 +273,6 @@ function isNotFound(err: unknown): boolean {
 
 function describe(err: unknown): string {
   const text = err instanceof Error ? err.message : String(err);
-  // `engine POST /x -> 409: {"ok":false,"error":"..."}` -> the inner message.
   const json = text.indexOf('{');
   if (json >= 0) {
     try {
@@ -317,7 +285,6 @@ function describe(err: unknown): string {
         return (inner as { message: string }).message;
       }
     } catch {
-      /* not JSON */
     }
   }
   return text;

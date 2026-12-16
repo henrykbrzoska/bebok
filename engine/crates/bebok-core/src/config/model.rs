@@ -1,15 +1,9 @@
-//! Resolved configuration model + builder.
-//!
-//! `ResolvedConfig` is the merged view (defaults -> global -> project).
-//! Raw `ui` section carries client-only custom CSS (plain text, never
-//! executed in the engine).
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use bebok_llm::ProviderSpec;
 
-pub const DEFAULT_MODEL: &str = "zai/glm-5.3-flash";
+pub const DEFAULT_MODEL: &str = "opencode/mimo-v2.6-flash-free";
 pub const DEFAULT_MAX_TOKENS: u32 = 8192;
 /// Default context budget in tokens before pruning/compaction kicks in.
 pub const DEFAULT_CONTEXT_BUDGET: usize = 64_000;
@@ -24,7 +18,6 @@ pub const MAX_CUSTOM_CSS_FILES: usize = 32;
 /// served verbatim; the engine never executes them (consumed by the client).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct UiConfig {
-    /// Additional custom CSS (`ui.customCss` / `ui.custom_css`).
     #[serde(
         default,
         rename = "customCss",
@@ -32,7 +25,6 @@ pub struct UiConfig {
         skip_serializing_if = "String::is_empty"
     )]
     pub custom_css: String,
-    /// Optional extra CSS files (`ui.customCssFiles` / `ui.custom_css_files`).
     #[serde(
         default,
         rename = "customCssFiles",
@@ -43,10 +35,8 @@ pub struct UiConfig {
 }
 
 impl UiConfig {
-    /// Truncate `customCss` to [`MAX_CUSTOM_CSS_LEN`] chars (plain text).
     pub fn sanitize_css(s: &str) -> String {
         if s.len() > MAX_CUSTOM_CSS_LEN {
-            // Char-boundary safe truncation.
             let mut end = MAX_CUSTOM_CSS_LEN;
             while end > 0 && !s.is_char_boundary(end) {
                 end -= 1;
@@ -57,7 +47,6 @@ impl UiConfig {
         }
     }
 
-    /// Sanitize a file list: keep non-empty trimmed strings, dedup, cap count.
     pub fn sanitize_files(files: &[String]) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for f in files {
@@ -65,7 +54,6 @@ impl UiConfig {
             if t.is_empty() {
                 continue;
             }
-            // Bound each entry (paths, not content).
             let t: String = t.chars().take(1024).collect();
             if !out.contains(&t) {
                 out.push(t);
@@ -115,18 +103,12 @@ pub const DEFAULT_CODE_INDEX_MAX_FILES: usize = 10_000;
 pub const DEFAULT_AST_SEARCH_MAX_FILES: usize = 2000;
 
 /// Code-graph configuration (`code_graph`).
-///
-/// When `enabled`, the engine indexes project source files and derives
-/// structural summaries for faster retrieval and navigation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CodeGraphConfig {
-    /// Master toggle: when false, no indexing happens (zero I/O).
     pub enabled: bool,
-    /// Glob patterns to exclude from the index (e.g. `**/node_modules/**`).
     #[serde(default)]
     pub ignore_patterns: Vec<String>,
-    /// Maximum number of files to index.
     pub max_files: usize,
 }
 
@@ -141,17 +123,10 @@ impl Default for CodeGraphConfig {
 }
 
 /// Built-in full-text code index (`code_index`).
-///
-/// When `enabled` (the default), the engine keeps a tantivy index of the
-/// project's files and exposes `code_index_status` / `code_index_search`.
-/// `BEBOK_NO_INDEX=1` switches it off regardless of this setting.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CodeIndexConfig {
-    /// Master toggle: when false, no index is built and the tools and the
-    /// prompt section are withheld.
     pub enabled: bool,
-    /// Maximum number of files to scan into the index.
     pub max_files: usize,
 }
 
@@ -165,22 +140,12 @@ impl Default for CodeIndexConfig {
 }
 
 /// Pre-computed project code map configuration (`code_map`).
-///
-/// When `enabled`, the engine scans the project tree, derives a one-sentence
-/// description per directory and injects the rendered map into the system
-/// prompt (see `crate::agent::code_map_prompt`), so the model orients itself
-/// without a `list_dir`/`tree`/`glob` walk at the start of every conversation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CodeMapConfig {
-    /// Master toggle: when false, no map is generated or injected (zero I/O).
     pub enabled: bool,
-    /// Max tokens the map section may occupy in the system prompt.
     pub max_tokens: usize,
-    /// Max directory depth to scan (root children = 1).
     pub max_depth: usize,
-    /// Manual per-path description overrides (key = project-relative path
-    /// without trailing slash, value = description).
     #[serde(default)]
     pub overrides: std::collections::HashMap<String, String>,
 }
@@ -188,7 +153,6 @@ pub struct CodeMapConfig {
 impl Default for CodeMapConfig {
     fn default() -> Self {
         Self {
-            // OFF by default — opt-in per project.
             enabled: false,
             max_tokens: DEFAULT_CODE_MAP_MAX_TOKENS,
             max_depth: DEFAULT_CODE_MAP_MAX_DEPTH,
@@ -201,18 +165,13 @@ impl Default for CodeMapConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BuildTestMode {
-    /// Run builds and tests autonomously (default).
     #[default]
     Auto,
-    /// Ask the user before running builds/tests.
     Ask,
-    /// Never mention or run builds/tests.
     Off,
 }
 
 impl BuildTestMode {
-    /// Parse the `verify` config section (`{ "buildTest": "auto" | "ask" | "off" }`).
-    /// Unknown/missing values resolve to [`BuildTestMode::Auto`].
     pub fn from_config(section: &serde_json::Value) -> Self {
         section
             .get("buildTest")
@@ -221,7 +180,6 @@ impl BuildTestMode {
             .unwrap_or_default()
     }
 
-    /// Parse one policy word (case-insensitive, trimmed).
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "auto" => Some(Self::Auto),
@@ -231,7 +189,6 @@ impl BuildTestMode {
         }
     }
 
-    /// The canonical config word.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Auto => "auto",
@@ -242,50 +199,27 @@ impl BuildTestMode {
 }
 
 /// Remote-server access config (`ssh`).
-///
-/// When `enabled`, the `ssh` tool is registered and the agent can open a
-/// persistent shell on a remote host (`connect` / `run` / `close` / `list`).
-/// Disabling it removes the tool (and its schema) from every request, which
-/// saves the prompt tokens when a project never touches a remote server.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SshConfig {
-    /// Master toggle: when false, the `ssh` tool is not registered.
     pub enabled: bool,
 }
 
 impl Default for SshConfig {
     fn default() -> Self {
-        // On by default: the tool is part of the released surface, and a
-        // project that does not need it turns it off explicitly.
         Self { enabled: true }
     }
 }
 
 /// Session sharing config (`share`, PR1 host cz.2).
-///
-/// When `enabled`, the host may create guest invites for a session
-/// (`POST /session/{id}/share`) served through the guest router
-/// (`share_server.rs`). Off by default. `enabled` and `ngrok_authtoken` are
-/// global-only (the tunnel credential is a machine-wide secret); the
-/// remaining keys may be overridden per project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShareConfig {
-    /// Master toggle: when false, share routes answer 403.
     pub enabled: bool,
-    /// ngrok authtoken (empty = resolve from `NGROK_AUTHTOKEN` env).
-    /// Redacted in GET /config like any `*_token` secret.
     pub ngrok_authtoken: String,
-    /// Default invite lifetime (minutes).
     pub default_ttl_minutes: u32,
-    /// Max concurrent guests per session.
     pub max_guests: u32,
-    /// Tools the guest router exposes via `POST /s/api/mcp`.
     pub guest_tools: Vec<String>,
-    /// What guests may do besides calling tools ("Co mogą goście"): file
-    /// locks, conflict negotiation, the host <-> guest chat and the read-only
-    /// views of changes and files. Per project.
     pub guest_policy: GuestPolicy,
 }
 
@@ -306,17 +240,11 @@ impl Default for ShareConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GuestPolicy {
-    /// Master switch for all of session sharing cz. 2 (locks, stale-read
-    /// check, negotiation, chat, presence, guest views of changes/files).
-    /// Off by default; global only, like `share.enabled`. The nested
-    /// `enabled` flags below act only while this one is on.
     pub enabled: bool,
     pub locks: ShareLocksPolicy,
     pub negotiation: ShareNegotiationPolicy,
     pub chat: ShareChatPolicy,
-    /// Guests may list the session's changes and their diffs.
     pub expose_changes: bool,
-    /// Guests may browse the project tree and read files.
     pub expose_files: bool,
 }
 
@@ -337,13 +265,9 @@ impl Default for GuestPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShareLocksPolicy {
-    /// Master toggle: no lock checks, no lock tools when false.
     pub enabled: bool,
-    /// The first write of a file in a turn takes a `turn` lock on it.
     pub auto_lock_on_write: bool,
-    /// Lifetime of a manual lock (extended by activity), seconds.
     pub manual_ttl_secs: u64,
-    /// Guests may take manual locks (they always get turn locks).
     pub guest_can_lock: bool,
 }
 
@@ -363,9 +287,7 @@ impl Default for ShareLocksPolicy {
 #[serde(default)]
 pub struct ShareNegotiationPolicy {
     pub enabled: bool,
-    /// How long `share_negotiate` waits for the other side; silence = reject.
     pub timeout_secs: u64,
-    /// Largest `proposed_patch` accepted, bytes.
     pub max_patch_bytes: usize,
 }
 
@@ -384,7 +306,6 @@ impl Default for ShareNegotiationPolicy {
 #[serde(default)]
 pub struct ShareChatPolicy {
     pub enabled: bool,
-    /// Default of the "add to the model's context" switch for new messages.
     pub to_model_default: bool,
 }
 
@@ -398,18 +319,12 @@ impl Default for ShareChatPolicy {
 }
 
 /// AST-aware structural search config (`ast_search`).
-///
-/// When `enabled`, the agent can use the `code_ast` tool to query the AST shape
-/// of source files (impl blocks, structs with derives, functions returning a
-/// type, annotated items, test functions, etc.). Off by default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AstSearchConfig {
-    /// Master toggle: when false, the `code_ast` tool is not registered (zero I/O).
     pub enabled: bool,
     /// Max files to parse per query (safety cap).
     pub max_files: usize,
-    /// File extensions to include (without dot).
     #[serde(default = "default_ast_languages")]
     pub languages: Vec<String>,
 }
@@ -440,8 +355,6 @@ impl Default for AstSearchConfig {
 
 /// WP-DELEGATION: concurrency cap for sub-agent fan-out. Sub-agents are only
 /// ever spawned from the configured fleet list; this is the only remaining
-/// `delegation` knob. Legacy keys (`mode`, `model_policy`/`modelPolicy`) are
-/// ignored on load (with a warning).
 pub const DEFAULT_DELEGATION_MAX_CONCURRENT: usize = 3;
 /// Hard ceiling for `delegation.max_concurrent` (guards against typos).
 pub const MAX_DELEGATION_MAX_CONCURRENT: usize = 16;
@@ -454,12 +367,8 @@ pub const DEFAULT_DELEGATION_WATCHDOG_SECS: u64 = 60;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DelegationConfig {
-    /// Upper bound on concurrently *running* children; extra ones queue.
     pub max_concurrent: usize,
-    /// Max watchdog-triggered restarts per child before the orchestrator
-    /// gets an error and takes over itself.
     pub max_restarts: u32,
-    /// Watchdog supervision tick in seconds.
     pub watchdog_secs: u64,
 }
 
@@ -474,15 +383,11 @@ impl Default for DelegationConfig {
 }
 
 impl DelegationConfig {
-    /// `max_concurrent` clamped to `1..=MAX_DELEGATION_MAX_CONCURRENT`.
     pub fn effective_max_concurrent(&self) -> usize {
         self.max_concurrent.clamp(1, MAX_DELEGATION_MAX_CONCURRENT)
     }
 }
 
-/// Parse a `Sampling` from a config JSON value (`{ "temperature": 0.5,
-/// "top_p": 0.9, "frequency_penalty": 0.0, "presence_penalty": 0.0,
-/// "seed": 42, "top_k": 40 }`). Unknown/mistyped fields are ignored.
 fn sampling_from_value(v: &Value) -> bebok_llm::Sampling {
     let get_f = |k: &str| v.get(k).and_then(Value::as_f64).map(|f| f as f32);
     bebok_llm::Sampling {
@@ -501,52 +406,29 @@ pub struct ResolvedConfig {
     pub model: String,
     pub provider: String,
     pub max_tokens: u32,
-    /// Reasoning/thinking effort for the model (`off`/`low`/`medium`/`high`/`max`).
     pub thinking: bebok_llm::Thinking,
-    /// Provider API key. Set from the `api_key` config field; falls back to
-    /// the `ZAI_API_KEY` environment variable when absent.
     #[serde(skip_serializing)]
     pub api_key: Option<String>,
-    /// Per-agent-type model overrides (`{ "code": "openai/gpt-4o", ... }`).
     pub models: Value,
-    /// Sampling overrides: global fields (`{ "temperature": 0.5, ... }`)
-    /// and/or per-agent sections (`{ "code": { "temperature": 0.2 } }`).
-    /// Merged per key (global, then project overrides).
     #[serde(default)]
     pub sampling: Value,
-    /// Provider registry (merged with built-ins; see `resolve_providers`).
     pub providers: Vec<ProviderSpec>,
-    /// Context budget (tokens) before pruning/compaction.
     pub context_budget: usize,
-    /// Per-tool-output truncation cap (bytes).
     pub tool_output_cap: usize,
-    /// YOLO mode: auto-allow every tool call without asking (dangerous).
     pub yolo: bool,
-    /// Global allowlist of absolute directories agents may operate in
-    /// (hub workspaces). Parsed + round-tripped only for now — not yet
-    /// enforced by the permission engine.
     #[serde(default)]
     pub allowed_paths: Vec<String>,
     pub permission: Value,
     pub mcp: Value,
     pub skills: Value,
     pub terminal: Value,
-    /// Executable paths for language runtimes (python/python3/node/php/docker).
     pub runtimes: Value,
-    /// WP-BROWSER2 (F7-6): `browser.display` = `headed` | `viewer` | `drawer`
-    /// (+ optional `windowPosition`), parsed by `bebok_tools::browser::BrowserSettings`.
     pub browser: Value,
-    /// WP-AUTOVERIFY (F8-1): `verify.frontend` = `auto` | `ask` | `off`,
-    /// parsed by [`super::verify::FrontendVerify`].
     pub verify: Value,
-    /// Xdebug (DBGp) debugger: listener, path mappings, SSH tunnels; parsed
-    /// by [`crate::xdebug::XdebugConfig::from_value`]. Off by default.
     #[serde(default)]
     pub xdebug: Value,
-    /// Client-only UI overrides (custom CSS, plain text).
     #[serde(default)]
     pub ui: UiConfig,
-    /// Toggleable parallel-agents fleet.
     #[serde(default)]
     pub fleet: FleetConfig,
     /// WP-CHAT4 (F7-7): explicit per-tool safety categories,
@@ -554,33 +436,20 @@ pub struct ResolvedConfig {
     /// Merged per key (global, then project overrides). Informational only -
     /// parsed by `crate::tool_safety`, never consulted by the permission engine.
     pub tool_safety: Value,
-    /// Per-tool config: `{ "<tool>": { "enabled": bool, "description": string } }`.
-    /// A missing tool (or a missing `enabled`) means enabled; an empty or
-    /// missing `description` keeps the tool's built-in description. Merged per
-    /// tool (global, then project overrides deep-merge `enabled`/`description`),
-    /// parsed by `crate::tool_config`. A disabled tool is hidden from every
-    /// registry lookup, so its schema never reaches the model.
     #[serde(default)]
     pub tool_config: Value,
-    /// WP-DELEGATION (F8-2): sub-agent delegation policy + concurrency cap.
     #[serde(default)]
     pub delegation: DelegationConfig,
-    /// Pre-computed project code map (off by default; opt-in per project).
     #[serde(default)]
     pub code_map: CodeMapConfig,
-    /// Code-graph indexing config (off by default; opt-in per project).
     #[serde(default)]
     pub code_graph: CodeGraphConfig,
-    /// Built-in full-text code index (on by default).
     #[serde(default)]
     pub code_index: CodeIndexConfig,
-    /// AST-aware structural search (off by default; opt-in per project).
     #[serde(default)]
     pub ast_search: AstSearchConfig,
-    /// Remote-server access through the `ssh` tool (on by default).
     #[serde(default)]
     pub ssh: SshConfig,
-    /// Session sharing (off by default; opt-in globally).
     #[serde(default)]
     pub share: ShareConfig,
 }
@@ -589,7 +458,7 @@ impl Default for ResolvedConfig {
     fn default() -> Self {
         Self {
             model: DEFAULT_MODEL.to_string(),
-            provider: "zai".to_string(),
+            provider: "opencode".to_string(),
             max_tokens: DEFAULT_MAX_TOKENS,
             thinking: bebok_llm::Thinking::Off,
             api_key: None,
@@ -624,24 +493,18 @@ impl Default for ResolvedConfig {
 }
 
 impl ResolvedConfig {
-    /// Fluent builder entry point.
     pub fn builder() -> ResolvedConfigBuilder {
         ResolvedConfigBuilder::new()
     }
 
-    /// Effective provider registry: built-ins merged with any global/project
-    /// `providers` config (config entries override built-ins by name).
     pub fn resolved_providers(&self) -> Vec<ProviderSpec> {
         bebok_llm::resolve_provider_specs(&self.providers)
     }
 
-    /// Look up a provider spec by name in the effective registry.
     pub fn provider_spec(&self, name: &str) -> Option<ProviderSpec> {
         bebok_llm::find_provider_spec(&self.resolved_providers(), name).cloned()
     }
 
-    /// The effective model for an agent type: `models.<type>` override, else the
-    /// global `model`.
     pub fn model_for(&self, agent_type: &str) -> String {
         self.models
             .get(agent_type)
@@ -650,11 +513,6 @@ impl ResolvedConfig {
             .unwrap_or_else(|| self.model.clone())
     }
 
-    /// True when `model` (`provider/model` or `provider/a/b`) is listed in
-    /// the resolved provider registry. Only models present in config
-    /// (`providers[].models`) are considered available — anything else must
-    /// not be used for sub-agents. Leading `~` and trailing `:batch` are
-    /// ignored for comparison (they are aliases, not distinct models).
     pub fn is_model_available(&self, model: &str) -> bool {
         let model = model.trim();
         if model.is_empty() {
@@ -688,9 +546,6 @@ impl ResolvedConfig {
         })
     }
 
-    /// The effective sampling params for an agent type. Precedence (each    /// layer wins per-field via `Sampling::merge`):
-    /// hardcoded per-agent default → global `sampling` → `sampling.<agent>`.
-    /// (An explicit `task`-call override merges on top at the call site.)
     pub fn sampling_for(&self, agent_type: &str) -> bebok_llm::Sampling {
         let mut out = super::super::agent::sampling_defaults::default_sampling(agent_type);
         out = out.merge(sampling_from_value(&self.sampling));
@@ -700,34 +555,18 @@ impl ResolvedConfig {
         out
     }
 
-    /// Whether the parallel-agents fleet is enabled. Capability gate: the
-    /// orchestrator prefers fan-out whenever this is on and members are
-    /// configured (`FleetContext::is_usable`). The legacy per-prompt
-    /// `fleet: true` flag (`FleetContext::requested`) is recorded for
-    /// back-compat but no longer gates anything.
     pub fn is_fleet_enabled(&self) -> bool {
         self.fleet.enabled
     }
 
-    /// Fleet members (empty when the fleet is disabled/unconfigured).
     pub fn fleet_members(&self) -> &[FleetMember] {
         &self.fleet.members
     }
 
-    /// True when `model` is usable for a fleet member: listed in
-    /// `providers[].models` OR present in the fleet roster. The roster is an
-    /// explicit user choice, and `providers[].models` lists go stale (a
-    /// member model can legitimately exist at the provider while missing
-    /// from the configured list) — so a rostered model must not be rejected
-    /// just for that. Use this for member models; keep
-    /// [`Self::is_model_available`] for arbitrary per-call requests.
     pub fn is_model_available_or_in_fleet(&self, model: &str) -> bool {
         self.is_model_available(model) || self.is_model_in_fleet(model)
     }
 
-    /// True when `model` is listed among `fleet.members[].model` (case-insensitive,
-    /// `~` prefix and `:batch` suffix ignored, same normalisation as
-    /// `is_model_available`). Empty fleet → false.
     pub fn is_model_in_fleet(&self, model: &str) -> bool {
         let norm = Self::normalize_model_id(model);
         if norm.is_empty() {
@@ -739,7 +578,6 @@ impl ResolvedConfig {
         })
     }
 
-    /// Normalised `provider/model` id for fleet/provider comparisons.
     fn normalize_model_id(model: &str) -> String {
         let s = model.trim();
         let s = s.strip_prefix('~').unwrap_or(s);
@@ -751,12 +589,10 @@ impl ResolvedConfig {
         s.trim().to_string()
     }
 
-    /// The effective `verify.frontend` policy (WP-AUTOVERIFY / F8-1).
     pub fn frontend_verify(&self) -> super::verify::FrontendVerify {
         super::verify::FrontendVerify::from_config(&self.verify)
     }
 
-    /// The effective `verify.buildTest` policy.
     pub fn build_test_mode(&self) -> BuildTestMode {
         BuildTestMode::from_config(&self.verify)
     }
@@ -764,7 +600,6 @@ impl ResolvedConfig {
 
 /// Fluent builder for [`ResolvedConfig`] (layer order still
 /// defaults -> global -> project in the loader; the builder only assembles
-/// one value programmatically, e.g. in tests).
 #[derive(Debug, Clone)]
 pub struct ResolvedConfigBuilder {
     inner: ResolvedConfig,
@@ -873,8 +708,6 @@ impl ResolvedConfigBuilder {
         self
     }
 
-    /// Per-tool enable/disable + custom descriptions
-    /// (`{ "<tool>": { "enabled": bool, "description": string } }`).
     pub fn tool_config(mut self, v: Value) -> Self {
         self.inner.tool_config = v;
         self
@@ -973,8 +806,6 @@ mod tests {
         };
         assert_eq!(cfg("ask").build_test_mode(), BuildTestMode::Ask);
         assert_eq!(cfg("off").build_test_mode(), BuildTestMode::Off);
-        // Default config (no `verify` section) is auto, and a config that
-        // only sets `frontend` must not disturb `buildTest`.
         assert_eq!(
             ResolvedConfig::default().build_test_mode(),
             BuildTestMode::Auto

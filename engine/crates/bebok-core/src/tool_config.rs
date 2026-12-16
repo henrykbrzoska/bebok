@@ -28,9 +28,7 @@ use serde_json::Value;
 /// One parsed per-tool entry.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolConfigEntry {
-    /// Whether the tool is enabled (missing field defaults to `true`).
     pub enabled: bool,
-    /// Custom description, `None`/empty meaning "use the built-in one".
     pub description: Option<String>,
 }
 
@@ -59,7 +57,6 @@ pub struct ToolConfigMap {
 }
 
 impl ToolConfigMap {
-    /// Parse a `tool_config` section. Non-object entries are skipped.
     pub fn parse(section: &Value) -> Self {
         let mut entries = BTreeMap::new();
         if let Some(map) = section.as_object() {
@@ -82,22 +79,18 @@ impl ToolConfigMap {
         self.entries.is_empty()
     }
 
-    /// Iterate over `(name, entry)` pairs in key order.
     pub fn iter(&self) -> impl Iterator<Item = (&String, &ToolConfigEntry)> {
         self.entries.iter()
     }
 
-    /// The entry for a tool, if configured.
     pub fn entry(&self, name: &str) -> Option<&ToolConfigEntry> {
         self.entries.get(name)
     }
 
-    /// Whether a tool is enabled. Unknown tool = enabled (default `true`).
     pub fn is_enabled(&self, name: &str) -> bool {
         self.entry(name).map(|e| e.enabled).unwrap_or(true)
     }
 
-    /// The custom description for a tool, if one is configured.
     pub fn custom_description(&self, name: &str) -> Option<&str> {
         self.entry(name)
             .and_then(|e| e.description.as_deref())

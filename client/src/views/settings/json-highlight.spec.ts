@@ -1,8 +1,3 @@
-/**
- * F2-29: the Raw JSON tab's tokenizer and config-schema validator.
- *
- * Both are plain functions, so these specs need no TestBed.
- */
 
 import {
   highlightJson,
@@ -14,11 +9,11 @@ import {
 
 describe('json-highlight (F2-29)', () => {
   it('tells object keys apart from string values', () => {
-    const text = '{ "model": "zai/glm-4.6" }';
+    const text = '{ "model": "opencode/glm-4.6" }';
     const tokens = tokenizeJson(text).filter((t) => t.kind === 'key' || t.kind === 'string');
     expect(tokens.map((t) => t.kind)).toEqual(['key', 'string']);
     expect(text.slice(tokens[0].start, tokens[0].end)).toBe('"model"');
-    expect(text.slice(tokens[1].start, tokens[1].end)).toBe('"zai/glm-4.6"');
+    expect(text.slice(tokens[1].start, tokens[1].end)).toBe('"opencode/glm-4.6"');
   });
 
   it('colors numbers, booleans and null distinctly from punctuation', () => {
@@ -37,7 +32,7 @@ describe('json-highlight (F2-29)', () => {
   });
 
   it('accepts a valid config layer', () => {
-    const text = '{\n  "model": "zai/glm-4.6",\n  "yolo": false,\n  "providers": []\n}\n';
+    const text = '{\n  "model": "opencode/glm-4.6",\n  "yolo": false,\n  "providers": []\n}\n';
     expect(validateConfig(text)).toEqual([]);
   });
 

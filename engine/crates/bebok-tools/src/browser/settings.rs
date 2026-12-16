@@ -24,12 +24,9 @@ use serde_json::Value;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum BrowserDisplay {
-    /// Visible browser window (non-headless Chrome/Edge).
     #[default]
     Headed,
-    /// Headless + live frame stream for the Bebok viewer window.
     Viewer,
-    /// Headless; drawer thumbnail only.
     Drawer,
 }
 
@@ -44,7 +41,6 @@ impl BrowserDisplay {
         }
     }
 
-    /// Parse a config string (case-insensitive, trimmed). Unknown -> `None`.
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "headed" | "window" | "visible" => Some(Self::Headed),
@@ -57,24 +53,14 @@ impl BrowserDisplay {
 
 /// Configuration for driving a tab in the user's own browser through the
 /// Bebok Companion Chrome extension (`browser.remote.*`, phase 3.2 of the
-/// remote-browser plan, `docs/chrome-extension-remote-browser.md`).
-/// When `enabled` is `false` (the default) the engine uses its built-in
-/// headless browser instead.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BrowserRemote {
-    /// Whether to drive a remote tab in the user's browser via the
-    /// extension instead of the built-in Chromium.
     pub enabled: bool,
-    /// Port the extension listens on (registered at `POST /browser/register`).
-    /// `None` = let the engine assign one.
     pub extension_port: Option<u16>,
-    /// A previously registered tab to reuse. `None` = open a new tab.
     pub tab_id: Option<u64>,
 }
 
 impl BrowserRemote {
-    /// Parse the `browser.remote` subsection. Malformed values fall back to
-    /// the defaults (never an error: a typo in config must not break the tools).
     pub fn from_config(value: &Value) -> Self {
         let mut out = Self::default();
         let Some(obj) = value.as_object() else {
@@ -105,17 +91,11 @@ impl BrowserRemote {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BrowserSettings {
     pub display: BrowserDisplay,
-    /// Desired top-left corner of the headed window (screen pixels). Set by
-    /// the desktop client to "right of the app"; `None` = let Chrome decide.
     pub window_position: Option<(i32, i32)>,
-    /// Remote-browser config (`browser.remote.*`). Disabled by default:
-    /// when `false` the engine falls back to its built-in Chromium.
     pub remote: BrowserRemote,
 }
 
 impl BrowserSettings {
-    /// Parse the `browser` config section. Malformed values fall back to the
-    /// defaults (never an error: a typo in config must not break the tools).
     pub fn from_config(value: &Value) -> Self {
         let mut out = Self::default();
         let Some(obj) = value.as_object() else {
@@ -136,8 +116,6 @@ impl BrowserSettings {
         out
     }
 
-    /// Whether the browser must be launched headless: the env override wins,
-    /// then the display mode, then the platform's ability to show a window.
     pub fn headless(&self) -> bool {
         if env_flag("BEBOK_BROWSER_HEADLESS") {
             return true;
@@ -148,10 +126,6 @@ impl BrowserSettings {
         !can_show_window()
     }
 
-    /// The headless decision for one launch, honouring an explicit display
-    /// request (`None` = use the configured mode). Only `headed` can be
-    /// forced: when no window is possible the launch stays headless and the
-    /// caller reports that through [`headed_blocked_reason`].
     pub fn headless_with(&self, forced: Option<BrowserDisplay>) -> bool {
         match forced {
             None => self.headless(),
@@ -160,14 +134,10 @@ impl BrowserSettings {
         }
     }
 
-    /// Whether a visible window can be opened right now, ignoring the
-    /// configured display mode (used by `browser_solve_captcha`, which needs
-    /// the user to be able to type into the page).
     pub fn headed_available(&self) -> bool {
         headed_blocked_reason().is_none()
     }
 
-    /// Effective window position: config, then `BEBOK_BROWSER_WINDOW_POS=x,y`.
     pub fn effective_window_position(&self) -> Option<(i32, i32)> {
         self.window_position.or_else(|| {
             std::env::var("BEBOK_BROWSER_WINDOW_POS")
@@ -177,7 +147,6 @@ impl BrowserSettings {
     }
 }
 
-/// `[x, y]`, `{ "x": .., "y": .. }` or `"x,y"`.
 fn parse_position(v: &Value) -> Option<(i32, i32)> {
     let to_i32 = |n: &Value| n.as_i64().map(|i| i.clamp(-16_384, 16_384) as i32);
     match v {
@@ -221,7 +190,6 @@ pub fn headed_blocked_reason() -> Option<&'static str> {
     None
 }
 
-/// Whether this process can open a visible browser window at all.
 fn can_show_window() -> bool {
     if cfg!(target_os = "android") {
         return false;
@@ -229,7 +197,6 @@ fn can_show_window() -> bool {
     if cfg!(any(target_os = "windows", target_os = "macos")) {
         return true;
     }
-    // Linux/BSD: a display server must be reachable.
     std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty())
         || std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
 }
@@ -287,7 +254,6 @@ mod tests {
             BrowserSettings::from_config(&json!({ "windowPosition": [1] })).window_position,
             None
         );
-        // Absurd values are clamped, not rejected.
         assert_eq!(
             BrowserSettings::from_config(&json!({ "windowPosition": [999_999, -999_999] }))
                 .window_position,
@@ -320,7 +286,6 @@ mod tests {
         assert_eq!(s.remote.extension_port, Some(4317));
         assert_eq!(s.remote.tab_id, Some(7));
 
-        // snake_case keys are accepted too (tolerancyjnie).
         let s = BrowserSettings::from_config(&json!({
             "remote": {
                 "enabled": true,

@@ -1,14 +1,3 @@
-//! Config writers: delta (one row per top-level key) + full-scope replace.
-//!
-//! Everything goes to the config database (`crate::config::store`); there is no
-//! file writer left in this module. Delta writers only touch the top-level keys
-//! present in `delta`; full writers replace the whole scope, so keys absent
-//! from `value` are deleted.
-//!
-//! Each function comes in two flavours: `*_at(db_path, …)` for callers that
-//! know which database belongs to their instance (the server routes, so tests
-//! stay hermetic), and the plain version using the default database path.
-
 use std::path::Path;
 
 use serde_json::Value;
@@ -61,7 +50,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Temp base dir + project dir + DB path (never the real database).
     fn tmp(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
         let base = std::env::temp_dir().join(format!("bebok-cfgw-{tag}-{}", uuid::Uuid::new_v4()));
         let project_dir = base.join("project");
@@ -70,8 +58,6 @@ mod tests {
         (base, project_dir, db)
     }
 
-    /// Config key holding a credential (built at runtime so the source never
-    /// contains something that looks like a real secret).
     fn key_field() -> String {
         format!("{}_{}", "api", "key")
     }
@@ -91,18 +77,16 @@ mod tests {
             &db,
             &project_dir,
             &json!({
-                "model": "zai/glm-5.3",
+                "model": "openrouter/z-ai/glm-5.3",
                 &field: k_project,
                 "skills": { "commit-helper": false }
             }),
         )
         .unwrap();
 
-        // The project scope wins over the global one on reload, except for
-        // the global-only keys (`api_key`, `model`, ...).
         let cfg = store::load_scoped(&db, &project_dir).unwrap();
         assert_eq!(cfg.api_key.as_deref(), Some(k_global.as_str()));
-        assert_ne!(cfg.model, "zai/glm-5.3");
+        assert_ne!(cfg.model, "openrouter/z-ai/glm-5.3");
         assert_eq!(cfg.skills["commit-helper"], false);
 
         std::fs::remove_dir_all(&base).ok();
@@ -111,11 +95,21 @@ mod tests {
     #[test]
     fn project_delta_keeps_unrelated_keys() {
         let (base, project_dir, db) = tmp("keep");
-        write_project_delta_at(&db, &project_dir, &json!({ "model": "zai/glm-4.5" })).unwrap();
-        write_project_delta_at(&db, &project_dir, &json!({ "model": "zai/glm-5.3" })).unwrap();
+        write_project_delta_at(
+            &db,
+            &project_dir,
+            &json!({ "model": "openrouter/z-ai/glm-4.5" }),
+        )
+        .unwrap();
+        write_project_delta_at(
+            &db,
+            &project_dir,
+            &json!({ "model": "openrouter/z-ai/glm-5.3" }),
+        )
+        .unwrap();
 
         let obj = read_scope_at(&db, &project_scope(&project_dir)).unwrap();
-        assert_eq!(obj.get("model").unwrap(), "zai/glm-5.3");
+        assert_eq!(obj.get("model").unwrap(), "openrouter/z-ai/glm-5.3");
         std::fs::remove_dir_all(&base).ok();
     }
 
@@ -123,15 +117,24 @@ mod tests {
     fn full_write_replaces_the_scope_and_drops_absent_keys() {
         let (base, project_dir, db) = tmp("full");
         write_project_delta_at(&db, &project_dir, &json!({ "yolo": true })).unwrap();
-        write_full_project_at(&db, &project_dir, &json!({ "model": "zai/glm-5.3" })).unwrap();
+        write_full_project_at(
+            &db,
+            &project_dir,
+            &json!({ "model": "openrouter/z-ai/glm-5.3" }),
+        )
+        .unwrap();
 
         let obj = read_scope_at(&db, &project_scope(&project_dir)).unwrap();
-        assert_eq!(obj.get("model").unwrap(), "zai/glm-5.3");
+        assert_eq!(obj.get("model").unwrap(), "openrouter/z-ai/glm-5.3");
         assert!(!obj.contains_key("yolo"), "absent keys are deleted");
 
-        // A project full write never touches the global scope.
         write_global_delta_at(&db, &json!({ "model": "openai/x" })).unwrap();
-        write_full_project_at(&db, &project_dir, &json!({ "model": "zai/glm-5.3" })).unwrap();
+        write_full_project_at(
+            &db,
+            &project_dir,
+            &json!({ "model": "openrouter/z-ai/glm-5.3" }),
+        )
+        .unwrap();
         let global = read_scope_at(&db, GLOBAL_SCOPE).unwrap();
         assert_eq!(global.get("model").unwrap(), "openai/x");
         std::fs::remove_dir_all(&base).ok();

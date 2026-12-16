@@ -1,8 +1,3 @@
-//! Debug routes: `GET /debug/log` + `DELETE /debug/log`.
-//!
-//! `GET /debug/log` returns both the structured debug entries and the last 2
-//! full LLM request/response payloads (`calls` array). `DELETE` clears both.
-
 use axum::Json;
 use axum::extract::State;
 

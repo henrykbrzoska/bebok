@@ -74,7 +74,6 @@ impl Tool for EditFile {
             return ToolOutput::new("error: old_string must not be empty", "edit_file");
         }
 
-        // Read current content.
         let content = match fs::read_to_string(&resolved).await {
             Ok(c) => c,
             Err(e) => {
@@ -82,7 +81,6 @@ impl Tool for EditFile {
             }
         };
 
-        // Count occurrences.
         let count = content.matches(old_string).count();
         if count == 0 {
             return ToolOutput::new(
@@ -101,12 +99,10 @@ impl Tool for EditFile {
             );
         }
 
-        // Replace.
         let new_content = if replace_all {
             content.replace(old_string, new_string)
         } else {
-            // Replace only the first occurrence.
-            let idx = content.find(old_string).unwrap(); // safe: count > 0
+            let idx = content.find(old_string).unwrap();
             let mut s = String::with_capacity(content.len() - old_string.len() + new_string.len());
             s.push_str(&content[..idx]);
             s.push_str(new_string);
@@ -114,7 +110,6 @@ impl Tool for EditFile {
             s
         };
 
-        // Atomic write: write to a temp file then rename.
         let tmp = resolved.with_file_name(format!(
             "{}.tmp-{}",
             resolved.file_name().unwrap_or_default().to_string_lossy(),
@@ -128,7 +123,6 @@ impl Tool for EditFile {
             );
         }
         if let Err(e) = fs::rename(&tmp, &resolved).await {
-            // Best-effort cleanup.
             let _ = fs::remove_file(&tmp).await;
             return ToolOutput::new(
                 format!("error: failed to rename temp file: {e}"),

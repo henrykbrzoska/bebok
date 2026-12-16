@@ -1,15 +1,3 @@
-//! Validation for file attachments sent with a prompt.
-//!
-//! Two kinds of attachment are accepted:
-//! - UTF-8 text files (source, Markdown, JSON, ...), passed through verbatim;
-//! - documents (PDF, DOCX, XLSX, PPTX, ODT, RTF, EPUB), detected from the
-//!   payload bytes and converted to plain text in-process by
-//!   [`bebok_tools::doc_extract`]. The model never sees the binary.
-//!
-//! Bytes travel as base64 so the same HTTP API works for text and images; the
-//! model receives the (extracted) text inline in the user message. The declared
-//! media type is advisory: the payload decides.
-
 use base64::Engine;
 use bebok_tools::doc_extract::{self, DocError, DocKind, Extracted, PageWindow};
 use serde::Deserialize;
@@ -43,9 +31,6 @@ fn is_text_media_type(media_type: &str) -> bool {
 }
 
 /// Validate an attachment and turn it into a persisted file part.
-///
-/// Blocking: documents are parsed synchronously. From async code use
-/// [`validate_files_async`].
 pub fn validate_file(input: &AgentFileInput) -> Result<crate::session::Part> {
     let name = input.name.clone().unwrap_or_else(|| "attachment".into());
     if input.data.len() > MAX_FILE_BYTES.saturating_mul(2) {
@@ -93,7 +78,6 @@ pub fn validate_file(input: &AgentFileInput) -> Result<crate::session::Part> {
     })
 }
 
-/// Extract a document to text prefixed with a one-line header for the model.
 fn extract_document(kind: DocKind, bytes: &[u8], name: &str) -> Result<String> {
     let doc = doc_extract::cache::load(kind, bytes).map_err(|e| doc_error(kind, name, e))?;
     let summary = summary(&doc);
@@ -118,7 +102,6 @@ fn extract_document(kind: DocKind, bytes: &[u8], name: &str) -> Result<String> {
     Ok(format!("{header}\n{body}"))
 }
 
-/// `"PDF, 12 pages, "` for unit-based formats, `"DOCX, "` otherwise.
 fn summary(doc: &Extracted) -> String {
     let kind = doc.kind;
     if kind.has_units() {
@@ -189,7 +172,6 @@ mod tests {
         }
     }
 
-    /// Minimal one-page PDF with a Helvetica text run and correct xref offsets.
     fn tiny_pdf(content: &str) -> Vec<u8> {
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -270,7 +252,6 @@ mod tests {
     #[test]
     fn real_pdf_becomes_file_part_with_text() {
         let pdf = tiny_pdf("BT /F1 12 Tf 72 700 Td (Hello attachment) Tj ET");
-        // Declared type is advisory: the payload decides.
         let part = validate_file(&input("", &pdf, "doc.pdf")).unwrap();
         let (mt, text) = file_text(part);
         assert_eq!(mt, "application/pdf");

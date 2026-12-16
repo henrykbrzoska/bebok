@@ -28,7 +28,6 @@ pub const PLUGINS_SUBDIR: [&str; 2] = [".bebok", "plugins"];
 
 /// Former plugins that are now built into the engine. Their leftover
 /// declaration files / slot dirs are ignored (never deleted), they are
-/// hidden from plugin listings and cannot be installed again.
 pub const BUILTIN_PLUGINS: &[&str] = &["bebok-index"];
 
 /// True when `name` is a former plugin that is now part of the engine.
@@ -39,21 +38,15 @@ pub fn is_builtin(name: &str) -> bool {
 /// On-disk declaration of one plugin (`<project>/.bebok/plugins/<name>.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginDecl {
-    /// File stem and plugin id (e.g. `"bebok-jev"`).
     pub name: String,
-    /// `owner/repo` shorthand (e.g. `"henrykbrzoska/bebok-jev"`).
     #[serde(default)]
     pub repo: String,
-    /// Clone URL (e.g. `"https://github.com/henrykbrzoska/bebok-jev"`).
     #[serde(default)]
     pub url: String,
-    /// Local on/off switch (default: enabled when absent).
     #[serde(default = "default_enabled")]
     pub enabled: bool,
-    /// Optional pre-built archive URL (`https://…`, .zip or .tar.gz).
     #[serde(default)]
     pub asset_url: Option<String>,
-    /// Expected SHA-256 hex digest of the archive (64 hex chars).
     #[serde(default)]
     pub asset_sha256: Option<String>,
 }
@@ -63,8 +56,6 @@ fn default_enabled() -> bool {
 }
 
 impl PluginDecl {
-    /// Validate field values (non-empty name, `owner/repo` repo shape when
-    /// present, `http(s)://` URL when present). Called on read and write.
     pub fn validate(&self) -> Result<()> {
         if self.name.trim().is_empty() {
             return Err(CoreError::BadRequest("plugin name is empty".to_string()));
@@ -110,25 +101,14 @@ pub struct DeclaredPlugin {
     pub repo: String,
     pub url: String,
     pub enabled: bool,
-    /// True when `<root>/.bebok/plugins/<name>/` exists on disk.
     pub installed: bool,
-    /// Version from the slot manifest (`""` when the slot has no manifest).
-    /// Plan B: lets `GET /plugins` render `v{version}` and lets the client
-    /// decide whether an Update is worthwhile. Old engines never emit it.
     #[serde(default)]
     pub version: String,
-    /// Plan B platform-binary state: `"present"` when the slot binary
-    /// resolves for this OS, `"missing"` otherwise (missing slot counts as
-    /// missing). Old engines never emit it; the client treats absence as
-    /// "unknown" (secondary Update styling).
     #[serde(default)]
     pub binary: String,
 }
 
 impl DeclaredPlugin {
-    /// Build from a declaration + install flag, enriching with the slot
-    /// manifest version and the platform-binary presence. Never fails:
-    /// unreadable slots degrade to `("", "missing")`.
     pub fn with_state(root: &Path, decl: PluginDecl, installed: bool) -> Self {
         let (version, binary) = slot_state(root, &decl.name, installed);
         Self {
@@ -144,8 +124,6 @@ impl DeclaredPlugin {
 }
 
 /// Slot-derived `(version, binary)` for [`DeclaredPlugin::with_state`].
-/// `installed == false` short-circuits to `("", "missing")`; any I/O or
-/// parse failure degrades the same way (never fatal for a listing).
 pub fn slot_state(root: &Path, name: &str, installed: bool) -> (String, String) {
     if !installed {
         return (String::new(), "missing".to_string());
@@ -166,16 +144,6 @@ pub fn slot_state(root: &Path, name: &str, installed: bool) -> (String, String) 
     (version, binary)
 }
 
-/// True when the slot contains an executable for this platform: the
-/// manifest's platform entrypoint (`entrypoint_windows` on Windows,
-/// `entrypoint_unix` elsewhere, else generic `entrypoint`, else `<name>`),
-/// first word only, resolved against the slot dir (plus `.exe` on Windows).
-///
-/// Universal archives ship a `sh -c "..."` shim that picks the platform
-/// binary (`./<name>` vs `./<name>-macos`) at spawn time. Its first word is
-/// the system shell, so the plain check would always report `missing` —
-/// for that shape any `./<file>` referenced by the shim counts when the
-/// file exists in the slot.
 fn slot_has_binary(slot: &Path, name: &str) -> bool {
     let full: String = match crate::plugin_registry::read_manifest(slot) {
         Ok(m) => {
@@ -217,9 +185,6 @@ fn slot_has_binary(slot: &Path, name: &str) -> bool {
 
 impl From<(PluginDecl, bool)> for DeclaredPlugin {
     fn from((decl, installed): (PluginDecl, bool)) -> Self {
-        // No project root is available here, so the slot manifest cannot be
-        // consulted: `version`/`binary` stay empty ("unknown" to the client)
-        // instead of claiming a binary is present.
         Self {
             name: decl.name,
             repo: decl.repo,
@@ -268,8 +233,6 @@ pub fn write_decl(root: &Path, decl: &PluginDecl) -> Result<PathBuf> {
 
 /// List every declared plugin of a project (sorted by name), each with its
 /// derived `installed` flag. Unreadable/invalid files are skipped (logged),
-/// never fatal — one broken declaration must not hide the rest. Leftover
-/// declarations of [`BUILTIN_PLUGINS`] are skipped too.
 pub fn list_declared(root: &Path) -> Vec<DeclaredPlugin> {
     let dir = plugins_dir(root);
     let mut out = Vec::new();
@@ -306,7 +269,6 @@ pub fn list_declared(root: &Path) -> Vec<DeclaredPlugin> {
 }
 
 /// Flip the `enabled` switch of a declared plugin (read-modify-write).
-/// Errors with `BadRequest` when the declaration does not exist.
 pub fn set_enabled(root: &Path, name: &str, enabled: bool) -> Result<DeclaredPlugin> {
     let path = decl_path(root, name);
     if !path.is_file() {
@@ -322,11 +284,6 @@ pub fn set_enabled(root: &Path, name: &str, enabled: bool) -> Result<DeclaredPlu
 }
 
 /// Returns `true` when the plugin is effectively off for this project:
-/// the declaration file exists and is parseable with `enabled == false`,
-/// **or** the declaration exists but is unreadable/invalid. A broken
-/// declaration is fail-closed (treated as disabled and logged) so that a
-/// corrupt file cannot silently flip a plugin back on. A *missing*
-/// declaration still returns `false` ("assume enabled").
 pub fn is_disabled(root: &Path, name: &str) -> bool {
     let path = decl_path(root, name);
     if !path.is_file() {
@@ -355,7 +312,6 @@ mod tests {
         base
     }
 
-    /// Declaration of a sample third-party plugin.
     fn sample(enabled: bool) -> PluginDecl {
         PluginDecl {
             name: "sample-plugin".to_string(),
@@ -404,7 +360,6 @@ mod tests {
     fn list_skips_broken_files_and_reports_installed() {
         let root = temp_root("list");
         write_decl(&root, &sample(true)).unwrap();
-        // Broken JSON + wrong shape: skipped, not fatal.
         std::fs::write(decl_path(&root, "broken"), "{not json").unwrap();
         std::fs::write(decl_path(&root, "empty"), "{}").unwrap();
 
@@ -413,7 +368,6 @@ mod tests {
         assert_eq!(listed[0].name, "sample-plugin");
         assert!(!listed[0].installed);
 
-        // A checkout dir flips `installed` without touching the file.
         std::fs::create_dir_all(install_dir(&root, "sample-plugin")).unwrap();
         let listed = list_declared(&root);
         assert!(listed[0].installed);
@@ -452,17 +406,12 @@ mod tests {
         write_decl(&root, &sample(true)).unwrap();
         let names: Vec<_> = list_declared(&root).into_iter().map(|d| d.name).collect();
         assert_eq!(names, vec!["sample-plugin".to_string()]);
-        // Ignored, not deleted.
         assert!(decl_path(&root, "bebok-index").is_file());
         assert!(is_builtin("bebok-index"));
         assert!(!is_builtin("bebok-jev"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Regression: universal archives ship a `sh -c "..."` shim entrypoint
-    /// whose first word is the system shell. The slot must still report
-    /// `present` when the shim references a binary that exists in the slot
-    /// (bebok-jev / bebok-index layout).
     #[test]
     fn slot_state_reports_present_for_shim_entrypoint() {
         let root = temp_root("shim");
@@ -478,7 +427,6 @@ mod tests {
         assert_eq!(version, "0.1.0");
         assert_eq!(binary, "present");
 
-        // Shim without any slot file is still missing.
         let slot2 = install_dir(&root, "other");
         std::fs::create_dir_all(&slot2).unwrap();
         std::fs::write(

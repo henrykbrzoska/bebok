@@ -1,17 +1,3 @@
-//! OpenAI Responses protocol client (SSE streaming).
-//!
-//! OpenCode Zen answers the *Responses* protocol on `POST {base}/responses` —
-//! exactly what the official CLI sends for every request (see
-//! `providers::opencode::uses_responses`).
-//!
-//! This module builds that request body and parses its event stream into the
-//! same [`StreamEvent`] vocabulary the agent loop consumes, so those models
-//! behave like every other provider: `output_text` deltas become
-//! [`StreamEvent::Text`], reasoning deltas become [`StreamEvent::Thinking`],
-//! finished `function_call` items become [`StreamEvent::ToolCall`], and the
-//! terminal `response.completed` carries the usage for a single
-//! [`StreamEvent::Done`].
-
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use futures::{Stream, StreamExt, stream};
@@ -23,15 +9,7 @@ use crate::provider::{
 use crate::wire::{Protocol, map_tools};
 
 /// Build an OpenAI Responses request body for `req`.
-///
-/// Shape follows the official CLI capture: `input` (system prompt as the
-/// `developer` role, flat items for tool traffic), flat `tools[]`, `stream`,
-/// `store: false` and `max_output_tokens`.
 pub fn responses_body(req: &ChatRequest, model: &str) -> Value {
-    // The Zen free-tier gate also applies to /responses: it matches literal
-    // gate tool *names* (`bash` + `read`) in `tools[]`, in the Responses flat
-    // shape (`tools[].name`), so tool-less requests get the same inert stub
-    // padding as the Chat Completions path (`openai_body`).
     let mut tools: Vec<Value> = map_tools(&req.tools, Protocol::OpenAi)
         .into_iter()
         .map(flatten_tool)
@@ -58,7 +36,6 @@ pub fn responses_body(req: &ChatRequest, model: &str) -> Value {
                     "strict": false,
                 }));
             }
-            // Pin only tool-less auxiliary calls, mirroring `openai_body`.
             tool_choice_none = original_tool_count == 0;
         }
     }
@@ -70,20 +47,11 @@ pub fn responses_body(req: &ChatRequest, model: &str) -> Value {
         "stream": true,
         "store": false,
         "max_output_tokens": req.max_tokens,
-        // First-party fingerprint the official CLI (ai-sdk) always sends:
-        // encrypted reasoning content for multi-turn reasoning continuity.
-        // The gateway uses its presence as a first-party signal — requests
-        // without it get `403 FreeTierError` even with correct headers.
         "include": ["reasoning.encrypted_content"],
     });
     if tool_choice_none && let Value::Object(map) = &mut body {
         map.insert("tool_choice".to_string(), Value::String("none".to_string()));
     }
-    // The CLI always sends `reasoning`, even when it wants no reasoning:
-    // `{"effort":"none","summary":"auto"}` (see the title request in the
-    // `OPENCODE_DEBUG_REQUEST=1` capture). Omitting the block reads as a
-    // non-CLI client to the gateway, so `Thinking::Off` maps to
-    // `effort:none` instead of omitting the field.
     if let Value::Object(map) = &mut body {
         let effort = req.thinking.openai_effort().unwrap_or("none");
         map.insert(
@@ -91,9 +59,6 @@ pub fn responses_body(req: &ChatRequest, model: &str) -> Value {
             serde_json::json!({ "effort": effort, "summary": "auto" }),
         );
     }
-    // Sampling: only `temperature`/`top_p` exist in the Responses schema —
-    // `frequency_penalty`/`presence_penalty`/`seed` are Chat Completions
-    // parameters and would be rejected as unknown fields.
     if let Value::Object(map) = &mut body {
         let s = &req.sampling;
         if let Some(t) = s.temperature {
@@ -109,8 +74,6 @@ pub fn responses_body(req: &ChatRequest, model: &str) -> Value {
     body
 }
 
-/// Convert one nested Chat Completions tool (`{"type":"function","function":…}`)
-/// into the flat Responses tool shape.
 fn flatten_tool(tool: Value) -> Value {
     let f = tool.get("function").cloned().unwrap_or(Value::Null);
     let mut out = serde_json::json!({
@@ -128,11 +91,6 @@ fn flatten_tool(tool: Value) -> Value {
 }
 
 /// Convert provider-neutral messages into the Responses `input` item list.
-///
-/// System prompt first as a `developer` role (what the CLI sends), tool
-/// results as `function_call_output` items and prior assistant tool calls as
-/// `function_call` items — the protocol keeps them as siblings in `input`
-/// instead of nesting them inside an assistant message.
 pub fn to_responses_input(msgs: &[ChatMessage], system: &str) -> Vec<Value> {
     let mut out = Vec::with_capacity(msgs.len() + 1);
     if !system.is_empty() {
@@ -147,7 +105,6 @@ pub fn to_responses_input(msgs: &[ChatMessage], system: &str) -> Vec<Value> {
                     "output": tr.content,
                 }));
             }
-            // Never drop the accompanying user content (text and/or images).
             if !m.content.is_empty() || !m.content_parts.is_empty() {
                 out.push(serde_json::json!({
                     "role": m.role.as_str(),
@@ -181,8 +138,6 @@ pub fn to_responses_input(msgs: &[ChatMessage], system: &str) -> Vec<Value> {
     out
 }
 
-/// One `content` value for the Responses input: a plain string for text-only
-/// messages, otherwise an array of `input_text` / `input_image` parts.
 fn responses_content(m: &ChatMessage) -> Value {
     use crate::provider::ContentPart;
     let has_images = m
@@ -244,7 +199,6 @@ pub fn responses_stream(resp: reqwest::Response) -> impl Stream<Item = StreamRes
 
 /// Parse a complete (already buffered) Responses SSE body into typed events,
 /// running the same state machine as [`responses_stream`]. `chunk_size` splits
-/// the body into byte chunks so tests can prove chunk-boundary insensitivity.
 pub fn parse_responses_sse(
     body: &str,
     chunk_size: Option<usize>,
@@ -266,7 +220,6 @@ pub fn parse_responses_sse(
     out
 }
 
-/// Accumulated state for one in-flight `function_call` item.
 #[derive(Default)]
 struct PendingTool {
     call_id: String,
@@ -274,16 +227,9 @@ struct PendingTool {
     arguments: String,
 }
 
-/// Incremental parser for the Responses SSE event stream.
-///
-/// Same finalisation contract as the Chat Completions parser (bug B13):
-/// **every** stream emits exactly one [`StreamEvent::Done`] — with real usage
-/// when `response.completed` carried it, zeroed best-effort otherwise (a
-/// stream cut off mid tool call still owes the call *and* a Done).
 struct ResponsesParser {
     line_buf: Vec<u8>,
     ready: VecDeque<StreamResult<StreamEvent>>,
-    /// In-flight `function_call` items, keyed by the Responses item id.
     pending: HashMap<String, PendingTool>,
     usage_in: u64,
     usage_out: u64,
@@ -377,7 +323,7 @@ impl ResponsesParser {
 
     fn handle_line(&mut self, line: &str) {
         let Some(data) = line.strip_prefix("data:") else {
-            return; // `event:` lines and blanks carry no payload.
+            return;
         };
         let data = data.trim_start();
         if data.is_empty() {
@@ -499,8 +445,6 @@ impl ResponsesParser {
     }
 }
 
-/// Item-id key for a pending `function_call` (falls back to the call id, then
-/// the shared empty bucket).
 fn pending_key(item: Option<&Value>) -> String {
     item.and_then(|i| i.get("id"))
         .and_then(|i| i.as_str())
@@ -509,7 +453,6 @@ fn pending_key(item: Option<&Value>) -> String {
         .to_string()
 }
 
-/// Copy identifying fields of a `function_call` item into its pending slot.
 fn fill_call(slot: &mut PendingTool, item: Option<&Value>) {
     if let Some(name) = item.and_then(|i| i.get("name")).and_then(|n| n.as_str())
         && !name.is_empty()
@@ -568,10 +511,6 @@ mod tests {
         assert_eq!(body["input"][0]["content"], "sys");
         assert_eq!(body["input"][1]["role"], "user");
         assert_eq!(body["input"][1]["content"], "hi");
-        // First-party fingerprint the CLI always sends (title request in the
-        // `OPENCODE_DEBUG_REQUEST=1` capture): encrypted reasoning content
-        // plus an explicit `reasoning` block even when no reasoning is
-        // wanted (`effort:none`).
         assert_eq!(
             body["include"],
             serde_json::json!(["reasoning.encrypted_content"])
@@ -590,9 +529,7 @@ mod tests {
             .filter_map(|t| t["name"].as_str())
             .collect();
         assert_eq!(names, vec!["bash", "read"]);
-        // Flat Responses shape, no nested `function` object.
         assert!(body["tools"][0].get("function").is_none());
-        // Tool-less auxiliary call: stubs pinned inert.
         assert_eq!(body["tool_choice"], "none");
     }
 
@@ -612,7 +549,6 @@ mod tests {
         assert_eq!(body["reasoning"]["effort"], "high");
         assert!((body["temperature"].as_f64().unwrap() - 0.7).abs() < 1e-6);
         assert!((body["top_p"].as_f64().unwrap() - 0.9).abs() < 1e-6);
-        // Chat-only params must not leak into the Responses body.
         for key in [
             "frequency_penalty",
             "presence_penalty",
@@ -713,8 +649,6 @@ mod tests {
 
     #[test]
     fn truncated_stream_still_delivers_tool_call_and_done() {
-        // Cut right after `output_item.added` + a partial argument delta: the
-        // finalisation contract still owes a ToolCall and exactly one Done.
         let body = concat!(
             "data: {\"type\":\"response.output_item.added\",\"item\":{\"type\":\"function_call\",\"id\":\"fc_9\",\"call_id\":\"call_9\",\"name\":\"bash\",\"arguments\":\"\"}}\n\n",
             "data: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_9\",\"delta\":\"{\\\"cmd\\\":\\\"ls\\\"}\"}\n\n",

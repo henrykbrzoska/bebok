@@ -1,16 +1,4 @@
 #!/usr/bin/env node
-// latest-json.mjs — compose the Tauri updater manifest (`latest.json`) from
-// the collected release artifacts. Zero deps, Node >= 20.
-//
-//   node scripts/latest-json.mjs --artifacts <dir> --version <x.y.z> --tag <tag> \
-//        --repo <owner/name> [--changelog CHANGELOG.md] [--out <dir>/latest.json]
-//
-// The desktop shell (`tauri-plugin-updater`) fetches
-// `https://github.com/<repo>/releases/latest/download/latest.json` and looks
-// its platform up as `<os>-<arch>-<installer>` first, then `<os>-<arch>`.
-// Every entry needs the bundle AND its minisign `.sig` (produced by CI only
-// when TAURI_SIGNING_PRIVATE_KEY is set) - a missing one fails the run, so a
-// release never ships a manifest the installed apps cannot use.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -31,7 +19,6 @@ const repo = arg('repo');
 const changelog = arg('changelog', null);
 const out = arg('out', join(artifacts, 'latest.json'));
 
-/** Updater target key -> bundle file name (the `.sig` sits next to it). */
 function platformFiles(version) {
   const nsis = `bebok_${version}_x64-setup.exe`;
   const msi = `bebok_${version}_x64_en-US.msi`;
@@ -49,7 +36,6 @@ function platformFiles(version) {
   };
 }
 
-/** The `## <version> — <date>` section of CHANGELOG.md, without its heading. */
 function changelogNotes(markdown, version) {
   const lines = markdown.split(/\r?\n/);
   const start = lines.findIndex((line) => new RegExp(`^## ${version.replace(/\./g, '\\.')}\\b`).test(line));

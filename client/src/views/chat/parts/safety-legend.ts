@@ -31,7 +31,6 @@ export function safetyCategoryLabel(t: Translate, category: SafetyCategory): str
   return t(safetyCategoryKey(category));
 }
 
-/** Colour word shown next to each legend entry. */
 function colourKey(category: SafetyCategory): MessageKey {
   switch (category) {
     case 'safe':
@@ -45,10 +44,7 @@ function colourKey(category: SafetyCategory): MessageKey {
   }
 }
 
-/**
- * The legend line, optionally prefixed by the current category's label:
- * "dangerous · legend: ● green safe · ● yellow caution · ● orange dangerous · ● gray uncategorized".
- */
+/** The legend line, optionally prefixed by the current category's label: */
 export function safetyLegend(t: Translate, current?: SafetyCategory): string {
   const entries = SAFETY_CATEGORIES.map(
     (c) => `● ${t(colourKey(c))} ${safetyCategoryLabel(t, c)}`,

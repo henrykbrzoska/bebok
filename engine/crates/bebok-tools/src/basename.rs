@@ -6,8 +6,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// The final component of a path.
-///
-/// Portable replacement for `basename` via the `bash` tool.
 pub struct Basename;
 
 #[async_trait]
@@ -45,7 +43,6 @@ impl Tool for Basename {
         let Some(path) = args.get("path").and_then(|v| v.as_str()) else {
             return ToolOutput::new("error: missing required parameter 'path'", "basename");
         };
-        // Trailing separators would make `file_name()` None; trim them first.
         let trimmed = path.trim_end_matches(['/', '\\']);
         let name = Path::new(trimmed)
             .file_name()

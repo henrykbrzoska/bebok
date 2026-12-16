@@ -1,10 +1,3 @@
-//! `bash_kill` (F9-14): stop a background process started by
-//! `bash { background: true }`.
-//!
-//! Resolves the target by registry `id` (preferred) or OS `pid`, then kills
-//! the whole process tree through the [`ProcessRegistry`] and reports the
-//! recorded exit status.
-
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
@@ -42,9 +35,6 @@ impl Tool for BashKill {
         })
     }
 
-    /// Stopping a process the agent itself started through the registry is
-    /// not a new side effect on the project: it must not cost a permission
-    /// prompt (the e2e run asked seven times for it).
     fn is_read_only(&self) -> bool {
         true
     }
@@ -163,7 +153,6 @@ mod tests {
         assert!(out.text.starts_with("stopped process"), "{}", out.text);
         assert!(!registry.get(&b.id).unwrap().is_running());
 
-        // Second kill reports the recorded exit.
         let out = BashKill
             .execute(ctx(), serde_json::json!({"id": b.id}))
             .await;

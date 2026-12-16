@@ -1,9 +1,3 @@
-/**
- * F9-17: `?engine=<url>` bootstrap. A launcher opens the browser client at
- * `http://localhost:4200/?engine=<encoded BEBOK_READY url>`; the transport
- * adopts that address (URL + capability token) once and strips the parameter
- * from the address bar so the token is not kept in history/bookmarks.
- */
 
 import { getEngineToken, setEngineToken } from './auth.interceptor';
 import {
@@ -80,8 +74,6 @@ describe('TransportStrategy bootstrap adoption', () => {
     expect(transport.readRemoteToken()).toBe('tok-xyz');
     expect(new URL(window.location.href).searchParams.has(BOOTSTRAP_ENGINE_PARAM)).toBeFalse();
 
-    // The regular connect() path (browser mode) now resolves to that engine
-    // and installs the token for authFetch - no manual paste needed.
     const conn = await transport.connect();
     expect(conn).toEqual({ kind: 'http', baseUrl: 'http://127.0.0.1:8812' });
     expect(getEngineToken()).toBe('tok-xyz');
@@ -119,7 +111,6 @@ describe('TransportStrategy bootstrap adoption', () => {
     expect(transport.readRemoteUrl()).toBe('http://127.0.0.1:9999');
   });
 });
-
 
 describe('TransportStrategy fixed profile (Phase 2)', () => {
   const originalHref = window.location.href;
@@ -166,7 +157,6 @@ describe('TransportStrategy fixed profile (Phase 2)', () => {
   it('connect() uses saved fixed profile URL', async () => {
     const transport = new TransportStrategy();
     transport.saveFixedProfile('http://127.0.0.1:9999', 'tok-abc');
-    // Construct a new transport to simulate a page reload with saved profile.
     const transport2 = new TransportStrategy();
     const conn = await transport2.connect();
     expect(conn.baseUrl).toBe('http://127.0.0.1:9999');

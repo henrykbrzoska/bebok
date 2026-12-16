@@ -1,9 +1,3 @@
-/**
- * F6-13: the read-only sub-agent transcript overlay loads the child session
- * once and then follows SSE updates for that session id only: a
- * `message.part.updated` snapshot patches (or appends) by index, events for
- * other sessions are ignored, and there is no composer anywhere.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -113,7 +107,6 @@ describe('AgentTranscript (F6-13)', () => {
     expect(rowsText().length).toBe(2);
     expect(rowsText()[1]).toContain('On it');
 
-    // The same index again is a patch, not another append.
     listener!({
       type: 'message.part.updated',
       directory: '/p',
@@ -164,7 +157,6 @@ describe('AgentTranscript (F6-13)', () => {
     expect(closed).toHaveBeenCalledTimes(1);
     (fixture.nativeElement.querySelector('.backdrop') as HTMLElement).click();
     expect(closed).toHaveBeenCalledTimes(2);
-    // A click inside the card must not close.
     (fixture.nativeElement.querySelector('.card') as HTMLElement).click();
     expect(closed).toHaveBeenCalledTimes(2);
   });

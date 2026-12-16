@@ -1,10 +1,4 @@
 //! Built-in per-project code index: scan, full-text search, watcher.
-//!
-//! This crate owns the indexing engine — status vocabulary, scan, schema,
-//! tantivy search, the background orchestrator and the backend registry —
-//! plus the on-disk layout of the index ([`index_dir_for`]). It used to ship
-//! as the standalone `bebok-index` plugin; the engine now links it directly
-//! (`bebok_core::code_index::CodeIndexManager`).
 
 pub mod backend;
 pub mod backend_registry;
@@ -43,9 +37,6 @@ pub fn indexing_disabled() -> bool {
 }
 
 /// Root of all on-disk indexes: `<data>/bebok/code-index`.
-///
-/// `<data>` is the platform data dir (`dirs::data_dir()`, the same root the
-/// engine uses for sessions); falls back to the temp dir when unknown.
 pub fn index_root() -> std::path::PathBuf {
     dirs::data_dir()
         .unwrap_or_else(std::env::temp_dir)

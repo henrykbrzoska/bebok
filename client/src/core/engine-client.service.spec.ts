@@ -1,6 +1,3 @@
-/**
- * Phase 2: EngineClient disconnect / reconnect + profile delegation.
- */
 
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -27,7 +24,6 @@ describe('EngineClient (Phase 2: disconnect / profile)', () => {
   });
 
   it('disconnect() clears connection, token, unauthorized, and sets isDisconnected', () => {
-    // Simulate a connected state.
     engine.connection.set({ kind: 'http', baseUrl: 'http://127.0.0.1:8787' });
     engine.unauthorized.set(true);
     engine.isDisconnected.set(false);
@@ -48,8 +44,6 @@ describe('EngineClient (Phase 2: disconnect / profile)', () => {
     const conn = { kind: 'http' as const, baseUrl: 'http://127.0.0.1:8787' };
     engine.connection.set(conn);
     engine.isDisconnected.set(true);
-    // A deliberate disconnect blocks reconnects until the user reconnects,
-    // even when a connection is still cached.
     await expectAsync(engine.connect()).toBeRejectedWithError('engine disconnected by user');
   });
 
@@ -57,12 +51,9 @@ describe('EngineClient (Phase 2: disconnect / profile)', () => {
     engine.disconnect();
     expect(engine.isDisconnected()).toBeTrue();
 
-    // Mock connect to succeed via the real transport (will try the default URL).
-    // We test the flag clearing, not the actual connection.
     try {
       await engine.reconnect('http://127.0.0.1:8787');
     } catch {
-      // Expected: ping may fail if no engine is running, but the flag is cleared.
     }
     expect(engine.isDisconnected()).toBeFalse();
   });
@@ -100,7 +91,6 @@ describe('EngineClient (Phase 2: disconnect / profile)', () => {
     });
 
     it('bootstraps the engine on a page of this client app', () => {
-      // The agent browsing Bebok's own dev server must open authenticated.
       const origin = globalThis.location.origin;
       const out = new URL(engine.withEngineToken(`${origin}/explorer`));
       expect(out.searchParams.get('engine')).toBe(`${ENGINE}/?token=tok-abc`);

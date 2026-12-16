@@ -21,7 +21,7 @@ sidecar 形式打包），也可以在浏览器中连接你自己启动的引擎
 - **真正干活的代理** - `code` / `ask` / `plan` / `debug` / `orchestrator` 预设，
   带 watchdog 的并行子代理舰队，在真实浏览器中自主验证前端，后台开发服务器，
   SSH、MCP、技能和插件。
-- **任意模型** - 13 个内置 HTTP 提供商（OpenAI、Anthropic、Z.ai、xAI、DeepSeek、
+- **任意模型** - 12 个内置 HTTP 提供商（OpenAI、Anthropic、xAI、DeepSeek、
   Google、Mistral、Groq、Qwen、OpenRouter、OpenCode Zen、Ollama、GitHub Copilot），
   以及作为提供商的代理式 CLI：Claude Code、OpenAI Codex CLI、Grok Build 和
   GitHub Copilot CLI，全部通过 Bebok 自己的工具驱动。

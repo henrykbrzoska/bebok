@@ -66,7 +66,6 @@ use crate::spec::{CliSpec, PersistentOpts};
 /// How long an interrupted (aborted / timed-out) turn may take to print its
 /// end marker before the process tree is killed.
 pub const INTERRUPT_GRACE: Duration = Duration::from_secs(10);
-/// How often the reaper looks for idle or dead processes.
 const REAP_EVERY: Duration = Duration::from_secs(30);
 /// Environment variable naming the hook-token file (read by `cli-hook`).
 pub const HOOK_TOKEN_FILE_ENV: &str = "BEBOK_HOOK_TOKEN_FILE";
@@ -79,8 +78,6 @@ mod platform {
     use std::os::unix::fs::OpenOptionsExt as _;
     use std::path::Path;
 
-    /// Write `contents` to `path`, readable by the owner only. Written to a
-    /// sibling first and renamed, so a hook never reads half a token.
     pub(super) fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
         let tmp = path.with_extension("tmp");
         let mut file = std::fs::OpenOptions::new()
@@ -100,23 +97,16 @@ mod platform {
 mod platform {
     use std::path::Path;
 
-    /// Write `contents` to `path`. The scratch directory lives under the
-    /// user's temp dir, whose ACL already limits it to that user.
     pub(super) fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
         let tmp = path.with_extension("tmp");
         std::fs::write(&tmp, contents)?;
-        // `rename` over an existing file is allowed on Windows (MoveFileEx
-        // with REPLACE_EXISTING under the hood).
         std::fs::rename(&tmp, path)
     }
 }
 
-/// What the stdout reader hands to the turn that is currently running.
 enum Out {
     Event(CliEvent),
-    /// The CLI reported the run as failed (after the usage it still billed).
     Failed(String),
-    /// The line just delivered closed the turn.
     TurnEnd,
 }
 
@@ -127,24 +117,16 @@ pub struct PersistentCli {
     root: PathBuf,
     backend: Arc<dyn CliBackend>,
     probe: CliProbe,
-    /// Everything written to stdin goes through here (turn payloads, live
-    /// messages, interrupts), so writes never interleave.
     stdin_tx: mpsc::UnboundedSender<Vec<u8>>,
-    /// Parsed stdout, consumed by the running turn.
     out_rx: Mutex<mpsc::Receiver<Out>>,
-    /// Held (owned) by a turn from its start until its end marker was read.
     turn_lock: Arc<Mutex<()>>,
-    /// The CLI's conversation id (from its init line).
     session_key: Arc<StdMutex<Option<String>>>,
     last_used: StdMutex<Instant>,
-    /// Set once the process is gone (exited, killed or closed).
     dead: Arc<AtomicBool>,
-    /// Never reused again; closed as soon as its running turn ends.
     retired: AtomicBool,
     exited: watch::Receiver<bool>,
     stderr_tail: Arc<Mutex<LineRing>>,
     token_file: PathBuf,
-    /// Keeps the files the CLI read at startup (and the token file) alive.
     _scratch: TurnScratch,
 }
 
@@ -165,9 +147,6 @@ impl Drop for PersistentCli {
     }
 }
 
-/// The process key a request runs under: everything that is fixed when the
-/// CLI starts. The per-turn parts (prompt, resume id, hook token) are left
-/// out, so two turns of one conversation share a key.
 pub(crate) fn process_key(
     backend_id: &str,
     spec: &CliSpec,
@@ -176,15 +155,12 @@ pub(crate) fn process_key(
 ) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     backend_id.hash(&mut h);
-    // `CliSpec` carries the flags (`--allowedTools` and friends through
-    // `extra.args`), the profile mode and its overrides.
     format!("{spec:?}").hash(&mut h);
     req.system.hash(&mut h);
     req.model.hash(&mut h);
     req.write.hash(&mut h);
     req.max_turns.hash(&mut h);
     req.cwd.hash(&mut h);
-    // The rendered profile: MCP servers, hooks, permission rules.
     profile_hash.hash(&mut h);
     let mut env: Vec<&(String, String)> = req
         .extra_env
@@ -197,8 +173,6 @@ pub(crate) fn process_key(
 }
 
 impl PersistentCli {
-    /// Start the CLI for `req` (its `resume_key`, if any, becomes `--resume`)
-    /// without sending anything yet: the first turn is a stdin message too.
     async fn spawn(
         backend: Arc<dyn CliBackend>,
         spec: &CliSpec,
@@ -269,7 +243,6 @@ impl PersistentCli {
         let stderr = child.stderr.take();
         let backend_id = backend.id();
 
-        // stdin: one writer, fed by every producer through `stdin_tx`.
         let (stdin_tx, mut stdin_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         tokio::spawn(async move {
             while let Some(bytes) = stdin_rx.recv().await {
@@ -279,7 +252,6 @@ impl PersistentCli {
             }
         });
 
-        // stderr: bounded tail for error reports.
         let stderr_tail = Arc::new(Mutex::new(LineRing::new(STDERR_TAIL_LINES)));
         if let Some(stderr) = stderr {
             let tail = Arc::clone(&stderr_tail);
@@ -294,7 +266,6 @@ impl PersistentCli {
             });
         }
 
-        // stdout: parsed with one stream state per turn.
         let session_key = Arc::new(StdMutex::new(None::<String>));
         let (out_tx, out_rx) = mpsc::channel::<Out>(EVENT_CHANNEL);
         let reader_backend = Arc::clone(&backend);
@@ -343,10 +314,8 @@ impl PersistentCli {
                     state.session_key = key;
                 }
             }
-            // Dropping `out_tx` tells the running turn the process is gone.
         });
 
-        // Exit watcher: owns the child, records its death.
         let dead = Arc::new(AtomicBool::new(false));
         let (exited_tx, exited) = watch::channel(false);
         let exit_dead = Arc::clone(&dead);
@@ -396,12 +365,10 @@ impl PersistentCli {
         !self.dead.load(Ordering::SeqCst) && !*self.exited.borrow()
     }
 
-    /// Alive and not retired: may take another turn.
     fn reusable(&self) -> bool {
         self.is_alive() && !self.retired.load(Ordering::SeqCst)
     }
 
-    /// No turn is running (or draining) right now.
     pub fn is_idle(&self) -> bool {
         self.turn_lock.try_lock().is_ok()
     }
@@ -429,7 +396,6 @@ impl PersistentCli {
         }
     }
 
-    /// Kill the process tree. Idempotent.
     pub async fn close(&self) {
         if !self.dead.swap(true, Ordering::SeqCst) && self.pid != 0 {
             tracing::debug!(pid = self.pid, "closing persistent CLI");
@@ -438,7 +404,6 @@ impl PersistentCli {
     }
 }
 
-/// Fires when the consumer drops the turn's event stream.
 struct DropSignal(Option<oneshot::Sender<()>>);
 
 impl Drop for DropSignal {
@@ -450,14 +415,6 @@ impl Drop for DropSignal {
 }
 
 impl PersistentCli {
-    /// Run one turn: `payload` (the backend's stdin message for the turn) is
-    /// written to the CLI and the returned run's events end at the backend's
-    /// turn-end marker. Waits for a turn still running (or draining) on this
-    /// process first: one turn at a time.
-    ///
-    /// The returned `exit` handle resolves when the turn is over for the
-    /// caller (`Ok` at the turn-end marker, `Err(Timeout)` after the hard
-    /// timeout); it never reports the process's own exit.
     pub async fn send_turn(
         self: &Arc<Self>,
         payload: Vec<u8>,
@@ -476,8 +433,6 @@ impl PersistentCli {
         self.touch();
 
         let (tx, rx) = mpsc::channel::<Result<CliEvent, CliError>>(EVENT_CHANNEL);
-        // A turn of an existing conversation prints no init line: announce the
-        // conversation id ourselves, so the caller can store it as before.
         if let Some(key) = self.session_key() {
             let _ = tx.try_send(Ok(CliEvent::SessionKey(key)));
         }
@@ -515,7 +470,6 @@ impl PersistentCli {
         })
     }
 
-    /// Ask the CLI to stop the running turn. `false` = it cannot be asked.
     fn interrupt(&self) -> bool {
         match self.backend.interrupt_message(&self.probe) {
             Some(bytes) => self.stdin_tx.send(bytes).is_ok(),
@@ -523,8 +477,6 @@ impl PersistentCli {
         }
     }
 
-    /// Forward the turn's output to the caller until the turn-end marker,
-    /// enforce the per-turn timeout and drain an abandoned turn.
     async fn drive_turn(
         self: Arc<Self>,
         _guard: tokio::sync::OwnedMutexGuard<()>,
@@ -546,15 +498,11 @@ impl PersistentCli {
         tokio::pin!(deadline);
         let grace = tokio::time::sleep(INTERRUPT_GRACE);
         tokio::pin!(grace);
-        // Set once the turn was abandoned (dropped / timed out) and the CLI
-        // was asked to stop: from then on only the end marker matters.
         let mut stopping = false;
         let mut timed_out = false;
         let mut gone = false;
         let mut input_open = true;
 
-        // Abandon the turn: interrupt, or kill right away when that is not
-        // possible. Returns whether the process was killed.
         macro_rules! stop {
             () => {
                 if !stopping {
@@ -590,9 +538,6 @@ impl PersistentCli {
                         break;
                     }
                     None => {
-                        // The process is gone. Expected after our own kill;
-                        // otherwise the turn failed (transient: the next
-                        // attempt starts a fresh process with `--resume`).
                         self.dead.store(true, Ordering::SeqCst);
                         if !stopping && let Some(t) = &tx {
                             let stderr = self.stderr_tail.lock().await.tail();
@@ -607,7 +552,6 @@ impl PersistentCli {
                     }
                 },
                 msg = input_rx.recv(), if input_open => match msg {
-                    // A mid-turn prompt (LiveInput) for this turn only.
                     Some(bytes) if !stopping => {
                         let _ = self.stdin_tx.send(bytes);
                     }
@@ -624,7 +568,6 @@ impl PersistentCli {
                     stop!();
                 }
                 _ = &mut gone_rx, if !gone => {
-                    // The caller dropped the stream (aborted turn).
                     gone = true;
                     tx = None;
                     finish(&mut exit_tx, Ok(None));
@@ -638,7 +581,6 @@ impl PersistentCli {
                 }
             }
         }
-        // Between turns no hook may act for this session.
         self.set_token("");
         self.touch();
         if self.retired.load(Ordering::SeqCst) {
@@ -682,7 +624,6 @@ impl SessionPool {
         self.entries.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Number of pooled processes.
     pub fn len(&self) -> usize {
         self.lock().len()
     }
@@ -691,7 +632,6 @@ impl SessionPool {
         self.len() == 0
     }
 
-    /// PID of the session's pooled process, if one is alive.
     pub fn pid_of(&self, session: &str) -> Option<u32> {
         self.lock()
             .get(session)
@@ -699,13 +639,6 @@ impl SessionPool {
             .map(|e| e.cli.pid())
     }
 
-    /// Run `req` as one turn of `session`'s long-lived CLI.
-    ///
-    /// The process is reused when its key matches and it is still in the
-    /// conversation `req` continues (`req.resume_key`); otherwise the old one
-    /// is closed and a new one starts from `req` (so with `--resume` when
-    /// there is a key). `Ok(None)` = the backend or the installed binary
-    /// cannot keep a process between turns: run the turn one-shot instead.
     pub async fn run_turn(
         &self,
         backend: Arc<dyn CliBackend>,
@@ -735,9 +668,6 @@ impl SessionPool {
             .find(|(k, _)| k == HOOK_TOKEN_ENV)
             .map(|(_, v)| v.clone());
 
-        // A reused process can die while this turn waits for the previous
-        // one to drain (a CLI that ignored the interrupt is tree-killed): then
-        // start a replacement once, with `--resume`, instead of failing.
         let mut retried = false;
         let mut run = loop {
             let (reuse, stale) = {
@@ -813,7 +743,6 @@ impl SessionPool {
         Ok(Some(run))
     }
 
-    /// Close the oldest idle processes of `root` beyond `max`.
     async fn enforce_limit(&self, root: &Path, max: usize, keep: &str) {
         loop {
             let victim = {
@@ -829,7 +758,6 @@ impl SessionPool {
                     .map(|(s, _)| s.clone());
                 match oldest {
                     Some(s) => entries.remove(&s).map(|e| e.cli),
-                    // Every other process is mid-turn: allow the overshoot.
                     None => return,
                 }
             };
@@ -843,7 +771,6 @@ impl SessionPool {
         }
     }
 
-    /// Close idle-expired and dead processes.
     pub async fn reap(&self) {
         let victims: Vec<Arc<PersistentCli>> = {
             let mut entries = self.lock();
@@ -864,8 +791,6 @@ impl SessionPool {
         }
     }
 
-    /// Start the periodic reaper of the global pool (once). Other pools (tests)
-    /// call [`Self::reap`] themselves.
     fn ensure_reaper(&self) {
         if !std::ptr::eq(self, global()) {
             return;
@@ -901,14 +826,10 @@ impl SessionPool {
         n
     }
 
-    /// Close the session's process (session deleted).
     pub async fn close_session(&self, session: &str) -> usize {
         self.close_where(|s, _| s == session).await
     }
 
-    /// Retire every process running in `root` (instance reloaded: its config,
-    /// and so possibly every key, changed). Idle ones close now; one in the
-    /// middle of a turn finishes it and closes right after.
     pub async fn close_root(&self, root: &Path) -> usize {
         let busy = {
             let entries = self.lock();
@@ -921,7 +842,6 @@ impl SessionPool {
             }
             n
         };
-        // Busy ones leave the map too; their turn task holds the last `Arc`.
         let mut closed = 0;
         let victims: Vec<Arc<PersistentCli>> = {
             let mut entries = self.lock();
@@ -943,7 +863,6 @@ impl SessionPool {
         closed + busy
     }
 
-    /// Close everything (engine shutdown).
     pub async fn close_all(&self) -> usize {
         self.close_where(|_, _| true).await
     }
@@ -954,11 +873,6 @@ mod tests {
     use super::*;
     use crate::backend::CliCapabilities;
 
-    /// A CLI that keeps reading stdin: it announces conversation `S1` and its
-    /// argv at start, answers each prompt line with `got:<line> pid:<pid>`
-    /// and ends the turn with `end`. `hang` answers nothing (until an
-    /// `interrupt` line ends the turn), `deaf` stops reading stdin for good (an
-    /// interrupt is never answered), `die` exits mid-turn.
     const SCRIPT: &str = r#"echo "sid:S1"
 echo "args:$*"
 while IFS= read -r l; do
@@ -1068,7 +982,6 @@ done"#;
         }
     }
 
-    /// Run one turn to its end and return its text lines.
     async fn turn(pool: &SessionPool, r: CliRequest) -> Vec<String> {
         let run = pool
             .run_turn(Arc::new(LoopBackend), &spec(), "s", opts(), r)
@@ -1144,8 +1057,6 @@ done"#;
             .expect("starts")
             .expect("pooled");
         drop(run);
-        // The next turn waits for the interrupted one to drain, then runs on
-        // the same process.
         let out = turn(&pool, req("b", Some("S1"), None)).await;
         assert!(out.contains(&format!("got:b pid:{pid}")), "{out:?}");
         assert_eq!(pool.pid_of("s"), Some(pid));
@@ -1185,8 +1096,6 @@ done"#;
     #[tokio::test]
     async fn turn_timeout_kills_a_cli_that_ignores_the_interrupt() {
         let pool = SessionPool::new();
-        // The pool takes the turn timeout from the spec, not the request; all
-        // turns share it so the process key never changes.
         let mut quick = spec();
         quick.timeout_secs = 1;
         let start = |prompt: &'static str| {
@@ -1220,8 +1129,6 @@ done"#;
         drop(deaf.events);
         assert_eq!(pool.pid_of("s"), Some(pid), "interrupted, not killed yet");
 
-        // The next turn waits out the interrupt grace, by which time the deaf
-        // process was tree-killed; it is replaced, with `--resume`.
         let next = tokio::time::timeout(INTERRUPT_GRACE + Duration::from_secs(10), async {
             let run = start("b").await;
             run.events.collect::<Vec<_>>().await
@@ -1260,6 +1167,12 @@ done"#;
         assert_ne!(
             process_key("x", &s, &a, Some("p1")),
             process_key("x", &s, &a, Some("p2"))
+        );
+        let mut skilled = req("a", None, None);
+        skilled.system = Some("Skill: demo\nUse the demo workflow.".into());
+        assert_ne!(
+            process_key("x", &s, &a, None),
+            process_key("x", &s, &skilled, None)
         );
     }
 }

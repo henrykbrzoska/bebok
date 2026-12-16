@@ -1,12 +1,3 @@
-//! The verification trio (WP-AUTOVERIFY / F8-1): `browser_console`,
-//! `browser_wait`, `browser_find`.
-//!
-//! These exist so an agent can *check* a frontend change on its own instead
-//! of eyeballing a screenshot: read what the page logged, wait for the
-//! change to actually render, and address elements by reliable selectors.
-//! They share the driver, the call bounding and the `structured` state
-//! conventions of [`super::tools`].
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,12 +9,8 @@ use super::driver::BrowserDriver;
 use super::tools::{bounded, page_for, page_state};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
-/// Poll interval for `browser_wait`.
 const POLL_INTERVAL: Duration = Duration::from_millis(150);
-/// `network_idle`: no resource started loading for this long.
 const NETWORK_QUIET: Duration = Duration::from_millis(600);
-
-// ── browser_console ─────────────────────────────────────────────────────
 
 pub struct BrowserConsole {
     pub driver: Arc<BrowserDriver>,
@@ -133,14 +120,10 @@ impl Tool for BrowserConsole {
     }
 }
 
-// ── browser_wait ────────────────────────────────────────────────────────
-
 pub struct BrowserWait {
     pub driver: Arc<BrowserDriver>,
 }
 
-/// JS probe evaluated on every poll: returns `{selector, text, idle}`
-/// booleans (each `true` when its condition is met or not requested).
 fn wait_probe_js(a: &WaitArgs) -> String {
     let selector = a
         .selector
@@ -270,7 +253,6 @@ impl Tool for BrowserWait {
                         }
                         v
                     }
-                    // Mid-navigation evaluations fail transiently; keep polling.
                     Err(e) => json!({ "evaluate_error": e.to_string() }),
                 };
                 if Instant::now() >= deadline {
@@ -341,14 +323,10 @@ impl Tool for BrowserWait {
     }
 }
 
-// ── browser_find ────────────────────────────────────────────────────────
-
 pub struct BrowserFind {
     pub driver: Arc<BrowserDriver>,
 }
 
-/// JS that lists visible interactive elements with a unique-ish selector.
-/// Returns `[{role, name, selector, tag, x, y, w, h, value, href}]`.
 fn find_js(a: &FindArgs) -> String {
     let query = a
         .query
@@ -606,7 +584,6 @@ mod tests {
         Arc::new(BrowserDriver::default())
     }
 
-    /// Argument errors never touch the browser and never launch one.
     #[tokio::test]
     async fn invalid_args_are_reported_without_launching() {
         let d = driver();
@@ -633,7 +610,6 @@ mod tests {
         assert!(!d.has_session("test-session").await);
     }
 
-    /// Without an open page every tool says so instead of launching a browser.
     #[tokio::test]
     async fn tools_require_an_open_page() {
         let d = driver();

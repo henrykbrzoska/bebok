@@ -1,30 +1,19 @@
-//! Minimal task scheduler: persist schedules in the `schedules` table of the
-//! Bebok database, compute next-run times, and tick every 30 s to fire due tasks.
-
 use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-// ---------------------------------------------------------------------------
-// Model
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScheduledTask {
     pub id: String,
     pub name: String,
-    /// `"interval_mins"` | `"daily"` | `"weekly"`.
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub interval_mins: Option<u64>,
-    /// Hour in UTC (0–23). Used by `daily` and `weekly`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hour: Option<u8>,
-    /// Minute (0–59). Used by `daily` and `weekly`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub minute: Option<u8>,
-    /// ISO weekday (1 = Mon … 7 = Sun). Used by `weekly`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weekday: Option<u8>,
     pub prompt: String,
@@ -44,14 +33,9 @@ fn default_true() -> bool {
     true
 }
 
-// ---------------------------------------------------------------------------
-// Persistence (`schedules` table in the Bebok database, see `db.rs`)
-// ---------------------------------------------------------------------------
-
 const COLUMNS: &str = "id, name, kind, interval_mins, hour, minute, weekday, prompt, \
      directory, agent, enabled, last_run_at, last_status, next_run_at";
 
-/// Pre-SQLite layout: one JSON file per task under `<data dir>/bebok/scheduled_tasks/`.
 fn legacy_dir() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
@@ -65,8 +49,6 @@ fn open_store() -> Result<Connection, String> {
     Ok(conn)
 }
 
-/// One-time import of the old JSON files. The folder is renamed afterwards,
-/// so deleted schedules cannot come back on the next start.
 fn import_legacy_json(conn: &Connection) -> Result<(), String> {
     let dir = legacy_dir();
     if !dir.is_dir() {
@@ -145,7 +127,6 @@ fn load_all_in(conn: &Connection) -> rusqlite::Result<Vec<ScheduledTask>> {
     rows.collect()
 }
 
-/// Upsert one task.
 fn write_task(conn: &Connection, task: &ScheduledTask) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO schedules (id, name, kind, interval_mins, hour, minute, weekday,
@@ -220,7 +201,6 @@ pub fn recover_interrupted() -> Result<usize, String> {
 
 /// If `task.next_run_at` is not in the future (or cannot be parsed), move it
 /// to the next occurrence after `now`. Returns `true` when it was changed.
-/// Used when a disabled task is re-enabled so it does not fire immediately.
 pub fn refresh_next_if_past(task: &mut ScheduledTask, now: DateTime<Utc>) -> bool {
     let past = match DateTime::parse_from_rfc3339(&task.next_run_at) {
         Ok(dt) => dt.with_timezone(&Utc) <= now,
@@ -231,10 +211,6 @@ pub fn refresh_next_if_past(task: &mut ScheduledTask, now: DateTime<Utc>) -> boo
     }
     past
 }
-
-// ---------------------------------------------------------------------------
-// Next-run computation
-// ---------------------------------------------------------------------------
 
 pub fn compute_next(task: &ScheduledTask, after: DateTime<Utc>) -> DateTime<Utc> {
     match task.kind.as_str() {
@@ -256,12 +232,11 @@ pub fn compute_next(task: &ScheduledTask, after: DateTime<Utc>) -> DateTime<Utc>
         "weekly" => {
             let h = task.hour.unwrap_or(0) as u32;
             let m = task.minute.unwrap_or(0) as u32;
-            let target_wd = task.weekday.unwrap_or(1); // 1 = Mon
+            let target_wd = task.weekday.unwrap_or(1);
             let after_naive = after.date_naive();
-            let after_wd = after_naive.weekday().num_days_from_monday() + 1; // 1-based
+            let after_wd = after_naive.weekday().num_days_from_monday() + 1;
             let mut days_ahead = (target_wd as i32 - after_wd as i32).rem_euclid(7);
             if days_ahead == 0 {
-                // Same weekday: check if the time is still ahead today.
                 let today_candidate = after_naive.and_hms_opt(h, m, 0).unwrap();
                 let today_utc: DateTime<Utc> =
                     DateTime::from_naive_utc_and_offset(today_candidate, Utc);
@@ -275,13 +250,9 @@ pub fn compute_next(task: &ScheduledTask, after: DateTime<Utc>) -> DateTime<Utc>
                 after_naive.and_hms_opt(h, m, 0).unwrap() + TimeDelta::days(days_ahead as i64);
             DateTime::from_naive_utc_and_offset(candidate, Utc)
         }
-        _ => after + TimeDelta::hours(1), // fallback
+        _ => after + TimeDelta::hours(1),
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -323,7 +294,6 @@ mod tests {
         assert_eq!(got_b.hour, Some(9));
         assert_eq!(got_b.interval_mins, Some(15));
 
-        // upsert, not duplicate
         b.name = "renamed".into();
         write_task(&conn, &b).unwrap();
         assert_eq!(load_all_in(&conn).unwrap().len(), 2);
@@ -341,7 +311,6 @@ mod tests {
         let next = DateTime::parse_from_rfc3339(&t.next_run_at).unwrap();
         assert_eq!(next.with_timezone(&Utc), now + TimeDelta::minutes(15));
 
-        // future next_run_at is left alone
         let future = (now + TimeDelta::hours(3)).to_rfc3339();
         t.next_run_at = future.clone();
         assert!(!refresh_next_if_past(&mut t, now));
@@ -350,7 +319,6 @@ mod tests {
 
     #[test]
     fn daily_next_run_is_tomorrow_when_hour_passed() {
-        // Now is 14:00 UTC; daily at 10:00 UTC → next = tomorrow 10:00.
         let now = Utc::now();
         let today_10 = now.date_naive().and_hms_opt(10, 0, 0).unwrap();
         let today_10_utc: DateTime<Utc> = DateTime::from_naive_utc_and_offset(today_10, Utc);
@@ -373,7 +341,6 @@ mod tests {
         };
 
         let next = compute_next(&task, now);
-        // If 10:00 today already passed, next must be tomorrow.
         if now > today_10_utc {
             assert_eq!(next.date_naive(), (now + TimeDelta::days(1)).date_naive());
             assert_eq!(next.hour(), 10);

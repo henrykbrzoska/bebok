@@ -1,24 +1,9 @@
-//! Buffer-side half of go-to-definition: what the caret sits on in the
-//! (unsaved) file being edited.
-//!
-//! - local bindings (`const`/`let`/`var` incl. destructuring, parameters,
-//!   `catch`, loop variables, PHP `$vars`, Rust `let`, Go `:=`, Python
-//!   assignments) resolved by scope: innermost scope that contains the caret,
-//!   then the nearest preceding binding (PHP: the first assignment);
-//! - the caret on a declaration's own name (the client shows usages then);
-//! - imports of the clicked name, turned into path hints for the project
-//!   search (TS/JS relative modules, PHP `use`, Python `from … import`,
-//!   Rust `use`, Go package selectors).
-//!
-//! Purely syntactic, like the rest of `goto_definition`.
-
 use std::sync::OnceLock;
 
 use tree_sitter::{Node, Parser, Query, QueryCursor, StreamingIterator, Tree};
 
 use super::goto_definition::Lang;
 
-/// One local binding site in the buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LocalHit {
     pub line: usize,
@@ -27,29 +12,16 @@ pub(crate) struct LocalHit {
     pub snippet: String,
 }
 
-/// What the buffer says about the clicked identifier.
 #[derive(Debug, Default)]
 pub(crate) struct BufferInfo {
-    /// The resolved local binding (shadows every project definition).
     pub local: Option<LocalHit>,
-    /// The caret is on the name of a declaration (local or top-level).
     pub on_declaration: bool,
-    /// `obj.x`, `$this->x`, `Foo::x`, `pkg.X`: never a local, and the
-    /// same-file definition must not hide the other candidates.
     pub member: bool,
-    /// Member of the enclosing class (`this.x`, `$this->x`, `self::X`,
-    /// `self.x`): a same-file definition is the answer.
     pub self_member: bool,
-    /// Name to look up in the project (an import alias maps back to the
-    /// exported name).
     pub lookup: Option<String>,
-    /// Lower-case project-relative path suffixes the definition most likely
-    /// lives in (`a/b.ts`, `mage/catalog/model/product.php`); a trailing `/`
-    /// marks a directory.
     pub path_hints: Vec<String>,
 }
 
-/// Analyse `text` at the UTF-8 byte `offset` for `symbol` (no `$`).
 pub(crate) fn analyse(
     lang: Lang,
     from_rel: &str,
@@ -84,8 +56,6 @@ pub(crate) fn analyse(
         {
             info.path_hints.extend(namespace_hints(qn));
         }
-        // `Bar::method()` / `\\App\\Bar::X`: the class operand says which
-        // file defines the member.
         if lang == Lang::Php
             && let Some(op) = operand.as_deref()
             && !op.starts_with('$')
@@ -106,7 +76,6 @@ pub(crate) fn analyse(
         }
     }
 
-    // Locals: only for a plain identifier reference (PHP: only `$vars`).
     let locals_apply = leaf.is_some() && !info.member && (lang != Lang::Php || php_var);
     if locals_apply {
         let bindings = local_bindings(lang, &tree, src, symbol);
@@ -114,7 +83,6 @@ pub(crate) fn analyse(
             .iter()
             .find(|b| b.name_start <= offset && offset <= b.name_end)
         {
-            // PHP has no declarations: a later `$x = …` jumps to the first one.
             let first = bindings
                 .iter()
                 .filter(|b| lang == Lang::Php && b.scope == here.scope)
@@ -156,7 +124,6 @@ pub(crate) fn analyse(
     info
 }
 
-/// Trimmed source line `line` (1-based), max 200 chars.
 pub(crate) fn snippet_at(text: &str, line: usize) -> String {
     text.lines()
         .nth(line.saturating_sub(1))
@@ -167,7 +134,6 @@ pub(crate) fn snippet_at(text: &str, line: usize) -> String {
         .collect()
 }
 
-/// 1-based (line, byte column) of `offset`.
 pub(crate) fn line_col(text: &str, offset: usize) -> (usize, usize) {
     let head = &text.as_bytes()[..offset.min(text.len())];
     let line = head.iter().filter(|b| **b == b'\n').count() + 1;
@@ -175,7 +141,6 @@ pub(crate) fn line_col(text: &str, offset: usize) -> (usize, usize) {
     (line, offset.min(text.len()) - line_start + 1)
 }
 
-/// Does `hint` (see [`BufferInfo::path_hints`]) match the project path `rel`?
 pub(crate) fn hint_matches(rel: &str, hint: &str) -> bool {
     let rel = rel.to_ascii_lowercase();
     if let Some(dir) = hint.strip_suffix('/') {
@@ -186,16 +151,12 @@ pub(crate) fn hint_matches(rel: &str, hint: &str) -> bool {
     }
 }
 
-// --- leaf / member access ------------------------------------------------------
-
-/// The named node spelling `symbol` at (or right before) `offset`.
 fn leaf_at<'t>(tree: &'t Tree, src: &[u8], offset: usize, symbol: &str) -> Option<Node<'t>> {
     let root = tree.root_node();
     for at in [offset, offset.saturating_sub(1)] {
         let Some(mut node) = root.named_descendant_for_byte_range(at, at) else {
             continue;
         };
-        // Caret on PHP's `$`: use the `name` inside `variable_name`.
         if node.kind() == "variable_name"
             && let Some(name) = node.named_child(0)
         {
@@ -208,7 +169,6 @@ fn leaf_at<'t>(tree: &'t Tree, src: &[u8], offset: usize, symbol: &str) -> Optio
     None
 }
 
-/// Parent kinds where a non-leading child is a member name.
 const MEMBER_PARENTS: &[&str] = &[
     "member_expression",
     "attribute",
@@ -226,9 +186,7 @@ const MEMBER_PARENTS: &[&str] = &[
     "qualified_name",
 ];
 
-/// `(is member access, operand text)` for the clicked leaf.
 fn member_access(leaf: Node<'_>, src: &[u8]) -> (bool, Option<String>) {
-    // PHP `$x` → `name` inside `variable_name`: judge the variable node.
     let mut node = leaf;
     if let Some(p) = node.parent()
         && p.kind() == "variable_name"
@@ -248,8 +206,6 @@ fn member_access(leaf: Node<'_>, src: &[u8]) -> (bool, Option<String>) {
         .map(str::to_string);
     (true, operand)
 }
-
-// --- local bindings ------------------------------------------------------------
 
 struct Binding {
     name_start: usize,
@@ -336,7 +292,6 @@ fn local_patterns(lang: Lang) -> &'static [&'static str] {
     }
 }
 
-/// Node kinds that open a scope for local bindings.
 fn scope_kinds(lang: Lang) -> &'static [&'static str] {
     match lang {
         Lang::Ts | Lang::Tsx | Lang::Js => &[
@@ -470,11 +425,9 @@ fn local_bindings(lang: Lang, tree: &Tree, src: &[u8], symbol: &str) -> Vec<Bind
         let Some(parent) = name.parent() else {
             continue;
         };
-        // `Some(x)`: `Some` is the pattern's type, not a binding.
         if parent.child_by_field_name("type") == Some(name) {
             continue;
         }
-        // PHP `foreach ($items as $item)`: `$items` is the subject.
         if def.kind() == "foreach_statement"
             && parent.parent() == Some(def)
             && parent.prev_sibling().is_none_or(|s| s.kind() != "as")
@@ -484,7 +437,6 @@ fn local_bindings(lang: Lang, tree: &Tree, src: &[u8], symbol: &str) -> Vec<Bind
         if lang == Lang::Php && symbol == "this" {
             continue;
         }
-        // Scope: nearest scope-opening ancestor of the name.
         let mut cur = Some(parent);
         let mut scope = root;
         while let Some(n) = cur {
@@ -507,9 +459,6 @@ fn local_bindings(lang: Lang, tree: &Tree, src: &[u8], symbol: &str) -> Vec<Bind
     out
 }
 
-/// Innermost scope containing the caret, then the nearest preceding binding
-/// (PHP: the first assignment). A binding later in the scope (hoisting) is
-/// used only when nothing precedes the caret.
 fn pick_binding(lang: Lang, bindings: &[Binding], offset: usize) -> Option<&Binding> {
     let visible: Vec<&Binding> = bindings
         .iter()
@@ -537,9 +486,6 @@ fn pick_binding(lang: Lang, bindings: &[Binding], offset: usize) -> Option<&Bind
         .min_by_key(|b| b.name_start)
 }
 
-// --- imports -> path hints ----------------------------------------------------
-
-/// `(name to look up, path hints)` when `symbol` is imported in the buffer.
 fn import_hint(
     lang: Lang,
     root: Node<'_>,
@@ -560,7 +506,6 @@ fn text<'a>(node: Node<'_>, src: &'a [u8]) -> &'a str {
     node.utf8_text(src).unwrap_or("")
 }
 
-/// Every named descendant of `node` (bounded walk).
 fn descendants(node: Node<'_>) -> Vec<Node<'_>> {
     let mut out = Vec::new();
     let mut stack = vec![node];
@@ -629,10 +574,8 @@ fn ts_import(
     None
 }
 
-/// Candidate files for a TS/JS module specifier (relative ones only).
 fn ts_module_hints(from_rel: &str, module: &str) -> Vec<String> {
     if !module.starts_with('.') {
-        // Path alias / package: the last two segments still narrow it down.
         let segs: Vec<&str> = module
             .split('/')
             .filter(|s| !s.is_empty() && !s.starts_with('@'))
@@ -671,8 +614,6 @@ fn ts_module_hints(from_rel: &str, module: &str) -> Vec<String> {
     out
 }
 
-/// PHP: path hints of the class `text` extends (`class A extends B`), for
-/// `$this->method()` defined in a parent class. `None` without `extends`.
 pub(crate) fn php_parent_hints(text: &str) -> Option<(String, Vec<String>)> {
     let mut parser = Parser::new();
     parser.set_language(&Lang::Php.language()).ok()?;
@@ -698,7 +639,6 @@ fn text_of<'a>(node: Node<'_>, src: &'a [u8]) -> &'a str {
     node.utf8_text(src).unwrap_or("")
 }
 
-/// `use App\Foo\Bar;` / `use App\Foo\Bar as Baz;`.
 fn php_use(root: Node<'_>, src: &[u8], symbol: &str) -> Option<(String, Vec<String>)> {
     for n in descendants(root) {
         if n.kind() != "namespace_use_clause" {
@@ -721,7 +661,6 @@ fn php_use(root: Node<'_>, src: &[u8], symbol: &str) -> Option<(String, Vec<Stri
     None
 }
 
-/// `App\Foo\Bar` → `app/foo/bar.php`, `foo/bar.php` (PSR-4 roots drop a prefix).
 fn namespace_hints(qualified: &str) -> Vec<String> {
     let segs: Vec<String> = qualified
         .trim_start_matches('\\')
@@ -734,7 +673,6 @@ fn namespace_hints(qualified: &str) -> Vec<String> {
         .collect()
 }
 
-/// `from pkg.mod import x` / `from .mod import x as y` / `import pkg.mod as m`.
 fn py_import(
     root: Node<'_>,
     src: &[u8],
@@ -798,7 +736,6 @@ fn py_module_hints(from_rel: &str, module: &str) -> Vec<String> {
     vec![format!("{base}.py"), format!("{base}/__init__.py")]
 }
 
-/// `use crate::a::b::Foo;`, `use a::b::{Foo, Bar as Baz};`.
 fn rust_use(root: Node<'_>, src: &[u8], symbol: &str) -> Option<(String, Vec<String>)> {
     for n in descendants(root) {
         if n.kind() != "use_declaration" {
@@ -819,7 +756,6 @@ fn rust_use(root: Node<'_>, src: &[u8], symbol: &str) -> Option<(String, Vec<Str
         let Some(raw) = raw.trim_start().strip_prefix("use") else {
             continue;
         };
-        // `Foo as Bar` → `Foo@Bar` before the whitespace goes.
         let body: String = raw
             .replace(" as ", "@")
             .chars()
@@ -856,7 +792,6 @@ fn rust_use(root: Node<'_>, src: &[u8], symbol: &str) -> Option<(String, Vec<Str
     None
 }
 
-/// `pkg.Func`: the directory of the imported package `pkg`.
 fn go_package_hints(root: Node<'_>, src: &[u8], operand: &str) -> Vec<String> {
     for n in descendants(root) {
         if n.kind() != "import_spec" {
@@ -890,10 +825,6 @@ mod tests {
         text.find(marker).unwrap()
     }
 
-    /// Locals in every supported language in one table: the caret sits on a
-    /// use of `symbol` and must resolve to the binding on `line`. One case
-    /// per language-specific binding form is the whole point - the scope
-    /// walk itself is shared, so more cases per language buy nothing.
     #[test]
     fn locals_resolve_per_language() {
         let ts = "const x = 1;\nfunction f() {\n  const x = 2;\n  return x + 1;\n}\n";
@@ -905,25 +836,19 @@ mod tests {
         let py = "def f(a, b=1):\n    for i in a:\n        x = i + b\n    return x\n";
         let go = "package m\nfunc f(n int) int {\n  s := n\n  for i := range n { s += i }\n  return s\n}\n";
         for (lang, rel, src, marker, symbol, line) in [
-            // Shadowing: the inner `const` wins over the file-level one.
             (Lang::Ts, "a.ts", ts, "x + 1", "x", 3),
-            // Destructured params (object, renamed, array) and `for...of`.
             (Lang::Ts, "a.ts", ts_destructured, "item, c", "item", 2),
             (Lang::Ts, "a.ts", ts_destructured, "c, d)", "c", 1),
             (Lang::Ts, "a.ts", ts_destructured, "d);", "d", 1),
             (Lang::Ts, "a.ts", ts_destructured, "a) {", "a", 1),
-            // PHP: first assignment wins, `foreach` value, parameter.
             (Lang::Php, "a.php", php, "total;\n}", "total", 3),
             (Lang::Php, "a.php", php, "item;", "item", 4),
             (Lang::Php, "a.php", php, "items as", "items", 2),
-            // Rust: `match` arm binding, `let`, parameter.
             (Lang::Rust, "a.rs", rust, "v + n", "v", 3),
             (Lang::Rust, "a.rs", rust, "n, None", "n", 2),
             (Lang::Rust, "a.rs", rust, "o {", "o", 1),
-            // Python: assignment inside `for`, parameter default.
             (Lang::Python, "a.py", py, "x\n", "x", 3),
             (Lang::Python, "a.py", py, "b\n", "b", 1),
-            // Go: `:=` and the range variable.
             (Lang::Go, "a.go", go, "s\n}", "s", 3),
             (Lang::Go, "a.go", go, "i }", "i", 4),
         ] {
@@ -934,7 +859,6 @@ mod tests {
                 "{lang:?} {symbol} at {marker:?}"
             );
         }
-        // A path segment of a pattern is not a local binding.
         assert!(
             analyse(Lang::Rust, "a.rs", rust, at(rust, "Some(v)"), "Some")
                 .local
@@ -942,9 +866,6 @@ mod tests {
         );
     }
 
-    /// The three flags the client needs besides `local`: a member access is
-    /// not a local, `this.x` is flagged as the receiver's own member, and the
-    /// caret on a declaration's own name is reported as such.
     #[test]
     fn member_access_and_declaration_flags() {
         let src = "const mode = 1;\nthis.mode = mode;\n";
@@ -964,8 +885,6 @@ mod tests {
         );
     }
 
-    /// Imports turned into path hints for the project search: TS relative
-    /// modules and PHP `use` / namespaced class operands (PSR-4).
     #[test]
     fn imports_become_path_hints() {
         let ts = "import { slugify as slug } from '../lib/util';\nslug('x');\n";
@@ -985,8 +904,6 @@ mod tests {
         let m = analyse(Lang::Php, "a.php", php, at(php, "find()"), "find");
         assert!(m.member && m.local.is_none());
 
-        // `\App\Model\Order::STATUSES`: the class operand says which file
-        // defines the constant.
         let cons = "<?php\n$a = \\App\\Model\\Order::STATUSES;\n";
         let info = analyse(Lang::Php, "a.php", cons, at(cons, "STATUSES"), "STATUSES");
         assert!(info.member && !info.self_member);
@@ -997,8 +914,6 @@ mod tests {
         );
     }
 
-    /// `class A extends B` gives the parent's file as a hint, for a
-    /// `$this->method()` that is defined up the chain.
     #[test]
     fn php_parent_class_hints() {
         let (name, hints) =

@@ -180,7 +180,6 @@ export const en = {
   'settings.saveAppearance': 'Save appearance',
   'settings.savedAppearance': 'Appearance saved.',
 
-  // WP-SETTINGS: redesigned Settings screen (F2-22..F2-29).
   'settings.tab.providers': 'Providers',
   'settings.tab.agents': 'Agents',
   'settings.tab.mcp': 'MCP',
@@ -367,7 +366,6 @@ export const en = {
   'toolGroup.collapse': 'Collapse tool calls',
 
   // F7-1: safety-dot legend (green = auto-allowed & read-only, yellow =
-  // asked & approved, orange = mutating/dangerous or a matched deny).
   'tool.safetyAllow': 'auto-allowed · read-only',
   'tool.safetyAsk': 'asked · approved',
   'tool.safetyMutating': 'mutating or high-risk',
@@ -447,7 +445,6 @@ export const en = {
   'tool.subagent': 'sub-agent',
   'chat.openSubagent': 'Open sub-agent session',
 
-  // --- WP-SHELL: app shell, sidebar, topbar, command palette, right drawer
   'shell.openPalette': 'Open command palette',
   'shell.collapseSidebar': 'Collapse sidebar',
   'shell.expandSidebar': 'Expand sidebar',
@@ -577,7 +574,6 @@ export const en = {
   'projectSwitcher.group.move': 'Move to group…',
   'projectSwitcher.group.placeholder': 'Group name',
 
-  // F6-3: context meter
   'chat.context': 'Context',
   'chat.contextTitle': 'Context window in use (last request)',
   'drawer.context': 'Context',
@@ -585,7 +581,6 @@ export const en = {
   'drawer.contextWindow': 'Window',
   'drawer.contextNone': 'No turn yet',
 
-  // F6-4: compaction
   'chat.compact': 'Compact context',
   'chat.compacting': 'Compacting…',
   'chat.compactTitle': 'Summarize older messages into a new session (context compaction)',
@@ -605,10 +600,8 @@ export const en = {
   'settings.compactSuggest': 'Suggest compaction when the context fills up',
   'settings.compactThreshold': 'Threshold (%)',
 
-  // F6-5: unknown pricing
   'drawer.costUnknown': 'No pricing known for the model(s) used in this session',
 
-  // F6-13: Agents panel + sub-agent transcript viewer (WP-AGENTS)
   'drawer.agents': 'Agents',
   'agents.none': 'No sub-agents in this session yet',
   'agents.loading': 'Loading sub-agents…',
@@ -623,7 +616,6 @@ export const en = {
   'agents.close': 'Close',
   'agents.empty': 'No messages yet',
   'agents.tokens': 'tokens',
-  // WP-CHANGES (F6-9): engine-tracked file changes panel + diff overlay
   'drawer.changes': 'Changes',
   'changes.count': 'Tracked files: {n}',
   'changes.refresh': 'Refresh',
@@ -639,9 +631,7 @@ export const en = {
   'changes.close': 'Close',
   'changes.loadingDiff': 'Loading diff…',
   'changes.noDiff': 'No differences against the baseline',
-  // F6-10/F6-11: Preview panel (markdown/table/link preview + Explorer & chat links)
   'drawer.preview': 'Preview',
-  // Batch (OpenRouter Batch API): async bulk jobs panel
   'drawer.batch': 'Batch',
   'batch.count': 'Batches: {n}',
   'batch.refresh': 'Refresh',
@@ -662,7 +652,6 @@ export const en = {
   'preview.loading': 'Loading…',
   'preview.cannotPreview': 'Cannot open {path}.',
 
-  // WP-GIT (F6-16): New-session dialog, branch badge, worktree removal offer
   'newSession.title': 'New session',
   'newSession.directory': 'Directory',
   'newSession.agent': 'Agent',
@@ -684,7 +673,6 @@ export const en = {
   'start.removeWorktreeToo': 'Also remove the git worktree',
   'start.worktreeRemoved': 'Git worktree removed.',
   'start.worktreeRemoveFailed': 'Session deleted, but the worktree could not be removed: {error}',
-  // WP-BROWSER (F6-19): headless-browser panel
   'drawer.browser': 'Browser',
   'browser.none': 'No browser activity in this session yet',
   'browser.openExternal': 'Open in my browser',
@@ -692,7 +680,6 @@ export const en = {
   'browser.screenshotAlt': 'Latest screenshot from the agent’s browser',
   'browser.screenshotOf': 'Screenshot of',
 
-  // F7-5: Stats screen
   'nav.stats': 'Stats',
   'sidebar.railStats': 'Us',
   'palette.openStats': 'Open Stats',
@@ -752,7 +739,6 @@ export const en = {
   'stats.colCost': 'Cost',
   'stats.colTokens': 'Tokens',
   'stats.colToolCalls': 'Tool calls',
-  // WP-BROWSER2 (F7-6): browser display modes + viewer window
   'browser.openWindow': 'Open in window',
   'browser.openWindowBlocked': 'The viewer window was blocked - allow pop-ups for Bebok.',
   'browserView.title': 'Browser viewer',
@@ -816,7 +802,6 @@ export const en = {
   'settings.toolSafetyGroupUncategorized': 'Uncategorized (gray)',
   'settings.toolSafetyBadge': '{n} uncategorized tools',
 
-  // F8-4: "What is Bebok?" page
   'topbar.about': 'What is Bebok?',
   'palette.openAbout': 'What is Bebok?',
   'about.back': '← Directory',
@@ -866,7 +851,6 @@ export const en = {
   'settings.frontendVerifySaved': 'Frontend verification saved.',
   'settings.frontendVerifySave': 'Save',
 
-  // Build & test policy
   'settings.buildTestTitle': 'Build & test policy',
   'settings.buildTestHint': 'Whether the agent runs build and test commands itself after writing code, asks you first, or stays silent about it.',
   'settings.buildTestLabel': 'Policy',
@@ -882,7 +866,6 @@ export const en = {
   'settings.buildTestSaved': 'Build & test policy saved.',
   'settings.buildTestSave': 'Save',
 
-  // WP-DELEGATION (F8-2)
   'agents.queued': 'queued',
   'agents.queuedHint': 'waiting for a free slot',
   'agents.thinking': 'thinking…',
@@ -892,11 +875,6 @@ export const en = {
   'settings.delegationHint': 'Let the main agent hand parts of a task to sub-agents and supervise them. You can watch every sub-agent live in the Agents panel of the chat drawer.',
   'settings.delegationMaxConcurrent': 'Max concurrent sub-agents',
   'settings.delegationMaxConcurrentHint': 'Extra sub-agents queue until a slot is free (1–16).',
-
-
-
-
-
 
   'settings.delegationToolsNote': 'Sub-agents are spawned with the task tool (background) and supervised with task_status, task_wait, task_cancel and task_report.',
   'settings.delegationSaved': 'Delegation settings saved.',
@@ -929,7 +907,6 @@ export const en = {
   'preview.pickerNoMatch': 'No previewable file matches.',
   'preview.pickerHint': '↑↓ to move · Enter to open · Esc to close',
   'preview.pickerClose': 'Close',
-  // F9-14: background process registry (Terminal screen + drawer panel)
   'processes.title': 'Processes',
   'processes.empty': 'No background processes.',
   'processes.stop': 'Stop',
@@ -941,7 +918,6 @@ export const en = {
   'processes.refresh': 'Refresh',
   'processes.log': 'Log',
   'processes.agent': 'agent',
-  // F9-5/6/7/9/10: sub-agent permissions, aggregated changes, status rows, model badges, delegation policy
   'perm.subagentHint': 'Sub-agent {name} ({agent}) wants to run {tool}',
   'perm.allowAlwaysToolTitle': 'Always allow the {tool} tool in this project (writes a permission rule)',
   'perm.allowedToast': '{tool} allowed for this project (Settings → Permissions)',
@@ -1025,7 +1001,6 @@ export const en = {
   'find.invalidRegex': 'Invalid pattern',
   'find.counter': '{current}/{total}',
   'find.counterLimited': '{current}/{total}+',
-  // --- Schedules screen
   'nav.schedules': 'Schedules',
   'palette.openSchedules': 'Open Schedules',
   'schedules.title': 'Schedules',
@@ -1063,12 +1038,10 @@ export const en = {
   'schedules.day.sat': 'Sat',
   'schedules.day.sun': 'Sun',
 
-  // Stats link in General tab
   'schedules.statsCard': 'Statistics',
   'schedules.statsCardHint': 'View usage statistics and metrics',
   'schedules.statsCardLink': 'Open Statistics',
 
-  // Persistent SSH sessions (password dialog)
   'ssh.title': 'SSH password required',
   'ssh.hint': 'Enter the password for {host}. It is sent once to the ssh process and never stored or shown in the transcript.',
   'ssh.password': 'Password',
@@ -1078,7 +1051,6 @@ export const en = {
   'ssh.failed': 'Could not deliver the password: {error}',
   'ssh.sudoTitle': 'Root access needed',
   'ssh.sudoHint': '{host} needs the sudo password for this command. It is sent once to the remote host and reused for later sudo commands in this session — a rejected password is forgotten.',
-  // CLI agents (agentic CLIs driven as providers).
   'settings.cliAgentsTitle': 'CLI agents',
   'settings.cliAgentsHint': 'Agentic CLIs installed on this machine, driven as providers. A CLI runs its own tools, so its edits stay outside Bebok’s permission rules and change tracking.',
   'settings.cliAgentsEmpty': 'The engine reports no CLI backends.',
@@ -1126,7 +1098,6 @@ export const en = {
   'settings.copilotSecretHint': 'The GitHub OAuth App needs a client id AND a client secret: fill both in the fields below, save, then log in.',
   'settings.copilotRedirectRegister': 'Register this exact URL as the OAuth App "Authorization callback URL" on GitHub:',
   'settings.copilotCopyRedirect': 'Copy URL',
-  // --- WP-CTXMENU: context menu
   'ctx.close': 'Close',
   'ctx.copySelection': 'Copy selection',
   'ctx.copyMessage': 'Copy message',
@@ -1343,7 +1314,6 @@ export const en = {
   'git.graph': 'Graph',
   'git.working': 'Working…',
 
-  // Settings: per-tool enable/disable + descriptions.
   'settings.tab.tools': 'Tools',
   'settings.toolsTitle': 'Tools',
   'settings.toolsHint': 'Enable or disable individual tools and edit the description the model sees. A disabled tool is removed from every request; an empty description restores the built-in one.',
@@ -1363,7 +1333,6 @@ export const en = {
   'settings.toolsSource': 'Source',
   'settings.toolsNoSelected': 'Select a tool on the left.',
 
-  // Explorer: History / Blame column.
   'explorer.viewMode': 'View mode',
   'explorer.viewCode': 'Code',
   'explorer.viewHistory': 'History',
@@ -1461,7 +1430,6 @@ export const en = {
   'tutorial.codeIntel.title': 'Code intelligence',
   'tutorial.codeIntel.body': 'Under General → Code intelligence: the code index (on by default) lets agents find code fast; the code map, dependency graph and AST search are optional - enable them per project for larger codebases.',
 
-  // Xdebug debugger
   'drawer.debug': "Debug",
   'xdebug.debug': "Debug",
   'xdebug.dockToggle': "Show the Debug window (Xdebug)",

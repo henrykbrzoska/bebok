@@ -88,7 +88,6 @@ pub async fn put_tool_safety(
         .await
         .map_err(|e| err_response(&e))?;
 
-    // Normalize both accepted body shapes into `name -> Some(category) | None`.
     let mut patch: BTreeMap<String, Option<SafetyCategory>> = BTreeMap::new();
     let entries: Vec<(String, serde_json::Value)> = match body.overrides {
         Some(map) => map
@@ -165,10 +164,6 @@ pub async fn put_tool_safety(
     Ok(Json(safety_response(&instance)))
 }
 
-/// One row of `GET /tools/list` / the `PUT /tools/config` response: a tool
-/// with its effective enable state, description (custom or built-in) and the
-/// metadata the Settings "Tools" tab needs. Also embedded in `GET /config`
-/// under `tools`.
 fn tool_list_response(instance: &Instance) -> serde_json::Value {
     let db = instance.config_db_path().to_path_buf();
     let layer = |scope: String| {
@@ -235,8 +230,6 @@ pub async fn get_tool_list(
 
 /// `PUT /tools/config` body: `{ "tools": { "<name>": { "enabled": bool,
 /// "description": string } | null } }`. `null` removes the per-tool entry
-/// ("reset to default"). The bare map without the `tools` wrapper and the
-/// `overrides` key are accepted too.
 #[derive(Deserialize)]
 pub struct ToolConfigBody {
     #[serde(default)]
@@ -249,9 +242,6 @@ pub struct ToolConfigBody {
 
 /// `PUT /tools/config?directory=[&scope=global|project]` -> deep-merge the
 /// given per-tool entries into the layer's `tool_config` map (default:
-/// **global**), reload the instance and return the same payload as
-/// `GET /tools/list`. A per-tool entry is merged field-by-field, so a patch
-/// carrying only `description` keeps the stored `enabled` and vice versa.
 pub async fn put_tool_config(
     State(state): State<AppState>,
     Query(q): Query<DirectoryQuery>,
@@ -263,7 +253,6 @@ pub async fn put_tool_config(
         .await
         .map_err(|e| err_response(&e))?;
 
-    // Normalize the accepted body shapes into `name -> Some(patch) | None`.
     let entries: Vec<(String, serde_json::Value)> = if let Some(map) = body.tools {
         map.into_iter()
             .map(|(k, v)| (k, v.unwrap_or(serde_json::Value::Null)))
@@ -303,7 +292,6 @@ pub async fn put_tool_config(
             ))
             .into_response()
         })?;
-        // Deep-merge into the existing per-tool entry (field-by-field).
         let mut entry = section
             .get(&name)
             .and_then(|v| v.as_object().cloned())

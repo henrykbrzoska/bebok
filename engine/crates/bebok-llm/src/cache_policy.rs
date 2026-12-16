@@ -1,5 +1,3 @@
-//! Explicit Anthropic prompt-cache breakpoint placement.
-
 use serde_json::Value;
 
 /// Conservative approximation of Anthropic's largest active-model minimum
@@ -41,8 +39,6 @@ impl CachePolicy {
         }
     }
 
-    /// Mark the last block of stable conversation history. The newest message
-    /// is the request-specific suffix and is deliberately excluded.
     pub fn apply_to_messages(self, system: &str, messages: &mut [Value]) {
         if !self.enabled || messages.len() < 2 {
             return;

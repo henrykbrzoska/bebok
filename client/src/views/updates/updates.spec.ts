@@ -1,8 +1,3 @@
-/**
- * `UpdatesView`: shows the running versions, triggers a check, offers the
- * install / download action and renders the release list with the running
- * release marked.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';

@@ -8,10 +8,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Gzip-compress or decompress a single file.
-///
-/// Portable replacement for `gzip`/`gunzip` via the `bash` tool. Defaults the
-/// output name to `<path>.gz` (compress) or the name with `.gz` stripped
-/// (decompress); the input is kept (unlike `gzip -d` which removes it).
 pub struct Gzip;
 
 #[async_trait]

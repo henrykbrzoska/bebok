@@ -1,6 +1,3 @@
-//! End-to-end: a fake Xdebug engine connects to the listener and is driven
-//! through the manager API.
-
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -38,8 +35,6 @@ async fn send(w: &mut tokio::net::tcp::OwnedWriteHalf, xml: &str) {
     w.write_all(packet.as_bytes()).await.unwrap();
 }
 
-/// Minimal Xdebug: answers the commands the session sends; records the
-/// commands it saw.
 async fn fake_engine(port: u16) -> Vec<String> {
     let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let (r, mut w) = stream.into_split();
@@ -141,7 +136,6 @@ async fn full_session_against_fake_engine() {
 
     let engine = tokio::spawn(fake_engine(port));
 
-    // Wait for the session to hit the breakpoint.
     let session = {
         let mut found = None;
         for _ in 0..100 {
@@ -234,7 +228,6 @@ fn php_projects_get_xdebug_and_ddev_mapping_by_default() {
         .unwrap();
     assert_eq!(ddev.host, "https://shop.ddev.site");
     assert_eq!(ddev.mappings[0].remote, "/var/www/html");
-    // An explicit `enabled: false` is respected; a wrong mapping still resolves via ddev.
     let cfg = XdebugConfig::resolve(
         &root,
         &serde_json::json!({ "enabled": false, "servers": [{ "name": "x",

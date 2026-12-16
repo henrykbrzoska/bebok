@@ -1,17 +1,3 @@
-//! `fetch`: a small HTTP client exposed as a tool.
-//!
-//! Why this exists: the `bash` tool runs `cmd /C` on Windows and `sh -c`
-//! elsewhere, and neither offers a portable way to do HTTP. Without this tool
-//! the model reaches for whatever interpreter happens to be installed
-//! (usually `node`, so `*.js` probe scripts kept appearing in the repo) just to
-//! call an endpoint. `fetch` makes HTTP a first-class tool: same behaviour on
-//! every OS, no scratch files, no `curl`/`jq` dependency.
-//!
-//! It is intentionally unrestricted (any URL, any method) — the permission
-//! engine is the control point: every request defaults to `Ask`, including
-//! GET/HEAD, because reading local services can expose secrets. Projects may
-//! explicitly allow trusted destinations with rules.
-
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -19,14 +5,10 @@ use serde_json::{Value, json};
 
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
-/// Default cap on the returned body (bytes).
 const DEFAULT_MAX_BYTES: usize = 64 * 1024;
-/// Hard cap on `max_bytes` the caller may request.
 const MAX_BYTES_LIMIT: usize = 1024 * 1024;
-/// Per-request timeout.
 const TIMEOUT: Duration = Duration::from_secs(30);
 
-/// HTTP methods that never mutate the remote state.
 fn is_read_method(method: &str) -> bool {
     matches!(method, "GET" | "HEAD")
 }
@@ -54,7 +36,6 @@ impl Fetch {
             .unwrap_or_default()
     }
 
-    /// The request body: `json` (serialized) wins over the raw `body` string.
     fn body(args: &Value) -> Option<(Option<String>, String)> {
         if let Some(v) = args.get("json") {
             let text = serde_json::to_string(v).unwrap_or_default();
@@ -65,12 +46,7 @@ impl Fetch {
             .map(|s| (None, s.to_string()))
     }
 
-    /// Extract readable text from HTML.
     fn html_to_text(html: &str) -> String {
-        // Remove whole blocks (case-insensitive, non-greedy). One pattern per
-        // element: the `regex` crate has no backreferences, so a `</\2>`
-        // pattern is rejected by `clippy::invalid_regex` and would panic at
-        // runtime inside `Regex::new(...).unwrap()`.
         let mut text = html.to_string();
         for name in [
             "script", "style", "noscript", "svg", "template", "head", "nav", "header", "footer",
@@ -80,13 +56,11 @@ impl Fetch {
             text = re.replace_all(&text, "").into_owned();
         }
 
-        // Block-level tags become newlines (opening AND closing forms)
         let re_blocks = regex::Regex::new(r"(?is)<(p|div|br|li|ul|ol|tr|td|th|h1|h2|h3|h4|h5|h6|section|article|main|blockquote|table|thead|tbody|pre)[^>]*>").unwrap();
         let text = re_blocks.replace_all(&text, "\n");
         let re_blocks = regex::Regex::new(r"(?is)</(p|div|br|li|ul|ol|tr|td|th|h1|h2|h3|h4|h5|h6|section|article|main|blockquote|table|thead|tbody|pre)>").unwrap();
         let text = re_blocks.replace_all(&text, "\n");
 
-        // Drop a trailing unterminated tag fragment (a final < ... end-of-input without >)
         let text = text.trim_end();
         let text = if let Some(pos) = text.rfind('<') {
             if !text[pos..].contains('>') {
@@ -98,14 +72,11 @@ impl Fetch {
             text
         };
 
-        // Strip all remaining tags
         let re_tags = regex::Regex::new(r"<[^>]*>").unwrap();
         let text = re_tags.replace_all(text, "");
 
-        // Decode entities in a SINGLE pass
         let text = Self::decode_entities(&text);
 
-        // Collapse whitespace: [ \t]+ -> single space, runs of 3+ newlines -> at most 2, trim start/end
         let text = regex::Regex::new(r"[ \t]+")
             .unwrap()
             .replace_all(&text, " ");
@@ -115,14 +86,12 @@ impl Fetch {
         text.trim().to_string()
     }
 
-    /// Decode HTML entities in a single pass (no double decoding).
     fn decode_entities(text: &str) -> String {
         let mut result = String::with_capacity(text.len());
         let mut chars = text.chars().peekable();
 
         while let Some(c) = chars.next() {
             if c == '&' {
-                // Look for named or numeric entities
                 let rest: String = chars.clone().take(10).collect();
                 if rest.starts_with("amp;") {
                     result.push('&');
@@ -155,7 +124,6 @@ impl Fetch {
                         chars.next();
                     }
                 } else if rest.starts_with("#") {
-                    // Numeric entity
                     let mut num_str = String::new();
                     let mut found = false;
                     let mut pos = 0;
@@ -168,9 +136,6 @@ impl Fetch {
                         pos += 1;
                     }
                     if found && !num_str.is_empty() {
-                        // `num_str` keeps the leading '#' (e.g. "#8217", "#x41"):
-                        // strip it before parsing, otherwise every numeric
-                        // entity fails to decode and stays literal.
                         let digits = num_str.trim_start_matches('#');
                         let code = if digits.starts_with(['x', 'X']) {
                             u32::from_str_radix(&digits[1..], 16).ok()
@@ -203,22 +168,15 @@ impl Fetch {
         result
     }
 
-    /// Render a response body for the model: pretty-printed when it is JSON,
-    /// capped at `max_bytes` with a marker so the model knows more exists.
     fn render_body(bytes: &[u8], content_type: &str, max_bytes: usize) -> String {
-        // Decode the whole byte slice first (do NOT slice raw bytes before decoding)
         let text = String::from_utf8_lossy(bytes).to_string();
         let raw_len = bytes.len();
 
-        // Detect if content is HTML
         let is_html = {
             let ctype = content_type.to_lowercase();
             if ctype.contains("html") {
                 true
             } else {
-                // Sniff: first non-whitespace 64 chars (lowercased) start with
-                // <!doctype html or <html. Char-based take — a byte slice
-                // (`trimmed[..64]`) would panic on a multi-byte boundary.
                 let preview: String = text
                     .trim_start()
                     .chars()
@@ -230,15 +188,10 @@ impl Fetch {
         };
 
         let mut out = if is_html {
-            // Extract readable text first
             let extracted = Self::html_to_text(&text);
             let extracted_len = extracted.len();
 
             let mut out = if extracted_len > max_bytes {
-                // Slice at max_bytes, walking back to a UTF-8 char boundary.
-                // `is_char_boundary` lives on `str` (not on `char`), and a raw
-                // `extracted[..max_bytes]` would panic if the index lands
-                // mid-character.
                 let mut end = max_bytes.min(extracted.len());
                 while end > 0 && !extracted.is_char_boundary(end) {
                     end -= 1;
@@ -252,13 +205,11 @@ impl Fetch {
                 extracted
             };
 
-            // Always append the HTML extraction note as the last line
             out.push_str(&format!(
                 "\n[fetch: readable text extracted from HTML, {raw_len} bytes raw]"
             ));
             out
         } else if content_type.to_lowercase().contains("json") {
-            // Pretty-print JSON as before
             match serde_json::from_str::<Value>(&text) {
                 Ok(v) => serde_json::to_string_pretty(&v).unwrap_or(text),
                 Err(_) => text,
@@ -267,8 +218,6 @@ impl Fetch {
             text
         };
 
-        // Truncation marker for non-HTML (or for HTML if we haven't already added a marker)
-        // For HTML we already added the marker above if truncated, so only add for non-HTML
         if !is_html && bytes.len() > max_bytes {
             out.push_str(&format!(
                 "\n[fetch: body truncated at {max_bytes} bytes of {}]",
@@ -325,9 +274,6 @@ impl Tool for Fetch {
         })
     }
 
-    /// The tool as a whole can mutate (POST/PUT/PATCH/DELETE), so the
-    /// tool-wide answer is `false`; the per-call answer below is what the gate
-    /// actually uses.
     fn is_read_only(&self) -> bool {
         false
     }
@@ -368,7 +314,6 @@ impl Tool for Fetch {
             req = req.body(text);
         }
 
-        // Stream the body so an unbounded response cannot exhaust memory.
         let send = async {
             let mut res = req.send().await.map_err(|e| format!("{e}"))?;
             let status = res.status();
@@ -380,7 +325,6 @@ impl Tool for Fetch {
                 .to_string();
             let mut buf: Vec<u8> = Vec::new();
 
-            // For HTML content-type, read up to MAX_BYTES_LIMIT; otherwise stop at max_bytes
             let limit = if content_type.to_lowercase().contains("html") {
                 MAX_BYTES_LIMIT
             } else {
@@ -461,20 +405,15 @@ mod tests {
 </body>
 </html>"#;
         let text = Fetch::html_to_text(html);
-        // Check for article content
         assert!(text.contains("Hello & world."));
-        // &#8217; decodes to the typographic apostrophe U+2019, not ASCII '
         assert!(text.contains("This is a test.\u{2019} text."));
-        // Check that script and div tags are removed
         assert!(!text.contains("<script"));
         assert!(!text.contains("var x=1"));
-        // Check entity decoding (plain space for &nbsp;)
         assert!(text.contains("text."));
-        // Check paragraph breaks became newlines and non-content blocks are gone
         assert!(text.contains('\n'));
-        assert!(!text.contains("Links")); // <nav> removed
-        assert!(!text.contains("Footer")); // <footer> removed
-        assert!(!text.contains("color:red")); // <style> content removed
+        assert!(!text.contains("Links"));
+        assert!(!text.contains("Footer"));
+        assert!(!text.contains("color:red"));
     }
 
     #[test]
@@ -483,7 +422,6 @@ mod tests {
             + &"X".repeat(200)
             + r#"</p></body></html>"#;
         let out = Fetch::render_body(html.as_bytes(), "text/html", 10);
-        // Should start with extracted text (only 10 chars from the paragraph)
         assert!(out.starts_with("XXXXXXXXXX") || out.contains("truncated at 10 bytes"));
         assert!(out.contains("truncated at 10 bytes of"));
     }
@@ -492,7 +430,6 @@ mod tests {
     fn html_is_sniffed_without_content_type() {
         let html = r#"<!DOCTYPE html><html><body>Test</body></html>"#;
         let out = Fetch::render_body(html.as_bytes(), "", 1000);
-        // Should extract text
         assert!(out.contains("Test"));
         assert!(out.contains("readable text extracted from HTML"));
     }

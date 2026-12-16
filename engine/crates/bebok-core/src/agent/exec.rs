@@ -1,11 +1,3 @@
-//! Tool execution: permission-gated execution of one pending call +
-//! `fail_tool`.
-//!
-//! The turn loop collects pending calls, gates each through `gate.rs`
-//! (Strategy) and the `before.tool` plugin veto, then delegates here for the
-//! mark-running -> execute -> mark-completed/failed -> persist -> emit
-//! sequence plus the `after.tool` hook.
-
 use std::sync::Arc;
 
 use bebok_llm::Provider;
@@ -22,11 +14,8 @@ use crate::util::{compress_tool_output, now_ms, scrub_secrets, truncate_output};
 
 /// What the permission gate decided for one tool call.
 pub enum ToolOutcome {
-    /// Execute the tool.
     Run,
-    /// Do not execute; fail the tool part with this message.
     Denied(&'static str),
-    /// The turn is being aborted; stop processing further calls.
     Aborted,
 }
 
@@ -43,9 +32,6 @@ pub struct ExecCtx<'a> {
     pub tool_output_cap: usize,
 }
 
-/// True when a completed tool call mutated files. `rm`/`mv` report via
-/// stderr-style text, so success is judged by the absence of an `error:`
-/// prefix rather than tool-specific parsing.
 fn ok_tool_mutation(tool_name: &str, output_text: &str) -> bool {
     const FILE_MUTATING_TOOLS: &[&str] = &[
         "write_file",
@@ -62,8 +48,6 @@ fn ok_tool_mutation(tool_name: &str, output_text: &str) -> bool {
     FILE_MUTATING_TOOLS.contains(&tool_name) && !output_text.trim_start().starts_with("error:")
 }
 
-/// Tools whose output comes from the network, where an anti-bot / CAPTCHA
-/// wall can show up as ordinary-looking "successful" text.
 fn is_network_tool(tool_name: &str) -> bool {
     matches!(tool_name, "fetch" | "browser_open" | "browser_get_text")
         || tool_name.starts_with("mcp__")
@@ -71,8 +55,6 @@ fn is_network_tool(tool_name: &str) -> bool {
 
 /// A challenge page returned by a plain HTTP tool is a dead end: the model
 /// cannot solve it and retrying only deepens the block. Append one hint line
-/// pointing at `browser_solve_captcha`, which opens a visible window and
-/// keeps the cookies the user earns by solving it.
 pub fn with_challenge_hint(tool_name: &str, text: String) -> String {
     if !is_network_tool(tool_name) || text.trim_start().starts_with("error:") {
         return text;
@@ -90,22 +72,16 @@ pub fn with_challenge_hint(tool_name: &str, text: String) -> String {
 }
 
 /// Execute one permission-gated tool call (the `Run` arm of the turn loop).
-/// Returns `false` when the turn loop should stop processing further calls
-/// (abort); `true` to continue with the next pending call.
 pub async fn exec_gated_call(
     ctx: &ExecCtx<'_>,
     call_id: &str,
     tool_name: &str,
     input: &serde_json::Value,
 ) -> bool {
-    // Gating already happened in `turn.rs` (`resolve_permission`); this entry
-    // point handles the plugin veto + execution. The `ToolOutcome` import is
-    // kept for the gate contract documentation.
     let _ = ToolOutcome::Run;
 
     let hooks = PluginHost::global();
 
-    // Plugin hook: a registered plugin may veto an allowed call.
     if hooks.has_plugins().await {
         let mut payload = ToolCallHook {
             tool: tool_name.to_string(),
@@ -126,12 +102,6 @@ pub async fn exec_gated_call(
         }
     }
 
-    // Session sharing: file locks + stale-read check, the same gate guest
-    // tool calls pass (`share_server::guest_mcp`). A no-op unless a guest is
-    // admitted to a session of this project. The refusal is a structured
-    // JSON error (`{locked|stale: true, ...}`) the model can act on.
-    // Behind the `share.guest_policy.enabled` master switch: when off, this
-    // is one read-locked bool check and nothing else.
     let share_cfg = ctx.state.collab_enabled().then(|| ctx.state.share_config());
     if let Some(cfg) = &share_cfg
         && let Err(refusal) = crate::share::collab::before_tool(
@@ -155,10 +125,7 @@ pub async fn exec_gated_call(
         return true;
     }
 
-    // Allowed: mark running, persist, execute, complete.
     let Some(tool) = ctx.tools.get(tool_name) else {
-        // The model called a tool that is not registered: note it in the
-        // project config (de-duplicated) so it can be implemented later.
         crate::config::record_unknown_tool(std::path::Path::new(ctx.state.directory()), tool_name);
         fail_tool(
             ctx.state,
@@ -185,9 +152,6 @@ pub async fn exec_gated_call(
     )
     .await;
 
-    // WP-CHANGES (F6-8): capture the pre-write baseline of the target file
-    // the first time a file-mutating tool touches it in this session. Tools
-    // have no access to the session directory, so the hook lives here.
     if crate::change_tracking::is_tracked_tool(tool_name)
         && let Some(path) = input.get("path").and_then(|v| v.as_str())
     {
@@ -202,9 +166,6 @@ pub async fn exec_gated_call(
         }
     }
 
-    // Do not start another tool once the turn has been cancelled. This closes
-    // the common force-send race: a batch queued behind the cancelled tool is
-    // discarded immediately rather than waiting for the outer loop to notice.
     if ctx.abort.is_cancelled() {
         return false;
     }
@@ -216,19 +177,9 @@ pub async fn exec_gated_call(
     };
     let output = tool.execute(tool_ctx, input.clone()).await;
 
-    // A successful file mutation is observed by plugins through the
-    // `AFTER_FILE_WRITE` hook below (the code-index rescan lives there).
-
-    // Token-saving pipeline: compress first (strip ANSI, collapse whitespace),
-    // scrub secrets (api keys must never reach the transcript or the model),
-    // then truncate against the configured static cap. The full output is
-    // persisted at this size; request-time pruning (prune_for_budget) handles
-    // further reduction when the transcript exceeds context_budget.
     let compressed = compress_tool_output(&output.text);
     let scrubbed = scrub_secrets(&compressed);
     let text = truncate_output(&scrubbed, ctx.tool_output_cap);
-    // A challenge page from a network tool must not look like a normal
-    // answer: point the model at `browser_solve_captcha` (WP-CAPTCHA).
     let text = with_challenge_hint(tool_name, text);
 
     let ok = ctx
@@ -240,10 +191,6 @@ pub async fn exec_gated_call(
                 name.to_string(),
                 output.structured.clone(),
             );
-            // WP-BROWSER: a tool result may carry an image (e.g. a
-            // `browser_screenshot`). It becomes an image part right after the
-            // tool part so the request builder can deliver it to the model
-            // alongside the tool result, and the client can render it.
             if ok && let Some(image) = &output.image {
                 attach_tool_image(m, call_id, name, &image.media_type, &image.data);
             }
@@ -264,8 +211,6 @@ pub async fn exec_gated_call(
         );
     }
 
-    // Plugin hook: observe the completed tool call (output is the
-    // truncated text that is persisted into the transcript).
     if hooks.has_plugins().await {
         let mut payload = ToolResultHook {
             tool: tool_name.to_string(),
@@ -275,9 +220,6 @@ pub async fn exec_gated_call(
         hooks.run_hook(Hook::AFTER_TOOL, &mut payload).await;
     }
 
-    // Emit `after.file_write` after a successful file mutation so
-    // observer plugins (e.g. `index-rescan`, which nudges the code index) react.
-    // The hook itself never fails the turn (logged and skipped on error).
     if ok && ok_tool_mutation(tool_name, &text) && hooks.has_plugins().await {
         let mut payload = FileWriteHook {
             tool: tool_name.to_string(),
@@ -304,7 +246,6 @@ pub async fn exec_gated_call(
 
 /// Insert an image part produced by tool `name` (call `call_id`) directly
 /// after its tool part. Replaces a previous image of the same call (a retried
-/// completion must not stack duplicates).
 pub fn attach_tool_image(
     m: &mut crate::session::Message,
     call_id: &str,
@@ -370,8 +311,6 @@ mod tests {
     use super::with_challenge_hint;
     use crate::session::{Message, Part};
 
-    /// WP-CAPTCHA: a challenge body from `fetch` / an MCP server carries a
-    /// hint naming `browser_solve_captcha`; ordinary results do not.
     #[test]
     fn challenge_output_gets_a_handoff_hint() {
         let wall = "Please verify you are human before continuing.";
@@ -382,7 +321,6 @@ mod tests {
         let hinted = with_challenge_hint("mcp__searxng__searxng_web_search", wall.to_string());
         assert!(hinted.contains("browser_solve_captcha"), "{hinted}");
 
-        // Not a challenge, not a network tool, or already an error: untouched.
         assert_eq!(
             with_challenge_hint("fetch", "sunny, 21C".to_string()),
             "sunny, 21C"
@@ -413,8 +351,6 @@ mod tests {
         m
     }
 
-    /// WP-BROWSER: the image lands directly after its tool part, tagged with
-    /// the producing call so the client can pair them.
     #[test]
     fn tool_image_is_inserted_after_the_tool_part() {
         let mut m = message_with_tool("c1");

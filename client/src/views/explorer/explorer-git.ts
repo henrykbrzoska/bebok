@@ -1,30 +1,15 @@
-/**
- * Pure helpers behind the Explorer's History / Blame column.
- *
- * The engine exposes `git log` (with a `path` filter) and `git show` (one
- * commit + its unified diff) but neither `git blame` nor "file at revision",
- * so blame and "compare with the working copy" are derived on the client from
- * the per-commit diffs: a commit's diff tells us which *new-side* line numbers
- * it added, which is exactly the attribution blame needs (newest commit wins),
- * and reverse-applying hunks walks a file back to its older content.
- */
 
 /** One `@@` hunk of a single file's diff. */
 export interface DiffHunk {
-  /** First new-side line number of the hunk (1-based). */
   newStart: number;
-  /** New-side line count. */
   newCount: number;
-  /** Raw body lines, each keeping its ` `, `+` or `-` prefix. */
   lines: string[];
 }
 
 /** The part of one commit's diff that touches a single file. */
 export interface FileDiff {
-  /** New-side line numbers (1-based) this commit added for the file. */
   added: number[];
   hunks: DiffHunk[];
-  /** False when the diff has no section for the file at all. */
   found: boolean;
 }
 
@@ -32,11 +17,7 @@ function normalise(path: string): string {
   return path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
 }
 
-/**
- * Keep only the file's sections of a multi-file `git show` diff and report
- * the line numbers it added. Renames are matched on both sides of the
- * `diff --git a/… b/…` header.
- */
+/** Keep only the file's sections of a multi-file `git show` diff and report */
 export function parseFileDiff(diff: string, path: string): FileDiff {
   const target = normalise(path);
   const added: number[] = [];
@@ -81,7 +62,7 @@ export function parseFileDiff(diff: string, path: string): FileDiff {
       continue;
     }
     if (!current) {
-      continue; // file metadata (`index`, `---`, `+++`, mode lines)
+      continue;
     }
     current.lines.push(raw);
     if (raw.startsWith('+')) {
@@ -95,7 +76,6 @@ export function parseFileDiff(diff: string, path: string): FileDiff {
   return { added, hunks, found };
 }
 
-/** Split a hunk body into its old side and its new side. */
 function hunkSides(hunk: DiffHunk): { old: string[]; new: string[] } {
   const oldLines: string[] = [];
   const newLines: string[] = [];
@@ -113,11 +93,7 @@ function hunkSides(hunk: DiffHunk): { old: string[]; new: string[] } {
   return { old: oldLines, new: newLines };
 }
 
-/**
- * Reverse-apply the file's hunks: the result is the file content *before*
- * the commit. Hunks whose context no longer matches (the working copy has
- * moved on) are skipped - the operation is best-effort by design.
- */
+/** Reverse-apply the file's hunks: the result is the file content *before* */
 export function reverseApply(text: string, hunks: readonly DiffHunk[]): string {
   if (hunks.length === 0) {
     return text;
@@ -140,10 +116,8 @@ export function reverseApply(text: string, hunks: readonly DiffHunk[]): string {
 
 type DiffOp = { kind: 'same' | 'add' | 'del'; text: string };
 
-/** Above this many DP cells the middle block is reported as replaced. */
 const LCS_CELL_CAP = 4_000_000;
 
-/** Line diff of two texts (common prefix/suffix trimmed, LCS in between). */
 function lineDiff(before: string, after: string): DiffOp[] {
   const a = before.split('\n');
   const b = after.split('\n');
@@ -209,10 +183,7 @@ function lineDiff(before: string, after: string): DiffOp[] {
   return ops;
 }
 
-/**
- * Unified diff between two texts, in the exact shape `app-diff-view` renders
- * (`--- a/…`, `+++ b/…`, `@@` hunks). Empty string when they are identical.
- */
+/** Unified diff between two texts, in the exact shape `app-diff-view` renders */
 export function unifiedDiff(
   before: string,
   after: string,

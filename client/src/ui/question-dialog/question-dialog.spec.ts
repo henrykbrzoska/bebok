@@ -1,8 +1,3 @@
-/**
- * Question prompt: the modal renders the asked questions, submit posts the
- * selected answers, Escape skips (empty, `skipped: true`), and the dialog
- * reports `blocking()` while a question is open - the chat composer's send lock.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';

@@ -1,6 +1,3 @@
-/**
- * Bebok Chrome extension - popup logic.
- */
 'use strict';
 
 const ASK_MESSAGE = 'bebok.ask';
@@ -199,7 +196,6 @@ async function ask() {
 
 function consumePendingSelection() {
   if (!chrome.storage) return;
-  // storage.session (Chrome 102+/Firefox 115+) with a local fallback.
   const area = chrome.storage.session || chrome.storage.local;
   if (!area) return;
   area.get({ pendingSelection: null }, (values) => {
@@ -215,8 +211,6 @@ function consumePendingSelection() {
     dom.question.focus();
   });
 }
-
-// ── Status probe (Phase 1) ────────────────────────────────────────────────
 
 async function probeVersion() {
   if (!_engineUrl) {
@@ -280,7 +274,6 @@ function init() {
     } else {
       dom.target.textContent = `${_engineUrl} · ${_directory}`;
       setStatusDot('●', 'pending');
-      // Probe GET /version every 10s
       probeVersion();
       setInterval(probeVersion, 10000);
     }

@@ -39,8 +39,6 @@ pub enum Part {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
-    /// A validated UTF-8 text attachment. Text is stored directly in the
-    /// transcript; large binary payloads never enter a session.
     File {
         media_type: String,
         name: String,
@@ -53,15 +51,8 @@ pub enum Part {
         id: String,
         name: String,
         state: ToolState,
-        /// Verdict the permission engine applied to this call (F7-1).
-        /// `None` until the gate resolves it (briefly, while still
-        /// `Pending`) and for parts persisted before this field existed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         permission: Option<PermissionLevel>,
-        /// Whether the call is considered mutating/dangerous (F7-1),
-        /// independent of the verdict that was actually applied - e.g. a
-        /// project rule can auto-`allow` a mutating call, which still shows
-        /// as mutating. Same `None`-until-resolved rule as `permission`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mutating: Option<bool>,
         /// Explicit safety category of the tool (F7-7): `safe` / `caution` /
@@ -71,8 +62,6 @@ pub enum Part {
         /// derive it from the tool name via `GET /tools/safety` then.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         safety: Option<crate::tool_safety::SafetyCategory>,
-        /// True when this tool row was produced by an external CLI (e.g. Claude Code)
-        /// via `StreamEvent::ExternalTool`. Never executed by Bebok's tool loop.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         external: Option<bool>,
     },
@@ -86,16 +75,9 @@ pub enum Part {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cache_creation_input_tokens: Option<u64>,
     },
-    /// F9-7: a deterministic, token-free status row the engine appends to
-    /// the parent transcript while sub-agents run (`task.started`,
-    /// `task.progress` milestones, `task.ended`). Rendered by the client as
-    /// a compact system-style line; never sent to the model
-    /// (`agent::request` ignores it) and never counted as assistant text.
     Status {
-        /// `task.started` | `task.progress` | `task.ended` | free-form.
         kind: String,
         text: String,
-        /// Unix ms.
         at: i64,
         #[serde(rename = "taskID", default, skip_serializing_if = "Option::is_none")]
         task_id: Option<String>,
@@ -143,7 +125,6 @@ impl ToolState {
         }
     }
 
-    /// Extra structured payload (e.g. task metadata) attached to the completed tool call.
     pub fn structured(&self) -> Option<&Value> {
         match self {
             ToolState::Completed { structured, .. } => structured.as_ref(),
@@ -151,7 +132,6 @@ impl ToolState {
         }
     }
 
-    /// True once the tool reached a closed state (completed/error).
     pub fn is_closed(&self) -> bool {
         matches!(self, ToolState::Completed { .. } | ToolState::Error { .. })
     }
@@ -161,14 +141,10 @@ impl ToolState {
 pub struct MessageMeta {
     #[serde(default)]
     pub created_at: i64,
-    /// The agent preset used to produce this message (assistant messages only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
-    /// The model used to produce this message (assistant messages only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// Who wrote this message when it was not the host (session sharing:
-    /// `{ kind: "guest", nick }`). Absent for the host's own messages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<MessageAuthor>,
 }
@@ -176,7 +152,6 @@ pub struct MessageMeta {
 /// Author of a message written by someone other than the host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessageAuthor {
-    /// `guest` for a session-sharing guest.
     pub kind: String,
     pub nick: String,
 }
@@ -221,12 +196,10 @@ impl Message {
         m
     }
 
-    /// Backward-compatible alias for image-only callers.
     pub fn user_with_images(text: impl Into<String>, images: Vec<Part>) -> Self {
         Self::user_with_attachments(text, images)
     }
 
-    /// A user message carrying text plus pre-built attachment parts.
     pub fn user_with_attachments(text: impl Into<String>, attachments: Vec<Part>) -> Self {
         let mut m = Self::new(Role::User);
         m.parts.push(Part::Text { text: text.into() });
@@ -238,7 +211,6 @@ impl Message {
         m
     }
 
-    /// An assistant message tagged with the agent + model that produced it.
     pub fn assistant_with(agent: &str, model: &str) -> Self {
         let mut m = Self::new(Role::Assistant);
         m.meta.agent = Some(agent.to_string());
@@ -246,13 +218,10 @@ impl Message {
         m
     }
 
-    /// A compaction summary message: a single user-role text part tagged
-    /// `[summary of messages 0..N]` (SPEC §3.9).
     pub fn summary(text: impl Into<String>) -> Self {
         Self::user(text)
     }
 
-    /// Append a text delta to the trailing Text part (or start a new one).
     pub fn append_text(&mut self, delta: &str) {
         if let Some(Part::Text { text }) = self.parts.last_mut() {
             text.push_str(delta);
@@ -263,7 +232,6 @@ impl Message {
         }
     }
 
-    /// Append a thinking delta to the trailing Thinking part (or start a new one).
     pub fn append_thinking(&mut self, delta: &str) {
         if let Some(Part::Thinking { text }) = self.parts.last_mut() {
             text.push_str(delta);
@@ -341,7 +309,6 @@ impl Message {
         out
     }
 
-    /// Image parts as `(media_type, base64_data, name)`.
     pub fn image_parts(&self) -> Vec<(String, String, Option<String>)> {
         self.parts
             .iter()
@@ -356,7 +323,6 @@ impl Message {
             .collect()
     }
 
-    /// File parts as `(media_type, name, decoded text)`.
     pub fn file_parts(&self) -> Vec<(String, String, String)> {
         self.parts
             .iter()
@@ -371,7 +337,6 @@ impl Message {
             .collect()
     }
 
-    /// Tool parts with a pending (not yet executed) state.
     pub fn pending_tool_calls(&self) -> Vec<(String, String, Value)> {
         self.parts
             .iter()
@@ -387,14 +352,12 @@ impl Message {
             .collect()
     }
 
-    /// Index of the Tool part with the given id.
     pub fn tool_part_index(&self, id: &str) -> Option<usize> {
         self.parts
             .iter()
             .position(|p| matches!(p, Part::Tool { id: pid, .. } if pid == id))
     }
 
-    /// Mark a tool part as running.
     pub fn mark_tool_running(&mut self, id: &str, started_at: i64) -> bool {
         let Some(idx) = self.tool_part_index(id) else {
             return false;
@@ -410,10 +373,6 @@ impl Message {
         true
     }
 
-    /// Stamp the permission verdict + mutating flag resolved for a tool call
-    /// (F7-1). Called once by the permission gate, right after it resolves
-    /// the call - before it runs or is denied - so the tier is visible even
-    /// while the state is still `Pending`/`Running`.
     pub fn set_tool_permission(
         &mut self,
         id: &str,
@@ -439,7 +398,6 @@ impl Message {
         true
     }
 
-    /// Mark a tool part as completed.
     pub fn mark_tool_completed(
         &mut self,
         id: &str,
@@ -458,7 +416,6 @@ impl Message {
         })
     }
 
-    /// Mark a tool part as failed.
     pub fn mark_tool_error(&mut self, id: &str, error: String) -> bool {
         self.transition_tool_state(id, |state| {
             let input = state.input().clone();
@@ -466,7 +423,6 @@ impl Message {
         })
     }
 
-    /// Replace the state of the tool part with the given id.
     fn transition_tool_state<F>(&mut self, id: &str, f: F) -> bool
     where
         F: FnOnce(&ToolState) -> ToolState,
@@ -481,7 +437,6 @@ impl Message {
         true
     }
 
-    /// True when the message has no parts yet.
     pub fn is_empty(&self) -> bool {
         self.parts.is_empty()
     }
@@ -528,13 +483,9 @@ impl UsageTotals {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     pub id: Uuid,
-    /// Normalized directory the session is bound to (instance key).
     pub directory: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    /// Human-readable name assigned by the orchestrator (e.g. `auth-flow-audit`).
-    /// Separate from `title` which is prompt-derived; `alias` is set once at
-    /// spawn time and never overwritten by the title heuristic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alias: Option<String>,
     pub agent: String,
@@ -542,65 +493,34 @@ pub struct Session {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<(Uuid, usize)>,
-    /// True only for sessions spawned by the `task`/`fleet` tools
-    /// (`create_subagent_session`). Fork/compact sessions keep `parent` for
-    /// genealogy but are NOT sub-agents — they must keep their delegation
-    /// tools. `request.rs` gates delegation tools on this flag, never on
-    /// `parent` (see `is_subagent`).
     #[serde(default)]
     pub subagent: bool,
     pub created_at: i64,
     pub updated_at: i64,
     #[serde(default)]
     pub usage: UsageTotals,
-    /// Tokens the provider read for the *last* LLM call of the most recent
-    /// turn (input + cache read + cache write): the live size of the context
-    /// window in use. Unlike `usage`, this is not cumulative. `None` until
-    /// the first turn completes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_used: Option<u64>,
-    /// Model that produced `context_used`. The context window is resolved
-    /// live from the model catalog at response time (never persisted), so a
-    /// catalog update takes effect without a migration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share: Option<Value>,
-    /// F6-12: outcome of the delegated sub-turn for sessions spawned by the
-    /// `task`/`fleet` tools (`completed` | `aborted` | `error`), persisted
-    /// when `task.ended` fires. `None` for top-level sessions and for
-    /// children still running (or interrupted by an engine restart).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_status: Option<String>,
-    /// F6-12: error text that accompanied `task_status` (if any).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_error: Option<String>,
-    /// The Claude-Code-style CLI conversation this session continues, when
-    /// its last turn ran through a CLI provider. Cleared by anything that
-    /// rewrites history or switches model/provider (see `store::lifecycle`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_session: Option<CliSessionMeta>,
 }
 
 /// Where a CLI-side conversation stands, as of the end of the last turn.
-///
-/// The CLI holds messages `[0..msg_index]`; the next turn sends only the
-/// messages from `msg_index` on, and only while the provider, model, system
-/// prompt and profile are the same as they were when the conversation was
-/// recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CliSessionMeta {
-    /// The CLI's conversation id (`--resume <key>`).
     pub key: String,
-    /// Bebok provider name (`claude-cli`).
     pub provider: String,
-    /// Full Bebok model string the turn ran with (`claude-cli/sonnet`).
     pub model: String,
-    /// Digest of the system prompt the turn ran with.
     pub system_hash: String,
-    /// Count of session messages the CLI already has.
     pub msg_index: usize,
-    /// Digest of the managed profile the turn ran with (`""` when none).
     #[serde(default)]
     pub profile_hash: String,
 }
@@ -683,7 +603,6 @@ mod tool_permission_tests {
         assert_eq!(*mutating, Some(true));
         assert_eq!(*safety, Some(SafetyCategory::Dangerous));
 
-        // Unknown id: no-op, reports false.
         assert!(!m.set_tool_permission(
             "missing",
             PermissionLevel::Allow,
@@ -694,9 +613,6 @@ mod tool_permission_tests {
 
     #[test]
     fn mark_tool_running_preserves_the_stamped_permission() {
-        // F7-1: the gate stamps permission/mutating while the call is still
-        // `Pending`; the later `Pending -> Running` transition must not drop
-        // those fields (this used to reconstruct the whole `Part::Tool`).
         let mut m = Message::new(Role::Assistant);
         m.add_tool_call("c1".into(), "write_file".into(), serde_json::json!({}));
         assert!(m.set_tool_permission(

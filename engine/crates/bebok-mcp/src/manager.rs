@@ -1,10 +1,3 @@
-//! MCP bridge manager (SPEC §3.7, milestone M4).
-//!
-//! Connects enabled MCP servers (stdio or streamable HTTP via `rmcp`), lists
-//! their tools, and wraps each as a `bebok_tools::Tool` named
-//! `mcp__<server>__<tool>`. Toggling a server off drops the connection (which
-//! cancels in-flight calls) and removes its tools from the registry.
-
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -32,33 +25,23 @@ pub struct McpStatus {
     pub tool_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
-    /// Transport kind (`"stdio"` / `"http"`) from the parsed spec.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transport: Option<String>,
-    /// stdio `command` preview (no secrets).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
-    /// http `url` preview (no secrets).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// Whether the server defines `env` (stdio) or `headers` (http) secrets.
-    /// Values are never returned here.
     pub has_secrets: bool,
-    /// Wrapped tool names (`mcp__<server>__<tool>`) while connected.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<String>,
 }
 
-/// One connected server (its tools plus the keep-alive running service).
 struct ServerConn {
-    /// Held only to keep the connection/transport alive; calls go through the
-    /// cloned `Peer` stored inside each wrapped tool.
     #[allow(dead_code)]
     running: Running,
     tools: Vec<Arc<dyn Tool>>,
 }
 
-/// Per-server entry in the manager (configured + optional live connection).
 struct ServerEntry {
     spec: McpServerSpec,
     conn: Option<ServerConn>,
@@ -76,12 +59,7 @@ impl McpManager {
         Self::default()
     }
 
-    /// Bring the manager in line with `specs`: connect newly-enabled servers,
-    /// disconnect disabled/removed servers. Returns the complete set of MCP
-    /// tools to register in the tool registry. `runtimes` resolves stdio
-    /// `command` values that name a known runtime (python/python3/node/php).
     pub async fn sync(&self, specs: &[McpServerSpec], runtimes: &Runtimes) -> Vec<Arc<dyn Tool>> {
-        // 1. Determine which servers need connecting (short read lock).
         let to_connect: Vec<McpServerSpec> = {
             let map = self.servers.read().unwrap();
             specs
@@ -97,19 +75,16 @@ impl McpManager {
                 .collect()
         };
 
-        // 2. Connect outside any lock.
         let mut connected: HashMap<String, Result<ServerConn, String>> = HashMap::new();
         for spec in &to_connect {
             let result = connect(spec, runtimes).await;
             connected.insert(spec.name.clone(), result);
         }
 
-        // 3. Apply mutations under the write lock and collect the tool set.
         let mut tools = Vec::new();
         {
             let mut map = self.servers.write().unwrap();
 
-            // Drop servers no longer configured (disconnect + cancel in-flight).
             map.retain(|name, _| specs.iter().any(|s| &s.name == name));
 
             for spec in specs {
@@ -120,7 +95,6 @@ impl McpManager {
                 });
 
                 if entry.spec != *spec {
-                    // Spec changed: drop the old connection and reset.
                     entry.conn = None;
                     entry.error = None;
                     entry.spec = spec.clone();
@@ -153,7 +127,6 @@ impl McpManager {
         tools
     }
 
-    /// Snapshot status for every configured server.
     pub fn status(&self) -> Vec<McpStatus> {
         let map = self.servers.read().unwrap();
         let mut out: Vec<McpStatus> = map
@@ -196,12 +169,9 @@ impl McpManager {
     }
 }
 
-/// Connect to one MCP server and wrap its tools.
 async fn connect(spec: &McpServerSpec, runtimes: &Runtimes) -> Result<ServerConn, String> {
     match &spec.transport {
         McpTransport::Stdio { command, args, env } => {
-            // A bare runtime name (python/python3/node/php/docker) resolves to
-            // the configured executable path; anything else is used verbatim.
             let command = runtimes.resolve(command).unwrap_or(command).to_string();
             let mut cmd = tokio::process::Command::new(&command);
             cmd.args(args);
@@ -249,7 +219,6 @@ fn http_config(
     StreamableHttpClientTransportConfig::with_uri(url).custom_headers(map)
 }
 
-/// Wrap an MCP server's tools into `bebok_tools::Tool` instances.
 fn wrap(spec: &McpServerSpec, running: Running, tools: &[McpToolInfo]) -> ServerConn {
     let peer = running.peer().clone();
     let mut wrapped: Vec<Arc<dyn Tool>> = Vec::new();

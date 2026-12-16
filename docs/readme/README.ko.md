@@ -22,7 +22,7 @@ Bebok은 IDE가 내장된 로컬 우선 AI 코딩 에이전트입니다. Rust로
 - **일을 해내는 에이전트** - `code` / `ask` / `plan` / `debug` / `orchestrator`
   프리셋, watchdog가 있는 병렬 서브 에이전트 함대, 실제 브라우저에서의 자율
   프런트엔드 검증, 백그라운드 개발 서버, SSH, MCP, 스킬, 플러그인.
-- **어떤 모델이든** - 13개의 내장 HTTP 프로바이더(OpenAI, Anthropic, Z.ai, xAI,
+- **어떤 모델이든** - 12개의 내장 HTTP 프로바이더(OpenAI, Anthropic, xAI,
   DeepSeek, Google, Mistral, Groq, Qwen, OpenRouter, OpenCode Zen, Ollama,
   GitHub Copilot)와 프로바이더로 쓰는 에이전트형 CLI: Claude Code, OpenAI Codex
   CLI, Grok Build, GitHub Copilot CLI. 모두 Bebok 자체 도구로 구동됩니다.

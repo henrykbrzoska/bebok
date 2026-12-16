@@ -1,9 +1,3 @@
-//! Terminal routes (M5): `POST /pty`, `GET /pty`,
-//! `POST /pty/{id}/ticket`, `GET /pty/{id}/connect`.
-//!
-//! Unavailable on Android (`portable-pty`/`termios` does not compile there);
-//! the whole module is gated with `#[cfg(not(target_os = "android"))]`.
-
 use std::sync::Arc;
 
 use axum::Json;
@@ -23,7 +17,6 @@ use crate::state::AppState;
 /// `POST /pty` body.
 #[derive(Deserialize)]
 pub struct CreatePtyBody {
-    /// Working directory of the shell (project root).
     pub directory: Option<String>,
     pub cols: Option<u16>,
     pub rows: Option<u16>,
@@ -52,7 +45,6 @@ pub async fn create_pty(
     let session = state.ptys.spawn(opts).map_err(ApiError::from)?;
     let pty_id = session.id().to_string();
 
-    // Publish `pty.exited` on the global event bus when the session terminates.
     let bus = state.store.bus();
     let mut exit_rx = session.exit_rx();
     let pty_for_event = pty_id.clone();
@@ -107,21 +99,17 @@ pub async fn pty_connect(
         return ApiError::forbidden("ticket is not bound to this pty").into_response();
     }
     let Some(session) = state.ptys.get(&id) else {
-        // Same 404 text as before (`StatusCode::NOT_FOUND, "unknown pty\n"`).
         return (StatusCode::NOT_FOUND, "unknown pty\n").into_response();
     };
     ws.on_upgrade(move |socket| handle_pty_socket(socket, session))
         .into_response()
 }
 
-/// Stream the scrollback dump (binary frames), then live bytes; parse control
-/// frames (JSON text) for `resize` / `input`.
 async fn handle_pty_socket(socket: WebSocket, session: Arc<bebok_pty::PtySession>) {
     let (mut tx, mut rx) = socket.split();
     let mut client = session.connect();
-    let pty = session; // separate Arc for control (avoids borrow conflicts)
+    let pty = session;
 
-    // 1. Dump scrollback first, chunked so a ~1 MB history stays bounded.
     let scrollback = std::mem::take(&mut client.scrollback);
     for chunk in scrollback.chunks(65536) {
         if tx
@@ -133,14 +121,13 @@ async fn handle_pty_socket(socket: WebSocket, session: Arc<bebok_pty::PtySession
         }
     }
 
-    // 2. Live stream + control frames.
     loop {
         tokio::select! {
             msg = rx.next() => {
                 match msg {
                     Some(Ok(Message::Text(text))) => handle_control_frame(&pty, &text).await,
                     Some(Ok(Message::Close(_))) | None => return,
-                    Some(Ok(_)) => {} // binary / ping / pong ignored
+                    Some(Ok(_)) => {}
                     Some(Err(_)) => return,
                 }
             }
@@ -151,14 +138,13 @@ async fn handle_pty_socket(socket: WebSocket, session: Arc<bebok_pty::PtySession
                             return;
                         }
                     }
-                    None => return, // pty exited
+                    None => return,
                 }
             }
         }
     }
 }
 
-/// Parse one JSON text control frame: `resize` or `input` (base64 payload).
 async fn handle_control_frame(pty: &Arc<bebok_pty::PtySession>, text: &str) {
     #[derive(Deserialize)]
     struct ControlFrame {

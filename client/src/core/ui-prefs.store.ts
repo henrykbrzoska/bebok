@@ -1,27 +1,3 @@
-/**
- * Chrome preferences: persisted layout state for the app shell.
- *
- * Everything here is client-side only (localStorage) - the engine is never
- * involved. Two generations of keys live side by side:
- *
- * - `sidebarVisible` / `sidebarWidth` belong to the chat session sidebar
- *   (`ui/session-sidebar`), untouched by the redesign.
- * - `sidebarExpanded`, `rightDrawerOpen`, `rightDrawerPanels` and
- *   `rightDrawerWidth` are the WP-SHELL redesign state (F1-3 / F1-12).
- *   The `density` toggle that used to live alongside them (itself a
- *   replacement for the older `topbarCompact` flag) was removed in F7-2:
- *   compact spacing is now the app's only layout (see `styles.css`), so
- *   there is nothing left to persist or choose.
- * - `expandToolCallsByDefault` is the chat transcript preference (F6-1):
- *   when on, every tool call (and every grouped run of tool calls) starts
- *   expanded; when off, only the first tool call of a turn does.
- * - `rightDrawerCollapsed` (F9-2): per-panel collapsed/expanded state of the
- *   stacked drawer sections (a collapsed panel keeps its pill on and its
- *   sticky header visible, only the body is hidden). `rightDrawerReveal` is
- *   the ephemeral "open this panel and scroll it into view" request that
- *   programmatic opens (Preview from a chat link, Browser when a browser tool
- *   fires, Agents when a sub-agent spawns) raise - never persisted.
- */
 
 import { Injectable, signal } from '@angular/core';
 
@@ -54,19 +30,12 @@ export interface RightDrawerPanels {
   session: boolean;
   explorer: boolean;
   terminal: boolean;
-  /** F6-13: live sub-agent list (Agents panel). */
   agents: boolean;
-  /** WP-CHANGES (F6-9): engine-tracked file changes. */
   changes: boolean;
-  /** F6-10: markdown/table/link file preview, closed by default. */
   preview: boolean;
-  /** WP-BROWSER (F6-19): headless-browser screenshot + URL. */
   browser: boolean;
-  /** Batch (OpenRouter Batch API): async bulk jobs, closed by default. */
   batch: boolean;
-  /** Git panel (read-only): status, branches and log of the session's project. */
   git: boolean;
-  /** Xdebug debugger: listener, steps, frames, variables, breakpoints. */
   debug: boolean;
 }
 
@@ -114,11 +83,7 @@ const DEFAULT_COLLAPSED: RightDrawerCollapsed = {
   debug: false,
 };
 
-/**
- * F9-2: one "open this panel and bring it into view" request. Consumers
- * (the drawer component) compare `nonce` with the last one they handled;
- * `at` lets a freshly mounted drawer ignore a request that is long stale.
- */
+/** F9-2: one "open this panel and bring it into view" request. Consumers */
 export interface RightDrawerReveal {
   panel: RightDrawerPanelId;
   nonce: number;
@@ -141,7 +106,6 @@ function writeString(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);
   } catch {
-    /* storage unavailable - keep the choice in memory only */
   }
 }
 
@@ -214,14 +178,10 @@ function readCollapsed(): RightDrawerCollapsed {
 
 @Injectable({ providedIn: 'root' })
 export class UiPrefsStore {
-  /** Chat sidebar visibility (session summary). */
   readonly sidebarVisible = signal(readBool(KEY_SIDEBAR, true));
-  /** Chat sidebar width in px (drag handle). */
   readonly sidebarWidth = signal(readWidth());
 
-  /** Shell: left sidebar expanded (default 252px, drag-resizable) vs collapsed icon rail (60px). */
   readonly sidebarExpanded = signal(readBool(KEY_SHELL_SIDEBAR_EXPANDED, true));
-  /** Shell: left sidebar width in px (pointer-drag resize handle). */
   readonly shellSidebarWidth = signal(
     readNumber(
       KEY_SHELL_SIDEBAR_WIDTH,
@@ -230,20 +190,14 @@ export class UiPrefsStore {
       MAX_SHELL_SIDEBAR_WIDTH,
     ),
   );
-  /** Shell: right drawer visible (chat screen only). */
   readonly rightDrawerOpen = signal(readBool(KEY_RIGHT_DRAWER_OPEN, true));
-  /** Shell: which stacked sections of the right drawer are open. */
   readonly rightDrawerPanels = signal<RightDrawerPanels>(readPanels());
-  /** Shell: right drawer width in px (pointer-drag resize handle). */
   readonly rightDrawerWidth = signal(
     readNumber(KEY_RIGHT_DRAWER_WIDTH, DEFAULT_DRAWER_WIDTH, MIN_DRAWER_WIDTH, MAX_DRAWER_WIDTH),
   );
-  /** Shell (F9-2): which stacked drawer sections are collapsed to their header. */
   readonly rightDrawerCollapsed = signal<RightDrawerCollapsed>(readCollapsed());
-  /** Shell (F9-2): latest programmatic "reveal this panel" request (ephemeral). */
   readonly rightDrawerReveal = signal<RightDrawerReveal | null>(null);
   private revealNonce = 0;
-  /** Chat: tool calls (and tool-call groups) start expanded (F6-1). */
   readonly expandToolCallsByDefault = signal(readBool(KEY_EXPAND_TOOL_CALLS, false));
 
   toggleSidebar(): void {
@@ -270,7 +224,6 @@ export class UiPrefsStore {
     writeString(KEY_SHELL_SIDEBAR_EXPANDED, String(expanded));
   }
 
-  /** Shell: drag-resize the left sidebar (clamped, persisted). */
   setShellSidebarWidth(px: number): void {
     const clamped = Math.min(
       MAX_SHELL_SIDEBAR_WIDTH,
@@ -289,14 +242,12 @@ export class UiPrefsStore {
     writeString(KEY_RIGHT_DRAWER_OPEN, String(open));
   }
 
-  /** Toggle one stacked drawer section; the three are independent. */
   toggleRightDrawerPanel(panel: keyof RightDrawerPanels): void {
     const next = { ...this.rightDrawerPanels(), [panel]: !this.rightDrawerPanels()[panel] };
     this.rightDrawerPanels.set(next);
     writeString(KEY_RIGHT_DRAWER_PANELS, JSON.stringify(next));
   }
 
-  /** F9-2: turn one stacked section on/off explicitly (idempotent). */
   setRightDrawerPanel(panel: RightDrawerPanelId, open: boolean): void {
     if (this.rightDrawerPanels()[panel] === open) {
       return;
@@ -312,7 +263,6 @@ export class UiPrefsStore {
     writeString(KEY_RIGHT_DRAWER_WIDTH, String(clamped));
   }
 
-  /** F9-2: collapse/expand one section's body; the header stays. */
   toggleRightDrawerPanelCollapsed(panel: RightDrawerPanelId): void {
     this.setRightDrawerPanelCollapsed(panel, !this.rightDrawerCollapsed()[panel]);
   }
@@ -326,13 +276,6 @@ export class UiPrefsStore {
     writeString(KEY_RIGHT_DRAWER_COLLAPSED, JSON.stringify(next));
   }
 
-  /**
-   * F9-2/F9-3: programmatic open. Shows the drawer, turns the panel's pill
-   * on, expands the section and raises a reveal request the drawer answers
-   * by scrolling the panel into view. `openDrawer: false` (agent-driven
-   * opens such as a browser tool firing) leaves a deliberately closed drawer
-   * closed and only arms the panel state for the next time it shows.
-   */
   revealRightDrawerPanel(panel: RightDrawerPanelId, openDrawer = true): void {
     if (openDrawer) {
       this.setRightDrawerOpen(true);

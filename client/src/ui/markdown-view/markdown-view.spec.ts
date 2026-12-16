@@ -1,8 +1,3 @@
-/**
- * F6-10: `app-markdown-view` intercepts a relative link's click and emits the
- * resolved engine path instead of letting the browser navigate; an absolute
- * link is left alone (no interception, no `(linkClick)`).
- */
 
 import { Component, provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';

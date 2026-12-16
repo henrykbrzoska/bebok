@@ -1,17 +1,3 @@
-//! Git routes (WP-GIT / F6-14, F6-15): `GET /projects/{id}/git` and
-//! `POST /projects/{id}/git/worktree/remove`.
-//!
-//! Same shape as `routes::projects`: thin handlers that resolve the project id
-//! through `bebok_core::config::projects` (the `global` config scope in the
-//! store's `bebok.db`)
-//! and hand the registered path to `bebok_core::git`. Both inherit the
-//! capability-token layer from `routes::build_api_router`.
-//!
-//! Worktree removal is deliberately a separate, explicit call - it is never a
-//! side effect of `DELETE /session/{id}` - and only ever touches a path that
-//! `bebok_core::git::validate_worktree_removal` confirms sits below the
-//! project's own `.bebok/worktrees/`.
-
 use std::path::{Path as FsPath, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -52,14 +38,10 @@ pub fn map_git_err(e: GitError) -> axum::response::Response {
 /// `POST /projects/{id}/git/worktree/remove` body.
 #[derive(Deserialize)]
 pub struct RemoveWorktreeBody {
-    /// Absolute worktree path, as reported by `DELETE /session/{id}`
-    /// (`worktree_path`) or the session's `directory`.
     pub path: String,
 }
 
 /// `GET /projects/{id}/git` -> repository probe for the registered path.
-/// A non-repo (or a host without `git`) answers `{ "is_repo": false, ... }`
-/// with the other fields `null`, never an error; only an unknown id is 404.
 pub async fn project_git(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -218,8 +200,6 @@ pub async fn git_file_content(
     })))
 }
 
-/// Publish `git.changed` after a successful mutation so the client panel
-/// can refresh. Best effort: a failed inspect still emits with nulls.
 async fn emit(state: &AppState, entry: &ProjectEntry, op: &str) {
     let info = git::inspect(&git::project_repo_dir(FsPath::new(&entry.path))).await;
     state.store.bus().publish(Event::git_changed(
@@ -589,17 +569,6 @@ pub async fn remove_worktree_in(
         .map_err(map_git_err)
 }
 
-// ---------------------------------------------------------------------------
-// Phase 3: remotes / sync / config / clone / tools / forge
-// ---------------------------------------------------------------------------
-//
-// Same thin shape as the handlers above: resolve the id, hand a *validated*
-// argument vector to `bebok_core::git`, publish `git.changed` so the panel
-// refreshes. Every git-specific rejection (bad remote name/URL/key/refspec)
-// is a `GitError::InvalidInput` -> 400; credential failures are
-// `GitError::AuthFailed` -> 401, so the GUI can prompt for a login instead of
-// showing a generic error.
-
 /// `POST /projects/{id}/git/remotes/set-url` body.
 #[derive(Deserialize)]
 pub struct SetRemoteUrlBody {
@@ -658,8 +627,6 @@ pub struct ForgeBody {
     pub args: Vec<String>,
 }
 
-/// Cap on `workspace` output returned to the client (characters, so a
-/// multi-byte message is never cut in half).
 const FORGE_OUTPUT_CAP: usize = 500_000;
 
 /// `GET /projects/{id}/git/remotes` -> remotes with their fetch URL.
@@ -747,7 +714,6 @@ pub async fn git_sync_push(
 
 /// `GET /projects/{id}/git/config?key=` -> `{ key, value }`. An allowed key
 /// that simply is not set answers `value: null` (200), not an error, so the
-/// client can render an empty field; a disallowed key is a 400.
 pub async fn git_config_get(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -766,8 +732,6 @@ pub async fn git_config_get(
 }
 
 /// `POST /projects/{id}/git/config` -> `git config --local|--global k v`.
-/// Writing the *global* scope touches the user's own git config, so it needs
-/// an explicit `confirm: true`.
 pub async fn git_config_set(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -800,8 +764,6 @@ pub async fn git_clone(
     let cloned = git::clone(&body.source, &body.dest, body.branch.as_deref())
         .await
         .map_err(map_git_err)?;
-    // `git::clone` runs from the temp dir, so a relative destination has to be
-    // resolved against it before the (absolute-path) project registry sees it.
     let dest = FsPath::new(&cloned);
     let absolute = if dest.is_absolute() {
         dest.to_path_buf()
@@ -823,10 +785,6 @@ pub async fn git_clone(
     })))
 }
 
-/// True when `<binary> --version` answers successfully within 10 s.
-///
-/// Mirrors `bebok_core::git::run`: no window on Windows, no stdin (a CLI that
-/// decides to prompt would otherwise hang), hard timeout, `kill_on_drop`.
 async fn probe_binary(binary: &str) -> bool {
     let mut cmd = tokio::process::Command::new(binary);
     cmd.arg("--version")
@@ -837,8 +795,6 @@ async fn probe_binary(binary: &str) -> bool {
         .kill_on_drop(true);
     #[cfg(windows)]
     {
-        // Inherent `creation_flags` on the tokio command; importing the std
-        // `CommandExt` trait here would be an unused-import failure on Unix.
         cmd.creation_flags(0x0800_0000);
     }
     let child = match cmd.spawn() {
@@ -916,9 +872,6 @@ mod tests {
         }
     }
 
-    /// Same raw-socket pattern as `routes::projects`'s HTTP tests. The state
-    /// comes back so a test can register a project in its config database
-    /// before issuing requests.
     async fn serve_with(
         base: std::path::PathBuf,
     ) -> (
@@ -985,7 +938,6 @@ mod tests {
             post.starts_with("HTTP/1.1 401") || post.starts_with("HTTP/1.1 403"),
             "{post}"
         );
-        // Phase 3 mutation routes inherit the same token layer.
         for (path, body) in [
             (
                 "/projects/some-id/git/remotes/set-url",
@@ -1030,8 +982,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(base);
     }
 
-    /// The removal endpoint refuses anything outside the project's own
-    /// `.bebok/worktrees/` before `git` is ever invoked (no git needed).
     #[tokio::test]
     async fn worktree_removal_refuses_paths_outside_the_worktrees_dir() {
         let base = std::env::temp_dir().join(format!("bebok-git-remove-{}", uuid::Uuid::new_v4()));
@@ -1039,7 +989,6 @@ mod tests {
         let other = base.join("other");
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&other).unwrap();
-        // The registry now lives in a config database; same temp location.
         let config = base.join("bebok.db");
         let (entry, _) =
             bebok_core::config::projects::add_at(&config, project.to_str().unwrap(), None).unwrap();
@@ -1063,7 +1012,6 @@ mod tests {
             "nothing outside the worktrees dir was touched"
         );
 
-        // Unknown project -> 404 before any path validation.
         let err = super::remove_worktree_in(&config, "nope", other.to_str().unwrap())
             .await
             .expect_err("unknown project");

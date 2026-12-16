@@ -9,31 +9,17 @@ use crate::pathguard::resolve_in_root;
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Read a UTF-8 text file from disk, optionally a line range.
-///
-/// Documents (PDF, DOCX, XLSX, PPTX, ODT, RTF, EPUB) are detected by content
-/// and returned as extracted plain text instead of raw bytes.
 pub struct ReadFile;
 
-/// Magic prefixes that make a file a document candidate (see `doc_extract::sniff`).
 const DOC_MAGICS: [&[u8]; 3] = [b"%PDF-", b"{\\rtf", b"PK\x03\x04"];
 
-/// Outcome of probing a file for a document payload.
 enum Probe {
-    /// Not a document we handle: use the plain text path.
     Text,
-    /// A sniffed document plus its full bytes.
     Doc(DocKind, Vec<u8>),
-    /// A document candidate that cannot be read (e.g. too large).
     Error(String),
 }
 
 impl ReadFile {
-    /// Slice `offset`/`limit` out of `text`.
-    ///
-    /// `offset` is 1-based (line 1 = start of file); `limit` counts lines.
-    /// Returns the sliced text plus a trailing marker describing the window
-    /// and how to see more, so the model never has to shell out to `head`,
-    /// `sed -n` or a throw-away script just to read a fragment.
     fn slice(text: &str, offset: usize, limit: Option<usize>) -> String {
         let lines: Vec<&str> = text.lines().collect();
         let total = lines.len();
@@ -65,9 +51,6 @@ impl ReadFile {
         out
     }
 
-    /// Cheap content probe: read 8 bytes, and only for a document magic check
-    /// the size, read the whole file and run [`doc_extract::sniff`]. Any I/O
-    /// problem falls back to the text path so its error messages stay unchanged.
     async fn probe(full: &Path) -> Probe {
         let Ok(file) = tokio::fs::File::open(full).await else {
             return Probe::Text;
@@ -97,7 +80,6 @@ impl ReadFile {
         }
     }
 
-    /// Map an extraction error to the message shown after `error: `.
     fn doc_error(kind: DocKind, e: DocError) -> String {
         match e {
             DocError::Encrypted => "document is password-protected; cannot extract text".into(),
@@ -110,7 +92,6 @@ impl ReadFile {
         }
     }
 
-    /// `"1 page"`, `"3 sheets"`.
     fn count(kind: DocKind, n: usize) -> String {
         let unit = kind.unit_name();
         if n == 1 {
@@ -120,13 +101,6 @@ impl ReadFile {
         }
     }
 
-    /// Build the model-facing output for an extracted document: a header line,
-    /// then the rendered text. Pure, so the formats are unit-testable.
-    ///
-    /// `pages` selects units of PDF/PPTX/XLSX/EPUB. `offset`/`limit` slice the
-    /// rendered lines of single-unit formats (DOCX/ODT/RTF) only; unit-based
-    /// formats are windowed with `pages` and ignore them.
-    /// `Err` carries the message to report after `error: `.
     fn render_document(
         doc: &Extracted,
         pages: Option<&str>,
@@ -307,8 +281,6 @@ impl Tool for ReadFile {
         }
         match tokio::fs::read_to_string(&full).await {
             Ok(text) => {
-                // A plain whole-file read returns the file verbatim (no
-                // marker), so nothing downstream has to un-decorate it.
                 let out = if offset <= 1 && limit.is_none() {
                     text
                 } else {
@@ -472,7 +444,6 @@ mod tests {
         );
     }
 
-    /// Minimal one-page PDF with a Helvetica text run and an /Info title.
     fn build_pdf(text: &str, title: &str) -> Vec<u8> {
         use lopdf::{Document, Object, Stream, dictionary};
         let mut doc = Document::with_version("1.5");
@@ -517,7 +488,6 @@ mod tests {
     async fn reads_pdf_by_content_and_plain_text_unchanged() {
         let root = std::env::temp_dir().join(format!("bebok-read-doc-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
-        // Misleading extension: detection is by content.
         std::fs::write(root.join("report.bin"), build_pdf("Hello PDF", "Quarterly")).unwrap();
         std::fs::write(root.join("notes.txt"), DOC).unwrap();
         let ctx = || tool_ctx(root.clone(), String::new(), CancellationToken::new());
@@ -542,7 +512,6 @@ mod tests {
             out.text
         );
 
-        // `pages` on a plain text file is ignored.
         let out = ReadFile
             .execute(ctx(), json!({ "path": "notes.txt", "pages": "2" }))
             .await;

@@ -4,10 +4,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Print the last N lines of a file.
-///
-/// Portable replacement for `tail` via the `bash` tool. Reads the whole file
-/// then keeps the tail (fine for source files; log tailing belongs in the
-/// terminal).
 pub struct Tail;
 
 #[async_trait]

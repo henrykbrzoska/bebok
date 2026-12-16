@@ -1,54 +1,3 @@
-//! Local capability-token auth (F0-5).
-//!
-//! The engine binds a loopback port, but loopback is **not** an authorisation
-//! boundary: any other process on the machine (and, with a permissive CORS
-//! origin, any page in the user's browser) can reach it. This module issues a
-//! capability token and rejects every API request that does not present it.
-//!
-//! Where the token comes from, in order of precedence:
-//! 1. `--token` CLI flag — a launcher that wants a stable, predictable token
-//!    passes it directly. Never written to disk.
-//! 2. `BEBOK_TOKEN` env — a launcher that prefers to hand the token to the
-//!    engine (rather than read it back from `BEBOK_READY`) pins it this way.
-//!    Blank values are ignored. Never written to disk.
-//! 3. The persistent token file (see `token_file_path`, default
-//!    `<config_dir>/bebok/token`, e.g. `~/.config/bebok/token` on Linux):
-//!    read when present, generated (256 bits of randomness, two v4 UUIDs)
-//!    and stored (`0600` on Unix, atomic tmp+rename) on first launch — so a
-//!    Companion client that memorised the token (the extension's Pinned token
-//!    field) keeps working across restarts with no re-pasting.
-//! 4. Memory-only fallback when no config dir exists: fresh random token per
-//!    launch, as before.
-//!
-//! `BEBOK_TOKEN_FILE` overrides the file location (blank = ignored).
-//!
-//! Transport of the token, in order of precedence:
-//! 1. `Authorization: Bearer <token>` — what the Angular client uses for REST
-//!    **and** for the SSE stream (`GET /event` is read with `fetch`, not
-//!    `EventSource`, so it can carry headers).
-//! 2. `?token=<token>` query parameter — fallback for clients that cannot set
-//!    headers (`curl` one-liners, a future `EventSource`/`WebSocket` consumer).
-//!
-//! The token itself reaches the client through the existing `BEBOK_READY`
-//! handshake: the announced URL carries `?token=…`, so both the Tauri sidecar
-//! reader and the Android `EngineLauncherPlugin` hand it to the webview without
-//! any shell change (see `server.rs` and `client/src/core/transport.strategy.ts`).
-//!
-//! Exemptions:
-//! - `GET /pty/{id}/connect` — a browser cannot set headers on a WebSocket
-//!   upgrade; that route is already authenticated by a one-time, scope-bound
-//!   PTY ticket issued by the token-protected `POST /pty/{id}/ticket`.
-//! - `POST /cli-hook/{session}/{event}` — the CLI hook bridge, authenticated
-//!   per turn by a short-lived turn token (see `bebok_core::cli_turn_token`).
-//! - `GET /providers/copilot/callback` — the browser redirect from GitHub. A
-//!   browser cannot attach the Bearer header to a redirect, so this exact
-//!   method + path is exempt. Its protection is the single-use OAuth `state`
-//!   and a loopback-peer check in the handler. Nothing else under
-//!   `/providers/` is exempt.
-//! - `OPTIONS` — CORS preflight never carries credentials (it is answered by
-//!   the CORS layer wrapped around this one; the check here only matters when
-//!   the router is used without it, e.g. in tests).
-
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -57,7 +6,6 @@ use axum::http::{Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
-/// 256 bits of randomness (two v4 UUIDs), hex-encoded.
 fn generate_token() -> String {
     format!(
         "{}{}",
@@ -66,10 +14,6 @@ fn generate_token() -> String {
     )
 }
 
-/// Location of the persistent token file: `BEBOK_TOKEN_FILE` when set and
-/// non-blank, else `<config_dir>/bebok/token`. `None` when neither applies
-/// (no config dir on this machine) — the caller then falls back to a
-/// memory-only token.
 fn token_file_path() -> Option<PathBuf> {
     if let Ok(custom) = std::env::var("BEBOK_TOKEN_FILE") {
         let custom = custom.trim().to_string();
@@ -80,16 +24,12 @@ fn token_file_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("bebok").join("token"))
 }
 
-/// Read a previously stored token; blank/missing/unreadable counts as absent.
 fn read_token_file(path: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(path).ok()?;
     let token = raw.trim().to_string();
     (!token.is_empty()).then_some(token)
 }
 
-/// Persist `token` at `path`: parent dirs created, atomic tmp+rename,
-/// owner-only permissions on Unix. Best effort — a failure is logged and the
-/// caller keeps the token in memory for this launch.
 fn store_token_file(path: &Path, token: &str) {
     if let Some(parent) = path.parent()
         && std::fs::create_dir_all(parent).is_err()
@@ -129,16 +69,7 @@ fn store_token_file(path: &Path, token: &str) {
     }
 }
 
-/// Resolve the engine token once per process.
-///
-/// Precedence:
-/// 1. `cli_token` (`--token` flag) — explicit, never written to disk.
-/// 2. `BEBOK_TOKEN` env — never written to disk; file (if any) is left
-///    untouched for launches without the env var.
-/// 3. Persistent token file (generated on first launch).
-/// 4. Memory-only fallback (fresh random token).
 fn resolve_token(cli_token: Option<&str>) -> String {
-    // 1. `--token` CLI flag — highest precedence.
     if let Some(pinned) = cli_token {
         let pinned = pinned.trim().to_string();
         if !pinned.is_empty() {
@@ -146,7 +77,6 @@ fn resolve_token(cli_token: Option<&str>) -> String {
             return pinned;
         }
     }
-    // 2. `BEBOK_TOKEN` env — second precedence.
     if let Ok(pinned) = std::env::var("BEBOK_TOKEN") {
         let pinned = pinned.trim().to_string();
         if !pinned.is_empty() {
@@ -154,7 +84,6 @@ fn resolve_token(cli_token: Option<&str>) -> String {
             return pinned;
         }
     }
-    // 3. Persistent token file.
     if let Some(path) = token_file_path() {
         match read_token_file(&path) {
             Some(token) => {
@@ -168,27 +97,19 @@ fn resolve_token(cli_token: Option<&str>) -> String {
             }
         }
     }
-    // 4. Memory-only fallback.
     tracing::warn!("no config dir: engine token lives in memory only for this launch");
     generate_token()
 }
 
-/// The capability token for this engine process, initialized exactly once.
 static TOKEN: OnceLock<String> = OnceLock::new();
 
 /// Initialize the token once. The `cli_token` parameter carries the `--token`
 /// flag value (if any); it takes highest precedence and is never written to disk.
-///
-/// Must be called exactly once in production (from `main`). In tests, if not
-/// called, [`token()`] auto-initializes with a random token.
 pub fn init_token(cli_token: Option<String>) {
     let _ = TOKEN.set(resolve_token(cli_token.as_deref()));
 }
 
 /// The capability token for this engine process.
-///
-/// On the first call, if [`init_token`] was not called (e.g. in tests),
-/// auto-initializes with a random token.
 pub fn token() -> &'static str {
     TOKEN.get_or_init(|| {
         tracing::warn!(
@@ -198,8 +119,6 @@ pub fn token() -> &'static str {
     })
 }
 
-/// Escape hatch for browser development against a manually started engine
-/// (`BEBOK_NO_AUTH=1`). Logged loudly once, because it re-opens B3.
 static DISABLED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
     let off = env_flag("BEBOK_NO_AUTH");
     if off {
@@ -227,8 +146,6 @@ pub fn env_flag(name: &str) -> bool {
     }
 }
 
-/// Length-checked, branch-free string compare (no early exit on the first
-/// differing byte, so a caller cannot time-probe the token prefix).
 fn ct_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
@@ -241,29 +158,16 @@ fn ct_eq(a: &str, b: &str) -> bool {
     diff == 0
 }
 
-/// Routes that carry their own authentication and therefore bypass the token.
 fn is_exempt(req: &Request) -> bool {
     if req.method() == Method::OPTIONS {
         return true;
     }
-    // `GET /pty/{id}/connect`: WebSocket upgrade, authenticated by the one-time
-    // ticket in the query string (browsers cannot set WS headers).
-    //
-    // `POST /cli-hook/{session}/{event}`: called by the `bebok-server cli-hook`
-    // child of a CLI provider, which carries a short-lived per-turn token
-    // (`bebok_core::cli_turn_token`) scoped to one session instead of the
-    // engine capability token. The route validates it itself and refuses
-    // non-loopback peers.
-    //
-    // `GET /providers/copilot/callback`: the GitHub OAuth redirect. Exempt for
-    // this method and path only; the handler checks the single-use `state`.
     let path = req.uri().path();
     (path.starts_with("/pty/") && path.ends_with("/connect"))
         || path.starts_with("/cli-hook/")
         || (req.method() == Method::GET && path.starts_with("/providers/copilot/callback"))
 }
 
-/// Extract the presented token from the `Authorization` header or `?token=`.
 fn presented(req: &Request) -> Option<String> {
     if let Some(value) = req
         .headers()
@@ -286,8 +190,6 @@ fn presented(req: &Request) -> Option<String> {
     })
 }
 
-/// Minimal percent-decoding for the `?token=` fallback (the token alphabet is
-/// hex, but a pinned `BEBOK_TOKEN` may contain escaped characters).
 fn percent_decode(raw: &str) -> String {
     let bytes = raw.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -329,8 +231,6 @@ pub fn is_authorized(req: &Request) -> bool {
     presented(req).is_some_and(|t| ct_eq(&t, token()))
 }
 
-/// 401 for a request without a usable token. The body is deliberately terse —
-/// it must not hint at the expected value.
 fn unauthorized() -> Response {
     (
         StatusCode::UNAUTHORIZED,
@@ -341,7 +241,6 @@ fn unauthorized() -> Response {
 }
 
 /// Axum middleware: the single place the capability token is enforced.
-/// Applied once around the whole API router (`routes::build_api_router`).
 pub async fn require_token(req: Request, next: Next) -> Response {
     if is_authorized(&req) {
         next.run(req).await
@@ -353,11 +252,6 @@ pub async fn require_token(req: Request, next: Next) -> Response {
 #[cfg(test)]
 pub(crate) mod tests {
 
-    /// All tests in this module observe the same process-global
-    /// environment (`BEBOK_PORT` / `BEBOK_TOKEN`), while the test runner
-    /// is multi-threaded: serialize them so one test's `set_var` cannot
-    /// land inside another test's parse. Poisoning is ignored so a single
-    /// failing test doesn't cascade into the rest.
     fn env_guard() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock().unwrap_or_else(|e| e.into_inner())
@@ -371,9 +265,6 @@ pub(crate) mod tests {
     use std::sync::Arc;
     use tower::ServiceExt as _;
 
-    /// A router identical to the served one (auth layer included), over a
-    /// throwaway state: no `build_app()` side effects (no global debug.log
-    /// truncation, no event-forwarder task).
     pub(crate) fn test_app() -> Router {
         let dir = std::env::temp_dir().join(format!("bebok-auth-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).ok();
@@ -418,29 +309,24 @@ pub(crate) mod tests {
             .unwrap()
     }
 
-    /// `--token` flag takes highest precedence over BEBOK_TOKEN env and file.
     #[test]
     fn cli_token_takes_precedence() {
         let _env = env_guard();
-        // Set up env to verify it's overridden by cli_token.
         unsafe { std::env::set_var("BEBOK_TOKEN", "env-token-value") };
         let result = resolve_token(Some("cli-token-value"));
         assert_eq!(result, "cli-token-value");
         unsafe { std::env::remove_var("BEBOK_TOKEN") };
     }
 
-    /// `BEBOK_TOKEN` env wins over the persistent file / memory fallback.
     #[test]
     fn bebok_token_env_overrides_file() {
         let _env = env_guard();
         let result = resolve_token(None);
-        // Result is the env var value (or file/memory if unset) — we just
-        // verify resolve_token doesn't panic and returns something.
         assert!(!result.is_empty());
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)] // own current-thread runtime per test: safe across .await
+    #[allow(clippy::await_holding_lock)]
     async fn session_requires_token() {
         let _env = env_guard();
         let dir = temp_project();
@@ -473,13 +359,11 @@ pub(crate) mod tests {
 
     #[cfg(not(target_os = "android"))]
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)] // own current-thread runtime per test: safe across .await
+    #[allow(clippy::await_holding_lock)]
     async fn pty_requires_token() {
         let _env = env_guard();
-        // Listing terminals: 401 without, 200 with.
         assert_eq!(status(get("/pty")).await, StatusCode::UNAUTHORIZED);
         assert_eq!(status(get_auth("/pty")).await, StatusCode::OK);
-        // Spawning a terminal (full local code execution) must be rejected.
         assert_eq!(
             status(
                 HttpRequest::builder()
@@ -492,7 +376,6 @@ pub(crate) mod tests {
             .await,
             StatusCode::UNAUTHORIZED
         );
-        // Ticket issuing is token-protected too.
         assert_eq!(
             status(
                 HttpRequest::builder()
@@ -506,10 +389,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Two routes are exempt from the engine token, each with a narrower
-    /// credential of its own: the PTY WebSocket upgrade (a one-time ticket; a
-    /// browser cannot set WS headers) and the CLI hook bridge (a per-turn turn
-    /// token). Both exemptions are path-bound: nothing else gets them.
     #[cfg(not(target_os = "android"))]
     #[test]
     fn only_the_pty_connect_and_cli_hook_routes_are_exempt() {
@@ -541,8 +420,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// The GitHub OAuth redirect is exempt for GET on its exact path only; the
-    /// rest of `/providers/` (and the callback under any other method) keeps the token.
     #[cfg(not(target_os = "android"))]
     #[test]
     fn only_the_copilot_callback_get_is_exempt() {
@@ -570,12 +447,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// End to end over the router: the exempt WebSocket route is *not*
-    /// answered with 401 — it reaches the handler/extractor, which rejects an
-    /// unusable upgrade (426) or an unknown ticket (403) on its own.
     #[cfg(not(target_os = "android"))]
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)] // own current-thread runtime per test: safe across .await
+    #[allow(clippy::await_holding_lock)]
     async fn pty_connect_is_not_blocked_by_the_token_layer() {
         let _env = env_guard();
         let req = HttpRequest::builder()
@@ -595,10 +469,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// SSE is consumed with `fetch`, so it carries the header like any REST
-    /// call: 401 without, 200 (stream open) with.
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)] // own current-thread runtime per test: safe across .await
+    #[allow(clippy::await_holding_lock)]
     async fn sse_event_stream_requires_token() {
         let _env = env_guard();
         assert_eq!(status(get("/event")).await, StatusCode::UNAUTHORIZED);
@@ -612,9 +484,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// Header-less clients may pass `?token=`; a wrong value still fails.
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)] // own current-thread runtime per test: safe across .await
+    #[allow(clippy::await_holding_lock)]
     async fn query_token_is_accepted_and_verified() {
         let _env = env_guard();
         assert_eq!(
@@ -628,7 +499,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)] // own current-thread runtime per test: safe across .await
+    #[allow(clippy::await_holding_lock)]
     async fn wrong_scheme_or_value_is_rejected() {
         let _env = env_guard();
         let req = HttpRequest::builder()

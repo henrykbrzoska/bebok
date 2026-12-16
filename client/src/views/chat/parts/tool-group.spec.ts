@@ -1,9 +1,3 @@
-/**
- * F6-1 / F6-1c: `ToolGroupComponent` and `summarizeToolRun`, the shared
- * collapsible "N tool calls · read ×2, edit" summary row used both for a run
- * of tool calls inside one message (`message-row.ts`) and for a merged run
- * of tool-only messages (`tool-run-row.ts`).
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -89,7 +83,6 @@ describe('summarizeToolRun (F6-1 / F6-1c)', () => {
       [row(tool('read')), row(tool('edit')), row(tool('mystery')), row(tool('bash', 'completed', 'caution'))],
       resolve,
     );
-    // A stamped category always wins over the resolver.
     expect(summary.safety).toEqual({ safe: 1, caution: 1, dangerous: 1, uncategorized: 1 });
   });
 
@@ -112,12 +105,11 @@ describe('summarizeToolRun (F6-1 / F6-1c)', () => {
       row(task('openai/gpt-5.6-luna')),
       row(task('openai/gpt-5.6-mini', 'fleet')),
       row(task(undefined)),
-      row(task('zai/glm-4.5', 'task_wait')),
+      row(task('opencode/glm-4.5', 'task_wait')),
       row(tool('read')),
     ];
     expect(summarizeToolRun(rows, undefined, 'openai/gpt-5.6-luna').childModels).toEqual(['openai/gpt-5.6-mini']);
     expect(childModelsOf(rows, '')).toEqual(['openai/gpt-5.6-mini', 'openai/gpt-5.6-luna']);
-    // Provider-less session model still matches its prefixed twin.
     expect(childModelsOf(rows, 'gpt-5.6-luna')).toEqual(['openai/gpt-5.6-mini']);
     expect(shortModel('openai/gpt-5.6-mini')).toBe('gpt-5.6-mini');
     expect(shortModel('gpt-5')).toBe('gpt-5');
@@ -178,7 +170,6 @@ describe('ToolGroupComponent (F6-1 / F6-1c)', () => {
     await fixture.whenStable();
 
     expect(toggled).toBe(1);
-    // The component is stateless: `open` still reflects the (unchanged) input.
     expect(root().querySelector('.group-head')!.getAttribute('aria-expanded')).toBe('false');
   });
 
@@ -235,7 +226,6 @@ describe('ToolGroupComponent (F6-1 / F6-1c)', () => {
     expect(dots[2].textContent).toContain('2');
     expect(dots[3].classList.contains('safety-uncategorized')).toBeTrue();
     expect(dots[3].textContent).toContain('4');
-    // Tooltip: per-category counts + the colour legend.
     const title = cluster!.getAttribute('title') ?? '';
     expect(title).toContain('3 safe');
     expect(title).toContain('4 uncategorized');
@@ -261,13 +251,11 @@ describe('ToolGroupComponent (F6-1 / F6-1c)', () => {
     expect(badge!.textContent!.trim()).toBe('gpt-5.6-mini');
     expect(root().querySelectorAll('.group-sep').length).toBe(2);
 
-    // Same model as the session: nothing to show.
     fixture.componentRef.setInput('sessionModel', 'openai/gpt-5.6-mini');
     await fixture.whenStable();
     expect(root().querySelector('[data-testid="group-child-model"]')).toBeNull();
 
-    // A precomputed list wins over the derivation.
-    fixture.componentRef.setInput('childModels', ['anthropic/claude-z', 'zai/claude-z']);
+    fixture.componentRef.setInput('childModels', ['anthropic/claude-z', 'opencode/claude-z']);
     await fixture.whenStable();
     expect(root().querySelector('[data-testid="group-child-model"]')!.textContent!.trim()).toBe('claude-z');
   });

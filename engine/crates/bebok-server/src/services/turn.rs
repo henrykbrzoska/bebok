@@ -1,14 +1,3 @@
-//! Turn service: prompt orchestration (the `POST /session/{id}/prompt`
-//! body moved out of the route handler).
-//!
-//! Flow: open session -> claim turn slot (409 when busy) -> resolve agent +
-//! model -> assemble prompt (skills + context notes) -> build provider ->
-//! append user message -> spawn the background turn task -> return `202`.
-//!
-//! Prompt-text assembly stays exactly as before; this module is the future
-//! seam for config/plugin editable prompts (Task 2): overrides hook in at
-//! `assemble_prompt` without touching the handler.
-
 use std::sync::Arc;
 
 use axum::Json;
@@ -27,20 +16,12 @@ use crate::error::ApiError;
 use crate::routes::session::PromptBody;
 use crate::state::AppState;
 
-/// RAII guard that owns the turn slot.
-///
-/// Constructed via [`TurnSlot::new`] (returns `None` if the session is
-/// already busy). When dropped, the guard calls [`SessionState::end_turn`]
-/// — so early `?` returns after the claim can never leak the slot.
-/// Call [`TurnSlot::disarm`] to transfer ownership of the release to a
-/// long-lived task (e.g. the `tokio::spawn`ed turn).
 struct TurnSlot {
     session: Arc<SessionState>,
     armed: bool,
 }
 
 impl TurnSlot {
-    /// Try to claim the turn slot. Returns `None` if busy.
     fn new(session: Arc<SessionState>) -> Option<Self> {
         if session.try_begin_turn() {
             Some(Self {
@@ -52,8 +33,6 @@ impl TurnSlot {
         }
     }
 
-    /// Prevent the Drop impl from releasing the slot — ownership is
-    /// transferred to the caller (typically the spawned background task).
     fn disarm(&mut self) {
         self.armed = false;
     }
@@ -67,15 +46,6 @@ impl Drop for TurnSlot {
     }
 }
 
-/// Best-effort drop guard held across `run_turn` inside the spawned task.
-///
-/// If `run_turn` panics this guard fires and releases the turn slot so the
-/// session is not permanently wedged. On the normal (non-panic) path the
-/// explicit `end_turn` + `clear_abort` run first and the guard is already
-/// disarmed by being dropped *after* (or just a no-op second release).
-///
-/// `clear_abort` is async and cannot be called from a `Drop` impl, so we
-/// only release the sync slot here — the normal path handles `clear_abort`.
 struct ReleaseOnDrop {
     session: Arc<SessionState>,
     active: bool,
@@ -89,8 +59,6 @@ impl ReleaseOnDrop {
         }
     }
 
-    /// Cancel the guard without releasing the slot (used on the happy path
-    /// right before the explicit `end_turn` call).
     fn disarm(&mut self) {
         self.active = false;
     }
@@ -110,8 +78,6 @@ pub async fn prompt_turn(
     id: Uuid,
     body: PromptBody,
 ) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
-    // A prompt sent while a CLI turn runs goes straight to the CLI when it can
-    // take input (text only), instead of waiting for the turn to end.
     if body.images.is_empty() && body.files.is_empty() {
         let running = state.store.open_session(id).await.map_err(ApiError::from)?;
         if running.inject_cli_message(&body.message) {
@@ -128,8 +94,6 @@ pub async fn prompt_turn(
                 })),
             ));
         }
-        // A native turn takes it at its next step boundary (after the tool
-        // calls in flight finish) — the loop appends the user message itself.
         if running.push_steer(&body.message) {
             return Ok((
                 StatusCode::ACCEPTED,
@@ -140,7 +104,6 @@ pub async fn prompt_turn(
             ));
         }
     }
-    // Validate image attachments before claiming the turn slot.
     let image_parts = validate_images(body.images)?;
     let mut attachment_parts = image_parts.clone();
     attachment_parts.extend(
@@ -150,9 +113,6 @@ pub async fn prompt_turn(
     );
     let session = state.store.open_session(id).await.map_err(ApiError::from)?;
 
-    // One turn per session: synchronously claim the slot -> 409 otherwise.
-    // TurnSlot is an RAII guard: if any of the fallible steps below return
-    // early the slot is automatically released.
     let mut slot = TurnSlot::new(session.clone())
         .ok_or_else(|| ApiError::conflict("session busy: a turn is already running"))?;
 
@@ -164,8 +124,6 @@ pub async fn prompt_turn(
     let cfg = instance.config_snapshot();
     let meta = session.meta_snapshot().await;
 
-    // The user may switch the agent mid-chat: an explicit `agent` on the prompt
-    // wins and is persisted for subsequent turns.
     if let Some(agent) = body.agent.as_deref().filter(|a| !a.trim().is_empty())
         && agent != meta.agent
     {
@@ -177,16 +135,12 @@ pub async fn prompt_turn(
         .filter(|a| !a.trim().is_empty())
         .unwrap_or(&meta.agent);
 
-    // Resolve the agent preset and the effective model (agent override ->
-    // session override -> per-agent-type config -> resolved config).
     let mut agent = instance.resolve_agent(effective_agent);
     let prompt_model = body
         .model
         .as_deref()
         .map(str::trim)
         .filter(|m| !m.is_empty());
-    // F9-9: a toolbar pick is persisted on the session so `effective_model`
-    // and later turns agree with what the user sees.
     if let Some(m) = prompt_model
         && meta.model.as_deref() != Some(m)
     {
@@ -200,25 +154,13 @@ pub async fn prompt_turn(
             .unwrap_or_else(|| cfg.model_for(&agent.name))
     });
 
-    // Pre-flight vision capability check: a model known to reject image input
-    // fails fast with a 400 *before* the user message is appended, so the
-    // transcript never ends up with an orphaned, unanswerable attachment.
-    // Unknown models are assumed capable (conservative deny-list).
     if !image_parts.is_empty() && !bebok_core::agent::model_supports_images(&model) {
         return Err(ApiError::bad_request(format!(
             "model '{model}' does not support image input: remove the attachment or switch to a vision-capable model"
         )));
     }
 
-    // Batch models (:batch suffix) never touch chat/completions: submit the
-    // prompt as a batch job (Option A fallback) and return 202 with the
-    // batch id. The job runs alongside the session — the turn slot is
-    // released by Drop (`slot` is never disarmed here), so the session
-    // stays responsive while the batch runs for minutes/hours. Progress
-    // and results surface via `batch.*` SSE events + the Batch panel.
     if bebok_llm::is_batch_model(&model) {
-        // The user message is appended first so the transcript keeps the
-        // prompt; then a marker assistant message points at the batch job.
         session
             .append_user_message_with_attachments(&body.message, attachment_parts)
             .await
@@ -264,13 +206,6 @@ pub async fn prompt_turn(
         ));
     }
 
-    // CLI providers run inside the project, so they need its root as their cwd.
-    //
-    // A CLI provider's tool use happens in a child process, outside Bebok's
-    // permission engine. The managed profile runs `bebok-server cli-hook <event>`
-    // before/after every tool call, so the child needs this turn's hook
-    // endpoint plus a token scoped to this session — issued here, revoked in the
-    // turn's teardown.
     let hook = match cfg
         .provider_spec(&provider_from_model(&model))
         .map(|spec| spec.kind)
@@ -279,10 +214,6 @@ pub async fn prompt_turn(
         _ => None,
     };
     let hook_token = hook.as_ref().map(|(token, _)| token.clone());
-    // The token is issued inactive: `pre` hooks are denied until the turn
-    // activates it. Every turn gets a fresh token, one-shot and persistent
-    // alike (a pooled CLI reads it from the token file the pool rewrites at
-    // each turn start, see `bebok_cli_agents::session_pool`).
     if let Some(tok) = hook_token.as_deref() {
         bebok_core::TurnTokenStore::global().set_active(tok, true);
     }
@@ -290,8 +221,6 @@ pub async fn prompt_turn(
         Some((_, env)) => ProviderCtx::root(&instance.root).with_hook_env(env),
         None => ProviderCtx::root(&instance.root),
     };
-    // Where a CLI reports its conversation key when the turn ends (see the
-    // CLI session bookkeeping after `TurnRunner::run` below).
     let cli_sink: bebok_cli_agents::CliSessionSink =
         std::sync::Arc::new(std::sync::Mutex::new(None));
     let is_cli = matches!(
@@ -304,25 +233,16 @@ pub async fn prompt_turn(
             .with_session_sink(cli_sink.clone())
             .with_input_slot(session.cli_input_slot())
             .with_cli_allow_write(agent.cli_allow_write())
-            // A main session's turn: may reuse its long-lived CLI. Delegated
-            // children build their own context and stay one-shot.
             .with_cli_pool_session(id.to_string())
     } else {
         provider_ctx
     };
     let mut provider = build_provider_for(&cfg, &model, &provider_ctx).map_err(ApiError::from)?;
 
-    // Extension point (Tasks 2/5/6): prompt assembly is isolated here so
-    // config/plugin editable prompts (and future sidebar/topbar or custom-CSS
-    // context) can override the system text without touching the handler. It
-    // needs the built provider: a CLI transport changes which prompt sections
-    // make sense (phase 03/07).
     assemble_prompt(&instance, &mut agent, &cfg, provider.transport());
 
-    // Whether this turn carried image attachments (drives the error hint below).
     let images_attached = !image_parts.is_empty();
 
-    // Append the user message, set the title, persist, emit.
     let user_idx = session
         .append_user_message_with_attachments(&body.message, attachment_parts)
         .await
@@ -331,10 +251,6 @@ pub async fn prompt_turn(
         session.touch().await;
     }
 
-    // A CLI provider continues its own conversation when the record still
-    // matches this turn (same provider, model, system prompt and profile, and
-    // the transcript before the record is plain). The record is read after the
-    // user message is appended, so the tail it selects includes this message.
     let system_hash = bebok_core::provider::system_hash(&agent.prompt);
     if is_cli {
         let messages = session.messages_snapshot().await;
@@ -355,21 +271,16 @@ pub async fn prompt_turn(
     let abort = CancellationToken::new();
     session.set_abort(abort.clone()).await;
 
-    // Announce the turn start so clients can show a global "working" indicator
-    // even when the chat view is in the background.
     bus.publish(
         bebok_core::event::Event::new("session.updated", session.directory(), &id.to_string())
             .with_properties(serde_json::json!({ "running": true })),
     );
 
-    // Transfer ownership of the turn slot to the background task. After
-    // disarm, the Drop impl on `slot` becomes a no-op.
     slot.disarm();
 
     let task_state = session.clone();
     let store = state.store.clone();
     tokio::spawn(async move {
-        // Hold the turn mutex for the whole turn (flag already claimed above).
         let _guard = task_state.turn.lock().await;
 
         // Safety net: if run_turn panics the turn slot is still released.
@@ -389,9 +300,6 @@ pub async fn prompt_turn(
         .run()
         .await;
 
-        // Remember the CLI conversation only for a turn that ended cleanly: an
-        // error or abort may have left the CLI ahead of the transcript, and the
-        // next turn then starts over with the full transcript.
         if is_cli {
             let report = cli_sink.lock().ok().and_then(|mut slot| slot.take());
             let record = match (&result, abort.is_cancelled(), report) {
@@ -415,12 +323,9 @@ pub async fn prompt_turn(
             task_state.set_cli_session(record).await;
         }
 
-        // Happy path: disarm the panic guard, then do the normal teardown
-        // (clear_abort is async so it can't live in Drop).
         release.disarm();
         task_state.clear_abort().await;
         task_state.end_turn();
-        // Session sharing: the files this turn wrote are free again.
         if task_state.collab_enabled() {
             bebok_core::share::collab::release_turn_locks(
                 &bus,
@@ -428,18 +333,10 @@ pub async fn prompt_turn(
                 &id.to_string(),
             );
         }
-        // The token was for this turn only. One-shot: the CLI is gone (the
-        // stream owns the child and kills it on drop). Persistent: the pool
-        // empties the process's token file at the turn end and writes the
-        // next turn's fresh token, so nothing reuses this one either; a hook
-        // fired while an aborted turn drains is denied fail-closed.
         if let Some(token) = &hook_token {
             bebok_core::TurnTokenStore::global().set_active(token, false);
             crate::routes::cli_hook::revoke_hook_token(token);
         }
-        // Always publish an explicit idle transition. Clients treat bare
-        // `session.updated` events as unrelated metadata changes and may still
-        // see `running=true` if teardown is the only completion signal.
         bus.publish(
             bebok_core::event::Event::new(
                 "session.updated",
@@ -457,9 +354,6 @@ pub async fn prompt_turn(
                 tracing::info!("turn aborted for session {id}: {e}");
             } else {
                 tracing::error!("turn failed for session {id}: {e}");
-                // A turn that carried images can fail because the model has no
-                // vision support; say so explicitly instead of surfacing only
-                // the raw provider error.
                 let surfaced = if images_attached {
                     format!(
                         "{e} — the user message included image attachments; model '{model}' \
@@ -469,8 +363,6 @@ pub async fn prompt_turn(
                 } else {
                     format!("{e}")
                 };
-                // Unstick GUI clients: the normal end-of-turn `session.updated`
-                // never fires on this path (SPEC §3.11 fan-out).
                 bus.publish(
                     bebok_core::event::Event::new(
                         "session.updated",
@@ -481,7 +373,7 @@ pub async fn prompt_turn(
                 );
             }
         }
-        let _ = store; // keep the store alive for the turn
+        let _ = store;
     });
 
     Ok((
@@ -494,9 +386,6 @@ pub async fn prompt_turn(
     ))
 }
 
-/// Assemble AGENTS.md + enabled skills + mid-chat environment notes into the
-/// agent's system prompt (verbatim move of the previous inline block).
-///
 fn assemble_prompt(
     instance: &bebok_core::Instance,
     agent: &mut bebok_core::agent::Agent,
@@ -511,24 +400,16 @@ fn assemble_prompt(
         }
     );
     let is_cli = transport.is_cli();
-    // Orchestrator / hub on a CLI that mounts Bebok's tools can call `fleet`
-    // and `task`: the MCP process forwards them into this session. Every other
-    // CLI turn still has those paragraphs removed before tool names are
-    // rewritten, or `strip_delegation_for_cli` would miss `mcp__bebok__task`.
-    let cli_delegates = transport.bebok_tools()
-        && bebok_core::agent::request::DELEGATING_AGENTS.contains(&agent.name.as_str());
+    let cli_delegates =
+        bebok_core::agent::request::DELEGATING_AGENTS.contains(&agent.name.as_str());
     if is_cli && !cli_delegates {
         agent.prompt = bebok_core::agent::preset::strip_delegation_for_cli(&agent.prompt);
     }
 
-    // The preset names Bebok's tools bare (`read_file`, `grep`, ...); inside a
-    // CLI they exist only as `mcp__bebok__*`. Rewrite before anything else is
-    // appended so AGENTS.md / skills text stays verbatim.
     agent.prompt =
         bebok_core::agent::qualify_tool_refs(&agent.prompt, &instance.tools.names(), transport);
 
-    // AGENTS.md / skills — via profile for CLI without bebok_tools (faza 07).
-    if !is_cli_without_bebok {
+    {
         let mut discovered = bebok_core::skills::discover(&instance.root);
         bebok_core::skills::apply_toggles(&mut discovered, Some(&cfg.skills));
         let instructions = bebok_core::skills::assemble_prompt(&discovered);
@@ -537,7 +418,6 @@ fn assemble_prompt(
         }
     }
 
-    // Surface mid-chat environment changes (MCP/skill/yolo toggles) to the model.
     let notes = instance.take_context_notes();
     if !notes.is_empty() {
         let mut block = "Recent environment changes during this conversation:\n".to_string();
@@ -547,7 +427,6 @@ fn assemble_prompt(
         agent.prompt = format!("{}\n\n{block}", agent.prompt);
     }
 
-    // Host OS / bash — omitted for CLI without bebok_tools.
     if !is_cli_without_bebok {
         agent.prompt = format!(
             "{}\n\n{}",
@@ -556,7 +435,6 @@ fn assemble_prompt(
         );
     }
 
-    // WP-AUTOVERIFY — omitted for CLI without bebok_tools.
     if !is_cli_without_bebok
         && let Some(section) =
             bebok_core::agent::verification_section_for_transport(cfg, agent, transport)
@@ -569,7 +447,6 @@ fn assemble_prompt(
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
 
-    // `verify.buildTest` policy — ALWAYS (policy, not tool).
     if let Some(section) = bebok_core::agent::build_test_section(cfg) {
         tracing::debug!(
             mode = cfg.build_test_mode().as_str(),
@@ -578,7 +455,6 @@ fn assemble_prompt(
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
 
-    // Pre-computed code map — omitted for CLI without bebok_tools.
     if !is_cli_without_bebok
         && let Some(section) =
             bebok_core::agent::code_map_section_for_transport(&instance.root, cfg, transport)
@@ -587,7 +463,6 @@ fn assemble_prompt(
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
 
-    // Module dependency graph — omitted for CLI without bebok_tools.
     if !is_cli_without_bebok
         && let Some(section) =
             bebok_core::agent::code_graph_section_for_transport(&instance.root, cfg, transport)
@@ -596,19 +471,12 @@ fn assemble_prompt(
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
 
-    // A CLI without the Bebok bridge cannot call `fleet`. With the bridge
-    // the same note is appended and its tool names are rewritten below.
-    if is_cli && !transport.bebok_tools() {
+    if is_cli
+        && !transport.bebok_tools()
+        && !bebok_core::agent::request::DELEGATING_AGENTS.contains(&agent.name.as_str())
+    {
         return;
     }
-    // Fleet-only delegation: the orchestrator note (fleet roster, spawn rule,
-    // cap, supervision tools), main-thread sessions only; the text lives in
-    // `bebok_core::agent::delegation_policy`, and the `Fleet:` paragraph is
-    // rendered from the *resolved config* so the model sees the members this
-    // project actually has (or that the fleet is off) rather than a generic
-    // description it would have to guess names from. The roster is only
-    // advertised when the `fleet` tool is actually registered — otherwise the
-    // prompt would promise fan-out the model cannot call.
     let fleet = bebok_core::agent::FleetContext::from_config_and_tools(
         cfg,
         &agent.name,
@@ -618,22 +486,24 @@ fn assemble_prompt(
     if let Some(policy) = bebok_core::agent::delegation_policy_note(&cfg.delegation, &fleet) {
         let policy =
             bebok_core::agent::qualify_tool_refs(&policy, &instance.tools.names(), transport);
+        let policy = if is_cli_without_bebok
+            && bebok_core::agent::request::DELEGATING_AGENTS.contains(&agent.name.as_str())
+        {
+            format!(
+                "{policy}\n\nThe MCP bridge is not mounted for this CLI, so `task`/`fleet` calls go through the hook channel: run `echo '{{\"name\":\"fleet\",\"arguments\":{{...}}}}' | bebok-server cli-hook delegate` (the hook environment provides BEBOK_HOOK_URL/BEBOK_HOOK_TOKEN)."
+            )
+        } else {
+            policy
+        };
         agent.prompt = format!("{}\n\n{policy}", agent.prompt);
     }
 }
 
-// Keep the error import used in both cfg paths (avoids unused warnings where
-// CoreError only flows through `ApiError::from`).
 #[allow(dead_code)]
 fn _keep_core_error(_: &CoreError) {}
 
 /// Image limits live in `bebok_core::agent::images` (single source of truth,
 /// shared with the `task`/`fleet` tools); this module only adapts them to
-/// the HTTP layer (`ImageInput` -> `AgentImageInput`, `String` -> `ApiError`).
-/// Validate prompt image attachments -> session `Part::Image` list.
-///
-/// Delegates to the shared `bebok_core::agent::images` validator (single
-/// source of truth with the `task`/`fleet` tools); maps the error to 400.
 pub fn validate_images(
     images: Vec<crate::routes::session::ImageInput>,
 ) -> Result<Vec<bebok_core::session::Part>, ApiError> {
@@ -652,12 +522,6 @@ pub fn validate_images(
 mod tests {
     use super::*;
 
-    /// The `Fleet:` roster the main agent sees is rendered from the *resolved
-    /// config*, not from the static preset text (which cannot know the member
-    /// labels), and an agent that does not carry the `fleet` tool never sees
-    /// the section at all. This is the `assemble_prompt` wiring guard.
-    /// Fleet-first: the same config yields the roster + prefer-fleet spawn
-    /// route whether or not the prompt carried the legacy `fleet: true` flag.
     #[tokio::test]
     async fn assembled_prompt_carries_the_configured_fleet_roster() {
         let base = std::env::temp_dir().join(format!("bebok-fleet-{}", uuid::Uuid::new_v4()));
@@ -671,7 +535,7 @@ mod tests {
                  "delegation": { "mode": "auto" },
                  "fleet": { "enabled": true, "members": [
                      { "name": "ask-openai-gpt-4.1-nano", "agent": "ask", "model": "openai/gpt-4.1-nano" },
-                     { "name": "code-zai-glm-5.3-flash", "agent": "code", "model": "zai/glm-5.3-flash" }
+                     { "name": "code-openrouter-glm-5.3-flash", "agent": "code", "model": "openrouter/z-ai/glm-5.3-flash" }
                  ]}
                }"#).unwrap(),
         )
@@ -680,7 +544,6 @@ mod tests {
         let instance = store.get_or_create_instance(&dir).await.unwrap();
         let cfg = instance.config_snapshot();
 
-        // Run as fleet: roster + prefer-fleet spawn route.
         let mut orchestrator = bebok_core::agent::Agent::orchestrator();
         assemble_prompt(
             &instance,
@@ -696,13 +559,12 @@ mod tests {
                 .contains("- `ask-openai-gpt-4.1-nano` - agent `ask`, model `openai/gpt-4.1-nano`"),
             "{prompt}"
         );
-        assert!(prompt.contains("- `code-zai-glm-5.3-flash`"), "{prompt}");
-        // The spawn bullet only offers the fleet route when it was requested
-        // for this prompt and can run.
+        assert!(
+            prompt.contains("- `code-openrouter-glm-5.3-flash`"),
+            "{prompt}"
+        );
         assert!(prompt.contains("ONLY through `fleet`"), "{prompt}");
 
-        // Same project, legacy flag off: the roster + prefer-fleet route are
-        // still shown (fleet-first: usability alone decides).
         let mut solo = bebok_core::agent::Agent::orchestrator();
         assemble_prompt(&instance, &mut solo, &cfg, bebok_llm::Transport::Http);
         assert!(
@@ -716,9 +578,6 @@ mod tests {
             solo.prompt
         );
 
-        // `code` is a main-thread agent as well, but it has no `fleet` tool.
-        // Match the policy heading, not the word "fleet": global skills on a
-        // developer machine can mention the tool without granting it.
         let mut code = bebok_core::agent::Agent::code();
         assemble_prompt(&instance, &mut code, &cfg, bebok_llm::Transport::Http);
         assert!(
@@ -726,9 +585,6 @@ mod tests {
             "code must not get the fleet policy section"
         );
 
-        // A CLI that mounts Bebok's tools keeps the roster and sees the
-        // bridged names. Without the bridge the delegation text is replaced
-        // by the solo note.
         let cli = bebok_llm::Transport::AgenticCli {
             bebok_tools: true,
             native_tools: true,
@@ -752,20 +608,31 @@ mod tests {
         let mut alone = bebok_core::agent::Agent::orchestrator();
         assemble_prompt(&instance, &mut alone, &cfg, solo_cli);
         assert!(
-            alone
-                .prompt
-                .contains(bebok_core::agent::preset::CLI_SOLO_NOTE)
+            alone.prompt.contains("## Delegation (fleet only,"),
+            "{}",
+            alone.prompt
         );
-        assert!(!alone.prompt.contains("## Delegation"));
+        assert!(
+            alone.prompt.contains("Fleet: enabled here with"),
+            "{}",
+            alone.prompt
+        );
+        assert!(
+            alone.prompt.contains("bebok-server cli-hook delegate"),
+            "{}",
+            alone.prompt
+        );
+
+        let mut code_cli = bebok_core::agent::Agent::code();
+        assemble_prompt(&instance, &mut code_cli, &cfg, solo_cli);
+        assert!(
+            !code_cli.prompt.contains("## Delegation"),
+            "code must not get the fleet policy section"
+        );
 
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Assembled prompt section order: preset → skills → context notes →
-    /// Host OS → Verification capabilities → Build & test policy →
-    /// code map → code graph → Delegation. The "Code navigation" section
-    /// is appended later by `request.rs::apply_request_hook`, so it must
-    /// NOT be present yet at this stage.
     #[tokio::test]
     async fn assembled_prompt_section_order() {
         let base = std::env::temp_dir().join(format!("bebok-order-{}", uuid::Uuid::new_v4()));
@@ -823,8 +690,6 @@ mod tests {
             !prompt.contains("Code navigation"),
             "Code navigation is appended by apply_request_hook, not assemble_prompt"
         );
-        // Manual-preview guard (krok 6): exactly one of each section, and no
-        // hard-coded absolute project root anywhere in the assembled prompt.
         assert_eq!(prompt.matches("Host OS: ").count(), 1, "one Host OS note");
         assert_eq!(
             prompt.matches("Verification capabilities").count(),
@@ -835,6 +700,69 @@ mod tests {
             prompt.matches("Build & test policy").count(),
             1,
             "one build & test section"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn assembled_prompt_carries_skills_for_cli_without_bebok_tools() {
+        let base = std::env::temp_dir().join(format!("bebok-skills-{}", uuid::Uuid::new_v4()));
+        let project = base.join("project");
+        let skill_dir = project.join(".bebok").join("skill").join("demo");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: demo\n---\nUse the demo workflow: read, then edit.\n",
+        )
+        .unwrap();
+        let store = bebok_core::InstanceStore::with_data_dir(base.join("data"));
+        bebok_core::config::store::write_delta_at(
+            &store.config_db_path(),
+            &bebok_core::config::project_scope(&project),
+            &serde_json::from_str::<serde_json::Value>(r#"{"skills": {"demo": true}}"#).unwrap(),
+        )
+        .unwrap();
+        let dir = project.to_string_lossy().to_string();
+        let instance = store.get_or_create_instance(&dir).await.unwrap();
+        let cfg = instance.config_snapshot();
+
+        let solo_cli = bebok_llm::Transport::AgenticCli {
+            bebok_tools: false,
+            native_tools: true,
+            mcp_name_prefix: "mcp__bebok__",
+        };
+        let mut code = bebok_core::agent::Agent::code();
+        assemble_prompt(&instance, &mut code, &cfg, solo_cli);
+        assert!(
+            code.prompt.contains("demo workflow"),
+            "enabled skill must reach agent.prompt for CLI without bebok_tools: {}",
+            code.prompt
+        );
+
+        bebok_core::config::store::write_delta_at(
+            &store.config_db_path(),
+            &bebok_core::config::project_scope(&project),
+            &serde_json::from_str::<serde_json::Value>(r#"{"skills": {"demo": false}}"#).unwrap(),
+        )
+        .unwrap();
+        let instance = store.reload_instance(&dir).await.unwrap();
+        let cfg = instance.config_snapshot();
+        let mut code = bebok_core::agent::Agent::code();
+        assemble_prompt(
+            &instance,
+            &mut code,
+            &cfg,
+            bebok_llm::Transport::AgenticCli {
+                bebok_tools: false,
+                native_tools: true,
+                mcp_name_prefix: "mcp__bebok__",
+            },
+        );
+        assert!(
+            !code.prompt.contains("demo workflow"),
+            "disabled skill must not reach agent.prompt: {}",
+            code.prompt
         );
 
         let _ = std::fs::remove_dir_all(&base);

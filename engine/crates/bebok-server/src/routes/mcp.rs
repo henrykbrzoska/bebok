@@ -1,6 +1,3 @@
-//! MCP routes: `GET /mcp`, `POST /mcp`, `PUT /mcp/{name}`,
-//! `DELETE /mcp/{name}` + `POST /mcp/{name}/toggle`.
-
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
@@ -22,7 +19,6 @@ pub struct ToggleBody {
 /// `POST /mcp` body (also used by `PUT /mcp/{name}` for a full replace).
 #[derive(Deserialize)]
 pub struct UpsertBody {
-    /// Required for `POST /mcp`, ignored for `PUT /mcp/{name}`.
     pub name: Option<String>,
     pub transport: Option<String>,
     pub command: Option<String>,
@@ -31,11 +27,9 @@ pub struct UpsertBody {
     pub url: Option<String>,
     pub headers: Option<std::collections::HashMap<String, String>>,
     pub enabled: Option<bool>,
-    /// `PUT /mcp/{name}` only: rename the server.
     pub new_name: Option<String>,
 }
 
-/// Validate a server name: non-empty, lowercase letters/digits/dashes.
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
@@ -44,8 +38,6 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
 }
 
-/// Build a validated `config.mcp.<name>` entry from an upsert body.
-/// Returns `(entry_json, enabled)`.
 fn build_entry(body: &UpsertBody) -> Result<serde_json::Value, ApiError> {
     let transport = body.transport.as_deref().ok_or_else(|| {
         ApiError::bad_request("field 'transport' is required ('stdio' or 'http')")
@@ -99,8 +91,6 @@ fn build_entry(body: &UpsertBody) -> Result<serde_json::Value, ApiError> {
     }
 }
 
-/// Write the whole `mcp` map to the project config, reload the instance and
-/// return the fresh status list.
 async fn persist_mcp(
     state: &AppState,
     directory: &str,
@@ -269,9 +259,6 @@ pub async fn list_mcp(
 }
 
 /// `POST /mcp/{name}/toggle` -> enable/disable one MCP server.
-///
-/// Toggle = config edit: writes `mcp.<name>.enabled` to the project config,
-/// re-syncs the MCP manager (connect/disconnect) and returns the new status.
 pub async fn toggle_mcp(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -284,7 +271,6 @@ pub async fn toggle_mcp(
         .await
         .map_err(|e| err_response(&e))?;
 
-    // Determine the target enabled state (explicit value, else flip).
     let enabled = match body.enabled {
         Some(v) => v,
         None => {
@@ -299,7 +285,6 @@ pub async fn toggle_mcp(
         }
     };
 
-    // Write the toggle to the project config (`mcp.<name>.enabled`).
     let mut cfg = instance.config_snapshot();
     let mut mcp = cfg.mcp.clone();
     let mcp_map = mcp
@@ -318,14 +303,12 @@ pub async fn toggle_mcp(
     config::write_project_delta(&instance.root, &serde_json::json!({ "mcp": cfg.mcp }))
         .map_err(|e| err_response(&CoreError::Other(e)))?;
 
-    // Surface the change to the model in the next prompt's context.
     instance.add_context_note(format!(
         "MCP server '{name}' was {} (its tools are {} available)",
         if enabled { "enabled" } else { "disabled" },
         if enabled { "now" } else { "no longer" }
     ));
 
-    // Reload: re-reads config, re-syncs MCP, emits `config.changed`.
     let instance = state
         .store
         .reload_instance(&q.directory)

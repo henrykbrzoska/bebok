@@ -1,14 +1,3 @@
-//! Host <-> guest chat of a shared session (session sharing cz.2, part D).
-//!
-//! Memory only, like the rest of sharing: at most [`MAX_MESSAGES`] per
-//! session, oldest dropped first, gone on restart. Every text goes through
-//! [`crate::util::scrub_secrets_strict`] before it is stored.
-//!
-//! A message flagged `to_model` is also handed to the session's model: the
-//! request builder appends the latest such notes (with their author) to the
-//! system prompt ([`model_notes`]), so no synthetic message is spliced into
-//! the transcript.
-
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -31,10 +20,8 @@ pub struct ChatMessage {
     pub session_id: String,
     pub at: DateTime<Utc>,
     pub author: Party,
-    /// Written by an agent (`share_message`) rather than a human.
     pub agent: bool,
     pub text: String,
-    /// Also shown to the session's model.
     pub to_model: bool,
 }
 

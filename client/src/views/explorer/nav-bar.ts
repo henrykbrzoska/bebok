@@ -1,13 +1,3 @@
-/**
- * Explorer navigation bar - IntelliJ-style breadcrumbs of the open file
- * (`project › src › app › file.ts`).
- *
- * Clicking a directory segment drops down its contents; clicking the file
- * segment lists its siblings. In the popup: Up/Down move, Right/Enter on a
- * directory goes into it, Left goes up, Enter on a file opens it, typing
- * filters (speed search), Esc closes. Alt+Home in Explorer focuses the bar
- * (`openAt(-1)`, the file's own directory).
- */
 
 import {
   ChangeDetectionStrategy,
@@ -27,9 +17,7 @@ import { I18nService } from '../../i18n/i18n.service';
 import { fuzzyMatch, highlightRuns } from './goto-match';
 
 export interface NavSegment {
-  /** Label shown in the bar. */
   name: string;
-  /** Project-relative path (`''` = project root). */
   path: string;
   isDir: boolean;
 }
@@ -71,15 +59,11 @@ export class ExplorerNavBarComponent {
   readonly t = this.i18n.t.bind(this.i18n);
 
   readonly directory = input.required<string>();
-  /** Open file (project-relative) or `null`. */
   readonly path = input<string | null>(null);
   readonly dirty = input(false);
 
-  /** A file was picked in a popup. */
   readonly opened = output<string>();
-  /** "Reveal in tree" for a segment (double-click). */
   readonly revealed = output<string>();
-  /** The bar's "Go to file" button. */
   readonly searchRequested = output<void>();
 
   readonly rootName = computed(() => {
@@ -89,9 +73,7 @@ export class ExplorerNavBarComponent {
 
   readonly segments = computed(() => navSegments(this.rootName(), this.path()));
 
-  /** Index of the segment whose popup is open, `null` when closed. */
   readonly openIndex = signal<number | null>(null);
-  /** Directory listed by the popup (drilling moves it). */
   readonly popupDir = signal('');
   readonly entries = signal<FsEntry[] | null>(null);
   readonly popupIndex = signal(0);
@@ -120,7 +102,6 @@ export class ExplorerNavBarComponent {
 
   readonly popupTitle = computed(() => this.popupDir() || this.rootName());
 
-  /** Toggle the popup under segment `i` (`-1` = the open file's directory). */
   openAt(i: number, anchor?: HTMLElement): void {
     const segs = this.segments();
     const idx = i < 0 ? Math.max(0, segs.length - (segs[segs.length - 1].isDir ? 1 : 2)) : i;
@@ -138,7 +119,6 @@ export class ExplorerNavBarComponent {
     const barLeft = this.host.nativeElement.getBoundingClientRect().left;
     this.popupLeft.set(el ? el.getBoundingClientRect().left - barLeft : 0);
     this.openIndex.set(idx);
-    // A file segment lists its siblings (the file pre-selected).
     const dir = seg.isDir ? seg.path : parentOf(seg.path);
     const select = seg.isDir ? (segs[idx + 1]?.path ?? null) : seg.path;
     void this.load(dir, select);

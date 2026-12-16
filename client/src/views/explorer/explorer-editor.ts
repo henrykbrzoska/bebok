@@ -1,10 +1,4 @@
-/**
- * Pure helpers for the Explorer code editor (textarea over a highlighted
- * `<pre>`): symbol under the caret for Ctrl/Cmd+click go-to-definition and
- * line/column <-> offset conversion for jumping to a definition.
- */
 
-/** Extensions the engine's `GET /fs/definition` understands. */
 const GOTO_EXTS = new Set([
   'rs',
   'ts',
@@ -32,12 +26,7 @@ export function supportsGoto(path: string | null | undefined): boolean {
 
 const IDENT = /[\p{L}\p{N}_$]/u;
 
-/**
- * Identifier around `offset` in `text` (the caret may sit right after the
- * last character). PHP `$var` loses its `$`; a PHP namespace path
- * (`App\Foo\Bar`) is not crossed, so only `Bar` is returned. Returns `null`
- * when the caret is not on an identifier or it starts with a digit.
- */
+/** Identifier around `offset` in `text` (the caret may sit right after the */
 export function symbolAt(text: string, offset: number): string | null {
   const at = (i: number) => i >= 0 && i < text.length && IDENT.test(text[i]);
   let pos = Math.max(0, Math.min(offset, text.length));

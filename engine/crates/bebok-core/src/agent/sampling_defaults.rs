@@ -1,9 +1,3 @@
-//! Hardcoded per-agent sampling defaults (code, not config — like
-//! `provider_prompt`). Deterministic agents get low temperature, the
-//! orchestrator gets room for creative task splitting. Config
-//! (`sampling` / `sampling.<agent>`) and explicit `task`-call overrides
-//! merge on top per-field via `Sampling::merge`.
-
 use bebok_llm::Sampling;
 
 /// Default sampling params for an agent type.

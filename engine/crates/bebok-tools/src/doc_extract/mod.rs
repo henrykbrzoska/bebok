@@ -1,12 +1,4 @@
 //! Native text extraction for documents (PDF, DOCX, XLSX, PPTX, ODT, EPUB, RTF).
-//!
-//! Used by `read_file` and by document attachments. The model never sees
-//! binary bytes: parsing happens here, in-process, within hard limits, and only
-//! plain text leaves this module. Detection is by payload (magic bytes and ZIP
-//! entry names), never by the declared MIME type.
-//!
-//! Flow: [`sniff`] -> [`cache::load`] (full extraction, cached by sha256) ->
-//! [`Extracted::render`] with a [`PageWindow`] (`pages="3-7"`).
 
 pub mod cache;
 mod odf;
@@ -80,8 +72,6 @@ impl DocKind {
         }
     }
 
-    /// Map a declared MIME type (client or HTTP input) to a kind. Advisory only:
-    /// callers must still run [`sniff`] on the payload.
     pub fn from_media_type(media_type: &str) -> Option<Self> {
         let mt = media_type.split(';').next()?.trim().to_ascii_lowercase();
         [
@@ -98,7 +88,6 @@ impl DocKind {
         .or_else(|| (mt == "text/rtf").then_some(Self::Rtf))
     }
 
-    /// Map a file extension to a kind. Advisory only, used when sniffing is inconclusive.
     pub fn from_extension(name: &str) -> Option<Self> {
         let ext = name.rsplit('.').next()?.to_ascii_lowercase();
         match ext.as_str() {
@@ -113,12 +102,10 @@ impl DocKind {
         }
     }
 
-    /// Whether the document is split into addressable units (`pages="..."` applies).
     pub fn has_units(self) -> bool {
         matches!(self, Self::Pdf | Self::Pptx | Self::Xlsx | Self::Epub)
     }
 
-    /// Human name of one unit, used in headers.
     pub fn unit_name(self) -> &'static str {
         match self {
             Self::Pdf => "page",
@@ -229,9 +216,7 @@ impl PageWindow {
 /// EPUB chapter. Single-unit formats (DOCX, ODT, RTF) have one unit.
 #[derive(Debug, Clone)]
 pub struct Unit {
-    /// 1-based position in the document.
     pub index: usize,
-    /// Display label, e.g. "Sales" for a sheet, or empty for numbered units.
     pub label: String,
     pub text: String,
 }
@@ -242,7 +227,6 @@ pub struct Extracted {
     pub kind: DocKind,
     pub title: Option<String>,
     pub units: Vec<Unit>,
-    /// Non-fatal notes (e.g. "embedded images skipped", "no text layer").
     pub warnings: Vec<String>,
 }
 
@@ -265,14 +249,10 @@ impl Extracted {
         });
     }
 
-    /// True when at least one unit contains non-whitespace text.
-    /// `false` for a scanned PDF (no text layer): callers report that, not an error.
     pub fn has_text(&self) -> bool {
         self.units.iter().any(|u| !u.text.trim().is_empty())
     }
 
-    /// Render the units selected by `window`, with headers for unit-based formats.
-    /// Output is capped at [`MAX_OUTPUT_CHARS`] on a char boundary, with a marker.
     pub fn render(&self, window: &PageWindow) -> DocResult<String> {
         let mut out = String::new();
         let mut warnings = self.warnings.clone();
@@ -357,8 +337,6 @@ pub fn parse(kind: DocKind, bytes: &[u8]) -> DocResult<Extracted> {
     }
 }
 
-/// Bounded reader over a ZIP-based document. Only reads by exact entry name, so
-/// nothing is written to disk and paths inside the archive cannot escape anything.
 pub(crate) struct Zip<'a> {
     archive: zip::ZipArchive<Cursor<&'a [u8]>>,
     budget: u64,
@@ -384,13 +362,11 @@ impl<'a> Zip<'a> {
         self.archive.index_for_name(name).is_some()
     }
 
-    #[allow(dead_code)] // for engines that enumerate entries (e.g. EPUB fallbacks)
+    #[allow(dead_code)]
     pub(crate) fn names(&self) -> Vec<String> {
         self.archive.file_names().map(str::to_string).collect()
     }
 
-    /// Read one entry, charging its uncompressed size against the shared budget.
-    /// `Ok(None)` when the entry does not exist.
     pub(crate) fn read(&mut self, name: &str) -> DocResult<Option<Vec<u8>>> {
         let Ok(file) = self.archive.by_name(name) else {
             return Ok(None);
@@ -402,7 +378,6 @@ impl<'a> Zip<'a> {
                 MAX_UNPACKED_BYTES / 1024 / 1024
             )));
         }
-        // Read at most budget+1 so a lying header cannot blow past the limit.
         let mut buf = Vec::new();
         file.take(self.budget + 1)
             .read_to_end(&mut buf)

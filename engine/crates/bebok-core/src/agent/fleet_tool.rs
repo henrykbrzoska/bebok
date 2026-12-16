@@ -1,44 +1,3 @@
-//! `fleet` tool: run prompts across selected configured fleet members concurrently.
-//!
-//! Two modes:
-//!
-//! * Broadcast mode (default): one `prompt` is broadcast to all selected
-//!   members (`names`/`agents` filters). Each member gets its own isolated
-//!   child session (own transcript), runs its own turn loop with the same
-//!   tool registry and permission engine, and returns only its final text.
-//!   The parent transcript stays clean — the combined per-member sections
-//!   are the single tool output.
-//!
-//! * Heterogeneous mode: `tasks` carries per-task prompts
-//!   (`[{"prompt": "research auth", "agent": "ask"},
-//!     {"prompt": "research db", "agent": "ask"}]`). Each task gets its own
-//!   isolated child session via the same `run_member` path (dealt from the
-//!   configured roster of that agent, round-robin) and all tasks run
-//!   concurrently. Use this when there is more than one task AND the tasks
-//!   do not affect each other, and fleet members are available.
-//!
-//! Orchestrator-only (see `request.rs`: the tool definition is withheld from
-//! every other agent).
-//!
-//! Lifecycle mirrors the `task` tool: `task.started` per member when spawned,
-//! `task.ended` per member when finished, plus one `fleet.started` on the
-//! parent. Cancelling the parent turn propagates into every child via
-//! `ctx.abort.child_token()`.
-//!
-//! Member selection (broadcast): `names` selects by exact member name,
-//! `agents` selects by agent preset type (case-insensitive, e.g. `["ask"]`
-//! runs only members whose `member.agent` is `ask`). When both are present
-//! they intersect (AND). No filters (or only empty arrays) runs every
-//! configured member.
-//!
-//! Heterogeneous selection: each `tasks` entry is
-//! `{ prompt, agent?, name?, member? }` (all fields trimmed; `prompt` must
-//! be non-empty). Execution agent resolves as `task.agent` if given, else
-//! the configured member's agent when `task.member` matches a configured
-//! member, else `"code"`. Display name resolves as `task.member` (when it
-//! matches) else `task.name` else the agent name. A `task.member` that
-//! matches no configured member is an error listing valid members.
-
 use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
@@ -55,7 +14,6 @@ use crate::store::InstanceStore;
 
 /// The `fleet` tool. One instance is registered per directory `Instance`.
 pub struct FleetTool {
-    /// Weak back-reference to the store (same ownership reasoning as `TaskTool`).
     store: Weak<InstanceStore>,
     max_depth: usize,
 }
@@ -71,48 +29,31 @@ impl FleetTool {
 
 #[derive(Debug, Deserialize, Clone)]
 struct FleetTask {
-    /// Standalone instruction for this task (must be non-empty after trim).
     prompt: String,
-    /// Optional agent preset override for this task (e.g. "ask").
     #[serde(default)]
     agent: Option<String>,
-    /// Optional display-name override for this task's output section.
     #[serde(default)]
     name: Option<String>,
-    /// Optional configured fleet member name this task targets.
     #[serde(default)]
     member: Option<String>,
-    /// Optional image attachments for this task (raw base64, max 5, max 5 MB each).
     #[serde(default)]
     images: Option<Vec<AgentImageInput>>,
 }
 
 #[derive(Debug, Deserialize)]
 struct FleetArgs {
-    /// Standalone instruction broadcast to every selected member.
-    /// Optional when `tasks` carries per-task prompts (heterogeneous mode).
     #[serde(default)]
     prompt: String,
-    /// Optional subset of configured member names. Defaults to all members.
     #[serde(default)]
     names: Option<Vec<String>>,
-    /// Optional subset by agent preset type (e.g. ["ask"] runs only members
-    /// whose `member.agent` is "ask", case-insensitive). Defaults to all.
     #[serde(default)]
     agents: Option<Vec<String>>,
-    /// Optional per-task prompts for heterogeneous mode: each entry runs
-    /// concurrently in its own isolated child session with its own prompt.
-    /// When present with >=1 non-empty-prompt entry, `tasks` wins over the
-    /// broadcast `prompt`/`names`/`agents` selection.
     #[serde(default)]
     tasks: Option<Vec<FleetTask>>,
-    /// Optional image attachments broadcast to every selected member
-    /// (raw base64, max 5). Ignored in heterogeneous mode (per-task `images` win).
     #[serde(default)]
     images: Option<Vec<AgentImageInput>>,
 }
 
-/// A `tasks` entry with all fields trimmed; `prompt` guaranteed non-empty.
 struct CleanTask {
     prompt: String,
     agent: Option<String>,
@@ -121,8 +62,6 @@ struct CleanTask {
     images: Vec<AgentImageInput>,
 }
 
-/// Clean `tasks` entries (trim every field; drop entries with an empty
-/// prompt). Non-empty output means heterogeneous mode.
 fn clean_tasks(raw: Option<Vec<FleetTask>>) -> Vec<CleanTask> {
     raw.unwrap_or_default()
         .into_iter()
@@ -146,10 +85,6 @@ fn clean_tasks(raw: Option<Vec<FleetTask>>) -> Vec<CleanTask> {
         .collect()
 }
 
-/// Normalised model key for dedup comparisons within one fleet call
-/// (trimmed, lowercased; `~` prefix and `:batch` suffix ignored, matching
-/// `ResolvedConfig::is_model_in_fleet`). Empty model maps to `""` and is
-/// treated as "no model" — never deduped against a real model.
 fn model_key(m: &str) -> String {
     let s = m.trim();
     let s = s.strip_prefix('~').unwrap_or(s);
@@ -161,39 +96,12 @@ fn model_key(m: &str) -> String {
     s.trim().to_ascii_lowercase()
 }
 
-/// Resolve heterogeneous tasks to `(synthetic member, prompt)` pairs.
-///
-/// Execution agent: `task.agent` if given, else the configured member's
-/// agent when `task.member` matches, else `"code"`. Display name:
-/// `task.member` (when matched) else `task.name` else the agent name.
-/// A `task.member` matching no configured member is an error listing the
-/// valid members (same style as the unknown-`names` error).
-///
-/// A task with an agent but no `task.member` is dealt round-robin from the
-/// configured members of that agent (1st ask task -> ask-1, 2nd -> ask-2,
-/// 3rd -> ask-1, …), so sibling tasks spread across the roster instead of
-/// all landing on one model. The model always comes from the orchestrator's
-/// fleet config — never from the user's own models.
-///
-/// Member selection niceties (models are still resolved/deduped later, in
-/// `resolve_fleet_models`):
-/// * `task.name` equal to a configured member name counts as that member
-///   (the orchestrator often writes the member label into `name`); an
-///   explicit `task.member` still wins. A `name` that is not a member stays
-///   a plain display label.
-/// * An explicit member repeated within one call is dealt onwards to the
-///   next member of the same agent with a different model, when one exists
-///   (a repeated explicit member with no alternative stays as-is).
-/// * Round-robin dealing prefers members whose model was not already used
-///   by an earlier task in this call.
 fn resolve_hetero_members(
     configured: &[crate::config::FleetMember],
     tasks: &[CleanTask],
 ) -> Result<Vec<(crate::config::FleetMember, String, Vec<AgentImageInput>)>, String> {
     let mut out = Vec::with_capacity(tasks.len());
-    // Per-agent round-robin cursor for member-less tasks.
     let mut cursor: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    // Models already dealt in this call (normalised keys; empty excluded).
     let mut used_models: std::collections::HashSet<String> = std::collections::HashSet::new();
     for t in tasks {
         let matched = t
@@ -210,8 +118,6 @@ fn resolve_hetero_members(
                 valid.join(", ")
             ));
         }
-        // `name` naming a configured member counts as that member when no
-        // explicit `member` was given (display label otherwise).
         let matched = matched.or_else(|| {
             t.name
                 .as_ref()
@@ -226,8 +132,6 @@ fn resolve_hetero_members(
                     .filter(|a| !a.is_empty())
             })
             .unwrap_or_else(|| "code".to_string());
-        // Explicit member repeated in this call: deal onwards to the next
-        // member of the same agent with a different model, if one exists.
         let matched = matched.and_then(|m| {
             let key = model_key(&m.model);
             if !key.is_empty() && used_models.contains(&key) {
@@ -244,8 +148,6 @@ fn resolve_hetero_members(
                 Some(m)
             }
         });
-        // Member-less task: deal the next roster member of this agent,
-        // preferring one whose model is not used yet in this call.
         let dealt = if matched.is_none() {
             let pool: Vec<&crate::config::FleetMember> = configured
                 .iter()
@@ -257,8 +159,6 @@ fn resolve_hetero_members(
                 let next = cursor.entry(agent.to_lowercase()).or_insert(0);
                 let start = *next % pool.len();
                 *next += 1;
-                // Scan from the cursor for a member with an unused model;
-                // fall back to the plain cursor pick when all are used.
                 let pick = (0..pool.len())
                     .map(|i| pool[(start + i) % pool.len()])
                     .find(|c| {
@@ -296,24 +196,6 @@ fn resolve_hetero_members(
     Ok(out)
 }
 
-/// Effective models for one fleet call, deduped within the call.
-///
-/// Sequential (before the concurrent fan-out) so sibling tasks never land
-/// on the same model when another usable model exists for their agent:
-///
-/// * explicit member model usable (`is_model_available_or_in_fleet`) and
-///   not yet used in this call -> kept;
-/// * explicit member model already used in this call -> next unused
-///   candidate from [`super::model_policy::subagent_model_candidates`]
-///   (same-agent roster first), when one exists;
-/// * member model empty/unusable -> least-used candidate via
-///   `pick` (the parent session's `pick_subagent_model`, as in `task`),
-///   preferring candidates not yet used in this call;
-/// * `"heavy"` -> parent model via `resolve_subagent_model` (unchanged
-///   semantics; exempt from dedup — the caller asked for the parent).
-///
-/// `pick` is injected so the logic is unit-testable without a session.
-/// Returns one model per member, in input order.
 fn resolve_fleet_models(
     cfg: &crate::config::ResolvedConfig,
     parent_model: &str,
@@ -407,7 +289,6 @@ fn resolve_fleet_models(
     out
 }
 
-/// First candidate whose model was not used yet in this fleet call.
 fn fleet_pick_unused(
     candidates: &[String],
     used: &std::collections::HashSet<String>,
@@ -418,8 +299,6 @@ fn fleet_pick_unused(
         .cloned()
 }
 
-/// Cleaned `names`/`agents` filter values (trimmed; agents lowercased;
-/// empty entries dropped). Empty output means "no filter".
 fn clean_names(raw: Option<Vec<String>>) -> Vec<String> {
     raw.unwrap_or_default()
         .into_iter()
@@ -428,8 +307,6 @@ fn clean_names(raw: Option<Vec<String>>) -> Vec<String> {
         .collect()
 }
 
-/// Cleaned `agents` filter values (trimmed + lowercased for
-/// case-insensitive matching; empty entries dropped).
 fn clean_agents(raw: Option<Vec<String>>) -> Vec<String> {
     raw.unwrap_or_default()
         .into_iter()
@@ -438,10 +315,6 @@ fn clean_agents(raw: Option<Vec<String>>) -> Vec<String> {
         .collect()
 }
 
-/// Select fleet members: `names` is an exact member-name match, `agents` is a
-/// case-insensitive `member.agent` match; both intersect (AND). Empty inputs
-/// mean "no filter" (all members). Returns `Err(message)` for unknown names
-/// or an empty intersection.
 fn select_members(
     configured: &[crate::config::FleetMember],
     wanted_names: &[String],
@@ -480,16 +353,11 @@ fn select_members(
             .iter()
             .map(|m| format!("{}({})", m.name, m.agent))
             .collect();
-        // Unknown/unpresent agent types get the helpful message; a valid
-        // agent type whose intersection with `names` is empty falls through
-        // to the generic filters message below.
         let agents_match_any = wanted_agents.is_empty()
             || configured
                 .iter()
                 .any(|m| wanted_agents.contains(&m.agent.trim().to_lowercase()));
         if !wanted_agents.is_empty() && !agents_match_any {
-            // Unknown agent types are not a hard error; report what
-            // agent types are actually present.
             let mut available: Vec<String> = configured
                 .iter()
                 .map(|m| m.agent.trim().to_lowercase())
@@ -518,7 +386,6 @@ fn select_members(
     Ok(filtered)
 }
 
-/// Per-member outcome collected from the concurrent fan-out.
 struct MemberResult {
     name: String,
     agent: String,
@@ -618,9 +485,6 @@ impl Tool for FleetTool {
         })
     }
 
-    /// Spawning only — every effect a member makes goes through the same
-    /// permission gate. Marking it read-only means the fan-out itself is not
-    /// an extra approval prompt.
     fn is_read_only(&self) -> bool {
         true
     }
@@ -630,12 +494,8 @@ impl Tool for FleetTool {
             Ok(a) => a,
             Err(e) => return ToolOutput::new(format!("fleet: invalid arguments: {e}"), "fleet"),
         };
-        // Mode selection: `tasks` with >=1 non-empty prompt wins
-        // (heterogeneous); otherwise broadcast (unchanged behavior).
         let hetero_tasks = clean_tasks(args.tasks);
         let hetero_mode = !hetero_tasks.is_empty();
-        // Broadcast still requires a non-empty prompt. Heterogeneous mode
-        // carries per-task prompts, so the top-level `prompt` may be empty.
         let prompt = args.prompt.trim().to_string();
         if !hetero_mode && prompt.is_empty() {
             return ToolOutput::new("fleet: `prompt` must not be empty", "fleet");
@@ -644,8 +504,6 @@ impl Tool for FleetTool {
         let Some(store) = self.store.upgrade() else {
             return ToolOutput::new("fleet: engine store is gone", "fleet");
         };
-        // Nesting guard (WP-DELEGATION): derived from the parent chain, so
-        // concurrently running siblings never count against it.
         if delegation_depth(&store, parse_uuid(&ctx.session_id)).await >= self.max_depth {
             return ToolOutput::new(
                 format!(
@@ -677,11 +535,6 @@ impl Tool for FleetTool {
             );
         }
 
-        // Resolve work items: (member, per-task prompt, images) triples.
-        // Heterogeneous mode ignores broadcast `prompt`/`names`/`agents`;
-        // broadcast mode fans one prompt out to the filtered selection.
-        // Returns (work, fleet.started properties): broadcast keeps its
-        // existing event shape; heterogeneous reports mode + task names.
         let wanted_names = clean_names(args.names);
         let wanted_agents = clean_agents(args.agents);
         let (work, event_props): (
@@ -715,10 +568,6 @@ impl Tool for FleetTool {
             });
             (work_items, props)
         } else {
-            // Optional subset selection: `names` (exact member name)
-            // and/or `agents` (case-insensitive agent preset type). Both
-            // intersect (AND); no filters (or only empty arrays) selects
-            // all members.
             let selected: Vec<crate::config::FleetMember> =
                 match select_members(configured, &wanted_names, &wanted_agents) {
                     Ok(s) => s,
@@ -754,21 +603,12 @@ impl Tool for FleetTool {
             }
         };
 
-        // Fleet-first: fan-out needs only a usable fleet (enabled + members,
-        // checked above). The legacy per-prompt `fleet: true` flag
-        // (`SessionState::fleet_requested`) is recorded for back-compat but no
-        // longer gates execution.
-
         let bus = store.bus();
         bus.publish(
             crate::event::Event::new("fleet.started", &directory, &ctx.session_id)
                 .with_properties(event_props),
         );
 
-        // Resolve effective models once, sequentially, before the fan-out:
-        // siblings in one call are spread over different models instead of
-        // collapsing onto the first usable fleet model (see
-        // `resolve_fleet_models`).
         let parent_model = crate::store::parent_model_for_delegation(
             &parent.meta_snapshot().await,
             &instance,
@@ -781,7 +621,6 @@ impl Tool for FleetTool {
                 parent.pick_subagent_model(agent, cands)
             });
 
-        // Fan out concurrently; each task owns an isolated child session.
         let futures: Vec<_> = work
             .iter()
             .zip(effective_models.iter())
@@ -804,8 +643,6 @@ impl Tool for FleetTool {
     }
 }
 
-/// Combine per-member outcomes into `# <name> (<agent>):\n<text>` sections
-/// plus structured members (shared by broadcast + heterogeneous modes).
 fn render_results(results: &[MemberResult]) -> ToolOutput {
     let succeeded = results.iter().filter(|r| r.ok).count();
     if succeeded == 0 {
@@ -844,12 +681,6 @@ fn render_results(results: &[MemberResult]) -> ToolOutput {
     out
 }
 
-/// Run one fleet member to completion: child session + turn + result text.
-///
-/// WP-DELEGATION: the child itself runs through the shared
-/// `delegation::run_child` (concurrency cap, `task.progress`, result record);
-/// this function only resolves the member into a `ChildSpec` and maps the
-/// outcome back to a `MemberResult`.
 #[allow(clippy::too_many_arguments)]
 async fn run_member(
     store: &Arc<InstanceStore>,
@@ -877,15 +708,10 @@ async fn run_member(
     };
     let mut agent = instance.resolve_agent(agent_name);
 
-    // Effective model: resolved once per fleet call in `execute` (deduped
-    // across siblings — see `resolve_fleet_models`); `run_member` just uses
-    // it. The roster is the only source — never the user's own models.
     let model = model.to_string();
 
     assemble_prompt(instance, &mut agent, cfg);
 
-    // A CLI provider is built later, once the child session exists, so its hook
-    // environment carries a token scoped to that session.
     let provider = match child_provider_with_catalog(
         cfg,
         &model,
@@ -933,9 +759,6 @@ async fn run_member(
         max_concurrent: cfg.delegation.effective_max_concurrent(),
         background: false,
         origin: "fleet",
-        // Fleet broadcast fans one prompt out to N members: per-member
-        // sampling override is deliberately unsupported; every member
-        // inherits defaults + config (conscious limitation).
         sampling: super::task_tool::resolve_subagent_sampling(cfg, agent_name, None),
     };
     let prepared = match prepare_child(spec).await {
@@ -984,12 +807,10 @@ async fn run_member(
     }
 }
 
-/// Best-effort parse of the parent session id (a UUID string in `ToolCtx`).
 fn parse_uuid(s: &str) -> uuid::Uuid {
     uuid::Uuid::parse_str(s).unwrap_or_else(|_| uuid::Uuid::nil())
 }
 
-/// Assemble AGENTS.md + enabled skills into the sub-agent's system prompt.
 fn assemble_prompt(
     instance: &crate::store::Instance,
     agent: &mut super::preset::Agent,
@@ -1002,28 +823,19 @@ fn assemble_prompt(
         agent.prompt = format!("{}\n\n{instructions}", agent.prompt);
     }
 
-    // Fleet members are sub-agents too: they need the host-OS/shell note, or on
-    // Windows they emit POSIX pipelines `cmd /C` cannot run.
     agent.prompt = format!("{}\n\n{}", agent.prompt, super::prompt_env::host_os_note());
-    // WP-AUTOVERIFY (F8-1): browser + dev-server capabilities and the
-    // `verify.frontend` policy (skipped for presets without browser tools).
     if let Some(section) = super::verify_prompt::verification_section(cfg, agent) {
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
-    // `verify.buildTest` policy: same order as the main thread
-    // (`services/turn.rs::assemble_prompt`).
     if let Some(section) = super::build_test_prompt::build_test_section(cfg) {
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
-    // Pre-computed code map (`code_map.enabled`): fleet members get the same
-    // "what is where" orientation as the main thread.
     if let Some(section) = super::code_map_prompt::code_map_section(&instance.root, cfg) {
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
     if let Some(section) = super::code_graph_prompt::code_graph_section(&instance.root, cfg) {
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
-    // WP-DELEGATION: a worker's brief, not the main thread's policy.
     agent.prompt = format!(
         "{}\n\n{}",
         agent.prompt,
@@ -1094,7 +906,6 @@ mod tests {
         assert_eq!(cleaned.len(), 2);
         let resolved = resolve_hetero_members(&members(), &cleaned).unwrap();
         assert_eq!(resolved.len(), 2);
-        // Round-robin over the ask roster: 1st -> ask member "1", 2nd -> "2".
         assert_eq!(resolved[0].0.agent, "ask");
         assert_eq!(resolved[0].0.name, "1");
         assert_eq!(resolved[0].1, "research auth");
@@ -1176,7 +987,6 @@ mod tests {
         ]);
         let cleaned = clean_tasks(raw);
         assert!(cleaned.is_empty());
-        // Empty `tasks` also means broadcast.
         assert!(clean_tasks(None).is_empty());
         assert!(clean_tasks(Some(vec![])).is_empty());
     }
@@ -1191,7 +1001,6 @@ mod tests {
             images: None,
         }]);
         let cleaned = clean_tasks(raw);
-        // Sanity: the task above is well-formed so cleaning keeps it.
         assert_eq!(cleaned.len(), 1);
         let err = resolve_hetero_members(&members(), &cleaned).unwrap_err();
         assert!(err.contains("unknown member(s) nope"), "{err}");
@@ -1200,7 +1009,6 @@ mod tests {
 
     #[test]
     fn hetero_round_robin_spreads_tasks_across_agent_roster() {
-        // 3 ask tasks -> ask-1, ask-2, ask-1 (wrap); 3 code tasks -> 3, 4, 3.
         let raw = Some(vec![
             FleetTask {
                 prompt: "a1".into(),
@@ -1249,9 +1057,7 @@ mod tests {
         let resolved = resolve_hetero_members(&members(), &cleaned).unwrap();
         let names: Vec<&str> = resolved.iter().map(|(m, _, _)| m.name.as_str()).collect();
         assert_eq!(names, vec!["1", "2", "1", "3", "4", "3"]);
-        // Models come from the dealt roster members.
-        assert_eq!(resolved[0].0.model, String::new()); // member "1" has no model in fixture
-        // Explicit member still wins over the round-robin cursor.
+        assert_eq!(resolved[0].0.model, String::new());
         let raw = Some(vec![
             FleetTask {
                 prompt: "x".into(),
@@ -1274,9 +1080,6 @@ mod tests {
         assert_eq!(resolved[1].0.name, "1");
     }
 
-    // --- model dedup within one fleet call (regression: sessions where two
-    // siblings collapsed onto code-1's model) ---
-
     fn cfg_with(members: Vec<FleetMember>) -> crate::config::ResolvedConfig {
         use bebok_llm::ProviderSpec;
         let spec = |name: &str, models: &[&str]| ProviderSpec {
@@ -1289,7 +1092,7 @@ mod tests {
             model: "openai/o3".to_string(),
             providers: vec![
                 spec("openai", &["o3", "o4"]),
-                spec("deepseek", &["deepseek-flash"]), // NOTE: no deepseek-v4-flash
+                spec("deepseek", &["deepseek-flash"]),
                 spec("x", &["parent"]),
             ],
             ..Default::default()
@@ -1309,15 +1112,9 @@ mod tests {
 
     #[test]
     fn fleet_models_unavailable_member_model_does_not_collapse_to_first() {
-        // Regression (session 50355103): code-2's model is not in
-        // providers[deepseek].models. The old path rejected it and fell back
-        // to the first fleet model of the agent — code-1's model — so both
-        // siblings ran on claude-cli/opus. The roster is an explicit user
-        // choice, so a rostered model is kept as-is (second sibling gets its
-        // own model, never the first member's).
         let cfg = cfg_with(vec![
             member("code-1", "code", "openai/o3"),
-            member("code-2", "code", "deepseek/deepseek-v4-flash"), // not in providers
+            member("code-2", "code", "deepseek/deepseek-v4-flash"),
             member("code-3", "code", "openai/o4"),
         ]);
         let work = vec![
@@ -1335,8 +1132,6 @@ mod tests {
 
     #[test]
     fn fleet_models_model_outside_roster_and_providers_falls_back_without_collapse() {
-        // Model neither in providers nor in the roster: rejected, and the
-        // replacement must not be the sibling's already-used model.
         let cfg = cfg_with(vec![
             member("code-1", "code", "openai/o3"),
             member("code-3", "code", "openai/o4"),
@@ -1371,8 +1166,6 @@ mod tests {
 
     #[test]
     fn fleet_models_rostered_model_missing_from_providers_is_kept() {
-        // is_model_available_or_in_fleet: a rostered model stays even when
-        // providers[].models is stale.
         let cfg = cfg_with(vec![member("code-9", "code", "deepseek/deepseek-v4-flash")]);
         assert!(!cfg.is_model_available("deepseek/deepseek-v4-flash"));
         assert!(cfg.is_model_available_or_in_fleet("deepseek/deepseek-v4-flash"));
@@ -1386,7 +1179,7 @@ mod tests {
         let raw = Some(vec![FleetTask {
             prompt: "x".into(),
             agent: None,
-            name: Some("3".into()), // member "3" is code; no explicit member
+            name: Some("3".into()),
             member: None,
             images: None,
         }]);

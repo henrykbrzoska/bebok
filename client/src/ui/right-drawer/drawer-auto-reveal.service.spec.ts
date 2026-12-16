@@ -1,8 +1,3 @@
-/**
- * F9-2: agent-driven reveals - Agents on `task.started`, Browser on the first
- * `browser_*` tool part - for the session open in chat only, at most once per
- * id, and never re-opening a drawer the user closed.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -89,7 +84,6 @@ describe('DrawerAutoReveal (F9-2)', () => {
     expect(prefs.rightDrawerPanels().browser).toBeTrue();
     expect(prefs.rightDrawerReveal()?.panel).toBe('browser');
     const nonce = prefs.rightDrawerReveal()?.nonce;
-    // The same part is re-published as it progresses - no second reveal.
     service.handle(partEvent('s-1', 'browser_open', 'c1'));
     expect(prefs.rightDrawerReveal()?.nonce).toBe(nonce);
   });

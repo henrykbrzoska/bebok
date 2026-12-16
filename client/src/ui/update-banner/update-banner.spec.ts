@@ -1,8 +1,3 @@
-/**
- * `UpdateBanner`: hidden until the store offers a version, "Install" for an
- * installable update (disabled while an agent turn runs), "Download" for a
- * browser-mode one, "Later" dismisses, and the ready phase offers a restart.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';

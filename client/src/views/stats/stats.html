@@ -58,7 +58,6 @@
         <div class="empty-hint">{{ t('stats.emptyHint') }}</div>
       </div>
     } @else if (data()) {
-      <!-- Summary tiles -->
       <div class="tiles">
         @for (tile of tiles(); track tile.id) {
           <div class="tile" [class.tile-cost]="tile.id === 'cost'">
@@ -69,7 +68,6 @@
         }
       </div>
 
-      <!-- Daily chart -->
       <div class="card">
         <div class="card-head">
           <span class="card-title">{{ t('stats.daily') }}</span>
@@ -96,7 +94,6 @@
         <div class="card-foot">{{ compactionLabel() }}</div>
       </div>
 
-      <!-- Breakdown tables -->
       <div class="grid">
         <div class="card">
           <div class="card-head">

@@ -1,8 +1,3 @@
-//! Process-wide cache of full document extractions, keyed by sha256 of the bytes.
-//!
-//! A second `read_file` on the same PDF with a different `pages` window does not
-//! parse the file again. Bounded: the oldest entry is evicted first.
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -26,7 +21,6 @@ fn store() -> &'static Mutex<Store> {
 }
 
 /// Return the full extraction of `bytes`, parsing only on a cache miss.
-/// Synchronous and CPU-bound: call from `spawn_blocking`.
 pub fn load(kind: DocKind, bytes: &[u8]) -> DocResult<Arc<Extracted>> {
     let digest: [u8; 32] = Sha256::digest(bytes).into();
     let key = (digest, kind);

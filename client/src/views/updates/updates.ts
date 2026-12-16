@@ -1,10 +1,3 @@
-/**
- * Updates screen (`/updates`, opened from the topbar version chip): what is
- * running (desktop shell + engine), "Check for updates" with the install /
- * download action, the offered release's notes, and the recent releases
- * from GitHub with the running one marked. All state lives in `UpdateStore`;
- * the release list is fetched when the screen opens.
- */
 
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';

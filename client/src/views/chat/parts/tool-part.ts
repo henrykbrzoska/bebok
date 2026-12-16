@@ -26,7 +26,6 @@ import { UiPrefsStore } from '../../../core/ui-prefs.store';
 import { I18nService } from '../../../i18n/i18n.service';
 import { safetyLegend } from './safety-legend';
 
-/** How long the copy glyph shows "copied" before it reverts. */
 const COPY_FEEDBACK_MS = 1500;
 
 /**
@@ -487,21 +486,9 @@ export class ToolPartComponent {
   readonly t = this.i18n.t.bind(this.i18n);
 
   readonly part = input.required<Part>();
-  /**
-   * Ordinal of this tool call within its message. No longer affects the
-   * default open state (F6-1b: every call starts collapsed) - kept for
-   * numbering/debugging and to stay a stable input for callers.
-   */
   readonly toolIndex = input(-1);
-  /** Task name/ID → childSessionID map, passed down from the chat view. */
   readonly taskLinks = input<Map<string, string>>(new Map());
 
-  /**
-   * Default open state (F6-1b): every call starts collapsed unless the
-   * "expand tool calls by default" preference is on, in which case every
-   * call starts expanded. A user toggle overrides the default until the
-   * preference changes.
-   */
   readonly detailsOpen = linkedSignal(() => this.prefs.expandToolCallsByDefault());
 
   private readonly toolPart = computed(() => this.part() as ToolPart);
@@ -509,22 +496,12 @@ export class ToolPartComponent {
 
   readonly name = computed(() => this.toolPart().name);
   readonly kind = computed(() => this.state().state);
-  /** True for the sub-agent delegation tool (`task`). */
   readonly isTask = computed(() => this.toolPart().name === 'task');
-  /** True for the parallel fan-out tool (`fleet`). */
   readonly isFleet = computed(() => this.toolPart().name === 'fleet');
 
-  /**
-   * WP-DELEGATION: the child task(s) this call spawned, while it is still
-   * running. A `task` call is matched by its `name`/`prompt` arguments; a
-   * `fleet` call (one per turn, never parallel) shows every live child.
-   */
   readonly liveChildren = computed<LiveTaskEntry[]>(() => {
     const sessionID = this.session.meta()?.id;
     if (this.isTask()) {
-      // A background `task` call completes at once while its child keeps
-      // running: follow the child (by the returned taskID, else by the
-      // call's name/prompt) for as long as it is queued/running.
       const structured = this.completed()?.structured as TaskLink | undefined;
       const byId = structured?.taskID ? this.liveTasks.byTaskID(structured.taskID) : null;
       const match =
@@ -539,14 +516,11 @@ export class ToolPartComponent {
       return [];
     }
     if (this.isFleet() || this.name() === 'task_wait') {
-      // One fleet call per turn (never parallel) / a blocking wait: every
-      // live child of this session belongs to it.
       return sessionID ? this.liveTasks.liveForSession(sessionID) : [];
     }
     return [];
   });
 
-  /** Display name for the delegated task (from structured metadata or input). */
   readonly taskName = computed(() => {
     const completed = this.completed();
     const structured = completed?.structured as TaskLink | undefined;
@@ -565,25 +539,18 @@ export class ToolPartComponent {
     return structured?.agent ?? 'code';
   });
 
-  /** Child session ID for a task link (from structured metadata or the parent map). */
   readonly taskLink = computed<string | null>(() => {
     const completed = this.completed();
     const structured = completed?.structured as TaskLink | undefined;
     if (structured?.childSessionID) {
       return structured.childSessionID;
     }
-    // Fall back to the parent-provided name→id map.
     const name = this.taskName();
     return this.taskLinks().get(name) ?? null;
   });
 
-  /**
-   * The child link for the bar's navigational affordance. Only non-null
-   * for `task` calls (not `fleet`) with a resolved child session id.
-   */
   readonly childLink = computed<string | null>(() => (this.isTask() ? this.taskLink() : null));
 
-  /** `path` argument, shown as the diff block's title when present. */
   readonly filePath = computed(() => {
     const input = this.state().input as Record<string, unknown> | undefined;
     const path = input?.['path'] ?? input?.['file'] ?? input?.['file_path'];
@@ -598,14 +565,11 @@ export class ToolPartComponent {
   readonly safety = computed<SafetyCategory>(() =>
     safetyCategory(this.toolPart(), (name) => this.toolSafety.categoryOf(name)),
   );
-  /** "<category label> · <legend>" tooltip on the dot. */
   readonly safetyTitle = computed(() => safetyLegend(this.t, this.safety()));
 
   readonly inputText = computed(() => prettyJson(this.state().input));
   readonly summary = computed(() => toolCallPreview(this.name(), this.state().input));
-  /** RUNNING/COMPLETED/FAILED (uppercased by CSS) - `error` reads as "failed". */
   readonly stateLabel = computed(() => (this.kind() === 'error' ? 'failed' : this.kind()));
-  /** Appended to the collapsed preview once a call has completed, e.g. " · 1.2 kB". */
   readonly sizeSuffix = computed(() => {
     const bytes = this.outputText().length;
     return this.kind() === 'completed' && bytes > 0 ? ` · ${formatBytes(bytes)}` : '';
@@ -621,19 +585,14 @@ export class ToolPartComponent {
   readonly isExternal = computed(() => !!(this.toolPart() as ToolPart).external);
   readonly outputText = computed(() => this.completed()?.output ?? '');
   readonly errorText = computed(() => this.failed()?.error ?? '');
-  /** F9-11: `errorText`, escaped and with any bare http(s) URL linkified -
-   *  plain text, no markdown (it is a raw tool/engine error message). */
   readonly errorHtml = computed(() => escapeAndLinkify(this.errorText()));
 
-  /** Which copy button was just used ("copied" glyph until the timer resets it). */
   readonly copiedKind = signal<'input' | 'output' | null>(null);
-  /** Raw shell command of a `bash` call ('' for any other tool). */
   private readonly commandText = computed(() => {
     const input = this.state().input as Record<string, unknown> | undefined;
     const command = input?.['command'];
     return this.name() === 'bash' && typeof command === 'string' ? command : '';
   });
-  /** What the arguments' copy button copies: the raw command, else the args JSON. */
   readonly inputCopyText = computed(() => this.commandText() || this.inputText());
   readonly inputCopyLabel = computed(() =>
     this.commandText() ? this.t('ctx.copyCommand') : this.t('ctx.copyToolInput'),
@@ -652,7 +611,6 @@ export class ToolPartComponent {
     });
   }
 
-  /** Copy `text` (the raw string, never the highlighted DOM) and flash the glyph. */
   async copy(kind: 'input' | 'output', text: string): Promise<void> {
     const ok = await this.menus.copyText(text);
     if (!ok || this.destroyed) {
@@ -668,7 +626,6 @@ export class ToolPartComponent {
     }, COPY_FEEDBACK_MS);
   }
 
-  /** Payload for the `chat.tool` context menu (copy output / input). */
   readonly toolMenuData = computed<ChatToolPayload>(() => ({
     toolName: this.name(),
     title: this.summary(),

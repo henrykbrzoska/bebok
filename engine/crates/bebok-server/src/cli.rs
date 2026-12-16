@@ -1,38 +1,14 @@
-//! Command-line surface of the engine binary: the bind spec
-//! (`--host` / `--port` / `--addr` / `--token` + env fallbacks) and the
-//! `cli-hook` subcommand a CLI provider's hooks call.
-//!
-//! `bebok-server cli-hook <pre|post|stop>`
-//! --------------------------------------
-//! Reads the hook JSON from **stdin**, POSTs it to
-//! `$BEBOK_HOOK_URL/<event>` with `Authorization: Bearer $BEBOK_HOOK_TOKEN`
-//! and prints the engine's answer on **stdout** — that is exactly the shape a
-//! Claude Code command hook speaks. The binary path in the generated profile is
-//! `std::env::current_exe()`, so a bundled sidecar and a `cargo run` both work.
-//!
-//! Fail-closed: if the engine cannot be reached (or the environment is not set)
-//! the hook answers `deny` for `pre` and exits non-zero for `post`/`stop`.
-//! It never silently allows a tool call it could not gate.
-
 /// Bind settings from CLI flags / env, resolved by the caller.
 #[derive(Debug)]
 pub struct BindSpec {
     pub host: std::net::IpAddr,
     pub port: u16,
-    /// When `true`, the engine runs in *hub* mode: sessions created with an
-    /// empty `directory` are rooted at `data_dir/global/` (the `__global__`
-    /// instance) instead of resolving to the current working directory.
     pub global: bool,
-    /// Explicit `--token` flag value: takes highest precedence for auth
-    /// (`--token` > `BEBOK_TOKEN` > token file > memory-only random).
     pub token: Option<String>,
 }
 
 /// Parse `--host`, `--port` (or `--addr`), `--token`, `--global` CLI flags;
 /// unknown flags are errors.
-///
-/// Port precedence: `--port` flag > `BEBOK_PORT` env > `8787`.
-/// Token precedence: `--token` flag > `BEBOK_TOKEN` env > token file > random.
 pub fn parse_cli(args: &[String]) -> anyhow::Result<BindSpec> {
     let mut host: Option<std::net::IpAddr> = None;
     let mut port: Option<u16> = None;
@@ -80,21 +56,19 @@ pub fn parse_cli(args: &[String]) -> anyhow::Result<BindSpec> {
         }
     }
 
-    // Precedence: explicit `--addr`/`--host`/`--port` flags override BEBOK_ADDR.
-    if let Some(a) = addr {
-        // Only used when neither host nor port was passed explicitly.
-        if host.is_none() && port.is_none() {
-            let parsed: std::net::SocketAddr = a.parse()?;
-            return Ok(BindSpec {
-                host: parsed.ip(),
-                port: parsed.port(),
-                global,
-                token,
-            });
-        }
+    if let Some(a) = addr
+        && host.is_none()
+        && port.is_none()
+    {
+        let parsed: std::net::SocketAddr = a.parse()?;
+        return Ok(BindSpec {
+            host: parsed.ip(),
+            port: parsed.port(),
+            global,
+            token,
+        });
     }
 
-    // Port fallback: `--port` > `BEBOK_PORT` env > 8787.
     let resolved_port = match port {
         Some(p) => p,
         None => {
@@ -126,14 +100,12 @@ pub fn parse_cli(args: &[String]) -> anyhow::Result<BindSpec> {
 }
 
 /// Hook events a CLI provider may ask for.
-pub const HOOK_EVENTS: &[&str] = &["pre", "post", "stop"];
+pub const HOOK_EVENTS: &[&str] = &["pre", "post", "stop", "ask", "delegate"];
 
 /// What a hook run produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HookOutcome {
-    /// Print this on stdout and exit 0 (a decision the CLI understands).
     Printed(String),
-    /// Fail: message for stderr, exit code.
     Failed(i32, String),
 }
 
@@ -150,9 +122,6 @@ pub fn hook_deny(reason: &str) -> String {
 }
 
 /// One hook round-trip, with the environment injected so it is testable.
-///
-/// `url` is the engine base for this session (`$BEBOK_HOOK_URL`, e.g.
-/// `http://127.0.0.1:8787/cli-hook/<session-id>`), `token` the turn token.
 pub async fn hook_request(
     event: &str,
     body: &str,
@@ -176,8 +145,6 @@ pub async fn hook_request(
     };
 
     let endpoint = format!("{}/{event}", url.trim_end_matches('/'));
-    // The engine answers a `pre` hook well before the CLI's own hook timeout;
-    // the client timeout only needs to be a little more patient than that.
     let budget = if event == "pre" { 600 } else { 30 };
     let client = match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(budget))
@@ -213,9 +180,6 @@ pub async fn hook_request(
     }
 }
 
-/// Fail-closed answer: `deny` JSON for `pre` (the CLI blocks the call),
-/// non-zero exit for `post`/`stop` (there is no decision to return, but the
-/// failure must not look like success).
 fn unreachable_engine(event: &str, reason: &str) -> HookOutcome {
     if event == "pre" {
         HookOutcome::Printed(hook_deny(&format!(
@@ -226,11 +190,6 @@ fn unreachable_engine(event: &str, reason: &str) -> HookOutcome {
     }
 }
 
-/// The turn token: `BEBOK_HOOK_TOKEN`, or the contents of the file named by
-/// `BEBOK_HOOK_TOKEN_FILE`. A long-lived CLI (`extra.persistent`) keeps the
-/// environment it was started with, so the engine rewrites that file at every
-/// turn start and empties it at the turn end: an empty file is no token, and
-/// the hook fails closed.
 pub(crate) fn hook_token_from_env() -> Option<String> {
     if let Some(token) = std::env::var("BEBOK_HOOK_TOKEN")
         .ok()
@@ -246,16 +205,11 @@ pub(crate) fn hook_token_from_env() -> Option<String> {
 }
 
 /// `bebok-server cli-hook <event>`: read stdin, call the engine, print/write.
-///
-/// Returns the process exit code. stdout carries only the hook decision, so
-/// everything diagnostic goes to stderr.
 pub async fn run_hook(event: &str) -> i32 {
     use std::io::Read as _;
 
     let url = std::env::var("BEBOK_HOOK_URL").ok();
     let token = hook_token_from_env();
-    // Validate the event before touching stdin: a misconfigured profile must
-    // fail fast instead of hanging on an empty pipe.
     if !HOOK_EVENTS.contains(&event) {
         eprintln!(
             "bebok hook: unknown event '{event}' (expected one of {})",
@@ -270,7 +224,6 @@ pub async fn run_hook(event: &str) -> i32 {
             .unwrap_or_default()
             .is_empty()
     {
-        // No engine address/token: fail closed without blocking on stdin.
         return match unreachable_engine(event, "BEBOK_HOOK_URL/BEBOK_HOOK_TOKEN is not set") {
             HookOutcome::Printed(text) => {
                 println!("{text}");
@@ -333,7 +286,7 @@ mod hook_tests {
 
     #[tokio::test]
     async fn missing_environment_fails_post_and_stop() {
-        for event in ["post", "stop"] {
+        for event in ["post", "stop", "ask", "delegate"] {
             let outcome = hook_request(event, "{}", None, Some("t")).await;
             assert!(
                 matches!(outcome, HookOutcome::Failed(2, _)),
@@ -344,7 +297,6 @@ mod hook_tests {
 
     #[tokio::test]
     async fn unreachable_engine_denies_a_pre_hook() {
-        // Port 1 on loopback: nothing listens, so the request fails fast.
         let outcome = hook_request(
             "pre",
             r#"{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}"#,
@@ -368,11 +320,6 @@ mod hook_tests {
 #[cfg(test)]
 mod tests {
 
-    /// All tests in this module observe the same process-global
-    /// environment (`BEBOK_PORT` / `BEBOK_TOKEN`), while the test runner
-    /// is multi-threaded: serialize them so one test's `set_var` cannot
-    /// land inside another test's parse. Poisoning is ignored so a single
-    /// failing test doesn't cascade into the rest.
     fn env_guard() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
         LOCK.lock().unwrap_or_else(|e| e.into_inner())

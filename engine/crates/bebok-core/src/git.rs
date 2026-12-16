@@ -1,21 +1,3 @@
-//! Git CLI helpers (WP-GIT / F6-14, F6-15): repository probing for
-//! `GET /projects/{id}/git` and worktree-backed sessions.
-//!
-//! Everything shells out to the `git` executable via `tokio::process::Command`
-//! (never `git2`/libgit2). Arguments are always passed as separate elements,
-//! never a single shell-quoted string, so the same code runs on Windows and
-//! Unix. Every invocation has a hard timeout and is killed on drop; a missing
-//! binary, a non-repo directory, a detached HEAD or a missing remote all
-//! degrade to `None`/`false` answers instead of errors.
-//!
-//! Worktrees created for sessions live under `<root>/.bebok/worktrees/<branch>`
-//! (built with `Path::join`, never string concatenation). `.bebok/.gitignore`
-//! is written (if missing) so the directory never shows up in `git status`.
-//!
-//! `change_tracking.rs` (WP-CHANGES) keeps its own private one-shot `git()`
-//! runner for HEAD lookups; this module is the shared, public surface for
-//! everything else and intentionally mirrors that helper's shape.
-
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -30,8 +12,6 @@ pub const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Path segments below the project root that hold session worktrees.
 pub const WORKTREES_SUBDIR: [&str; 2] = [".bebok", "worktrees"];
 
-/// `.bebok/` segment (shared parent of worktrees and plugin slots in
-/// `<root>/.bebok/.gitignore`).
 const PLUGINS_SLOT_PARENT: &str = ".bebok";
 /// Gitignore entry hiding local plugin checkout slots while keeping
 /// `plugins/*.json` declarations committable (directory-only pattern).
@@ -46,7 +26,6 @@ pub struct GitOutput {
 }
 
 impl GitOutput {
-    /// Trimmed stdout when the command succeeded, else `None`.
     pub fn ok_line(&self) -> Option<String> {
         if !self.success {
             return None;
@@ -59,17 +38,11 @@ impl GitOutput {
 /// Failure of a git-backed operation, mapped to HTTP codes by the route layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GitError {
-    /// `git` is not on `PATH` (or failed to spawn / timed out).
     Unavailable,
-    /// The directory is not inside a git work tree.
     NotRepo(String),
-    /// Caller input rejected before anything was run (bad branch, bad path).
     InvalidInput(String),
-    /// `git` ran and reported a failure (`stderr` attached).
     Failed(String),
-    /// Credential / authentication failure on a remote operation.
     AuthFailed(String),
-    /// Filesystem failure around the git call.
     Io(String),
 }
 
@@ -98,21 +71,12 @@ impl From<GitError> for crate::error::CoreError {
     }
 }
 
-// ---------------------------------------------------------------------------
-// runner
-// ---------------------------------------------------------------------------
-
 /// Run `git <args>` in `cwd` with the standard short timeout. `None` when the
 /// executable is missing, fails to spawn, or exceeds [`GIT_TIMEOUT`] (the
-/// child is killed). A non-zero exit is *not* `None` — inspect
-/// [`GitOutput::success`].
 pub async fn run(cwd: &Path, args: &[&str]) -> Option<GitOutput> {
     run_timeout(cwd, args, GIT_TIMEOUT).await
 }
 
-/// Run `git <args>` in `cwd` with an explicit timeout. The public [`run`]
-/// delegates to this with [`GIT_TIMEOUT`]; network-heavy ops (clone/fetch/pull/
-/// push) use a longer timeout via [`exec_net`].
 pub(crate) async fn run_timeout(cwd: &Path, args: &[&str], timeout: Duration) -> Option<GitOutput> {
     let mut cmd = tokio::process::Command::new("git");
     cmd.args(args)
@@ -158,24 +122,15 @@ pub async fn git_available() -> bool {
         .is_some_and(|out| out.success)
 }
 
-// ---------------------------------------------------------------------------
-// F6-14: repository probe
-// ---------------------------------------------------------------------------
-
 /// `GET /projects/{id}/git` payload. `is_repo == false` leaves every other
 /// field at its null/zero default (missing git binary included).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct GitInfo {
     pub is_repo: bool,
-    /// `git rev-parse --show-toplevel`, as reported by git (forward slashes).
     pub root: Option<String>,
-    /// `git rev-parse --abbrev-ref HEAD`; `None` on a detached HEAD.
     pub branch: Option<String>,
-    /// `git remote get-url origin`; `None` when there is no `origin`.
     pub remote_url: Option<String>,
-    /// `remote_url` points at `github.com`.
     pub is_github: bool,
-    /// Number of `git status --porcelain` lines (staged, unstaged, untracked).
     pub dirty_count: Option<usize>,
 }
 
@@ -196,7 +151,6 @@ pub async fn inspect(dir: &Path) -> GitInfo {
     let branch = run(dir, &["rev-parse", "--abbrev-ref", "HEAD"])
         .await
         .and_then(|out| out.ok_line())
-        // A detached HEAD prints literally `HEAD`.
         .filter(|b| b != "HEAD");
     let remote_url = run(dir, &["remote", "get-url", "origin"])
         .await
@@ -217,10 +171,6 @@ pub async fn inspect(dir: &Path) -> GitInfo {
         dirty_count,
     }
 }
-
-// ---------------------------------------------------------------------------
-// Git panel (read ops): status / log / branches / show
-// ---------------------------------------------------------------------------
 
 /// One file row of `git status --porcelain=v1`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -243,14 +193,11 @@ pub struct GitStatus {
     pub files: Vec<GitFileStatus>,
 }
 
-/// Parse `git status --porcelain=v1 -b` output (without `-z`).
 fn parse_status_porcelain(text: &str) -> GitStatus {
     let mut status = GitStatus::default();
     let mut pending_rename: Option<String> = None;
     for line in text.lines() {
         if let Some(header) = line.strip_prefix("## ") {
-            // `## main...origin/main [ahead 1, behind 2]`,
-            // `## HEAD (no branch)`, `## No commits yet on main`.
             if let Some(rest) = header.strip_prefix("No commits yet on ") {
                 status.branch = Some(rest.split_whitespace().next().unwrap_or(rest).to_string());
             } else if header.starts_with("HEAD (no branch)") {
@@ -283,7 +230,6 @@ fn parse_status_porcelain(text: &str) -> GitStatus {
         if path.is_empty() {
             continue;
         }
-        // Renames: `R  new <- old` in non-`-z` porcelain.
         if x == 'R' || y == 'R' {
             if let Some((new, old)) = path.split_once(" <- ") {
                 status.files.push(GitFileStatus {
@@ -317,7 +263,6 @@ fn parse_status_porcelain(text: &str) -> GitStatus {
 }
 
 /// `git status` for `dir`: branch, ahead/behind, per-file rows.
-/// No upstream -> ahead/behind 0. Non-repo -> `NotRepo`.
 pub async fn status(dir: &Path) -> Result<GitStatus, GitError> {
     if !dir.is_dir() {
         return Err(GitError::NotRepo(dir.display().to_string()));
@@ -332,8 +277,6 @@ pub async fn status(dir: &Path) -> Result<GitStatus, GitError> {
         return Err(GitError::NotRepo(dir.display().to_string()));
     }
     let mut status = parse_status_porcelain(&out.stdout);
-    // Fall back to rev-list when the header carried no ahead/behind info
-    // (older git, or unusual upstream configs).
     if status.ahead == 0
         && status.behind == 0
         && let Some(counts) = run(dir, &["rev-list", "--left-right", "--count", "@{u}...HEAD"])
@@ -345,7 +288,6 @@ pub async fn status(dir: &Path) -> Result<GitStatus, GitError> {
                 Some((a, b))
             })
     {
-        // rev-list prints `behind ahead` for `@{u}...HEAD` order.
         status.behind = counts.0;
         status.ahead = counts.1;
     }
@@ -366,7 +308,6 @@ pub struct GitLogEntry {
     pub refs: Vec<String>,
 }
 
-/// Reject anything that is not a safe relative path for `git log -- <path>`.
 fn validate_rel_path(path: &str) -> Result<(), GitError> {
     let bad = |m: &str| Err(GitError::InvalidInput(format!("invalid path: {m}")));
     if path.is_empty() || path.len() > 1024 {
@@ -378,7 +319,6 @@ fn validate_rel_path(path: &str) -> Result<(), GitError> {
     if path.contains("..") || path.chars().any(char::is_whitespace) {
         return bad("must not contain '..' or whitespace");
     }
-    // Windows drive / UNC prefixes.
     if path.len() >= 2 && path.as_bytes()[1] == b':' {
         return bad("absolute paths are not allowed");
     }
@@ -418,14 +358,12 @@ pub async fn log(
     let owned;
     if let Some(p) = path {
         owned = p.to_string();
-        // Follow renames so a file's history survives `git mv`.
         args.push("--follow");
         args.push("--");
         args.push(&owned);
     }
     let out = run(dir, &args).await.ok_or(GitError::Unavailable)?;
     if !out.success {
-        // `your current branch does not have any commits yet` -> empty.
         if out.stderr.contains("does not have any commits yet")
             || out.stderr.contains("unknown revision")
         {
@@ -620,12 +558,7 @@ pub async fn show(dir: &Path, rev: &str) -> Result<GitShow, GitError> {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Per-file read ops: diff hunks, blame
-// ---------------------------------------------------------------------------
-
 /// One unified-diff hunk header `@@ -old_start,old_lines +new_start,new_lines @@`.
-/// An omitted count means 1 (git prints `@@ -3 +3 @@` for single-line hunks).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Hunk {
     pub old_start: usize,
@@ -638,7 +571,6 @@ pub struct Hunk {
 /// carry information and no context lines are returned.
 pub type Hunks = Vec<Hunk>;
 
-/// Parse one `@@ -a,b +c,d @@ ...` header line.
 fn parse_hunk_header(line: &str) -> Option<Hunk> {
     let rest = line.strip_prefix("@@ ")?;
     let mut parts = rest.split_whitespace();
@@ -669,7 +601,6 @@ fn parse_hunks(diff: &str) -> Hunks {
 
 /// Hunks of `path` against `rev` (default `HEAD`), working tree on the other
 /// side. An untracked file falls back to `diff --no-index /dev/null <path>`,
-/// so every line shows up as added.
 pub async fn diff_file(dir: &Path, path: &str, rev: Option<&str>) -> Result<Hunks, GitError> {
     ensure_repo(dir).await?;
     validate_pathspec(path)?;
@@ -697,8 +628,6 @@ pub async fn diff_file(dir: &Path, path: &str, rev: Option<&str>) -> Result<Hunk
         )
         .await?
     } else {
-        // `--no-index` exits 1 whenever the files differ, which is the normal
-        // case here; only empty stdout plus stderr means a real failure.
         let out = run(
             dir,
             &[
@@ -724,7 +653,6 @@ pub async fn diff_file(dir: &Path, path: &str, rev: Option<&str>) -> Result<Hunk
 /// One line of `git blame --line-porcelain` output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BlameLine {
-    /// 1-based line number in the blamed revision (or working tree).
     pub line: usize,
     pub hash: String,
     pub author: String,
@@ -734,9 +662,6 @@ pub struct BlameLine {
     pub content: String,
 }
 
-/// Parse `--line-porcelain` output: each line starts with a
-/// `<hash> <orig> <final> [count]` header, carries full metadata, and ends
-/// with the source text prefixed by a tab.
 fn parse_blame_porcelain(text: &str) -> Vec<BlameLine> {
     let mut out = Vec::new();
     let mut cur: Option<BlameLine> = None;
@@ -753,7 +678,6 @@ fn parse_blame_porcelain(text: &str) -> Vec<BlameLine> {
         let is_header = (first.len() == 40 || first.len() == 64)
             && first.bytes().all(|b| b.is_ascii_hexdigit());
         if is_header {
-            // Skip the original line number, keep the final one.
             let line = fields.nth(1).and_then(|n| n.parse().ok()).unwrap_or(0);
             cur = Some(BlameLine {
                 line,
@@ -816,9 +740,6 @@ pub struct FileContent {
 
 /// Content of `path` at `rev` (default `HEAD`), read with `git cat-file blob`
 /// from `<rev>:./<path>` so it is relative to `dir` like the other per-file
-/// ops and skips textconv / smudge filters. A missing path is `exists: false`,
-/// not an error. Binary blobs and blobs over [`FILE_CONTENT_MAX_BYTES`] are
-/// rejected with `InvalidInput`.
 pub async fn file_content(
     dir: &Path,
     path: &str,
@@ -858,7 +779,6 @@ pub async fn file_content(
         .await
         .ok_or(GitError::Unavailable)?;
     if !out.success {
-        // Size resolved but it is not a blob (a directory / tree at this path).
         return Ok(missing);
     }
     if out.stdout.contains('\0') {
@@ -888,34 +808,15 @@ pub fn validate_ref_public(rev: &str) -> Result<(), GitError> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Git panel (write ops): stage / commit / reset / stash / checkout /
-// branch / cherry-pick / conflicts
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Repository discovery: the registered project root is not always the repo
-// root (e.g. project `~/site` with the repo in `~/site/htdocs/.git`).
-// ---------------------------------------------------------------------------
-
-/// `dir/.git` exists (a directory, or a file for worktrees / submodules).
 fn has_dot_git(dir: &Path) -> bool {
     dir.join(".git").exists()
 }
 
-/// Directories never scanned for nested repos (big, vendored or ours).
 const NESTED_REPO_SKIP: &[&str] = &["node_modules", "vendor", "target", "dist", "build"];
 
-/// How deep below the project root [`project_repo_dir`] looks for a `.git`.
 const NESTED_REPO_DEPTH: usize = 2;
 
 /// Directory to run project-wide git commands in (status, branches, log, ...).
-///
-/// - `root` itself, or any of its ancestors, holds `.git` -> `root` (git finds
-///   the repo by walking up, as before).
-/// - otherwise the shallowest nested repo within [`NESTED_REPO_DEPTH`] levels
-///   (alphabetical among equals), e.g. `root/htdocs`.
-/// - nothing found -> `root` (callers then report `NotRepo` as before).
 pub fn project_repo_dir(root: &Path) -> PathBuf {
     if root.ancestors().any(has_dot_git) {
         return root.to_path_buf();
@@ -950,10 +851,6 @@ pub fn project_repo_dir(root: &Path) -> PathBuf {
 
 /// Repo directory for a file-scoped op on `rel` (relative to `root`) and the
 /// path rewritten relative to that directory. Walks up from the file's
-/// directory towards `root` and stops at the first `.git`, so a nested repo
-/// (`root/htdocs/.git`) wins over the project root. No nested `.git` ->
-/// `(root, rel)` unchanged. An invalid `rel` is passed through untouched so
-/// the op's own validation reports it.
 pub fn file_repo_dir(root: &Path, rel: &str) -> (PathBuf, String) {
     let unchanged = || (root.to_path_buf(), rel.to_string());
     let rel_path = Path::new(rel);
@@ -982,7 +879,6 @@ pub fn file_repo_dir(root: &Path, rel: &str) -> (PathBuf, String) {
                 return unchanged();
             };
             let inner = inner.to_string_lossy().replace('\\', "/");
-            // `rel` was the repo dir itself -> the whole repo.
             let inner = if inner.is_empty() {
                 ".".to_string()
             } else {
@@ -994,8 +890,6 @@ pub fn file_repo_dir(root: &Path, rel: &str) -> (PathBuf, String) {
     unchanged()
 }
 
-/// Shared prelude for every mutating op: the directory exists and is a git
-/// work tree. Returns `NotRepo` otherwise (never `Failed`).
 async fn ensure_repo(dir: &Path) -> Result<(), GitError> {
     if !dir.is_dir() {
         return Err(GitError::NotRepo(dir.display().to_string()));
@@ -1009,8 +903,6 @@ async fn ensure_repo(dir: &Path) -> Result<(), GitError> {
     Ok(())
 }
 
-/// Run `git <args>` in `dir`; `None` (missing binary) -> `Unavailable`,
-/// non-zero exit -> `Failed` with git's message.
 async fn exec(dir: &Path, args: &[&str]) -> Result<GitOutput, GitError> {
     let out = run(dir, args).await.ok_or(GitError::Unavailable)?;
     if !out.success {
@@ -1021,7 +913,6 @@ async fn exec(dir: &Path, args: &[&str]) -> Result<GitOutput, GitError> {
 
 /// A caller-supplied path for stage/unstage: a relative path, never an
 /// option, absolute path or parent traversal. Whitespace is allowed (file
-/// names may contain spaces); the value is always passed after `--`.
 pub fn validate_pathspec(path: &str) -> Result<(), GitError> {
     let bad = |m: &str| Err(GitError::InvalidInput(format!("invalid path: {m}")));
     if path.is_empty() || path.len() > 1024 || path.contains('\0') {
@@ -1077,7 +968,6 @@ pub async fn unstage(dir: &Path, paths: &[String]) -> Result<(), GitError> {
 }
 
 /// `git commit [-q --amend] -m <message>`; returns the new `HEAD` hash.
-/// Empty messages are rejected before git runs.
 pub async fn commit(dir: &Path, message: &str, amend: bool) -> Result<String, GitError> {
     ensure_repo(dir).await?;
     let message = message.trim();
@@ -1295,10 +1185,6 @@ pub async fn conflicts(dir: &Path) -> Result<Vec<GitConflict>, GitError> {
         .collect())
 }
 
-// ---------------------------------------------------------------------------
-// F6-15: worktrees
-// ---------------------------------------------------------------------------
-
 /// `<root>/.bebok/worktrees`.
 pub fn worktrees_dir(root: &Path) -> PathBuf {
     WORKTREES_SUBDIR
@@ -1308,8 +1194,6 @@ pub fn worktrees_dir(root: &Path) -> PathBuf {
 
 /// Validate a branch name the client asked for. Beyond git's own ref rules,
 /// the name doubles as the worktree's relative path below `.bebok/worktrees`,
-/// so it must be a safe relative path: only `[A-Za-z0-9._/-]`, no empty or
-/// `.`/`..` segments, no leading `-`/`.`, no trailing `/` or `.lock`.
 pub fn validate_branch(branch: &str) -> Result<(), GitError> {
     let bad = |m: &str| Err(GitError::InvalidInput(format!("invalid branch name: {m}")));
     if branch.is_empty() {
@@ -1354,9 +1238,7 @@ pub fn worktree_path(root: &Path, branch: &str) -> Result<PathBuf, GitError> {
 /// A session directory recognised as a Bebok worktree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeInfo {
-    /// The project root that owns `.bebok/worktrees/`.
     pub root: PathBuf,
-    /// Branch name (path below `.bebok/worktrees`, `/`-joined).
     pub branch: String,
 }
 
@@ -1371,8 +1253,6 @@ pub fn worktree_info(directory: &Path) -> Option<WorktreeInfo> {
             _ => None,
         })
         .collect();
-    // Last occurrence wins, so a project that itself lives inside another
-    // project's worktree still resolves to the nearest owner.
     let index = (0..names.len().saturating_sub(2)).rev().find(|&i| {
         names[i] == Some(WORKTREES_SUBDIR[0]) && names[i + 1] == Some(WORKTREES_SUBDIR[1])
     })?;
@@ -1397,7 +1277,6 @@ pub fn is_worktree_of(directory: &Path, root: &Path) -> bool {
 
 /// Make sure `<root>/.bebok/.gitignore` ignores `worktrees/`. Written only
 /// when missing (or when it lacks the entry) - the project's own top-level
-/// `.gitignore` is never touched, because that is the user's file.
 pub fn ensure_worktrees_ignored(root: &Path) -> Result<(), GitError> {
     let dot_bebok = root.join(WORKTREES_SUBDIR[0]);
     std::fs::create_dir_all(&dot_bebok).map_err(|e| GitError::Io(e.to_string()))?;
@@ -1425,12 +1304,6 @@ pub fn ensure_worktrees_ignored(root: &Path) -> Result<(), GitError> {
 
 /// Make sure `<root>/.bebok/.gitignore` ignores plugin slot directories
 /// (`plugins/*/`). Plugin *declarations* (`<root>/.bebok/plugins/*.json`)
-/// stay committable — only the per-plugin slot directories
-/// (`<root>/.bebok/plugins/<name>/`, e.g. the `bebok-index` checkout) are
-/// ignored, hence the trailing-slash directory pattern with a wildcard
-/// instead of ignoring `plugins/` outright. Written only when missing (or
-/// when it lacks the entry) - the project's own top-level `.gitignore` is
-/// never touched, because that is the user's file.
 pub fn ensure_plugin_slots_ignored(root: &Path) -> Result<(), GitError> {
     let dot_bebok = root.join(PLUGINS_SLOT_PARENT);
     std::fs::create_dir_all(&dot_bebok).map_err(|e| GitError::Io(e.to_string()))?;
@@ -1460,13 +1333,6 @@ pub fn ensure_plugin_slots_ignored(root: &Path) -> Result<(), GitError> {
 }
 
 /// Create `<root>/.bebok/worktrees/<branch>` with `git worktree add`.
-///
-/// A branch that already exists locally is checked out as-is (`base` is
-/// ignored); otherwise it is created from `base` (default: the current
-/// `HEAD`). The worktree's `.bebok/` is seeded with the project's own
-/// `.bebok/` files (agents, skills, ...) that are not already present, so
-/// gitignored project files still apply inside the worktree.
-/// Returns the worktree path (not yet normalised).
 pub async fn add_worktree(
     root: &Path,
     branch: &str,
@@ -1518,7 +1384,6 @@ pub async fn add_worktree(
 
 /// Validate `path` as a worktree of `root` that is safe to remove: it must
 /// resolve to a location strictly below `<root>/.bebok/worktrees` (so this can
-/// never become an arbitrary `rm -rf`). Returns the normalised path.
 pub fn validate_worktree_removal(root: &Path, path: &Path) -> Result<PathBuf, GitError> {
     if !path.is_absolute() {
         return Err(GitError::InvalidInput(
@@ -1530,10 +1395,6 @@ pub fn validate_worktree_removal(root: &Path, path: &Path) -> Result<PathBuf, Gi
             "worktree path must not contain '..'".to_string(),
         ));
     }
-    // Normalise both sides (canonical when they exist, verbatim prefix
-    // stripped) so symlinks and Windows case / 8.3 spellings cannot sneak a
-    // foreign path in; the raw comparison covers a worktree directory that is
-    // already gone from disk.
     let resolved = PathBuf::from(normalize_path(path));
     let resolved_root = PathBuf::from(normalize_path(root));
     if !(is_worktree_of(&resolved, &resolved_root) || is_worktree_of(path, root)) {
@@ -1546,34 +1407,22 @@ pub fn validate_worktree_removal(root: &Path, path: &Path) -> Result<PathBuf, Gi
 }
 
 /// `git worktree remove --force <path>` after [`validate_worktree_removal`].
-/// `--force` because the user has explicitly confirmed removal of a worktree
-/// whose session is already gone; the branch itself is kept. A path that git
-/// no longer knows (already pruned) is removed from disk directly.
 pub async fn remove_worktree(root: &Path, path: &Path) -> Result<PathBuf, GitError> {
     let resolved = validate_worktree_removal(root, path)?;
     let path_arg = resolved.to_string_lossy().to_string();
     let out = run(root, &["worktree", "remove", "--force", &path_arg])
         .await
         .ok_or(GitError::Unavailable)?;
-    // A failure for a path git no longer knows (already pruned) is fine: the
-    // directory is removed from disk below.
     if !out.success && resolved.exists() {
         return Err(GitError::Failed(stderr_summary(&out)));
     }
     if resolved.exists() {
         std::fs::remove_dir_all(&resolved).map_err(|e| GitError::Io(e.to_string()))?;
     }
-    // Drop stale administrative entries git may have left behind.
     let _ = run(root, &["worktree", "prune"]).await;
     Ok(resolved)
 }
 
-// ---------------------------------------------------------------------------
-// helpers
-// ---------------------------------------------------------------------------
-
-/// `base` must look like a ref/commit-ish, never an option (`-x`) or a path
-/// with parent traversal - it is passed verbatim to `git worktree add`.
 fn validate_ref(base: &str) -> Result<(), GitError> {
     let trimmed = base.trim();
     if trimmed.is_empty() {
@@ -1603,9 +1452,6 @@ fn stderr_summary(out: &GitOutput) -> String {
     }
 }
 
-/// Copy `<root>/.bebok/*` (except `worktrees/` and `.gitignore`) into the new
-/// worktree's `.bebok/`, skipping files that already exist there (a tracked
-/// `.bebok/` wins). Best effort: failures are logged, never fatal.
 fn seed_bebok_dir(root: &Path, worktree: &Path) {
     let source = root.join(WORKTREES_SUBDIR[0]);
     if !source.is_dir() {
@@ -1675,9 +1521,6 @@ pub fn map_git_auth(stderr: &str) -> GitError {
     }
 }
 
-/// Path equality for owner checks: byte-exact on Unix, case-insensitive on
-/// Windows (both sides normally come from `normalize_path`, but a client may
-/// echo a differently-cased drive letter).
 fn same_path(a: &Path, b: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -1689,10 +1532,6 @@ fn same_path(a: &Path, b: &Path) -> bool {
         a == b
     }
 }
-
-// ---------------------------------------------------------------------------
-// Phase 3: remotes / sync / config / clone / tools / forge
-// ---------------------------------------------------------------------------
 
 /// One remote with its fetch URL.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1708,8 +1547,6 @@ pub enum ConfigScope {
     Local,
     Global,
 }
-
-// -- validators -------------------------------------------------------------
 
 pub fn validate_remote_name(name: &str) -> Result<(), GitError> {
     let bad = |m: &str| Err(GitError::InvalidInput(format!("invalid remote name: {m}")));
@@ -1735,9 +1572,6 @@ pub fn validate_remote_url(url: &str) -> Result<(), GitError> {
         return bad("local URLs are not allowed as remotes");
     }
     if let Some(at) = url.find('@') {
-        // Only the authority carries credentials: for `ssh://git@host` the
-        // scheme's own `:` sits before the `@` and must not count as a
-        // password separator.
         let start = url.find("://").map(|i| i + 3).unwrap_or(0).min(at);
         let authority = &url[start..at];
         if authority.contains(':') {
@@ -1826,8 +1660,6 @@ pub fn validate_refspec(s: &str) -> Result<(), GitError> {
     Ok(())
 }
 
-// -- remotes ---------------------------------------------------------------
-
 pub async fn remotes_list(dir: &Path) -> Result<Vec<RemoteInfo>, GitError> {
     ensure_repo(dir).await?;
     let out = exec(dir, &["remote", "-v"]).await?;
@@ -1891,8 +1723,6 @@ pub async fn remotes_push(dir: &Path, remote: &str, refspec: &str) -> Result<(),
     Ok(())
 }
 
-// -- config -----------------------------------------------------------------
-
 pub async fn config_get(dir: &Path, key: &str) -> Result<String, GitError> {
     ensure_repo(dir).await?;
     validate_config_key(key)?;
@@ -1931,8 +1761,6 @@ pub async fn config_set(
     Ok(())
 }
 
-// -- clone -----------------------------------------------------------------
-
 pub async fn clone(source: &str, dest: &str, branch: Option<&str>) -> Result<String, GitError> {
     validate_remote_url(source)?;
     validate_clone_dest(dest)?;
@@ -1954,15 +1782,10 @@ pub async fn clone(source: &str, dest: &str, branch: Option<&str>) -> Result<Str
     Ok(dest.trim().to_string())
 }
 
-// -- tools ------------------------------------------------------------------
-
 pub fn git_available_tools() -> Vec<String> {
     vec!["git".to_string()]
 }
 
-// -- forge -----------------------------------------------------------------
-
-/// One allowlist row: `<group> <action> <flag hints> <allowed --json fields>`.
 type ForgeAllow = (
     &'static str,
     &'static str,
@@ -2132,8 +1955,6 @@ pub async fn forge_glab(dir: &Path, args: &[String]) -> Result<String, GitError>
 mod tests {
     use super::*;
 
-    /// Throwaway directory under the OS temp dir (no drive letters or home
-    /// directory assumed); removed on drop.
     struct Fixture {
         base: PathBuf,
     }
@@ -2159,14 +1980,12 @@ mod tests {
         }
     }
 
-    /// Run `git <args>` in `cwd` and require success (test-only).
     async fn git_ok(cwd: &Path, args: &[&str]) -> GitOutput {
         let out = run(cwd, args).await.expect("git spawns");
         assert!(out.success, "git {args:?} failed: {}", out.stderr);
         out
     }
 
-    /// `git init` + identity + one commit on `main`, so `HEAD` resolves.
     async fn init_repo(dir: &Path) {
         git_ok(dir, &["init", "-q"]).await;
         git_ok(dir, &["symbolic-ref", "HEAD", "refs/heads/main"]).await;
@@ -2186,8 +2005,6 @@ mod tests {
             }
         };
     }
-
-    // -- pure helpers (no git needed) --------------------------------------
 
     #[test]
     fn parse_hunk_header_reads_counts_and_defaults() {
@@ -2308,7 +2125,6 @@ filename a.txt
         let repo = fx.dir("repo");
         init_repo(&repo).await;
 
-        // Uncommitted edit: HEAD still has the old text, the disk has the new.
         std::fs::write(repo.join("README.md"), "changed\n").unwrap();
         let at_head = file_content(&repo, "README.md", None).await.unwrap();
         assert_eq!(
@@ -2337,7 +2153,6 @@ filename a.txt
             .unwrap();
         assert_eq!(before.content, "hello\n");
 
-        // Untracked file: not in HEAD -> exists false, no error.
         std::fs::write(repo.join("new.txt"), "a\nb\n").unwrap();
         let untracked = file_content(&repo, "new.txt", None).await.unwrap();
         assert_eq!(
@@ -2348,7 +2163,6 @@ filename a.txt
             }
         );
 
-        // Binary blob committed to the repo is refused.
         std::fs::write(repo.join("bin.dat"), b"a\0b").unwrap();
         git_ok(&repo, &["add", "bin.dat"]).await;
         git_ok(&repo, &["commit", "-q", "-m", "bin"]).await;
@@ -2357,7 +2171,6 @@ filename a.txt
             Err(GitError::InvalidInput(_))
         ));
 
-        // Traversal, absolute paths and option-like revs are rejected.
         assert!(matches!(
             file_content(&repo, "../escape", None).await,
             Err(GitError::InvalidInput(_))
@@ -2395,9 +2208,7 @@ filename a.txt
         assert!(is_worktree_of(&wt, &root));
         assert!(!is_worktree_of(&root, &root));
         assert!(worktree_info(&root).is_none());
-        // The worktrees directory itself is not a worktree.
         assert!(worktree_info(&worktrees_dir(&root)).is_none());
-        // A different owner is not matched.
         assert!(!is_worktree_of(&wt, &std::env::temp_dir().join("other")));
     }
 
@@ -2409,11 +2220,8 @@ filename a.txt
         let file = root.join(".bebok").join(".gitignore");
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.lines().any(|l| l == "worktrees/"), "{text}");
-        // Idempotent.
         ensure_worktrees_ignored(&root).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
-        // An existing file without the entry gets it appended (no newline
-        // at the end of the existing content).
         std::fs::write(&file, "notes.md").unwrap();
         ensure_worktrees_ignored(&root).unwrap();
         let text = std::fs::read_to_string(&file).unwrap();
@@ -2426,7 +2234,6 @@ filename a.txt
         let fx = Fixture::new("plugin-slot");
         let repo = fx.dir("repo");
         init_repo(&repo).await;
-        // Slot dir + declaration file, as install_plugin leaves them.
         std::fs::create_dir_all(repo.join(".bebok").join("plugins").join("bebok-index")).unwrap();
         std::fs::write(
             repo.join(".bebok").join("plugins").join("bebok-index.json"),
@@ -2435,7 +2242,6 @@ filename a.txt
         .unwrap();
         ensure_plugin_slots_ignored(&repo).unwrap();
 
-        // `git check-ignore -q` exits 0 (ignored) vs 1 (not ignored).
         let slot = run(
             &repo,
             &["check-ignore", "-q", ".bebok/plugins/bebok-index/"],
@@ -2443,7 +2249,6 @@ filename a.txt
         .await
         .expect("git spawns");
         assert!(slot.success, "slot dir must be ignored");
-        // Also ignored when addressed without the trailing slash.
         let slot_bare = run(&repo, &["check-ignore", "-q", ".bebok/plugins/bebok-index"])
             .await
             .expect("git spawns");
@@ -2469,12 +2274,9 @@ filename a.txt
         assert!(
             validate_worktree_removal(&root, &worktrees_dir(&root).join("..").join("x")).is_err()
         );
-        // A genuine (even not-yet-existing) worktree path is accepted.
         let wt = worktrees_dir(&root).join("bebok").join("feat");
         assert!(validate_worktree_removal(&root, &wt).is_ok());
     }
-
-    // -- against a real temp repository ------------------------------------
 
     #[tokio::test]
     async fn inspect_reports_branch_remote_and_dirty_count() {
@@ -2512,7 +2314,6 @@ filename a.txt
         assert!(dirty.is_github);
         assert_eq!(dirty.dirty_count, Some(2));
 
-        // Detached HEAD -> no branch, still a repo.
         git_ok(&repo, &["checkout", "-q", "--detach"]).await;
         let detached = inspect(&repo).await;
         assert!(detached.is_repo);
@@ -2612,7 +2413,6 @@ filename a.txt
         let repo = fx.dir("repo");
         init_repo(&repo).await;
 
-        // stage / unstage
         std::fs::write(repo.join("w.txt"), "v1\n").unwrap();
         assert!(stage(&repo, &["w.txt".to_string()]).await.is_ok());
         assert!(stage(&repo, &[]).await.is_err());
@@ -2623,7 +2423,6 @@ filename a.txt
         let st = status(&repo).await.unwrap();
         assert!(!st.files.iter().any(|f| f.staged && f.path == "w.txt"));
 
-        // commit + amend
         assert!(commit(&repo, "   ", false).await.is_err());
         git_ok(&repo, &["add", "w.txt"]).await;
         let hash = commit(&repo, "add w", false).await.unwrap();
@@ -2636,7 +2435,6 @@ filename a.txt
         let entries = log(&repo, 5, 0, None).await.unwrap();
         assert_eq!(entries[0].subject, "amended");
 
-        // reset soft keeps changes staged, hard drops them
         std::fs::write(repo.join("r.txt"), "r\n").unwrap();
         git_ok(&repo, &["add", "r.txt"]).await;
         commit(&repo, "add r", false).await.unwrap();
@@ -2647,7 +2445,6 @@ filename a.txt
         let st = status(&repo).await.unwrap();
         assert!(!st.files.iter().any(|f| f.path == "r.txt"));
 
-        // stash push / list / pop
         std::fs::write(repo.join("s.txt"), "s\n").unwrap();
         stash_push(&repo, Some("wip s")).await.unwrap();
         assert!(!repo.join("s.txt").exists());
@@ -2662,7 +2459,6 @@ filename a.txt
         stash_drop(&repo, 0).await.unwrap();
         assert!(stash_list(&repo).await.unwrap().is_empty());
 
-        // branch create / rename / delete + checkout
         branch_create(&repo, "feat/x", None).await.unwrap();
         assert!(branch_create(&repo, "../bad", None).await.is_err());
         checkout(&repo, "feat/x", false).await.unwrap();
@@ -2681,7 +2477,6 @@ filename a.txt
                 .all(|b| b.name != "feat/y")
         );
 
-        // cherry-pick conflict -> conflicts() -> abort
         git_ok(&repo, &["checkout", "-q", "-b", "side"]).await;
         std::fs::write(repo.join("README.md"), "side\n").unwrap();
         git_ok(&repo, &["add", "README.md"]).await;
@@ -2708,7 +2503,6 @@ filename a.txt
         let fx = Fixture::new("worktree");
         let repo = fx.dir("repo");
         init_repo(&repo).await;
-        // A project file that should follow the session into the worktree.
         std::fs::create_dir_all(repo.join(".bebok")).unwrap();
         std::fs::write(repo.join(".bebok").join("notes.md"), "{}").unwrap();
 
@@ -2723,7 +2517,6 @@ filename a.txt
             inspect(&path).await.branch.as_deref(),
             Some("bebok/session-1")
         );
-        // The main checkout stays clean: `.bebok/worktrees` is ignored.
         let main = inspect(&repo).await;
         assert_eq!(main.branch.as_deref(), Some("main"));
         let status = git_ok(&repo, &["status", "--porcelain"]).await;
@@ -2733,12 +2526,10 @@ filename a.txt
             status.stdout
         );
 
-        // Adding the same branch twice is refused before git runs.
         assert!(matches!(
             add_worktree(&repo, "bebok/session-1", None).await,
             Err(GitError::InvalidInput(_))
         ));
-        // A bad base ref is refused.
         assert!(
             add_worktree(&repo, "bebok/other", Some("--bad"))
                 .await
@@ -2750,30 +2541,24 @@ filename a.txt
                 .is_err()
         );
 
-        // Removal only accepts paths inside `.bebok/worktrees`.
         assert!(remove_worktree(&repo, &repo).await.is_err());
         assert!(remove_worktree(&repo, &fx.base).await.is_err());
-        // Dirty worktree still goes (explicit user confirmation, --force).
         std::fs::write(path.join("README.md"), "dirty\n").unwrap();
         remove_worktree(&repo, &path).await.unwrap();
         assert!(!path.exists());
         let list = git_ok(&repo, &["worktree", "list", "--porcelain"]).await;
         assert!(!list.stdout.contains("session-1"), "{}", list.stdout);
-        // The branch survives the worktree removal.
         assert!(
             git_ok(&repo, &["branch", "--list", "bebok/session-1"])
                 .await
                 .stdout
                 .contains("bebok/session-1")
         );
-        // Re-adding an existing branch checks it out again (base ignored).
         let again = add_worktree(&repo, "bebok/session-1", Some("main"))
             .await
             .unwrap();
         assert!(again.join("README.md").is_file());
     }
-
-    // -- Phase 3: validators (pure, no git needed) -------------------------
 
     #[test]
     fn validate_remote_name_accepts_simple_names_and_rejects_odd_ones() {
@@ -2855,10 +2640,6 @@ filename a.txt
         }
     }
 
-    // -- Phase 3: forge argument validation --------------------------------
-
-    /// gh/glab are not installed in CI, so the *validation* layer is tested
-    /// directly: a disallowed subcommand is rejected before any spawn.
     #[tokio::test]
     async fn forge_rejects_commands_outside_the_allowlist() {
         require_git!();
@@ -2888,14 +2669,11 @@ filename a.txt
                 "{bad:?}"
             );
         }
-        // A non-repository is still refused as a repository error.
         assert!(matches!(
             forge_gh(&fx.dir("plain"), &args(&["repo", "view"])).await,
             Err(GitError::NotRepo(_))
         ));
     }
-
-    // -- Phase 3: against a real temp repository ---------------------------
 
     #[tokio::test]
     async fn remotes_round_trip() {
@@ -2915,7 +2693,6 @@ filename a.txt
         assert_eq!(listed[0].name, "origin");
         assert_eq!(listed[0].url, "https://github.com/acme/x.git");
 
-        // set-url rewrites the fetch URL; validation rejects junk.
         assert!(
             remotes_set_remote_url(&repo, "origin", "file:///tmp/x")
                 .await
@@ -2947,12 +2724,10 @@ filename a.txt
             config_get(&repo, "user.name").await.unwrap(),
             "Bebok Config"
         );
-        // A key never written reads as InvalidInput("key not set").
         match config_get(&repo, "core.editor").await {
             Err(GitError::InvalidInput(m)) => assert_eq!(m, "key not set"),
             other => panic!("expected key not set, got {other:?}"),
         }
-        // A key outside the allowed set never reaches git.
         assert!(matches!(
             config_set(&repo, "alias.co", "checkout", ConfigScope::Local).await,
             Err(GitError::InvalidInput(_))
@@ -2974,7 +2749,6 @@ filename a.txt
             &["remote", "add", "origin", "https://git.invalid/acme/x.git"],
         )
         .await;
-        // Unknown host: never a success answer (no network clone/fetch test).
         assert!(remotes_fetch(&repo, "origin").await.is_err());
         assert!(remotes_fetch(&repo, "-bad").await.is_err());
     }
@@ -3016,16 +2790,13 @@ filename a.txt
         let (dir, rel) = file_repo_dir(&root, "htdocs/app/code/Data.php");
         assert_eq!(dir, repo);
         assert_eq!(rel, "app/code/Data.php");
-        // A not-yet-existing file still resolves through its parent dirs.
         let (dir, rel) = file_repo_dir(&root, "htdocs/app/code/New.php");
         assert_eq!(dir, repo);
         assert_eq!(rel, "app/code/New.php");
-        // The repo dir itself -> whole repo.
         assert_eq!(
             file_repo_dir(&root, "htdocs"),
             (repo.clone(), ".".to_string())
         );
-        // Outside the nested repo, or invalid input -> unchanged.
         assert_eq!(
             file_repo_dir(&root, "README.md"),
             (root.clone(), "README.md".to_string())
@@ -3037,9 +2808,6 @@ filename a.txt
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The route resolves `<project>/<rel>` through `file_repo_dir` before
-    /// calling the per-file ops; a repo nested one level below the project
-    /// root (`root/sub/.git`) must answer diff / content / blame / log.
     #[tokio::test]
     async fn nested_repo_file_ops_resolve_through_file_repo_dir() {
         require_git!();
@@ -3082,19 +2850,14 @@ filename a.txt
     #[test]
     fn project_repo_dir_prefers_root_then_nested() {
         let root = scratch_root("proj");
-        // No repo anywhere (temp dir is not inside a repo) -> root.
         assert_eq!(project_repo_dir(&root), root);
-        // Repos in skipped / hidden dirs are ignored.
         std::fs::create_dir_all(root.join("vendor/lib/.git")).unwrap();
         std::fs::create_dir_all(root.join(".cache/.git")).unwrap();
         assert_eq!(project_repo_dir(&root), root);
-        // Nested repo two levels down is found.
         std::fs::create_dir_all(root.join("web/htdocs/.git")).unwrap();
         assert_eq!(project_repo_dir(&root), root.join("web/htdocs"));
-        // A shallower one wins.
         std::fs::create_dir_all(root.join("site/.git")).unwrap();
         assert_eq!(project_repo_dir(&root), root.join("site"));
-        // Root repo wins over everything.
         std::fs::create_dir_all(root.join(".git")).unwrap();
         assert_eq!(project_repo_dir(&root), root);
         let _ = std::fs::remove_dir_all(&root);

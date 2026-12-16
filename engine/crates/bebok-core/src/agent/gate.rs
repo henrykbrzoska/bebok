@@ -1,11 +1,3 @@
-//! Permission gate (Strategy): `GateCtx` + `resolve_permission` +
-//! `ask_for_permission`.
-//!
-//! Evaluates one tool call against the permission engine (agent overrides
-//! first), the session decision cache, and — for `Ask` — the user decision
-//! flow (oneshot, no polling). Fires `permission.asked` /
-//! `permission.resolved` / `permission.resolved`-hook events exactly as before.
-
 use crate::event::{Event, EventBus};
 use crate::permission::{
     CachedDecision, DecisionKey, Evaluation, PermissionEngine, Verdict, is_mutating,
@@ -57,8 +49,6 @@ pub async fn resolve_permission(
 
 /// [`resolve_permission`] with an explicit YOLO switch. `ignore_yolo = true`
 /// is used for session-sharing guests: the host's YOLO is a trust decision
-/// about the host's own agent, so a guest's call still goes through the rules,
-/// the defaults and the host's ask popup.
 pub async fn resolve_permission_with(
     ctx: &GateCtx<'_>,
     call_id: &str,
@@ -66,8 +56,6 @@ pub async fn resolve_permission_with(
     input: &serde_json::Value,
     ignore_yolo: bool,
 ) -> ToolOutcome {
-    // Per-call classification (`is_read_only_for`): most tools are statically
-    // read-only, `fetch` is read-only only for GET/HEAD.
     let read_only = ctx
         .tools
         .get(tool_name)
@@ -110,8 +98,6 @@ pub async fn resolve_permission_with(
         Verdict::Allow => ToolOutcome::Run,
         Verdict::Deny => ToolOutcome::Denied("denied by policy"),
         Verdict::Ask => {
-            // Session decision cache: an identical (tool, pattern) is not asked
-            // again within this session.
             let key = DecisionKey(tool_name.to_string(), evaluation.pattern.clone());
             match ctx.state.cached_decision(&key).await {
                 Some(CachedDecision::Allow) => {
@@ -123,11 +109,6 @@ pub async fn resolve_permission_with(
                     ToolOutcome::Denied("denied by user")
                 }
                 None => {
-                    // Plugin hook: let a dynamic plugin (e.g. `bebok-jev`)
-                    // auto-decide before the popup appears. The plugin sees
-                    // the tool call on stdin (JSON-lines) and returns
-                    // `{"decision": "allow"|"deny"}` or `{"decision": null}`
-                    // to fall through to the user popup.
                     let ask_hook = PermissionAskHook {
                         tool: tool_name.to_string(),
                         input: input.clone(),
@@ -169,8 +150,6 @@ pub async fn ask_for_permission(
 ) -> ToolOutcome {
     let request_id = uuid::Uuid::new_v4().to_string();
     let (tx, rx) = tokio::sync::oneshot::channel();
-    // F9-5: say *who* is asking. A sub-agent's ask is answered from the
-    // parent's chat, so the popup needs the child's name and its parent.
     let meta = ctx.state.meta_snapshot().await;
     let mut properties = serde_json::json!({
         "requestID": request_id,
@@ -200,8 +179,6 @@ pub async fn ask_for_permission(
         .with_properties(properties),
     );
 
-    // Wait without polling. The decision endpoint answers the oneshot; the
-    // abort token lets the user cancel a pending consent request.
     let answer = tokio::select! {
         biased;
         _ = ctx.abort.cancelled() => None,
@@ -213,7 +190,6 @@ pub async fn ask_for_permission(
         return ToolOutcome::Aborted;
     };
 
-    // Remember the decision for the rest of the session.
     let key = DecisionKey(tool_name.to_string(), evaluation.pattern.clone());
     let cached = if answer.allow {
         CachedDecision::Allow
@@ -222,13 +198,6 @@ pub async fn ask_for_permission(
     };
     ctx.state.remember_decision(key, cached).await;
 
-    // `always` persists `ask -> allow` for the TOOL (`tool(*)`, or the
-    // explicit rule that produced the verdict) to the project config and
-    // recompiles the engine's project layer in memory. The engine is shared
-    // by every session of the directory, so running and future sub-agent
-    // sessions are covered too (F9-5: the old code persisted the exact call
-    // string, e.g. `write_file(src/a.ts)`, which never matched the next
-    // write and made "always allow" look broken).
     let mut persisted_rule: Option<String> = None;
     if answer.always && answer.allow {
         match ctx.permission.always_allow(&evaluation.suggested_rule) {

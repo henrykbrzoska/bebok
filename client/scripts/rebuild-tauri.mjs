@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// rebuild-tauri.mjs — pelny lancuch naprawczy bez `&&` (padal jako `command failed`
-// w cmd/PowerShell przy lancuchach shellowych). Czysty Node: sekwencyjnie
-// clean -> copy-sidecar -> informacja o tauri build.
-// Uzycie: node scripts/rebuild-tauri.mjs [--bundle-only] [--skip-build]
 import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';

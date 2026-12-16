@@ -1,17 +1,4 @@
-/**
- * A tiny JSON tokenizer + config-schema validator for the Raw JSON tab
- * (WP-SETTINGS / F2-29).
- *
- * Hand-rolled on purpose: the client deliberately carries no code-editor or
- * JSON-schema dependency, and the whole job is one linear scan. The tokenizer
- * distinguishes keys, strings, numbers, booleans/null and punctuation so the
- * editor can color them; the validator reports parse errors, unknown top-level
- * keys and type mismatches with the exact character range so the offending
- * token can be highlighted inline instead of in a toast.
- *
- * The schema mirrors `bebok-core/src/config/loader.rs::apply_layer` - the keys
- * the engine actually reads out of a stored config scope.
- */
+/** A tiny JSON tokenizer + config-schema validator for the Raw JSON tab */
 
 export type TokenKind =
   | 'key'
@@ -27,7 +14,6 @@ export interface JsonToken {
   kind: TokenKind;
   start: number;
   end: number;
-  /** Nesting depth of the token's container (top-level members are 1). */
   depth: number;
 }
 
@@ -36,7 +22,6 @@ export type DiagnosticKey = 'parse' | 'unknownKey' | 'typeMismatch' | 'notObject
 export interface JsonDiagnostic {
   severity: 'error' | 'warning';
   key: DiagnosticKey;
-  /** Interpolation values for the i18n message. */
   params: Record<string, string>;
   line: number;
   column: number;
@@ -44,7 +29,6 @@ export interface JsonDiagnostic {
   end: number;
 }
 
-/** JSON type names used by the schema table below. */
 type SchemaType = 'string' | 'number' | 'boolean' | 'object' | 'array';
 
 /** Top-level keys the engine reads from a config layer, with their types. */
@@ -70,16 +54,11 @@ export const CONFIG_SCHEMA: Readonly<Record<string, SchemaType>> = {
 const WHITESPACE = new Set([' ', '\t', '\n', '\r']);
 const PUNCT = new Set(['{', '}', '[', ']', ':', ',']);
 
-/**
- * Split JSON text into colorable tokens. Never throws: malformed input yields
- * `invalid` tokens and the scan continues, so a half-typed document still
- * highlights.
- */
+/** Split JSON text into colorable tokens. Never throws: malformed input yields */
 export function tokenizeJson(text: string): JsonToken[] {
   const tokens: JsonToken[] = [];
   let i = 0;
   let depth = 0;
-  // Inside an object, a string is a key until the ':' has been seen.
   const objectStack: boolean[] = [];
   let expectKey = false;
 
@@ -208,11 +187,7 @@ export function topLevelKeyRanges(text: string): Map<string, JsonToken> {
   return out;
 }
 
-/**
- * Validate a config layer: JSON syntax, then the top-level key names and their
- * types. Unknown keys are warnings (the engine ignores them), type mismatches
- * are errors (the engine would silently skip the value).
- */
+/** Validate a config layer: JSON syntax, then the top-level key names and their */
 export function validateConfig(text: string): JsonDiagnostic[] {
   const diagnostics: JsonDiagnostic[] = [];
   const trimmed = text.trim();
@@ -304,7 +279,6 @@ export function highlightJson(text: string, diagnostics: JsonDiagnostic[] = []):
     }
     html += `<span class="${classes.join(' ')}">${slice}</span>`;
   }
-  // A trailing newline keeps the highlighted layer as tall as the textarea.
   return `${html}\n`;
 }
 
@@ -330,7 +304,6 @@ function unquote(raw: string): string {
   }
 }
 
-/** Best-effort character offset out of a `JSON.parse` error message. */
 function parseErrorOffset(message: string, text: string): number {
   const atPosition = /position (\d+)/i.exec(message);
   if (atPosition) {

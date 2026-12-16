@@ -24,7 +24,7 @@ Angular лише відображає його. Клієнт працює як �
 - **Агент, який виконує роботу** — пресети `code` / `ask` / `plan` / `debug` /
   `orchestrator`, флот паралельних субагентів з watchdog, автономна перевірка
   фронтенду в справжньому браузері, фонові dev-сервери, SSH, MCP, скіли та плагіни.
-- **Будь-яка модель** — 13 вбудованих HTTP-провайдерів (OpenAI, Anthropic, Z.ai,
+- **Будь-яка модель** — 12 вбудованих HTTP-провайдерів (OpenAI, Anthropic,
   xAI, DeepSeek, Google, Mistral, Groq, Qwen, OpenRouter, OpenCode Zen, Ollama,
   GitHub Copilot) плюс агентні CLI як провайдери: Claude Code, OpenAI Codex CLI,
   Grok Build і GitHub Copilot CLI, усі працюють через інструменти Bebok.

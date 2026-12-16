@@ -2,13 +2,12 @@ use std::collections::HashSet;
 use std::path::Path;
 
 /// Collect up to `max_files` files matching the given extensions.
-/// Uses the `ignore` crate to respect `.gitignore`.
 pub fn collect_files(root: &Path, exts: &[String], max_files: usize) -> Vec<std::path::PathBuf> {
     let ext_set: HashSet<&str> = exts.iter().map(|s| s.as_str()).collect();
     let mut results = Vec::new();
 
     let walker = ignore::WalkBuilder::new(root)
-        .hidden(false) // include hidden files (e.g. .bebok)
+        .hidden(false)
         .git_ignore(true)
         .max_depth(Some(20))
         .build();

@@ -6,8 +6,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Show metadata for a file or directory (type, size, mtime, permissions).
-///
-/// Portable replacement for `stat` / `ls -l` via the `bash` tool.
 pub struct Stat;
 
 #[async_trait]
@@ -61,7 +59,6 @@ impl Tool for Stat {
             "other"
         };
 
-        // For symlinks, also report the resolved target kind when it exists.
         let target_note = if meta.file_type().is_symlink() {
             match tokio::fs::metadata(&full).await {
                 Ok(t) => format!(" -> {}", if t.is_dir() { "directory" } else { "file" }),

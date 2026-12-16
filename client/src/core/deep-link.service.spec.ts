@@ -30,12 +30,12 @@ describe('toRows', () => {
           { type: 'tool', name: 'read_file', state: { state: 'completed', input: { path: 'a.rs' } } },
           { type: 'text', text: 'done' },
         ],
-        meta: { model: 'zai/glm' },
+        meta: { model: 'opencode/glm' },
       },
     ]);
     expect(rows.length).toBe(2);
     expect(rows[0].guestNick).toBe('Ala');
-    expect(rows[1].model).toBe('zai/glm');
+    expect(rows[1].model).toBe('opencode/glm');
     expect(rows[1].lines[0]).toEqual({ kind: 'tool', text: '✓ read_file a.rs', error: false });
   });
 });

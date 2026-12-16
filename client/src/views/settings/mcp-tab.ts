@@ -1,19 +1,3 @@
-/**
- * MCP tab (WP-SETTINGS / F2-25, full form).
- *
- * Stacked server rows (status dot + name + status text + inline Enabled
- * checkbox, dimmed when disabled), a "+ Add server" dialog (name, transport,
- * command/args or URL, enabled=true by default) and a detail card for the
- * selected server: transport selector, command/URL, args as a tag list (each
- * tag is one argv entry, so quoted values with spaces survive — the old
- * space-split input mangled them), env/headers as key=value row editors, a
- * preview of the server's tools (`mcp__<server>__*` from `GET /tools/list`),
- * "Test connection" with a readable result, and Delete.
- *
- * Also covers part of known issue B11: an enabled server whose tools have not
- * been verified gets a trust note, worded like the Permissions tab's YOLO
- * warning - MCP tools run with the same reach as built-in tools.
- */
 
 import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -24,7 +8,6 @@ import { McpStatus, McpTransport } from '../../core/engine.dtos';
 import { I18nService } from '../../i18n/i18n.service';
 import { McpServerConfig, SettingsStore } from './settings.store';
 
-/** One editable key=value row (env vars / http headers). */
 interface KvRow {
   key: string;
   value: string;
@@ -44,8 +27,6 @@ export class McpTab {
   readonly store = inject(SettingsStore);
   readonly t = this.i18n.t.bind(this.i18n);
 
-  // --- edit drafts for the selected server (null = untouched, use config) --
-
   readonly transportDraft = signal<McpTransport | null>(null);
   readonly commandDraft = signal<string | null>(null);
   readonly urlDraft = signal<string | null>(null);
@@ -59,8 +40,6 @@ export class McpTab {
   readonly testOk = signal<string | null>(null);
   readonly confirmingDelete = signal(false);
 
-  // --- "+ Add server" dialog ------------------------------------------------
-
   readonly adding = signal(false);
   readonly newName = signal('');
   readonly newTransport = signal<McpTransport>('stdio');
@@ -73,18 +52,10 @@ export class McpTab {
   readonly newEnabled = signal(true);
   readonly formError = signal<string | null>(null);
 
-  // --- "Ask the code agent" helper -----------------------------------------
-
   readonly agentPrompt = signal('');
   readonly agentBusy = signal(false);
   readonly agentError = signal<string | null>(null);
 
-  /**
-   * Open a new `code` session in this project and send it the user's MCP
-   * request as the first prompt (e.g. "add an MCP server for …").
-   * The code agent has the tools to create/edit the config entry and test
-   * the connection, then reports back in chat.
-   */
   async askCodeAgent(): Promise<void> {
     const message = this.agentPrompt().trim();
     if (!message || this.agentBusy()) {
@@ -119,16 +90,10 @@ export class McpTab {
     return (name ? this.store.mcpConfig()[name] : null) ?? {};
   });
 
-  /** True when at least one enabled server is not connected/verified (B11). */
   readonly hasUnverified = computed(() =>
     this.servers().some((s) => s.enabled && !s.connected),
   );
 
-  /**
-   * Tools this server contributes (`GET /tools/list` rows whose source is
-   * `mcp:<server>` or whose name is `mcp__<server>__<tool>`). Empty when the
-   * tool list has not loaded or the server exposes none.
-   */
   readonly serverTools = computed<string[]>(() => {
     const name = this.store.selectedMcp();
     if (!name) {
@@ -182,8 +147,6 @@ export class McpTab {
     return server.error ? 'err' : 'warn';
   }
 
-  // --- selected-server field accessors (draft ?? stored config) ------------
-
   transport(): McpTransport {
     const draft = this.transportDraft();
     if (draft) {
@@ -226,8 +189,6 @@ export class McpTab {
     this.urlDraft.set(value);
   }
 
-  // --- args tag editor -------------------------------------------------------
-
   addArg(): void {
     const value = this.argInput().trim();
     if (!value) {
@@ -247,8 +208,6 @@ export class McpTab {
       this.addArg();
     }
   }
-
-  // --- key=value row editors -------------------------------------------------
 
   setEnvRow(index: number, field: 'key' | 'value', value: string): void {
     this.envDraft.set(patchRow(this.envRows(), index, field, value));
@@ -274,9 +233,6 @@ export class McpTab {
     this.headersDraft.set(this.headerRows().filter((_, i) => i !== index));
   }
 
-  // --- save / test / delete --------------------------------------------------
-
-  /** Build the config entry for the selected server from the drafts. */
   private buildConfig(): McpServerConfig {
     const current = this.selectedConfig();
     if (this.transport() === 'http') {
@@ -319,12 +275,6 @@ export class McpTab {
     }
   }
 
-  /**
-   * "Test connection": save pending edits, re-enable the server (the engine
-   * drops and rebuilds the connection), refresh the tool list, then report
-   * the outcome in plain words — connected with a tool count, or the
-   * server's own error text.
-   */
   async test(): Promise<void> {
     const server = this.selected();
     if (!server || this.testing()) {
@@ -373,8 +323,6 @@ export class McpTab {
       this.resetDrafts();
     }
   }
-
-  // --- "+ Add server" dialog -------------------------------------------------
 
   showAdd(): void {
     this.adding.set(true);
@@ -476,7 +424,6 @@ export class McpTab {
   }
 }
 
-/** Stored string map -> editable rows (stable key order). */
 function toRows(map: Record<string, string> | undefined): KvRow[] {
   if (!map) {
     return [];
@@ -486,7 +433,6 @@ function toRows(map: Record<string, string> | undefined): KvRow[] {
     .map((key) => ({ key, value: map[key] ?? '' }));
 }
 
-/** Editable rows -> string map (blank keys dropped, later rows win). */
 function fromRows(rows: KvRow[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const row of rows) {

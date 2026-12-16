@@ -1,9 +1,3 @@
-//! Persistence of `always allow` rules (project config scope).
-//!
-//! Rules live in the `permission` key of the project's config scope
-//! (`project:<dir>`) inside the config database; other top-level keys are
-//! untouched because the write is a delta on a single key.
-
 use std::path::Path;
 
 use serde_json::Value;
@@ -13,7 +7,6 @@ use crate::config::store::{self, project_scope};
 use crate::error::{CoreError, Result};
 
 /// Read the permission rules of one config scope (`global`, `project:<dir>`).
-/// A missing scope or a malformed section yields no rules.
 pub fn read_rules_at(db_path: &Path, scope: &str) -> Vec<Rule> {
     let Some(obj) = store::read_scope_at(db_path, scope) else {
         return Vec::new();
@@ -39,14 +32,11 @@ pub fn persist_project_rule_at(db_path: &Path, directory: &Path, rule: &Rule) ->
     let permission = obj.get("permission").cloned().unwrap_or(Value::Null);
     let mut rules: Vec<Rule> = parse_rules(&permission);
 
-    // Upsert: replacing the same pattern keeps first-match ordering sane (a
-    // stale `ask`/`deny` for the same pattern must not shadow the `allow`).
     match rules.iter_mut().find(|r| r.pattern == rule.pattern) {
         Some(existing_rule) => existing_rule.action = rule.action,
         None => rules.push(rule.clone()),
     }
 
-    // Keep any non-`rules` keys of the existing `permission` section.
     let mut section = match permission {
         Value::Object(map) => map,
         _ => serde_json::Map::new(),
@@ -76,7 +66,6 @@ mod tests {
     use super::super::rule::Action;
     use super::*;
 
-    /// Temp base dir, project dir and the config DB path (never the real one).
     fn tmp(name: &str) -> (PathBuf, PathBuf, PathBuf) {
         let base =
             std::env::temp_dir().join(format!("bebok-perm-store-{name}-{}", uuid::Uuid::new_v4()));
@@ -96,7 +85,6 @@ mod tests {
     #[test]
     fn persist_creates_the_scope_and_round_trips() {
         let (base, dir, db) = tmp("persist");
-        // No scope yet: reading yields no rules.
         assert!(read_rules_at(&db, &project_scope(&dir)).is_empty());
 
         persist_project_rule_at(&db, &dir, &rule("bash(pwd)", Action::Allow)).unwrap();
@@ -105,11 +93,9 @@ mod tests {
         assert_eq!(rules[0].pattern, "bash(pwd)");
         assert_eq!(rules[0].action, Action::Allow);
 
-        // A second, different rule appends.
         persist_project_rule_at(&db, &dir, &rule("bash(git *)", Action::Deny)).unwrap();
         assert_eq!(read_rules_at(&db, &project_scope(&dir)).len(), 2);
 
-        // Re-persisting the same pattern replaces its action in place.
         persist_project_rule_at(&db, &dir, &rule("bash(pwd)", Action::Deny)).unwrap();
         let rules = read_rules_at(&db, &project_scope(&dir));
         assert_eq!(rules.len(), 2, "same pattern must not be duplicated");
@@ -126,7 +112,7 @@ mod tests {
             &db,
             &scope,
             &serde_json::json!({
-                "model": "zai/glm-5.3",
+                "model": "openrouter/z-ai/glm-5.3",
                 "permission": { "edit": "allow", "rules": [] }
             }),
         )
@@ -137,7 +123,7 @@ mod tests {
         let obj = store::read_scope_at(&db, &scope).unwrap();
         assert_eq!(
             obj.get("model").unwrap(),
-            "zai/glm-5.3",
+            "openrouter/z-ai/glm-5.3",
             "unrelated keys survive"
         );
         assert_eq!(

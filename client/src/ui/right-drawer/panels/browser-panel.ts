@@ -1,21 +1,3 @@
-/**
- * Right-drawer "Browser" panel (WP-BROWSER / F6-19).
- *
- * Shows what the agent's headless browser last did in the open session: the
- * most recent `browser_screenshot` image, the current URL/title (from the
- * `structured` JSON every `browser_*` tool result carries) and an
- * "Open in my browser" link. There is no push channel of its own: the panel
- * is a pure projection of `ChatSessionStore.messages`, which the chat view
- * already patches from `message.part.updated` SSE events, so it updates the
- * moment a tool result lands - no polling, no manual refresh.
- *
- * Pairing rule for screenshots: the engine inserts the image part directly
- * after its `browser_screenshot` tool part (named `browser_screenshot:<call
- * id>`), so "tool part followed by an image part" is the lookup.
- *
- * WP-BROWSER2 (F7-6): the panel keeps the thumbnail; "Open in window" opens
- * the live viewer window (`/browser-view?session=<id>`) for the session.
- */
 
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 
@@ -26,7 +8,6 @@ import { BOOTSTRAP_ENGINE_PARAM } from '../../../core/transport.strategy';
 import { I18nService } from '../../../i18n/i18n.service';
 import { ChatSessionStore } from '../../../views/chat/chat-session.store';
 
-/** What a `browser_*` tool reports in `structured` (see bebok-tools/browser). */
 interface BrowserToolState {
   url?: string;
   title?: string;
@@ -34,7 +15,6 @@ interface BrowserToolState {
 
 export interface BrowserScreenshot {
   mediaType: string;
-  /** Raw base64 (no `data:` prefix). */
   data: string;
   url: string;
   title: string;
@@ -43,9 +23,7 @@ export interface BrowserScreenshot {
 export interface BrowserLocation {
   url: string;
   title: string;
-  /** Name of the tool that reported it, e.g. `browser_open`. */
   tool: string;
-  /** `true` when the reporting call failed (its error text is `error`). */
   error?: string;
 }
 
@@ -68,8 +46,7 @@ function structuredOf(part: ToolPart): BrowserToolState | null {
   };
 }
 
-/** Newest screenshot in the transcript: a completed `browser_screenshot`
- * tool part immediately followed by an image part. */
+/** Newest screenshot in the transcript: a completed `browser_screenshot` */
 export function latestScreenshot(messages: readonly Message[]): BrowserScreenshot | null {
   for (let m = messages.length - 1; m >= 0; m--) {
     const parts = messages[m].parts;
@@ -330,10 +307,8 @@ export class BrowserPanel {
 
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /** Last "Open in window" attempt was blocked (popup blocker / no window). */
   readonly openFailed = signal(false);
 
-  /** Open the live viewer window for the current session (WP-BROWSER2). */
   async openWindow(): Promise<void> {
     const id = this.session.meta()?.id;
     if (!id) {
@@ -342,21 +317,11 @@ export class BrowserPanel {
     this.openFailed.set(!(await this.viewer.open(id)));
   }
 
-  /** Latest screenshot in the open session's transcript. */
   readonly screenshot = computed(() => latestScreenshot(this.session.messages()));
-  /** Where the headless browser currently is (newest `browser_*` result). */
   readonly location = computed(() => latestLocation(this.session.messages()));
 
   readonly isLinkable = isLinkable;
 
-  /**
-   * Target for the "open in my browser" button. Always an authenticated URL
-   * for the user's own browser: when the agent has reported an http(s) page
-   * it is that page (`?token=` on engine pages, `?engine=<url+token>` on
-   * Bebok's own origin); otherwise it is the Bebok app itself bootstrapped
-   * with the engine (`?engine=<url+token>`), so the tab always lands
-   * connected to this engine instead of a disconnected copy.
-   */
   readonly externalLink = computed(() => {
     const url = this.location()?.url ?? '';
     if (isLinkable(url)) {
@@ -366,9 +331,6 @@ export class BrowserPanel {
     if (!bootstrap) {
       return '';
     }
-    // Fallback: open the Bebok app itself bootstrapped with this engine,
-    // so the new tab lands connected instead of on the bare engine (which
-    // serves no UI and would show a black screen).
     try {
       const href = globalThis.location?.href ?? '';
       if (href && /^https?:\/\//i.test(href)) {
@@ -384,11 +346,7 @@ export class BrowserPanel {
         return target.toString();
       }
     } catch {
-      /* fall through */
     }
-    // Tauri / non-http shell has no http origin to bootstrap — fall back to
-    // the engine URL itself (the best we can do; the user can paste it into
-    // a browser that already has the app open).
     return bootstrap;
   });
 }

@@ -1,12 +1,3 @@
-//! "Build & test policy" system-prompt section.
-//!
-//! Controls whether the agent is told to run builds and tests itself
-//! (`auto`), to ask the user first (`ask`), or to stay silent (`off`).
-//!
-//! Kept in its own file so the prompt assembler (`services/turn.rs`) adds
-//! exactly one line and concurrent work on other assemblers stays
-//! conflict-free.
-
 use crate::config::{BuildTestMode, ResolvedConfig};
 
 /// The section for the resolved config, or `None` when the policy is `Off`.

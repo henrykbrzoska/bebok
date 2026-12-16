@@ -1,24 +1,15 @@
-//! `code_ast` tool: AST-aware structural search using the embedded
-//! [`super::ast_search`] module (tree-sitter, no external binary).
-
 use async_trait::async_trait;
 use bebok_tools::{Tool, ToolCtx, ToolOutput};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// AST-aware structural code search tool.
-///
-/// The `ast_search.enabled` switch lives in the project's config scope, so the
-/// tool carries the config database it must read (`Instance::config_db_path`),
-/// keeping it independent of the process-wide default database.
 #[derive(Default)]
 pub struct CodeAstSearch {
     db: Option<std::path::PathBuf>,
 }
 
 impl CodeAstSearch {
-    /// Tool bound to an explicit config database (what the instance store
-    /// registers).
     pub fn new(db: std::path::PathBuf) -> Self {
         Self { db: Some(db) }
     }
@@ -36,16 +27,11 @@ impl CodeAstSearch {
 
 #[derive(Debug, Deserialize)]
 struct AstArgs {
-    /// AST node kind to search for (required).
     kind: String,
-    /// Optional filters (nested object).
     #[serde(default)]
     filters: Value,
-    /// Max results to return (default 20).
     #[serde(default = "default_limit")]
     limit: usize,
-    /// Flat filter fallback: also accepted at the top level for callers
-    /// that do not nest them under `filters`. `filters` wins on conflict.
     #[serde(default)]
     r#trait: Option<String>,
     #[serde(default)]
@@ -63,7 +49,6 @@ struct AstArgs {
 }
 
 impl AstArgs {
-    /// Merge flat top-level filter keys into `filters` (nested wins).
     fn merged_filters(&self) -> Value {
         let mut obj = self.filters.as_object().cloned().unwrap_or_default();
         for (key, val) in [
@@ -148,7 +133,6 @@ impl Tool for CodeAstSearch {
             return ToolOutput::new("code_ast: `kind` must not be empty", "code_ast");
         }
 
-        // Check that ast_search is enabled in config.
         let config = self.config(&ctx.root);
         if !config.ast_search.enabled {
             return ToolOutput::new(
@@ -161,10 +145,6 @@ impl Tool for CodeAstSearch {
             );
         }
 
-        // The `ast_search.enabled` config flag is the only gate: the tool is
-        // registered conditionally (see instance_store) and refuses to run
-        // when disabled. There is no plugin-declaration gate — `code_ast` is
-        // a built-in tool, not an external plugin.
         let root = ctx.root.clone();
         let filters = crate::agent::ast_search::Filters::from_value(&parsed.merged_filters());
         let limit = parsed.limit;
@@ -197,10 +177,6 @@ impl Tool for CodeAstSearch {
         }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -236,8 +212,6 @@ mod tests {
 
     #[tokio::test]
     async fn ignores_stale_plugin_declaration() {
-        // `code_ast` is a built-in tool gated only by `ast_search.enabled`:
-        // even a disabled `bebok-ast` declaration file must not block it.
         let root =
             std::env::temp_dir().join(format!("bebok-ast-decl-ignored-{}", uuid::Uuid::new_v4()));
         let plugins_dir = root.join(".bebok").join("plugins");
@@ -253,7 +227,6 @@ mod tests {
         .unwrap();
         let tool = CodeAstSearch::new(db);
 
-        // Write a disabled declaration for bebok-ast.
         let decl = crate::plugin_decl::PluginDecl {
             name: "bebok-ast".to_string(),
             repo: "test/repo".to_string(),
@@ -318,8 +291,6 @@ pub fn world() -> i32 { 42 }
 
     #[test]
     fn flat_filters_merge_into_filters_object() {
-        // Callers may pass filter keys flat at the top level; they land in
-        // the merged filters object.
         let args: AstArgs = serde_json::from_value(json!({
             "kind": "fn",
             "name_regex": "^hello$",
@@ -332,8 +303,6 @@ pub fn world() -> i32 { 42 }
 
     #[tokio::test]
     async fn flat_name_regex_filters_end_to_end() {
-        // Regression: flat filter keys used to be silently dropped, so a
-        // `name_regex` query returned every function in the tree.
         let root = std::env::temp_dir().join(format!("bebok-ast-flat-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let db = root.join("bebok.db");

@@ -1,8 +1,3 @@
-//! `ask_user` prompt section: tells the main-thread model when to stop and
-//! ask instead of guessing. Injected only when the tool is actually
-//! advertised for the request, so the text never promises a tool the model
-//! cannot call (sub-agents never get it; see `question_tool::withheld_from`).
-
 /// Heading and body of the section. Kept as one constant so the marker the
 /// tests look for stays in one place.
 pub const QUESTION_SECTION: &str = "## Asking the user (ask_user)\n\

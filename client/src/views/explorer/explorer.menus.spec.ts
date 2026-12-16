@@ -1,8 +1,3 @@
-/**
- * Explorer context-menu providers: file rows expose the IDE operations
- * (new file/folder, rename, delete, copy relative path) and the pane
- * header exposes copy-relative-path + reveal-in-tree.
- */
 
 import {
   EXPLORER_FILE_PROVIDER,

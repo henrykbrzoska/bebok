@@ -1,4 +1,3 @@
-/** Small formatting helpers for rendering tool parts / permission inputs. */
 
 /** Pretty-print a JSON value (unknown inputs from engine tool calls). */
 export function prettyJson(value: unknown): string {
@@ -34,13 +33,7 @@ export function formatMs(ms: number): string {
   return new Date(ms).toLocaleTimeString();
 }
 
-/**
- * One-line inline preview of a tool call's key argument, for the collapsed
- * row (F6-1b). Picks the argument that best identifies the call: the shell
- * command for `bash`, the target path for the file tools, the URL for
- * `fetch`; any other tool falls back to its first string argument, and
- * failing that the generic `key=value` summary.
- */
+/** One-line inline preview of a tool call's key argument, for the collapsed */
 export function toolCallPreview(name: string, input: unknown, max = 100): string {
   const truncate = (text: string): string => (text.length > max ? `${text.slice(0, max)}…` : text);
   const record = input && typeof input === 'object' ? (input as Record<string, unknown>) : undefined;

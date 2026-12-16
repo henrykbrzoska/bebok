@@ -1,19 +1,3 @@
-//! File locks of a shared project (session sharing cz.2, part B).
-//!
-//! One [`FileLockRegistry`] per project directory ([`for_directory`]), shared
-//! by the host's turns and every guest of every shared session in that
-//! directory. Nothing is persisted: an engine restart drops every lock.
-//!
-//! - A **manual** lock is taken by a human (UI padlock) or by an agent
-//!   (`file_lock`); it expires after its TTL unless activity extends it.
-//! - A **turn** lock is taken automatically by the first write of a file in
-//!   a turn and dropped when that turn ends ([`FileLockRegistry::release_turn`]).
-//!
-//! Besides locks the registry remembers, per party, the hash (and a bounded
-//! copy) of the file content at that party's last `read_file`. A write over a
-//! file that changed since then is refused as *stale* with a short diff:
-//! optimistic concurrency control, independent of the locks.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -23,9 +7,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::oneshot;
 
-/// Largest file content remembered per read (for the stale diff).
 const MAX_READ_COPY: usize = 256 * 1024;
-/// Longest stale diff handed back to the model, in bytes.
 const MAX_STALE_DIFF: usize = 4 * 1024;
 
 /// Who acts on a shared project: the host (its agents and its human) or one
@@ -45,7 +27,6 @@ impl Party {
         }
     }
 
-    /// Stable identity key: `host` or `guest:<id>`.
     pub fn key(&self) -> String {
         match self {
             Party::Host => "host".to_string(),
@@ -53,7 +34,6 @@ impl Party {
         }
     }
 
-    /// Human label: `host` or the guest's nickname.
     pub fn label(&self) -> String {
         match self {
             Party::Host => "host".to_string(),
@@ -65,7 +45,6 @@ impl Party {
         matches!(self, Party::Host)
     }
 
-    /// Change-tracking author (`guest:<nick>`; the host's own agent has none).
     pub fn change_author(&self) -> Option<String> {
         match self {
             Party::Host => None,
@@ -88,16 +67,13 @@ pub enum LockKind {
 /// One held lock.
 #[derive(Debug, Clone, Serialize)]
 pub struct FileLock {
-    /// Project-relative path, forward slashes.
     pub path: String,
     pub owner: Party,
     pub kind: LockKind,
     pub reason: String,
-    /// Session in which the lock was taken (turn locks die with its turn).
     #[serde(rename = "sessionID")]
     pub session_id: String,
     pub since: DateTime<Utc>,
-    /// `None` for turn locks (they end with the turn).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires: Option<DateTime<Utc>>,
 }
@@ -113,7 +89,6 @@ impl FileLock {
 pub struct LockConflict(pub Box<FileLock>);
 
 impl LockConflict {
-    /// The structured tool error the model receives.
     pub fn to_json(&self) -> Value {
         let lock = &self.0;
         json!({
@@ -133,9 +108,7 @@ impl LockConflict {
 #[derive(Debug, Clone)]
 pub enum UnlockError {
     NotLocked,
-    /// A guest cannot remove the host's lock.
     HostLock(Box<FileLock>),
-    /// Held by someone else (the host can `force`).
     NotOwner(Box<FileLock>),
 }
 
@@ -205,7 +178,6 @@ impl FileLockRegistry {
         self.locks.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Drop expired locks; returns them (their waiters are woken).
     pub fn purge_expired(&self) -> Vec<FileLock> {
         let now = Utc::now();
         let expired: Vec<FileLock> = {
@@ -228,7 +200,6 @@ impl FileLockRegistry {
         self.locks().get(rel).cloned()
     }
 
-    /// Every live lock, sorted by path.
     pub fn list(&self) -> Vec<FileLock> {
         self.purge_expired();
         let mut all: Vec<FileLock> = self.locks().values().cloned().collect();
@@ -236,7 +207,6 @@ impl FileLockRegistry {
         all
     }
 
-    /// May `party` write `rel`? Refused when the other side holds a lock.
     pub fn check(&self, party: &Party, rel: &str) -> Result<(), LockConflict> {
         match self.get(rel) {
             Some(lock) if !lock.owner.same(party) => Err(LockConflict(Box::new(lock))),
@@ -244,9 +214,6 @@ impl FileLockRegistry {
         }
     }
 
-    /// Take (or refresh) a lock. A party holding a manual lock keeps it when
-    /// a turn lock is requested over it. Returns the lock and whether it is
-    /// new (an event is worth publishing).
     pub fn acquire(
         &self,
         party: &Party,
@@ -289,7 +256,6 @@ impl FileLockRegistry {
         Ok((lock, true))
     }
 
-    /// Extend `party`'s manual lock on `rel` (activity keeps it alive).
     pub fn touch(&self, party: &Party, rel: &str, ttl: Duration) {
         if let Some(lock) = self.locks().get_mut(rel)
             && lock.owner.same(party)
@@ -299,8 +265,6 @@ impl FileLockRegistry {
         }
     }
 
-    /// Remove a lock. The owner always may; the host may `force` any lock; a
-    /// guest never removes the host's lock.
     pub fn release(&self, party: &Party, rel: &str, force: bool) -> Result<FileLock, UnlockError> {
         self.purge_expired();
         let removed = {
@@ -322,17 +286,14 @@ impl FileLockRegistry {
         Ok(removed)
     }
 
-    /// Drop the turn locks taken in `session_id` (its turn ended).
     pub fn release_turn(&self, session_id: &str) -> Vec<FileLock> {
         self.release_where(|l| l.kind == LockKind::Turn && l.session_id == session_id)
     }
 
-    /// Drop every lock of one party (a guest left or was revoked).
     pub fn release_party(&self, party_key: &str) -> Vec<FileLock> {
         self.release_where(|l| l.owner.key() == party_key)
     }
 
-    /// Drop every lock (collaboration was switched off).
     pub fn release_all(&self) -> Vec<FileLock> {
         self.release_where(|_| true)
     }
@@ -353,8 +314,6 @@ impl FileLockRegistry {
         removed
     }
 
-    /// Hand a lock over to `to` (negotiation: "pass the lock"). The new lock
-    /// is manual with `ttl`. Returns it.
     pub fn transfer(
         &self,
         rel: &str,
@@ -377,7 +336,6 @@ impl FileLockRegistry {
         lock
     }
 
-    /// Resolves once `rel` is unlocked (immediately when it is free now).
     pub fn wait_unlocked(&self, rel: &str) -> oneshot::Receiver<()> {
         let (tx, rx) = oneshot::channel();
         if self.get(rel).is_none() {
@@ -404,9 +362,6 @@ impl FileLockRegistry {
         }
     }
 
-    // ---- read marks (stale detection) -----------------------------------
-
-    /// Remember what `party` has seen of `rel` (after a read or its own write).
     pub fn record_read(&self, party: &Party, rel: &str, content: &[u8]) {
         let copy = (content.len() <= MAX_READ_COPY)
             .then(|| std::str::from_utf8(content).ok().map(str::to_string))
@@ -420,7 +375,6 @@ impl FileLockRegistry {
         );
     }
 
-    /// Forget a read mark (the file was removed).
     pub fn forget_read(&self, party: &Party, rel: &str) {
         self.reads
             .lock()
@@ -428,8 +382,6 @@ impl FileLockRegistry {
             .remove(&(party.key(), rel.to_string()));
     }
 
-    /// `Some` when `party` read `rel` before and the file differs now.
-    /// A party that never read the file is not checked.
     pub fn check_stale(&self, party: &Party, rel: &str, current: Option<&[u8]>) -> Option<Stale> {
         let reads = self.reads.lock().unwrap_or_else(|e| e.into_inner());
         let mark = reads.get(&(party.key(), rel.to_string()))?;
@@ -515,7 +467,6 @@ mod tests {
             .unwrap();
         r.acquire(&ala(), "s1", "b", LockKind::Manual, "", None)
             .unwrap();
-        // A turn write over an own manual lock keeps it manual.
         let (lock, new) = r
             .acquire(&ala(), "s1", "b", LockKind::Turn, "", None)
             .unwrap();
@@ -582,13 +533,11 @@ mod tests {
             .unwrap();
         assert!(stale.diff.contains("+TWO"), "{}", stale.diff);
         assert_eq!(stale.to_json()["stale"], true);
-        // Own write refreshes the mark.
         r.record_read(&Party::Host, "a", b"one\nTWO\n");
         assert!(
             r.check_stale(&Party::Host, "a", Some(b"one\nTWO\n"))
                 .is_none()
         );
-        // Other parties keep their own marks.
         assert!(r.check_stale(&ala(), "a", Some(b"one\nTWO\n")).is_none());
     }
 

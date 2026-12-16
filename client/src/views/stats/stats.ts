@@ -1,16 +1,3 @@
-/**
- * Stats screen (F7-5): usage across every persisted session.
- *
- * Header: title + project filter (all / current) + range filter (7d / 30d /
- * all) + Refresh. Body: summary tiles (tokens in/out/cache, cost, sessions,
- * tool calls), a 30-day stacked bar chart (pure CSS, no chart library), and
- * sortable tables for models, providers, agents, projects, tools and the top
- * sessions by tokens. The engine aggregates (`GET /stats`); this component
- * only maps the payload onto the design tokens.
- *
- * Refreshes itself when a turn finishes (the end-of-turn `session.updated`)
- * so the tiles follow the chat without polling.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -120,7 +107,6 @@ export class StatsView implements OnInit, OnDestroy {
     })),
   );
 
-  /** Summary tiles. `value` is the compact figure, `detail` the exact one. */
   readonly tiles = computed(() => {
     const t = this.totals();
     if (!t) {
@@ -201,9 +187,6 @@ export class StatsView implements OnInit, OnDestroy {
   private unsubscribe: (() => void) | null = null;
 
   constructor() {
-    // A project switch while Stats is open reloads the "current" scope for
-    // the new project (otherwise it keeps showing the previous project's
-    // numbers).
     effect(
       () => {
         if (this.project.directory() && untracked(() => this.store.scope()) === 'current') {
@@ -246,16 +229,10 @@ export class StatsView implements OnInit, OnDestroy {
     });
   }
 
-  /** Only label every 5th day (plus the last) so the axis stays readable. */
   showLabel(index: number, count: number): boolean {
     return index === count - 1 || (count - 1 - index) % 5 === 0;
   }
 
-  /**
-   * A finished turn changes the numbers: refresh once, not per streamed part.
-   * The engine sends `session.updated {running: true}` at turn start and a
-   * bare `session.updated` (or one carrying `error`) at the end.
-   */
   private onEvent(ev: EngineEvent): void {
     if (ev.type === 'session.updated' && ev.properties?.['running'] !== true) {
       void this.store.load();

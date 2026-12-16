@@ -1,10 +1,3 @@
-/**
- * i18n catalog: translation dictionaries + language metadata.
- *
- * English is the reference/default dictionary; every other language must
- * provide every key (`Record<MessageKey, string>`), so a missing key is a
- * compile-time error rather than a runtime fallback.
- */
 
 import { en, type MessageKey } from './en';
 import { de } from './de';

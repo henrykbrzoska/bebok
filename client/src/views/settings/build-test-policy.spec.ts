@@ -1,9 +1,3 @@
-/**
- * Build & test policy card specs: the radio group stages a pending selection,
- * and an explicit Save button persists `{ verify: { buildTest } }` to the
- * chosen config layer (project by default). The effective mode stays on the
- * value actually in effect when another layer keeps overriding the save.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -16,8 +10,8 @@ import { SettingsStore } from './settings.store';
 function configResponse(verify?: Record<string, unknown>, projectContent = '{}'): ConfigResponse {
   return {
     config: {
-      model: 'zai/glm-4.6',
-      provider: 'zai',
+      model: 'opencode/glm-4.6',
+      provider: 'opencode',
       max_tokens: 4096,
       models: {},
       permission: { rules: [] },
@@ -181,7 +175,6 @@ describe('BuildTestPolicyCard', () => {
 
   it('keeps the radio on the effective mode when another layer overrides the save', async () => {
     await setup({ buildTest: 'off' }, '{ "verify": { "buildTest": "off" } }');
-    // The engine keeps resolving `off` (project layer wins over the global save).
     (engine.putConfig as jasmine.Spy).and.returnValue(
       Promise.resolve(configResponse({ buildTest: 'off' })),
     );

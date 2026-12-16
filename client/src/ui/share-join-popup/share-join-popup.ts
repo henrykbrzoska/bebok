@@ -1,12 +1,3 @@
-/**
- * PR1 host: guest join approval popup.
- *
- * When an invite has "require my approval" on, a guest's join turns into a
- * `share.join.asked` event. This popup renders the pending request in the same
- * visual language as the permission prompt (warning accent, allow / deny) and
- * answers it through `ShareStore.decideJoin` - the engine lets the guest in or
- * turns them away; the GUI decides nothing itself.
- */
 
 import { Component, ElementRef, computed, effect, inject, viewChild } from '@angular/core';
 
@@ -158,14 +149,12 @@ export class ShareJoinPopup {
   readonly store = inject(ShareStore);
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /** Oldest request still waiting for an answer. */
   readonly pending = computed(() => this.store.joinRequests()[0] ?? null);
 
   private readonly allowBtn = viewChild<ElementRef<HTMLButtonElement>>('allowBtn');
 
   constructor() {
     effect(() => {
-      // Focus "Let in" whenever a new request shows up.
       const id = this.pending()?.requestID;
       if (id) {
         this.allowBtn()?.nativeElement.focus();

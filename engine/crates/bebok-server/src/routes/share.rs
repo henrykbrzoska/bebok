@@ -1,22 +1,3 @@
-//! Session-sharing host routes (PR1 host cz.2).
-//!
-//! - `POST /session/{id}/share` body `{ ttl_minutes?, require_approval? }`
-//!   -> `{ invite_id, invite_token, url, qr_svg_placeholder, expires_at }`
-//! - `GET  /session/{id}/share` -> `{ invites, guests, tunnel: { state, url } }`
-//! - `DELETE /share/{invite_id}` -> revoke an invite
-//! - `GET /share/{invite}/qr.svg` -> QR code (SVG) of the join URL
-//! - `POST /share/join/{req}/decide` body `{ approve }` -> approve/reject a
-//!   pending join request (the guest waits at most 120 s, then gets 403)
-//! - `DELETE /share/guest/{id}` -> drop a guest (its turn lease is released)
-//! - `PATCH /share/guest/{id}` body `{ role?, nick? }` -> change role
-//!   (`viewer` | `collaborator`) and/or nickname
-//! - `GET /share/probe?directory=` -> `{ enabled, found, tokenSource,
-//!   tunnelState, publicUrl?, tunnelMessage?, version }`
-//!
-//! All routes sit behind the engine capability token (`require_token` layer
-//! in `routes/mod.rs`). Sharing itself is gated on `share.enabled`
-//! (global-only); a disabled engine answers 403.
-
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -219,7 +200,6 @@ pub async fn invite_qr(
 
 /// `POST /share/join/{req}/decide` — approve or reject a pending join. The
 /// waiting guest receives the decision (403 on reject). Unknown or already
-/// decided requests (including ones that timed out) answer 404.
 pub async fn decide_join(
     State(state): State<AppState>,
     Path(req): Path<String>,
@@ -343,7 +323,6 @@ pub struct ProbeQuery {
 
 /// `GET /share/probe` — is sharing usable here: `share.enabled`, where the
 /// ngrok authtoken comes from (`config` | `env` | none), and the current
-/// tunnel state/URL. The token itself is never returned.
 pub async fn probe(
     State(state): State<AppState>,
     Query(q): Query<ProbeQuery>,
@@ -394,8 +373,6 @@ pub async fn probe(
 
 /// Public join link: `<tunnel>/j/<invite_id>#<invite_token>`. The secret token
 /// rides in the URL fragment, which browsers never send to the server, so it
-/// stays out of the tunnel's and the engine's access logs; the landing page
-/// (and a guest's Bebok, `POST /share/remote/join`) reads it from there.
 pub fn join_url(base: &str, invite_id: &str, invite_token: &str) -> String {
     format!(
         "{}/j/{invite_id}#{invite_token}",

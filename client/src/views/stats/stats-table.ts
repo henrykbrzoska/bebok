@@ -1,13 +1,3 @@
-/**
- * Sortable breakdown table (F7-5), shared by the models / providers / agents /
- * projects / tools / top-sessions sections of the Stats screen.
- *
- * Columns are declared by the parent (`StatsColumn[]`): the key to read, the
- * i18n label and how to render the cell. Clicking a header sorts by that
- * column (numbers start descending, text ascending; a second click flips).
- * Sorting itself is the pure `sortRows` helper from the store so it is unit-
- * tested without a DOM.
- */
 
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
 
@@ -22,7 +12,6 @@ export interface StatsColumn<T extends object = Record<string, unknown>> {
   key: keyof T & string;
   labelKey: MessageKey;
   kind: CellKind;
-  /** Optional fallback i18n key when the value is null/empty (text cells). */
   emptyKey?: MessageKey;
 }
 
@@ -178,7 +167,6 @@ export class StatsTable<T extends object = Record<string, unknown>> {
 
   readonly rows = input.required<readonly T[]>();
   readonly columns = input.required<StatsColumn<T>[]>();
-  /** Initial sort; defaults to the first numeric column, descending. */
   readonly initialSort = input<SortState<keyof T & string> | null>(null);
 
   private readonly userSort = signal<SortState<keyof T & string> | null>(null);

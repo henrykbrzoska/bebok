@@ -25,7 +25,7 @@ In einem Fenster:
   `debug` / `orchestrator`, eine Flotte paralleler Sub-Agenten mit Watchdog,
   autonome Frontend-Verifikation in einem echten Browser, Dev-Server im
   Hintergrund, SSH, MCP, Skills und Plugins.
-- **Jedes Modell** - 13 eingebaute HTTP-Provider (OpenAI, Anthropic, Z.ai, xAI,
+- **Jedes Modell** - 12 eingebaute HTTP-Provider (OpenAI, Anthropic, xAI,
   DeepSeek, Google, Mistral, Groq, Qwen, OpenRouter, OpenCode Zen, Ollama,
   GitHub Copilot) sowie agentische CLIs als Provider: Claude Code, OpenAI Codex
   CLI, Grok Build und GitHub Copilot CLI, alle über Beboks eigene Tools gesteuert.

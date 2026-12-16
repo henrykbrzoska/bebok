@@ -1,22 +1,4 @@
 //! Xdebug (DBGp) debugger: the engine plays the IDE.
-//!
-//! [`XdebugManager::global`] keeps per-project state: the TCP listener
-//! (PhpStorm's "Start Listening for PHP Debug Connections"), live debug
-//! sessions, the breakpoint list (persisted in
-//! `<project>/.bebok/xdebug-breakpoints.json`) and SSH reverse tunnels for
-//! remote servers. The REST routes (`/xdebug/*`), the Debug panel and the
-//! agent tools (`xdebug_*`) all drive this one object.
-//!
-//! Events (`directory` = project, `sessionID` empty; the debug session id is
-//! `properties.debugSessionId`):
-//! - `xdebug.listening` `{ listening, port, bind, error? }`
-//! - `xdebug.session.started` `{ debugSessionId, session }`
-//! - `xdebug.running` `{ debugSessionId, command }`
-//! - `xdebug.break` `{ debugSessionId, file, remoteFile, line, reason, exception, frames }`
-//! - `xdebug.output` `{ debugSessionId, stream, text }`
-//! - `xdebug.session.ended` `{ debugSessionId }`
-//! - `xdebug.breakpoints.changed` `{ breakpoints }`
-//! - `xdebug.tunnel` `{ server, target, remote_port, state, error? }`
 
 pub mod config;
 pub mod dbgp;
@@ -42,7 +24,6 @@ pub use session::{Breakpoint, ContextName, DebugSession, Frame, SessionInfo, Ses
 use crate::event::{Event, EventBus};
 
 const BREAKPOINTS_FILE: &str = "xdebug-breakpoints.json";
-/// Ended sessions kept for the panel (most recent first).
 const MAX_SESSIONS: usize = 20;
 
 struct Listener {
@@ -59,7 +40,6 @@ struct Project {
     tunnels: Vec<tunnel::Tunnel>,
     sessions: Vec<Arc<DebugSession>>,
     breakpoints: Vec<Breakpoint>,
-    /// Last request / command started by [`XdebugManager::run`].
     last_run: Option<Value>,
 }
 
@@ -141,7 +121,6 @@ impl XdebugManager {
         })
     }
 
-    /// Hook up the event bus (first caller wins; the engine has one bus).
     pub fn set_bus(&self, bus: EventBus) {
         let _ = self.bus.set(bus);
     }
@@ -171,9 +150,6 @@ impl XdebugManager {
         self.with_project(root, |p| p.config.clone())
     }
 
-    /// Apply the project's resolved `xdebug` section (instance create /
-    /// reload). A disabled config stops the listener; a changed port, bind
-    /// address or tunnel list restarts it.
     pub fn configure(&self, root: &Path, cfg: XdebugConfig) {
         let (restart, stop) = self.with_project(root, |p| {
             let changed = p.config.port != cfg.port
@@ -200,13 +176,10 @@ impl XdebugManager {
         }
     }
 
-    // -- listening ----------------------------------------------------------
-
     pub fn is_listening(&self, root: &Path) -> bool {
         self.with_project(root, |p| p.listener.is_some())
     }
 
-    /// Start accepting DBGp connections (and open configured SSH tunnels).
     pub async fn listen(&self, root: &Path) -> Result<Value, String> {
         let (cfg, directory, already) = self.with_project(root, |p| {
             (p.config.clone(), p.directory.clone(), p.listener.is_some())
@@ -281,7 +254,6 @@ impl XdebugManager {
         Ok(self.status(root))
     }
 
-    /// Stop accepting new connections and close tunnels (live sessions continue).
     pub fn unlisten(&self, root: &Path) {
         let (directory, stopped) = self.with_project(root, |p| {
             let l = p.listener.take();
@@ -329,7 +301,7 @@ impl XdebugManager {
         let idekey = init.attr("idekey").unwrap_or("").to_string();
         if !cfg.idekey.trim().is_empty() && cfg.idekey.trim() != idekey {
             tracing::info!("xdebug: ignoring session with idekey {idekey:?} from {peer}");
-            return; // dropping the socket detaches Xdebug
+            return;
         }
         let file_uri = init.attr("fileuri").unwrap_or("").to_string();
         let server = config::select_server(&root, &cfg.servers, &file_uri)
@@ -376,7 +348,6 @@ impl XdebugManager {
             "xdebug.session.started",
             json!({ "debugSessionId": info.id, "session": info }),
         );
-        // Reader loop.
         let reader_session = session.clone();
         tokio::spawn(async move {
             loop {
@@ -397,14 +368,10 @@ impl XdebugManager {
         session.initialize(&cfg, &breakpoints).await;
     }
 
-    // -- sessions -----------------------------------------------------------
-
     pub fn sessions(&self, root: &Path) -> Vec<Arc<DebugSession>> {
         self.with_project(root, |p| p.sessions.clone())
     }
 
-    /// A session by id, or (no id) the most relevant live one: paused first,
-    /// then any live session.
     pub fn session(&self, root: &Path, id: Option<&str>) -> Result<Arc<DebugSession>, String> {
         let sessions = self.sessions(root);
         match id.map(str::trim).filter(|s| !s.is_empty()) {
@@ -421,7 +388,6 @@ impl XdebugManager {
         }
     }
 
-    /// Drop ended sessions from the list.
     pub fn clear_ended(&self, root: &Path) {
         self.with_project(root, |p| p.sessions.retain(|s| !s.closed.is_cancelled()));
     }
@@ -450,13 +416,10 @@ impl XdebugManager {
         })
     }
 
-    // -- breakpoints --------------------------------------------------------
-
     pub fn breakpoints(&self, root: &Path) -> Vec<Breakpoint> {
         self.with_project(root, |p| p.breakpoints.clone())
     }
 
-    /// Mutate the list, persist it, announce it and push it to live sessions.
     fn change_breakpoints<T>(&self, root: &Path, f: impl FnOnce(&mut Vec<Breakpoint>) -> T) -> T {
         let (out, all, directory, root_buf, sessions) = self.with_project(root, |p| {
             let out = f(&mut p.breakpoints);
@@ -485,7 +448,6 @@ impl XdebugManager {
         out
     }
 
-    /// Add (or update the condition of) a breakpoint at `file:line`.
     pub fn add_breakpoint(
         &self,
         root: &Path,
@@ -519,8 +481,6 @@ impl XdebugManager {
         }))
     }
 
-    /// Gutter click: remove the breakpoint at `file:line`, or add one.
-    /// Returns the new breakpoint, or `None` when one was removed.
     pub fn toggle_breakpoint(
         &self,
         root: &Path,
@@ -574,8 +534,6 @@ impl XdebugManager {
         })
     }
 
-    /// Remove breakpoints by file:line (agent convenience). The line is
-    /// snapped the same way [`Self::add_breakpoint`] snaps it.
     pub fn remove_breakpoint_at(&self, root: &Path, file: &str, line: u32) -> Result<bool, String> {
         let file = clean_relative(file)?;
         let snapped = executable_line(root, &file, line.max(1));
@@ -593,7 +551,6 @@ impl XdebugManager {
 
 /// True for a PHP source line Xdebug can never stop on: blank, braces only,
 /// comments, `<?php` / `?>`, `else` / `try` / `finally` openers and
-/// declaration heads (`class`, `function`, `namespace`, `use`).
 pub fn is_non_executable_php_line(text: &str) -> bool {
     let t = text.trim();
     if t.is_empty() {
@@ -645,7 +602,6 @@ pub fn is_non_executable_php_line(text: &str) -> bool {
 
 /// `line`, or the next line (within 30) Xdebug can stop on when `line` is
 /// not executable (PhpStorm refuses such lines; Xdebug silently skips them).
-/// PHP files only; an unreadable file keeps the line as is.
 pub fn executable_line(root: &Path, file: &str, line: u32) -> u32 {
     let is_php = Path::new(file)
         .extension()
@@ -663,7 +619,6 @@ pub fn executable_line(root: &Path, file: &str, line: u32) -> u32 {
     };
     let lines: Vec<&str> = text.lines().collect();
     let mut in_comment = false;
-    // Track block comments from the top so lines inside `/* ... */` count as comments.
     let mut comment_at = vec![false; lines.len()];
     for (i, l) in lines.iter().enumerate() {
         let t = l.trim();

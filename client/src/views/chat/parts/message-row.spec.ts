@@ -1,12 +1,3 @@
-/**
- * F6-1 / F6-1b: grouping of consecutive tool calls in one message, and the
- * three-level collapse (group -> per-call row -> arguments/output).
- *
- * `groupParts` is the pure grouping pass; the component specs cover the
- * rendered group row (a real `<button>` with `aria-expanded`, so native
- * Enter/Space activation applies), the "Expand tool calls by default"
- * preference, and that no level auto-expands a level below it.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -103,7 +94,6 @@ describe('groupParts (F6-1)', () => {
     expect(first.rows.map((r) => r.toolIndex)).toEqual([0, 1, 2]);
     expect(first.names).toBe('read ×2, grep');
 
-    // The lone call after the thinking part continues the ordinal (collapsed by default).
     expect(items[3]).toEqual(jasmine.objectContaining({ kind: 'part', toolIndex: 3 }));
 
     const last = items[5] as ToolGroup;
@@ -212,19 +202,16 @@ describe('MessageRowComponent tool groups (F6-1)', () => {
     fixture.componentRef.setInput('message', message([tool('read'), tool('edit')]));
     await fixture.whenStable();
 
-    // Level 1 -> 2: A real <button> receives native Enter/Space activation as a click.
     groupButton()!.click();
     await fixture.whenStable();
 
     expect(groupButton()!.getAttribute('aria-expanded')).toBe('true');
     const heads = toolHeads();
     expect(heads.length).toBe(2);
-    // Opening the group must not auto-expand any child row (no "first call" exception).
     expect(heads[0].getAttribute('aria-expanded')).toBe('false');
     expect(heads[1].getAttribute('aria-expanded')).toBe('false');
     expect(root().querySelectorAll('.tool-details').length).toBe(0);
 
-    // Level 2 -> 3: each row expands independently of its sibling.
     heads[0].click();
     await fixture.whenStable();
     expect(toolHeads()[0].getAttribute('aria-expanded')).toBe('true');
@@ -258,7 +245,6 @@ describe('MessageRowComponent tool groups (F6-1)', () => {
     const heads = toolHeads();
     expect(heads.length).toBe(3);
     heads.forEach((head) => expect(head.getAttribute('aria-expanded')).toBe('true'));
-    // The lone call outside the group is expanded too - the pref applies everywhere.
     expect(root().querySelectorAll('.tool-details').length).toBe(3);
   });
 
@@ -282,7 +268,6 @@ describe('MessageRowComponent tool groups (F6-1)', () => {
     expect(groupButton()).not.toBeNull();
     const rows = root().querySelectorAll('[data-testid="status-part"]');
     expect(rows.length).toBe(1);
-    // The status row is a sibling after the group, not a child of it.
     expect(rows[0].closest('.tool-group')).toBeNull();
     expect(groupButton()!.textContent).toContain('task, task_wait');
   });
@@ -321,7 +306,6 @@ describe('MessageRowComponent copy-message button (user bubble)', () => {
     return root().querySelector<HTMLButtonElement>('[data-testid="copy-user-message"]');
   }
 
-  /** copyText resolves asynchronously; let the click handler finish. */
   async function settle(): Promise<void> {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     await fixture.whenStable();

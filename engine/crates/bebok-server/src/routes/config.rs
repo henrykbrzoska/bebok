@@ -1,5 +1,3 @@
-//! Config routes: `GET /config` + `PUT /config` (resolved view + deltas).
-
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::IntoResponse;
@@ -11,15 +9,6 @@ use crate::error::{ApiError, err_response};
 use crate::routes::common::DirectoryQuery;
 use crate::state::AppState;
 
-/// Build the full `GET /config` payload: the resolved view plus the raw JSON
-/// document of each config **scope** (the storage is `bebok.db`, there are no
-/// config files any more).
-///
-/// `scopes` carries each scope's stored JSON with credentials removed, so
-/// the GUI's raw JSON editor can edit *actual* stored text (the resolved
-/// `config` is merged and cannot be written back):
-/// `scopes.global` = the `global` scope, `scopes.project` = the
-/// `project:<directory>` scope — each `{ scope, exists, content }`.
 fn config_response(instance: &Instance) -> serde_json::Value {
     use bebok_core::config;
     let cfg = instance.config_snapshot();
@@ -53,10 +42,6 @@ fn config_response(instance: &Instance) -> serde_json::Value {
         })
     };
 
-    // The top-level `config.api_key` is a fallback for every provider that
-    // needs a key (see `bebok_core::provider::build_provider`). Surface this
-    // so the GUI can filter providers/models correctly even when only the
-    // top-level key is set (no per-provider key or env var).
     let config_api_key = cfg.api_key.clone().filter(|s| !s.trim().is_empty());
 
     let mut response = serde_json::json!({
@@ -119,9 +104,6 @@ fn redact_secrets(value: &mut serde_json::Value) {
     }
 }
 
-/// A null secret returned by GET /config is an unchanged placeholder on PUT.
-/// Restore it from the selected layer, matching provider entries by name so a
-/// reordered form cannot assign one provider's key to another.
 fn restore_secrets(incoming: &mut serde_json::Value, previous: &serde_json::Value) {
     match incoming {
         serde_json::Value::Object(object) => {
@@ -171,25 +153,14 @@ pub async fn get_config(
     Ok(Json(config_response(&instance)))
 }
 
-/// Top-level keys that only the `global` scope may hold: one provider
-/// configuration is shared by every project.
 const GLOBAL_ONLY_KEYS: [&str; 2] = ["providers", "api_key"];
 
-/// Global-only model-selection keys: a project-scope write of these is
-/// redirected to the `global` scope instead of being rejected, so pickers that
-/// still send them per project keep working (project values are ignored on
-/// load anyway, see `bebok_core::config::GLOBAL_ONLY_KEYS`).
 const REDIRECT_TO_GLOBAL_KEYS: [&str; 4] = ["model", "models", "fleet", "delegation"];
 
-/// `share.*` keys that only the `global` scope may hold: the tunnel binary
-/// and the master toggle are machine-wide settings.
 const GLOBAL_ONLY_SHARE_KEYS: [&str; 2] = ["share.enabled", "share.ngrok_authtoken"];
 
 /// `PUT /config?directory=[&scope=global][&replace=true]` -> write a config
 /// delta to a scope in `bebok.db` and reload. `providers` / `api_key` are
-/// accepted only with `scope=global` (400 otherwise); `model` / `models` /
-/// `fleet` / `delegation` sent to a project scope are written to `global`. Returns the resolved
-/// config view (same shape as `GET /config`).
 pub async fn put_config(
     State(state): State<AppState>,
     Query(q): Query<DirectoryQuery>,
@@ -206,20 +177,11 @@ pub async fn put_config(
         .await
         .map_err(|e| err_response(&e))?;
 
-    // Capture the previous skills/yolo so we can surface what changed.
     let old_cfg = instance.config_snapshot();
 
-    // Capture the incoming fleet/providers before the global-only redirect
-    // below moves `fleet` out of the project delta: the model-availability
-    // check runs against the pre-write config plus any providers carried by
-    // this same (combined global) write.
     let fleet_delta = delta.get("fleet").cloned();
     let providers_delta = delta.get("providers").cloned();
 
-    // `?scope=global` writes the `global` scope; default (or `project`) writes
-    // this directory's `project:<dir>` scope. A full-object body from the raw
-    // JSON editor replaces the whole scope (keys absent from the body are
-    // deleted); partial bodies merge top-level keys.
     let scope_global = q.scope.as_deref() == Some("global");
     let replace = q.replace.unwrap_or(false);
     if !scope_global {
@@ -246,8 +208,6 @@ pub async fn put_config(
     }
     let db = instance.config_db_path().to_path_buf();
 
-    // Model selection is global-only: move those keys out of a project delta
-    // and write them to the `global` scope (`models` merges per agent).
     let mut redirected = false;
     if !scope_global && let Some(obj) = delta.as_object_mut() {
         let mut global_delta = serde_json::Map::new();
@@ -282,16 +242,11 @@ pub async fn put_config(
         config::project_scope(&instance.root)
     };
 
-    // The previous scope, read from the database (never from a file).
     let previous = config::store::read_scope_at(&db, &scope_id)
         .map(serde_json::Value::Object)
         .unwrap_or_else(|| serde_json::json!({}));
     restore_secrets(&mut delta, &previous);
 
-    // `skills` is a toggle map: merge the incoming keys into the existing
-    // section instead of replacing it, so flipping one skill off does not
-    // silently re-enable every skill that was previously turned off (the
-    // panel sends single-key deltas like `{"skills": {"code-index": false}}`).
     if !replace && let Some(incoming) = delta.get("skills").and_then(|s| s.as_object()) {
         let mut merged = previous
             .get("skills")
@@ -305,9 +260,6 @@ pub async fn put_config(
         }
     }
 
-    // `tool_config` is a per-tool map: deep-merge the incoming entries into
-    // the existing section so patching one tool does not wipe the others
-    // (each per-tool entry merges field-by-field; a null removes the tool).
     if !replace && let Some(incoming) = delta.get("tool_config").and_then(|s| s.as_object()) {
         let mut merged = previous
             .get("tool_config")
@@ -336,10 +288,6 @@ pub async fn put_config(
         }
     }
 
-    // `share` is split across scopes (`enabled` / `ngrok_authtoken` global,
-    // the rest per project): merge per field so toggling `enabled` does not
-    // wipe the stored authtoken (and a project patch keeps its other keys).
-    // A null field removes it.
     if !replace && let Some(incoming) = delta.get("share").and_then(|s| s.as_object()) {
         let mut merged = previous
             .get("share")
@@ -349,8 +297,6 @@ pub async fn put_config(
             if v.is_null() {
                 merged.remove(k);
             } else if k == "guest_policy" {
-                // Nested sections (`locks`, `negotiation`, `chat`) merge per
-                // field too, so one toggle does not reset its siblings.
                 let mut base = merged.remove(k).unwrap_or(serde_json::json!({}));
                 deep_merge(&mut base, v);
                 merged.insert(k.clone(), base);
@@ -376,7 +322,6 @@ pub async fn put_config(
     };
     write.map_err(|e| err_response(&CoreError::Other(e)))?;
 
-    // Every project inherits the global scope: refresh the other instances.
     if scope_global || redirected {
         state.store.reload_all_instances().await;
     }
@@ -388,7 +333,6 @@ pub async fn put_config(
 
     let cfg = instance.config_snapshot();
 
-    // Environment-change notes for the next prompt's context.
     if delta.get("skills").is_some() {
         for note in skills_diff_notes(&old_cfg.skills, &cfg.skills) {
             instance.add_context_note(note);
@@ -407,12 +351,6 @@ pub async fn put_config(
             if cfg.yolo { "now" } else { "no longer" }
         ));
     }
-    // Fleet models that are not listed by any provider are saved as-is (the
-    // write is never rejected), but the next prompt gets a note so the
-    // orchestrator knows sub-agents may fall back to another fleet model.
-    // `fleet_delta` was captured before the global-only redirect moved the
-    // key out of a project delta; `providers_delta` covers a combined
-    // global write that adds the model in the same request.
     if let Some(fleet) = &fleet_delta {
         for note in fleet_model_warnings(fleet, &old_cfg, providers_delta.as_ref()) {
             instance.add_context_note(note);
@@ -423,14 +361,6 @@ pub async fn put_config(
 }
 
 /// `POST /config/copy?directory=<target>` with `{ "source_directory": "<source>" }`
-/// -> replace the target's project scope with the source's project scope.
-///
-/// The copy happens server-side so stored secrets travel DB-to-DB and never
-/// pass through the redacted `GET /config` view. Global-only keys
-/// ([`bebok_core::config::GLOBAL_ONLY_KEYS`] and the global-only `share.*`
-/// fields) are stripped from the copied project scope; the model-selection
-/// keys present in the `global` scope are re-written there as a delta. Returns
-/// the target's resolved config view (same shape as `GET /config`).
 pub async fn copy_config(
     State(state): State<AppState>,
     Query(q): Query<DirectoryQuery>,
@@ -512,8 +442,6 @@ pub async fn copy_config(
     Ok(Json(config_response(&instance)))
 }
 
-/// Recursive object merge: `patch` keys overwrite `base`, nested objects
-/// merge, a `null` removes the key. Non-objects replace wholesale.
 fn deep_merge(base: &mut serde_json::Value, patch: &serde_json::Value) {
     match (base.as_object_mut(), patch.as_object()) {
         (Some(b), Some(p)) => {
@@ -534,13 +462,6 @@ fn deep_merge(base: &mut serde_json::Value, patch: &serde_json::Value) {
     }
 }
 
-/// Warn about fleet members whose model is not listed by any provider.
-///
-/// A model counts as available when `old_cfg.is_model_available(model)` holds
-/// (the pre-write resolved config) or when it appears in `providers[].models`
-/// of the incoming delta (a combined global write that adds the provider and
-/// the fleet in one request). Empty models and the `heavy` alias (the
-/// parent's own model) never warn. Pure: no I/O, so it is unit-testable.
 fn fleet_model_warnings(
     fleet: &serde_json::Value,
     old_cfg: &bebok_core::config::ResolvedConfig,
@@ -549,7 +470,6 @@ fn fleet_model_warnings(
     let Some(members) = fleet.get("members").and_then(|m| m.as_array()) else {
         return Vec::new();
     };
-    // Model ids (`provider/model`) carried by the incoming providers delta.
     let mut delta_models: Vec<String> = Vec::new();
     if let Some(providers) = delta_providers.and_then(|p| p.as_array()) {
         for provider in providers {
@@ -599,8 +519,6 @@ fn fleet_model_warnings(
     warnings
 }
 
-/// Diff two `skills` config sections and produce "skill X enabled/disabled"
-/// notes for every skill whose toggle state changed.
 fn skills_diff_notes(old: &serde_json::Value, new: &serde_json::Value) -> Vec<String> {
     use std::collections::BTreeSet;
     let old_map = old.as_object();
@@ -700,7 +618,6 @@ mod tests {
             {"name": "openai", "models": ["gpt-4o-mini"]}
         ]);
         assert!(fleet_model_warnings(&fleet, &old_cfg, Some(&delta_providers)).is_empty());
-        // Without the delta providers, member b is unlisted.
         let warnings = fleet_model_warnings(&fleet, &old_cfg, None);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("'b'"), "{}", warnings[0]);
@@ -721,9 +638,6 @@ mod tests {
         );
     }
 
-    /// The copilot OAuth client secret is a `_secret` key under `extra`: it must
-    /// never leave the engine, and the null placeholder a client echoes back on
-    /// `PUT /config` must restore the stored value instead of wiping it.
     #[test]
     fn copilot_client_secret_is_redacted_and_restored() {
         let old = serde_json::json!({"providers": [{
@@ -787,8 +701,6 @@ mod tests {
             .replace('\\', "%5C")
             .replace(':', "%3A")
             .replace('/', "%2F");
-        // The API router carries the capability-token layer (F0-5): present the
-        // engine token so the assertions below exercise redaction, not auth.
         let auth = crate::auth::token();
         let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
         let request = format!(

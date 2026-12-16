@@ -4,9 +4,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Print the first N lines of a file.
-///
-/// Portable replacement for `head` via the `bash` tool. Prefer `read_file`
-/// with `limit` for arbitrary ranges; `head` is the familiar shorthand.
 pub struct Head;
 
 #[async_trait]

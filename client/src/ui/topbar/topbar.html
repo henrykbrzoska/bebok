@@ -2,7 +2,6 @@
   <nav class="crumbs" [attr.aria-label]="t('nav.directory')">
     <a class="crumb-link" routerLink="/">{{ t('nav.directory') }}</a>
     @if (isChat() && subAgentCrumb(); as crumb) {
-      <!-- F9-12: sub-agent chat - parent (clickable) ↳ child label -->
       <span class="crumb-sep" aria-hidden="true"> / </span>
       <a
         class="crumb-link crumb-parent"

@@ -1,11 +1,3 @@
-/**
- * F0-1: the client always attempts to connect at startup.
- *
- * - a failing `fetch` must end in an explicit `error` phase with a visible
- *   Retry button and an editable address field (no silent "idle");
- * - a successful connection must end in `live` without ever showing the old
- *   idle/disconnected screen.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -30,7 +22,6 @@ describe('StartView (F0-1 auto-connect)', () => {
       providers: [provideZonelessChangeDetection(), provideRouter([])],
     });
     fixture = TestBed.createComponent(StartView);
-    // The SSE stream is irrelevant here - keep it from opening a real socket.
     const events = TestBed.inject(EventsStore);
     spyOn(events, 'start');
     spyOn(events, 'restart');
@@ -60,7 +51,6 @@ describe('StartView (F0-1 auto-connect)', () => {
     expect(component.phase()).toBe('error');
     expect(component.connected()).toBeFalse();
     expect(component.statusTone()).toBe('danger');
-    // The attempted address is part of the message the user sees.
     expect(component.statusLabel()).toContain('127.0.0.1:8787');
 
     const html = (fixture.nativeElement as HTMLElement).textContent ?? '';
@@ -85,16 +75,10 @@ describe('StartView (F0-1 auto-connect)', () => {
     expect(component.phase()).toBe('live');
     expect(component.error()).toBeNull();
     expect(component.statusTone()).toBe('success');
-    // 'connecting' is the only intermediate phase - never a silent idle state.
     expect(seen[0]).toBe('connecting');
   });
 });
 
-/**
- * WP-GIT / F6-16: "New session" opens the dialog (no direct `createSession`);
- * deleting a worktree session offers - never forces - worktree removal, which
- * only runs through the separate removal endpoint after the delete succeeded.
- */
 describe('StartView (F6-16 new-session dialog + worktree removal offer)', () => {
   let fixture: ComponentFixture<StartView>;
   let dialog: NewSessionDialogStore;
@@ -198,8 +182,6 @@ describe('StartView (F6-16 new-session dialog + worktree removal offer)', () => 
     spyOn(events, 'start');
     dialog = TestBed.inject(NewSessionDialogStore);
     fixture = TestBed.createComponent(StartView);
-    // ngOnInit's auto-connect runs against the mocked engine (connect/ping
-    // resolve); the fields below make the session list render right away.
     fixture.componentInstance.directory.set(DIR);
     fixture.componentInstance.connected.set(true);
     fixture.componentInstance.connecting.set(false);
@@ -231,7 +213,6 @@ describe('StartView (F6-16 new-session dialog + worktree removal offer)', () => 
     component.requestDeleteSession(projectSessions.sessions()[1], new Event('click'));
     fixture.detectChanges();
     expect(host.querySelector('.worktree-check')).not.toBeNull();
-    // Off by default: removal is offered, never forced.
     expect(component.removeWorktreeToo()).toBeFalse();
     component.cancelDelete();
   });
@@ -272,7 +253,6 @@ describe('StartView (F6-16 new-session dialog + worktree removal offer)', () => 
     expect(order).toEqual(['delete', 'remove']);
     expect(component.notice()).toContain('removed');
     expect(component.error()).toBeNull();
-    // The checkbox resets for the next delete.
     expect(component.removeWorktreeToo()).toBeFalse();
   });
 

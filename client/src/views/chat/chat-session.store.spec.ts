@@ -1,8 +1,3 @@
-/**
- * F2-12 / F2-15: the drawer's Session panel derives every number from
- * `ChatSessionStore`, and the drawer's default demo state (Session + Explorer
- * open, Terminal closed) must survive a fresh install.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -115,7 +110,6 @@ describe('ChatSessionStore', () => {
   });
 
   it('reports an unknown cost and an empty hit rate for a fresh session', () => {
-    // No usage part has priced anything yet: "—", never a fake "$0.0000".
     expect(store.totals().cost).toBeNull();
     expect(store.costLabel()).toBe(UNKNOWN_COST_LABEL);
     expect(store.cacheRate()).toBe('–');
@@ -168,7 +162,6 @@ describe('ChatSessionStore context meter (F6-3)', () => {
     expect(store.contextPercent()).toBeNull();
     expect(store.contextLabel()).toBe('');
     expect(store.contextLevel()).toBe('ok');
-    // Window still resolves (catalog fallback) so nothing renders NaN.
     expect(store.contextWindow()).toBe(DEFAULT_CONTEXT_WINDOW);
   });
 
@@ -233,7 +226,6 @@ describe('ChatSessionStore auto-compaction threshold (F6-4)', () => {
     expect(shouldAutoCompact(84, 85)).toBeFalse();
     expect(shouldAutoCompact(85, 85)).toBeTrue();
     expect(shouldAutoCompact(100, 85)).toBeTrue();
-    // 0 disables the feature entirely.
     expect(shouldAutoCompact(100, 0)).toBeFalse();
 
     store.meta.set(meta({ context_used: 84_000, context_window: 100_000 }));

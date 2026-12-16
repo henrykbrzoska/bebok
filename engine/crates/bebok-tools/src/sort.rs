@@ -4,9 +4,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Sort the lines of a file.
-///
-/// Portable replacement for `sort` / `sort -u` via the `bash` tool. Returns the
-/// sorted lines; combine with `uniq` for global deduplication.
 pub struct Sort;
 
 #[async_trait]
@@ -108,7 +105,6 @@ impl Tool for Sort {
     }
 }
 
-/// Parse the leading numeric value of a line (for `numeric` mode).
 fn leading_number(line: &str) -> Option<f64> {
     let trimmed = line.trim_start();
     let end = trimmed

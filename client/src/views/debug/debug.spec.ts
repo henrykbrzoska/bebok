@@ -1,13 +1,3 @@
-/**
- * F2-20 / F2-21: the Debug log screen.
- *
- * - a 404 from `/debug/log` (the engine running without `BEBOK_DIAGNOSTIC`,
- *   see WP-AUTH / F0-6) must surface as the friendly explanation, not as a raw
- *   error string;
- * - log entries must map onto the handoff's row model (timestamp, source,
- *   status pill with the right tone, path, "status · timing"), newest first,
- *   and honour the header's filter.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';

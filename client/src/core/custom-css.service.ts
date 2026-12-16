@@ -1,13 +1,3 @@
-/**
- * Custom CSS injection (Task 6, client side of `ui.customCss`).
- *
- * The engine serves `ui.customCss` (+ `ui.customCssFiles`) as plain text via
- * `GET /config` and persists it via `PUT /config`; it never executes it.
- * This service injects the CSS as a single `<style id="bebok-custom-css">`
- * element in `document.head` (replaced on every sync). File entries are read
- * through the engine (`GET /fs/file`) and concatenated after the inline CSS.
- * No eval, no script execution — text only.
- */
 
 import { Injectable, inject } from '@angular/core';
 
@@ -22,7 +12,6 @@ export class CustomCssService {
   private readonly engine = inject(EngineClient);
   private lastDirectory: string | null = null;
 
-  /** Fetch `ui` for `directory` and (re)apply it. Safe to call repeatedly. */
   async sync(directory: string): Promise<void> {
     this.lastDirectory = directory;
     try {
@@ -30,11 +19,9 @@ export class CustomCssService {
       const files = await this.loadCssFiles(directory, cfg.config);
       this.apply(this.combine(cfg.config, files));
     } catch {
-      /* theming is non-critical: keep the last applied style */
     }
   }
 
-  /** Re-apply for the last directory (e.g. after `config.changed`). */
   async resync(): Promise<void> {
     const dir = this.lastDirectory;
     if (dir) {
@@ -42,7 +29,6 @@ export class CustomCssService {
     }
   }
 
-  /** Replace the injected style element (plain text only). */
   apply(css: string): void {
     const doc = globalThis.document;
     if (!doc) {
@@ -59,7 +45,6 @@ export class CustomCssService {
     el.textContent = text;
   }
 
-  /** Remove the injected style element. */
   clear(): void {
     globalThis.document?.getElementById(STYLE_ID)?.remove();
   }
@@ -90,7 +75,6 @@ export class CustomCssService {
       if (typeof raw !== 'string' || !raw.trim()) {
         continue;
       }
-      // Only relative CSS-ish paths; never absolute URLs / escapes.
       const p = raw.trim();
       if (p.startsWith('http://') || p.startsWith('https://') || p.startsWith('/') || p.includes('..')) {
         continue;
@@ -101,7 +85,6 @@ export class CustomCssService {
           out.push(`/* ${p} */\n${res.content}`);
         }
       } catch {
-        /* missing file: skip */
       }
     }
     return out.join('\n');

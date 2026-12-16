@@ -1,12 +1,3 @@
-/**
- * F9-7: one delegation progress row (`{ type: 'status' }` part).
- *
- * A compact, single-line, system-style row: muted monospace text with a
- * small dot coloured by kind - `task.started` = accent, `task.progress` =
- * muted, `task.ended` = success, or danger when the text reports a failure
- * ("failed" / "aborted"). The engine appends these to the parent's latest
- * assistant message while a child runs; they are never sent to the LLM.
- */
 
 import { Component, computed, inject, input } from '@angular/core';
 import { RouterLink } from '@angular/router';

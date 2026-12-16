@@ -4,9 +4,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Create an empty file if it does not exist.
-///
-/// Portable replacement for `touch` via the `bash` tool. Existing files are
-/// left untouched (their contents are never truncated).
 pub struct Touch;
 
 #[async_trait]
@@ -44,7 +41,6 @@ impl Tool for Touch {
             return ToolOutput::new(format!("error: failed to create parent dir: {e}"), "touch");
         }
 
-        // `create` + `append` opens without truncating an existing file.
         match tokio::fs::OpenOptions::new()
             .create(true)
             .append(true)

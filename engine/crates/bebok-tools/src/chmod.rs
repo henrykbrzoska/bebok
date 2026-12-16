@@ -4,11 +4,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Change file permissions.
-///
-/// Portable-ish replacement for `chmod` via the `bash` tool. On Unix the `mode`
-/// is the usual octal string (`644`, `755`); on Windows only the read-only bit
-/// is meaningful, so a mode with no write bit clears it and any mode with a
-/// write bit sets the file writable.
 pub struct Chmod;
 
 #[async_trait]
@@ -72,7 +67,6 @@ impl Tool for Chmod {
 
         #[cfg(not(unix))]
         {
-            // Without POSIX modes only the write bit is expressible.
             let writable = bits & 0o200 != 0;
             let mut perms = match tokio::fs::metadata(&full).await {
                 Ok(m) => m.permissions(),

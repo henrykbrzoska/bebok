@@ -6,10 +6,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Create a symbolic or hard link.
-///
-/// Portable replacement for `ln`/`ln -s` via the `bash` tool. Symbolic links on
-/// Windows may require Developer Mode or admin rights; when they fail this
-/// falls back to a hard link for files.
 pub struct Ln;
 
 #[async_trait]
@@ -56,7 +52,6 @@ impl Tool for Ln {
         let link_abs: PathBuf = ctx.root.join(link.trim());
         let title = format!("ln {target} {link}");
 
-        // Create the link's parent directory when missing.
         if let Some(parent) = link_abs.parent()
             && let Err(e) = tokio::fs::create_dir_all(parent).await
         {
@@ -85,7 +80,6 @@ impl Tool for Ln {
                 };
                 match r {
                     Ok(()) => Ok("symbolic"),
-                    // No symlink privilege: fall back to a hard link for files.
                     Err(_) if !is_dir => {
                         std::fs::hard_link(&t, &l)?;
                         Ok("hard (symlink not permitted)")

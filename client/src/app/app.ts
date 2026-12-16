@@ -1,13 +1,3 @@
-/**
- * Root component. Since the redesign (WP-SHELL / F1-11) it only mounts the
- * persistent `AppShell` - sidebar, topbar, right drawer, command palette and
- * the `<router-outlet>` all live inside the shell, so the old top-nav and the
- * session tabs strip are gone.
- *
- * What stays here is the cross-cutting wiring the shell does not own:
- * directory-scoped custom CSS, re-synced on navigation and on
- * `config.changed`.
- */
 
 import { Component, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { ActivatedRouteSnapshot, NavigationEnd, Router, RouterOutlet } from '@angular/router';
@@ -35,14 +25,8 @@ export class App implements OnInit, OnDestroy {
   private readonly updates = inject(UpdateStore);
   private readonly deepLinks = inject(DeepLinkService);
 
-  /**
-   * WP-BROWSER2 (F7-6): routes flagged `data.bare` (the browser viewer
-   * window) render a plain `<router-outlet>` instead of the shell. Seeded
-   * from the initial URL so the shell never flashes in a viewer window.
-   */
   readonly bare = signal(isBarePath(typeof window !== 'undefined' ? window.location.pathname : ''));
 
-  /** Custom CSS is directory-scoped: re-sync on navigation. */
   private lastCssDirectory: string | null = null;
   private readonly unsubscribeEvents: () => void;
 
@@ -57,8 +41,6 @@ export class App implements OnInit, OnDestroy {
     this.unsubscribeEvents = this.events.onEvent((ev) => {
       if (ev.type === 'config.changed') {
         void this.customCss.resync();
-        // F7-7: a saved tool_safety override (or an MCP toggle) changes the
-        // category list the transcript colours historical calls with.
         void this.toolSafety.resync();
       }
     });
@@ -66,10 +48,8 @@ export class App implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     void this.syncCustomCss();
-    // Update checks belong to the main window only; viewer windows are bare.
     if (!this.bare()) {
       this.updates.start();
-      // `bebok://join/...` links from the OS (desktop shell only).
       void this.deepLinks.start();
     }
   }
@@ -84,7 +64,6 @@ export class App implements OnInit, OnDestroy {
       this.lastCssDirectory = dir;
       await this.customCss.sync(dir);
     } catch {
-      /* theming is non-critical */
     }
   }
 

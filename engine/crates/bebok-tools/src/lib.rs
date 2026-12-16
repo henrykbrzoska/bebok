@@ -1,8 +1,4 @@
 //! Built-in tools for the Bebok engine.
-//!
-//! The [`Tool`] trait is the single extension point: built-in tools and (later)
-//! MCP tools both implement it, and the agent loop / permission engine never
-//! know the difference.
 
 pub mod append_file;
 pub mod base64;
@@ -63,24 +59,8 @@ pub use tool::{Tool, ToolCtx, ToolImage, ToolOutput};
 use std::sync::Arc;
 
 /// All built-in tools available to the agent.
-///
-/// Besides the read/write/search primitives, this exposes native Rust
-/// equivalents of the most important shell commands so the model can use them
-/// portably instead of shelling out through `bash` (which differs between
-/// `sh` and `cmd`):
-///
-/// * read-only — `pwd`, `head`, `tail`, `wc`, `stat`, `du`, `sort`, `uniq`,
-///   `diff`, `which`, `find`, `realpath`, `basename`, `dirname`, `sha256sum`,
-///   `base64` (read-only unless `out` is given);
-/// * mutating — `mkdir`, `touch`, `cp`, `mv`, `rm`, `append_file`, `chmod`,
-///   `ln`, `sed`, `gzip`;
-/// * background processes (F9-14) — `bash { background: true }` starts a
-///   detached process tracked by [`ProcessRegistry`]; `bash_kill` stops it;
-/// * browser automation — the `browser_*` family (WP-BROWSER), one headless
-///   Chromium page per session, every call `Ask` by default.
 pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
     let mut tools: Vec<Arc<dyn Tool>> = vec![
-        // Read / inspect.
         Arc::new(read_file::ReadFile),
         Arc::new(head::Head),
         Arc::new(tail::Tail),
@@ -103,7 +83,6 @@ pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(sha256sum::Sha256Sum),
         Arc::new(base64::Base64),
         Arc::new(fetch::Fetch),
-        // Write / mutate.
         Arc::new(write_file::WriteFile),
         Arc::new(append_file::AppendFile),
         Arc::new(edit_file::EditFile),
@@ -116,10 +95,8 @@ pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(chmod::Chmod),
         Arc::new(ln::Ln),
         Arc::new(gzip::Gzip),
-        // Escape hatch.
         Arc::new(bash::Bash),
         Arc::new(bash_kill::BashKill),
-        // Persistent remote sessions.
         Arc::new(ssh::SshTool),
     ];
     tools.extend(browser::tools());

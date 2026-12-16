@@ -30,7 +30,6 @@ export type { QuestionAsked };
 /** A question prompt the agent is waiting on, as shown in the dialog. */
 export interface PendingQuestion {
   requestID: string;
-  /** Session that raised the question (the sub-agent's child session for `task`). */
   sessionID: string;
   messageIndex: number;
   questions: QuestionItem[];
@@ -44,9 +43,7 @@ export interface AnsweredQuestion {
   requestID: string;
   sessionID: string;
   questions: QuestionItem[];
-  /** `null` when the user skipped the prompt. */
   answers: Record<string, string | string[]> | null;
-  /** Transcript message the record is rendered after (set by the chat view). */
   anchorID?: string | null;
 }
 
@@ -65,20 +62,6 @@ function emptyDraft(count: number): QuestionDraft {
 
 let dialogSeq = 0;
 
-/**
- * Question prompt (client question tool).
- *
- * The agent calls the question tool and its turn blocks until the user
- * answers. This is a **modal** dialog (same backdrop as the SSH password
- * prompt): one fieldset per question with its header, radio buttons (one
- * answer) or checkboxes (several), and a free-text field when the question
- * allows it. Submit is enabled once every question has an answer; Skip sends
- * an empty skipped answer. Escape = Skip.
- *
- * The answer goes to `POST /session/{id}/question/{requestID}` - the engine
- * resumes the turn. The dialog then emits `answered` so the chat can render
- * the Q&A back into the transcript as a read-only record.
- */
 @Component({
   selector: 'app-question-dialog',
   template: `
@@ -364,25 +347,20 @@ export class QuestionDialog implements OnDestroy {
   readonly t = this.i18n.t.bind(this.i18n);
 
   readonly activeSessionID = input<string>();
-  /** Working directory of the open chat; sub-agent questions carry the child session id. */
   readonly directory = input<string>();
 
-  /** Emitted once the user answered or skipped a prompt. */
   readonly answered = output<AnsweredQuestion>();
 
   readonly asks = signal<PendingQuestion[]>([]);
   readonly current = computed(() => this.asks()[0] ?? null);
   readonly queue = computed(() => this.asks().length);
-  /** True while a question is open: the chat composer must not send. */
   readonly blocking = computed(() => this.asks().length > 0);
 
-  /** Form state of the prompt on screen; resets whenever a new prompt takes its place. */
   readonly draft = linkedSignal<string, QuestionDraft>({
     source: () => this.current()?.requestID ?? '',
     computation: () => emptyDraft(this.current()?.questions.length ?? 0),
   });
 
-  /** True when every question has an answer (a selection or non-empty text). */
   readonly canSubmit = computed(() => {
     const item = this.current();
     if (!item) {
@@ -405,19 +383,11 @@ export class QuestionDialog implements OnDestroy {
 
   constructor() {
     this.unsubscribe = this.events.onEvent((event: EngineEvent) => this.handle(event));
-    // Switching directory must not show questions from the previous one.
     effect(() => {
       this.directory();
       this.asks.set([]);
       this.resolvedIds.clear();
     });
-    // Resync: if a `question.asked` event was missed (reconnect, late mount),
-    // the turn would block forever with no dialog. Ask the engine for pending
-    // prompts whenever the active session changes, and again every time the
-    // event stream comes back up - a drop in the SSE connection is exactly
-    // when a prompt can be missed. The engine also re-publishes an
-    // unanswered question every few seconds, so this is the second net rather
-    // than the only one.
     effect(() => {
       const sessionID = this.activeSessionID();
       if (!sessionID) {
@@ -433,7 +403,6 @@ export class QuestionDialog implements OnDestroy {
       }
       untracked(() => void this.resync(sessionID));
     });
-    // Focus the first answer control of a new prompt so keyboard users can start at once.
     effect(() => {
       const id = this.current()?.requestID;
       if (!id) {
@@ -459,7 +428,6 @@ export class QuestionDialog implements OnDestroy {
     return this.draft().selected[questionIndex]?.includes(label) ?? false;
   }
 
-  /** Radio: replace the selection. Checkbox: add or remove the label. */
   toggleOption(questionIndex: number, label: string, checked: boolean): void {
     const item = this.current();
     const multiple = item?.questions[questionIndex]?.multiple ?? false;
@@ -485,7 +453,6 @@ export class QuestionDialog implements OnDestroy {
     });
   }
 
-  /** Focus trap + Escape (= Skip), keeping the prompt keyboard-complete. */
   onKeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -535,8 +502,6 @@ export class QuestionDialog implements OnDestroy {
     item.questions.forEach((q, index) => {
       const selected = [...(draft.selected[index] ?? [])];
       const text = (draft.text[index] ?? '').trim();
-      // Engine contract: `{ <id>: string | string[] }`. A free-text answer
-      // replaces the selection; a multi-select stays an array.
       if (text) {
         answers[q.id] = text;
       } else if (q.multiple) {
@@ -569,11 +534,6 @@ export class QuestionDialog implements OnDestroy {
       });
     } catch (err) {
       console.error('question answer failed', err);
-      // Skip is a local dismissal: the user explicitly asked to move on, so
-      // the dialog must close even when the POST failed (e.g. the engine
-      // restarted and the pending question is gone — the turn is dead anyway
-      // and keeping the dialog would block the composer forever). The same
-      // applies to a submit that hits a question the engine no longer knows.
       const message = err instanceof Error ? err.message : String(err);
       const gone = message.includes('-> 404') || message.includes('no pending question');
       if (skipped || gone) {

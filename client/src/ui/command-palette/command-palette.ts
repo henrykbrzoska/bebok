@@ -1,11 +1,3 @@
-/**
- * Command palette (WP-SHELL / F1-9).
- *
- * The component is always mounted - it owns the global `Ctrl/Cmd+K` listener -
- * but only paints the dim overlay + 520px card while `commandPaletteOpen` is
- * set. Escape, a backdrop click or picking an action closes it; action rows
- * navigate through the router, so deep links stay intact.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -95,7 +87,6 @@ export class CommandPalette {
   private readonly engine = inject(EngineClient);
   private readonly project = inject(ProjectSessionsStore);
   private readonly i18n = inject(I18nService);
-  /** F6-4: "Compact now" needs the session currently open in the chat view. */
   private readonly session = inject(ChatSessionStore);
 
   readonly t = this.i18n.t.bind(this.i18n);
@@ -104,7 +95,6 @@ export class CommandPalette {
 
   private readonly searchInput = viewChild<ElementRef<HTMLInputElement>>('searchInput');
 
-  /** Actions that apply right now: session-scoped ones need an open chat. */
   private readonly available = computed<PaletteAction[]>(() => {
     const hasSession = this.session.meta() !== null && this.session.canCompact();
     return ACTIONS.filter((action) => action.id !== 'compactSession' || hasSession);
@@ -128,7 +118,6 @@ export class CommandPalette {
     });
   }
 
-  /** Global shortcut: Ctrl/Cmd+K opens, Escape closes. */
   onDocumentKeydown(event: KeyboardEvent): void {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
       event.preventDefault();
@@ -145,7 +134,6 @@ export class CommandPalette {
     this.shell.closeCommandPalette();
   }
 
-  /** Enter on the search field runs the first (filtered) action. */
   runFirst(): void {
     const first = this.actions()[0];
     if (first) {
@@ -206,11 +194,6 @@ export class CommandPalette {
     });
   }
 
-  /**
-   * Compact the open session (F6-4). The chat view owns the preview +
-   * confirmation flow (and the fork + navigation), so the palette only asks
-   * for it. A running turn is left alone (the engine would race the transcript).
-   */
   private compactSession(): void {
     const meta = this.session.meta();
     if (!meta || this.session.running() || !this.session.canCompact()) {

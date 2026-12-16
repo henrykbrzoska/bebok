@@ -1,20 +1,3 @@
-/**
- * "Code intelligence" card, shown in Settings -> General.
- *
- * On/off toggles for the code-analysis features the engine reads from
- * config: `code_index` (built-in full-text index behind code_index_* and
- * Find in Files, on by default), `code_map` (directory map injected into the system prompt),
- * `code_graph` (module dependency graph behind the code_graph_* tools),
- * `ast_search` (structural search behind the code_ast tool) and `ssh`
- * (persistent remote shells behind the ssh tool). Each toggle is
- * a `PUT /config` delta `{ <section>: { enabled } }` — the engine merges
- * per-key, reloads the instance and registers/unregisters the tools, so the
- * change takes effect on the next turn.
- *
- * A separate component (not inlined into `general-tab.*`) so concurrent work
- * on the General tab merges without conflicts — same shape as
- * `frontend-verify.ts`.
- */
 
 import { Component, effect, inject, signal } from '@angular/core';
 
@@ -37,34 +20,24 @@ export class CodeFeaturesCard {
   readonly store = inject(SettingsStore);
   readonly t = this.i18n.t.bind(this.i18n);
 
-  // --- code index -----------------------------------------------------------
-  /** Built-in full-text index (`code_index`); on by default. */
   readonly codeIndexEnabled = signal(true);
 
-  // --- code map -------------------------------------------------------------
   readonly codeMapEnabled = signal(false);
   readonly codeMapRegenerating = signal(false);
   readonly codeMapEntries = signal<number | null>(null);
 
-  // --- code graph -----------------------------------------------------------
   readonly codeGraphEnabled = signal(false);
   readonly codeGraphRegenerating = signal(false);
   readonly codeGraphModules = signal<number | null>(null);
   readonly codeGraphEdges = signal<number | null>(null);
 
-  // --- ast search -----------------------------------------------------------
   readonly astSearchEnabled = signal(false);
 
-  // --- ssh tool -------------------------------------------------------------
-  /** Remote-server access (`ssh`); on by default, so mirror the config value. */
   readonly sshEnabled = signal(true);
 
-  /** True while any config save is in flight (disables the toggles). */
   readonly saving = signal(false);
 
   constructor() {
-    // Mirror the resolved config into the toggle signals (after a load or a
-    // save by this card or any sibling card on the tab).
     effect(() => {
       const cfg = this.store.config()?.config;
       if (!cfg) {
@@ -77,8 +50,6 @@ export class CodeFeaturesCard {
       this.sshEnabled.set(cfg.ssh?.enabled !== false);
     });
   }
-
-  // --- toggles ---------------------------------------------------------------
 
   async toggleCodeIndex(enabled: boolean): Promise<void> {
     await this.saveEnabled('code_index', enabled);
@@ -105,8 +76,6 @@ export class CodeFeaturesCard {
   async toggleSsh(enabled: boolean): Promise<void> {
     await this.saveEnabled('ssh', enabled);
   }
-
-  // --- regenerate -------------------------------------------------------------
 
   async regenerateCodeMap(): Promise<void> {
     const dir = this.store.directory();
@@ -142,9 +111,6 @@ export class CodeFeaturesCard {
     }
   }
 
-  // --- internals --------------------------------------------------------------
-
-  /** Persist one `{ <section>: { enabled } }` delta and adopt the response. */
   private async saveEnabled(
     section: 'code_index' | 'code_map' | 'code_graph' | 'ast_search' | 'ssh',
     enabled: boolean,
@@ -166,7 +132,6 @@ export class CodeFeaturesCard {
     }
   }
 
-  /** Best-effort cache info for the code map (entry count); 404 tolerated. */
   private async refreshCodeMapInfo(): Promise<void> {
     const dir = this.store.directory();
     if (!dir) {
@@ -178,12 +143,10 @@ export class CodeFeaturesCard {
       const entries = Array.isArray(map?.entries) ? (map?.entries as unknown[]).length : null;
       this.codeMapEntries.set(entries);
     } catch {
-      // No cache yet (or the feature was just enabled) — hide the count.
       this.codeMapEntries.set(null);
     }
   }
 
-  /** Best-effort cache info for the code graph (module/edge counts). */
   private async refreshCodeGraphInfo(): Promise<void> {
     const dir = this.store.directory();
     if (!dir) {

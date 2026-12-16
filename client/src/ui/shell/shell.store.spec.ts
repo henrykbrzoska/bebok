@@ -1,7 +1,3 @@
-/**
- * F1-3: `activeScreen` must be *derived from the router* (route `data.screen`),
- * so deep links keep working and there is no parallel hand-rolled signal.
- */
 
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';

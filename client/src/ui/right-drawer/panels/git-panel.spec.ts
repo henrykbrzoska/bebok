@@ -1,11 +1,3 @@
-/**
- * Git panel specs.
- *
- * Phase 1 (read-only): file groups from `GitStatus.files` and the engine reads
- * (status / branches / log) that fill the drawer section.
- * Phase 4b (writes): the lane graph, the commit button guard and the
- * confirm gate in front of destructive operations.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -101,28 +93,21 @@ describe('computeLanes', () => {
   });
 
   it('opens a second lane at a fork and closes it again at the join', () => {
-    //   a (merge of b + d) -> b -> c ; d tip in its own lane
-    //   history (newest first): a(b,d), d, b(a-part), c
     const parents = [['b', 'd'], ['base'], ['c'], ['base']];
     const hashes = ['a', 'd', 'b', 'c'];
     const rows = computeLanes(parents, hashes);
 
-    // The merge commit sits in lane 0 and fans out to a second lane.
     expect(rows[0].lane).toBe(0);
     expect(rows[0].parentLanes.length).toBe(2);
     expect(rows[0].width).toBe(2);
-    // `d` takes the freshly opened lane 1.
     expect(rows[1].lane).toBe(1);
-    // `b` continues in lane 0.
     expect(rows[2].lane).toBe(0);
-    // The graph narrows back once both lanes converge on `base`.
     expect(rows[3].width).toBeLessThanOrEqual(2);
   });
 
   it('draws a node rail plus one curve per merge parent', () => {
     const rows = computeLanes([['b', 'd'], [], []], ['a', 'b', 'd']);
     const segments = laneSegments(rows[0]);
-    // Incoming rail above the node + straight rail down lane 0 + curve to lane 1.
     expect(segments.length).toBeGreaterThanOrEqual(2);
     expect(segments.some((s) => s.d.includes('C'))).toBe(true);
     expect(segments.every((s) => s.d.startsWith('M'))).toBe(true);
@@ -193,7 +178,6 @@ describe('GitPanel (read-only)', () => {
     await settle();
   });
 
-  /** Zoneless: an awaited fetch lands on a microtask, not on app stability. */
   async function settle(): Promise<void> {
     await fixture.whenStable();
     await Promise.resolve();
@@ -206,7 +190,6 @@ describe('GitPanel (read-only)', () => {
     expect(engine.gitStatus).toHaveBeenCalledWith('p1');
     expect(engine.gitBranches).toHaveBeenCalledWith('p1');
     expect(engine.gitLog).toHaveBeenCalledWith('p1', 50);
-    // `both.ts` is half-staged, so it appears in both the staged and unstaged lists.
     expect(fixture.debugElement.queryAll(By.css('[data-testid="git-file-row"]')).length).toBe(5);
     expect(fixture.debugElement.queryAll(By.css('[data-testid="git-branch-row"]')).length).toBe(2);
     expect(fixture.debugElement.queryAll(By.css('[data-testid="git-log-row"]')).length).toBe(1);
@@ -231,7 +214,6 @@ describe('GitPanel (read-only)', () => {
   it('disables the commit button while the message is empty', async () => {
     const button = (): HTMLButtonElement =>
       fixture.debugElement.query(By.css('[data-testid="git-commit-button"]')).nativeElement;
-    // No message and nothing staged in the textarea -> disabled.
     expect(button().disabled).toBeTrue();
 
     const textarea = fixture.debugElement.query(By.css('[data-testid="git-commit-message"]'))
@@ -239,7 +221,6 @@ describe('GitPanel (read-only)', () => {
     textarea.value = 'feat: something';
     textarea.dispatchEvent(new Event('input'));
     await settle();
-    // Something is staged (`src/staged.ts`, `both.ts`), so it enables.
     expect(button().disabled).toBeFalse();
 
     textarea.value = '   ';

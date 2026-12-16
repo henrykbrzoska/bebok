@@ -1,16 +1,3 @@
-/**
- * "What is Bebok?" screen (F8-4): a static, translated explainer page about
- * the Silesian folklore figure the app is named after. Content lives as
- * plain markdown files under `public/about/bebok.<lang>.md` (built-in static
- * assets, served at the app's own origin - not files read through the
- * engine), rendered through the shared `app-markdown-view` component
- * (WP-PREVIEW) in a centered reading column.
- *
- * Falls back to the English file when the current language has no
- * translation yet, or when the localized fetch fails for any other reason
- * (e.g. a stale build missing a newly-added locale) - see
- * `loadAboutMarkdown` and `about.spec.ts`.
- */
 
 import { ChangeDetectionStrategy, Component, effect, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
@@ -18,7 +5,6 @@ import { RouterLink } from '@angular/router';
 import { I18nService } from '../../i18n/i18n.service';
 import { MarkdownViewComponent } from '../../ui/markdown-view/markdown-view';
 
-/** One localized markdown fetch attempt: `null` on any non-2xx response or network error. */
 async function tryFetch(path: string, fetchImpl: typeof fetch): Promise<string | null> {
   try {
     const res = await fetchImpl(path);
@@ -31,12 +17,7 @@ async function tryFetch(path: string, fetchImpl: typeof fetch): Promise<string |
   }
 }
 
-/**
- * Fetches `about/bebok.<lang>.md`, falling back to `about/bebok.en.md` when
- * the localized file is missing or fails to load. Exported (and taking an
- * injectable `fetchImpl`) so `about.spec.ts` can exercise the fallback path
- * without a real network/DOM.
- */
+/** Fetches `about/bebok.<lang>.md`, falling back to `about/bebok.en.md` when */
 export async function loadAboutMarkdown(lang: string, fetchImpl: typeof fetch = fetch): Promise<string> {
   const primary = await tryFetch(`about/bebok.${lang}.md`, fetchImpl);
   if (primary !== null) {
@@ -68,8 +49,6 @@ export class AboutView {
   readonly error = signal<string | null>(null);
 
   constructor() {
-    // Re-fetch whenever the language changes (the footer/sidebar selector
-    // can be switched while this screen is open).
     effect(() => {
       const lang = this.i18n.lang();
       void this.load(lang);

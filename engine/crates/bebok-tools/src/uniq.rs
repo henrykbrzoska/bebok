@@ -6,10 +6,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Deduplicate the lines of a file.
-///
-/// Portable replacement for `sort -u` / `uniq -c` via the `bash` tool. Unlike
-/// POSIX `uniq`, blocks of equal lines are collapsed globally (not just
-/// adjacent ones).
 pub struct Uniq;
 
 #[async_trait]

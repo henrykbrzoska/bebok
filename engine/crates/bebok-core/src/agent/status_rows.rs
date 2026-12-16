@@ -1,14 +1,3 @@
-//! F9-7: deterministic, token-free status rows for the parent transcript.
-//!
-//! While sub-agents run, the main thread's chat used to stay blank for
-//! minutes: the model emits no text between spawning children and collecting
-//! their results, and the only signs of life lived in the Agents panel. The
-//! engine now appends [`Part::Status`] rows to the parent's latest assistant
-//! message on `task.started`, on progress milestones (first tool call, then
-//! every [`PROGRESS_ROW_EVERY`]) and on `task.ended` — plain strings built
-//! here, never sent to the model (`agent::request` ignores the variant), so
-//! they cost no tokens.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -232,7 +221,6 @@ mod tests {
             dir.clone(),
             crate::config::ResolvedConfig::default(),
         ));
-        // Empty transcript: nothing to attach to.
         assert!(
             state
                 .append_status_part(Part::Status {
@@ -270,7 +258,6 @@ mod tests {
             Some(Part::Status { kind, text, name, .. })
                 if kind == "task.ended" && text == "done" && name.as_deref() == Some("api-orders")
         ));
-        // Status rows are not assistant text.
         assert_eq!(messages[1].text_content(), "working");
         let _ = std::fs::remove_dir_all(dir);
     }

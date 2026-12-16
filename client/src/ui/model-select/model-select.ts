@@ -1,17 +1,3 @@
-/**
- * Searchable model picker (replaces every model `<select>` in the GUI).
- *
- * A native `<select>` cannot be filtered, and providers like OpenRouter expose
- * hundreds of models - scrolling an unfiltered dropdown is unusable. This
- * combobox renders the current value as a button (styled by the caller through
- * `buttonClass` so it blends into the toolbar / dialog / settings card) and
- * opens a panel with a filter input plus the options grouped by provider.
- *
- * API: `[models]` (full `provider/model` ids), `[value]` + `(valueChange)`,
- * `[defaultLabel]` (the empty "use default" row), `[buttonClass]`,
- * `[testId]`, `[disabled]`. A value missing from `models` (a stale override)
- * is kept as an extra row so an existing choice is never silently dropped.
- */
 
 import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, model, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -79,24 +65,18 @@ export class ModelSelect {
   private readonly i18n = inject(I18nService);
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /** Full `provider/model` ids to offer. */
   readonly models = input.required<string[]>();
-  /** Current value; `''` means "default" (two-way via `[(value)]`). */
   readonly value = model<string>('');
-  /** Label of the empty "use default" row. */
   readonly defaultLabel = input.required<string>();
-  /** Extra class(es) for the trigger button (`tb-select`, `control`, `mono`). */
   readonly buttonClass = input('');
   readonly testId = input<string | null>(null);
   readonly disabled = input(false);
 
   readonly open = signal(false);
   readonly filter = signal('');
-  /** Flat index of the keyboard-highlighted row (0 = the default row). */
   readonly highlight = signal(0);
   readonly searchInput = viewChild<ElementRef<HTMLInputElement>>('search');
 
-  /** Models plus the stale current value (never drop an existing choice). */
   readonly options = computed<string[]>(() => {
     const list = this.models();
     const current = this.value();
@@ -108,14 +88,12 @@ export class ModelSelect {
 
   readonly filtered = computed<string[]>(() => filterModelOptions(this.options(), this.filter()));
   readonly groups = computed<ModelGroup[]>(() => groupModelOptions(this.filtered()));
-  /** Flat rows for keyboard navigation: `''` (default) first, then filtered. */
   readonly flatRows = computed<string[]>(() => ['', ...this.filtered()]);
 
   readonly displayText = computed(() => this.value() || this.defaultLabel());
   readonly displayTitle = computed(() => this.value() || this.defaultLabel());
 
   constructor() {
-    // A new filter (or reopen) invalidates the keyboard highlight.
     effect(() => {
       this.filter();
       this.open();
@@ -131,7 +109,6 @@ export class ModelSelect {
     this.open.update((o) => !o);
     if (this.open()) {
       this.filter.set('');
-      // The panel renders on the next change-detection pass; focus afterwards.
       setTimeout(() => this.searchInput()?.nativeElement.focus(), 0);
     }
   }

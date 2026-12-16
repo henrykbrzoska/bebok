@@ -1,8 +1,3 @@
-/**
- * F6-1c: merging a run of consecutive tool-only assistant turns into one
- * `<app-tool-run-row>` - one header, one combined tool-group summary, one
- * usage line with the summed tokens, and per-turn token labels once expanded.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -80,7 +75,6 @@ describe('buildToolRun (F6-1c)', () => {
       turn('a', [tool('read'), usage(10, 20)]),
       turn('b', [thinking(), tool('edit'), usage(5, 7)]),
     ]);
-    // turn strip, read -> turn strip, thinking, edit
     expect(run.rows.map((r) => r.kind)).toEqual(['turn', 'part', 'turn', 'part', 'part']);
     expect(run.rows[0]).toEqual({ kind: 'turn', tokensIn: 10, tokensOut: 20 });
     expect(run.rows[2]).toEqual({ kind: 'turn', tokensIn: 5, tokensOut: 7 });
@@ -192,8 +186,6 @@ describe('ToolRunRowComponent (F6-1c)', () => {
     await fixture.whenStable();
     expect(root().querySelector('.group-head')!.getAttribute('aria-expanded')).toBe('true');
 
-    // A new turn streams into the same run: the identity (first message id)
-    // is unchanged, so the user's "opened" choice must survive.
     fixture.componentRef.setInput('messages', [
       turn('a', [tool('read')]),
       turn('b', [tool('edit')]),

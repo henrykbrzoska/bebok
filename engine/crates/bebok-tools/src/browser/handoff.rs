@@ -1,28 +1,3 @@
-//! `browser_solve_captcha`: hand an anti-bot / CAPTCHA page to the user in a
-//! **visible** browser window and wait until they have solved it.
-//!
-//! Why this exists: `fetch` and bridged MCP tools (a search server, for
-//! example) have their own HTTP client and their own cookie jar. When an
-//! upstream answers with a challenge page there is nothing a tool can do
-//! about it — the human has to click the pictures. Solving it in the agent's
-//! own Chromium keeps the resulting cookies in *that* browser, so the agent
-//! continues there (`browser_get_text` / `browser_find`) instead of retrying
-//! the blocked API in a loop.
-//!
-//! Behaviour:
-//! * forces a visible window for this session (a headless browser already
-//!   running is restarted headed — cookies included, see
-//!   [`super::driver::BrowserDriver::page_with_display`]),
-//! * navigates to the given URL and polls the page until no challenge marker
-//!   is left for two consecutive polls (or `done_text` shows up),
-//! * returns the page text so the agent can continue from the solved page,
-//! * fails with a clear message when the host cannot open a window at all
-//!   (`BEBOK_BROWSER_HEADLESS`, no `DISPLAY`) or when the URL never showed a
-//!   challenge in the first place.
-//!
-//! `browser.remote.enabled` needs no special casing: the page already lives
-//! in the user's own browser, which they can type into directly.
-
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -34,15 +9,9 @@ use super::page::BrowserPage;
 use super::settings::BrowserDisplay;
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
-/// How often the page is re-checked while waiting for the user.
 const POLL_INTERVAL: Duration = Duration::from_millis(1500);
-/// Consecutive marker-free polls needed to call the challenge solved (the
-/// first poll can land before the challenge has rendered).
 const CLEAN_POLLS_NEEDED: u32 = 2;
-/// A marker-free page with less text than this is a blank/loading page, not
-/// a solved one.
 const MIN_SOLVED_TEXT_CHARS: usize = 40;
-/// How much of the solved page is handed back to the model.
 const RESULT_TEXT_MAX_CHARS: usize = 8000;
 
 /// Lower-case substrings that mark an anti-bot / CAPTCHA wall. Kept in sync
@@ -70,10 +39,6 @@ pub const CHALLENGE_MARKERS: &[&str] = &[
 ];
 
 /// The first challenge marker contained in `text` (case-insensitive).
-///
-/// Also used by `bebok-core` to annotate the output of plain HTTP tools
-/// (`fetch`, bridged MCP servers, `browser_open`) so the model points the
-/// user at `browser_solve_captcha` instead of retrying a blocked request.
 pub fn detect_challenge(text: &str) -> Option<&'static str> {
     let lower = text.to_ascii_lowercase();
     CHALLENGE_MARKERS
@@ -82,7 +47,6 @@ pub fn detect_challenge(text: &str) -> Option<&'static str> {
         .find(|marker| lower.contains(marker))
 }
 
-/// One look at the page: what markers are present, and its text.
 struct Probe {
     url: String,
     title: String,
@@ -105,8 +69,6 @@ impl Probe {
     }
 }
 
-/// Looks for challenge widgets in the DOM *and* for challenge wording in the
-/// visible text. Returns `{markers, url, title, text}`.
 const CHALLENGE_PROBE: &str = r#"(() => {
   const MARKERS = [
     'captcha', 'recaptcha', 'hcaptcha', 'cf-turnstile', 'challenge-platform',
@@ -140,8 +102,6 @@ fn as_text(value: &Value, key: &str) -> String {
         .to_string()
 }
 
-/// Read the page state through CDP, falling back to plain innerText when the
-/// script cannot run (a sandboxed page, a remote extension that declined).
 async fn probe(page: &(impl BrowserPage + ?Sized)) -> Result<Probe, String> {
     match page.evaluate(CHALLENGE_PROBE).await {
         Ok(value) if value.is_object() => Ok(Probe {
@@ -175,7 +135,6 @@ async fn probe(page: &(impl BrowserPage + ?Sized)) -> Result<Probe, String> {
     }
 }
 
-/// Short, quoted excerpt of the page for error messages.
 fn excerpt(text: &str) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     args::truncate_chars(&flat, 300)
@@ -230,9 +189,6 @@ impl Tool for BrowserSolveCaptcha {
         let driver = self.driver.clone();
         let settings = driver.settings_for(&ctx.root);
 
-        // The whole point is that the user can type into the page: without a
-        // window (or their own browser through the extension) there is
-        // nothing to hand over.
         if !settings.remote.enabled
             && let Some(reason) = super::settings::headed_blocked_reason()
         {
@@ -266,7 +222,6 @@ impl Tool for BrowserSolveCaptcha {
 
             let first = probe(&page).await?;
             if first.markers.is_empty() && !first.solved(done_text.as_deref()) {
-                // Unknown to us: report it instead of blocking the turn.
                 return Ok::<Outcome, String>(Outcome::NoChallenge(first));
             }
             if first.solved(done_text.as_deref()) {
@@ -378,13 +333,9 @@ impl Tool for BrowserSolveCaptcha {
     }
 }
 
-/// What the wait loop ended with.
 enum Outcome {
-    /// The challenge disappeared (or was never there) — page is usable.
     Solved(Probe, u64),
-    /// The URL showed no challenge at all.
     NoChallenge(Probe),
-    /// The user did not finish in time.
     TimedOut(Probe),
 }
 
@@ -425,8 +376,6 @@ mod tests {
 
     #[test]
     fn probe_script_and_marker_table_agree() {
-        // The JS probe duplicates the marker list for the DOM; a drift would
-        // make the tool miss challenges the Rust fallback catches.
         for marker in CHALLENGE_MARKERS {
             assert!(
                 CHALLENGE_PROBE.contains(marker),
@@ -449,7 +398,6 @@ mod tests {
         assert!(!p.solved(None));
         p.text = "a long enough page body with the results the agent wanted".into();
         assert!(p.solved(None));
-        // `done_text` overrides the length heuristic.
         p.text = "x".into();
         assert!(!p.solved(Some("result")));
         p.text = "the result is here".into();
@@ -474,8 +422,6 @@ mod tests {
         );
     }
 
-    /// The environment gate is checked before launching anything: a host
-    /// without a display reports that instead of starting a hidden browser.
     #[test]
     fn missing_display_is_reported_not_swallowed() {
         if super::super::settings::headed_blocked_reason().is_none() {
@@ -496,8 +442,6 @@ mod tests {
         assert!(out.text.contains("Ask the user"), "{}", out.text);
     }
 
-    /// The DOM probe runs in a real browser: a challenge page is recognised,
-    /// a results page is not. Skipped when no Chromium is installed.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn probe_reads_a_real_page() {
         if std::env::var("BEBOK_SKIP_BROWSER_TESTS").is_ok_and(|v| !v.trim().is_empty()) {
@@ -526,7 +470,6 @@ mod tests {
         .unwrap();
 
         let driver = std::sync::Arc::new(BrowserDriver::default());
-        // Headless for the test on every host: the probe does not need a window.
         driver.configure(
             &base,
             super::super::BrowserSettings {

@@ -1,19 +1,8 @@
-//! Provider registry: named provider specs (endpoint, kind, API key, models)
-//! plus built-in defaults for the popular providers. A "provider" here is the
-//! transport + credential for a family of models; the model prefix selects it
-//! (`openai/gpt-4o` -> the `openai` spec).
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::provider::LlmError;
 
-/// Strip an optional provider prefix from a model identifier.
-///
-/// Only the FIRST segment is the Bebok provider (`provider/model`); the rest
-/// is the upstream id and must be sent verbatim. Using `rsplit` here broke
-/// providers whose own ids contain slashes (Cloudflare `@cf/vendor/name`,
-/// OpenRouter `vendor/name`).
 pub(crate) fn model_name(model: &str) -> &str {
     match model.split_once('/') {
         Some((_, rest)) => rest,
@@ -26,53 +15,30 @@ pub(crate) fn model_name(model: &str) -> &str {
 #[serde(rename_all = "lowercase")]
 #[derive(Default)]
 pub enum ProviderKind {
-    /// OpenAI Chat Completions compatible (OpenAI, xAI, DeepSeek, OpenRouter,
-    /// Ollama, and most self-hosted OpenAI-compatible servers).
     #[default]
     Openai,
-    /// Anthropic Messages API (Anthropic, Z.ai's Anthropic endpoint).
     Anthropic,
-    /// An external agentic CLI driven as a transport (Claude Code, …).
-    ///
-    /// This variant carries no transport logic on purpose: `bebok-llm` speaks
-    /// HTTP protocols only. The provider for a `Cli` spec is built by the
-    /// `bebok-cli-agents` crate, and `bebok_llm::build_provider` refuses it
-    /// rather than silently inventing an endpoint.
     Cli,
 }
 
 /// One named provider. `api_key` is intentionally plain (empty = not given /
 /// fall back to the provider-specific environment variable); the engine never
-/// logs it and never sends it to clients.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ProviderSpec {
     pub name: String,
     #[serde(default)]
     pub kind: ProviderKind,
-    /// API base URL (without a trailing `/chat/completions` or `/messages`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
-    /// API key; empty means "not set".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
-    /// Known model ids (populated exclusively by the connection test,
-    /// `GET /models`, which persists live results into the project config;
-    /// built-ins ship empty lists).
     #[serde(default)]
     pub models: Vec<String>,
-    /// Provider-specific settings that do not deserve a column of their own:
-    /// `organization`/`project` (OpenAI), `api-version` (Azure-style hosts),
-    /// `http_referer`/`x_title` (OpenRouter), and whatever a future provider
-    /// needs. The keys a given provider understands are declared by
-    /// [`ProviderUiSpec::extra_fields`]; unknown keys are preserved verbatim, so
-    /// a provider can grow options without a config-schema migration. Omitted
-    /// from the serialised form when empty, so existing configs are unchanged.
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub extra: Map<String, Value>,
 }
 
 impl ProviderSpec {
-    /// The full chat/messages URL for this provider.
     pub fn chat_url(&self) -> String {
         let base = self
             .endpoint
@@ -82,14 +48,10 @@ impl ProviderSpec {
         match self.kind {
             ProviderKind::Openai => format!("{base}/chat/completions"),
             ProviderKind::Anthropic => format!("{base}/messages"),
-            // A CLI has no chat endpoint. Returning the bare base keeps this
-            // total and harmless: `build_provider` never reaches a request for
-            // a `Cli` spec, and the GUI hides the URL field (auth: none).
             ProviderKind::Cli => base.to_string(),
         }
     }
 
-    /// The models-list URL for this provider.
     pub fn models_url(&self) -> String {
         let base = self
             .endpoint
@@ -98,7 +60,6 @@ impl ProviderSpec {
         base.trim_end_matches('/').to_string()
     }
 
-    /// Environment variable holding the provider's key (`openai` -> `OPENAI_API_KEY`).
     pub fn env_var(&self) -> String {
         format!(
             "{}_API_KEY",
@@ -106,32 +67,22 @@ impl ProviderSpec {
         )
     }
 
-    /// True when an API key is resolvable (explicit key or env var).
     pub fn has_key(&self) -> bool {
         resolve_api_key(self).is_some()
     }
 
-    /// Credential style of this provider (`bearer` / `x-api-key` / `none`).
     pub fn auth(&self) -> ProviderAuth {
         provider_auth(&self.name, self.kind)
     }
 
-    /// False for keyless providers (Ollama and other local servers): no API key
-    /// is needed, so a GUI must not render the field and a missing key is not a
-    /// misconfiguration.
     pub fn needs_api_key(&self) -> bool {
         self.auth().needs_api_key()
     }
 
-    /// True when this provider is usable as configured: either it needs no key,
-    /// or a key is resolvable.
     pub fn is_configured(&self) -> bool {
         !self.needs_api_key() || self.has_key()
     }
 
-    /// The base API URL (without trailing slash) for this provider.
-    ///
-    /// Falls back to [`default_endpoint`] when no explicit endpoint is set.
     pub fn base_url(&self) -> String {
         self.endpoint
             .as_deref()
@@ -142,21 +93,13 @@ impl ProviderSpec {
 }
 
 /// Check whether a model name targets the batch API (suffix `:batch`).
-///
-/// The provider prefix is ignored and the check is case-insensitive. Examples:
-/// - `openrouter/deepseek/deepseek-chat:batch` → `true`
-/// - `openrouter/deepseek/deepseek-chat` → `false`
-/// - `openrouter/A:BATCH` → `true`
 pub fn is_batch_model(model: &str) -> bool {
     model_name(model).to_ascii_lowercase().ends_with(":batch")
 }
 
 fn default_endpoint(name: &str, kind: ProviderKind) -> &'static str {
     match kind {
-        ProviderKind::Anthropic => match name {
-            "zai" => "https://api.z.ai/api/anthropic/v1",
-            _ => "https://api.anthropic.com/v1",
-        },
+        ProviderKind::Anthropic => "https://api.anthropic.com/v1",
         ProviderKind::Openai => match name {
             "xai" => "https://api.x.ai/v1",
             "deepseek" => "https://api.deepseek.com/v1",
@@ -171,26 +114,27 @@ fn default_endpoint(name: &str, kind: ProviderKind) -> &'static str {
             "copilot" => "https://api.githubcopilot.com",
             _ => "https://api.openai.com/v1",
         },
-        // No HTTP endpoint: everything happens in a child process.
         ProviderKind::Cli => "",
     }
 }
 
-/// Built-in provider defaults (the GUI can override/extend them via config).
-/// The `models` lists stay empty on purpose: the only source of available
-/// models is the connection test (`GET /models`), which persists live results
-/// into the project config. Capabilities/pricing/context still come from the
-/// vendored model catalog (`ModelCatalog::get`/`pricing`).
+/// Providers present on a fresh install. Every other built-in is only a
+/// template in the catalog: it becomes active once the user adds it (a
+pub const DEFAULT_PROVIDERS: &[&str] = &["openrouter", "opencode"];
+
+/// The providers active without any config: the [`DEFAULT_PROVIDERS`] subset
+/// of [`builtin_provider_specs`].
+pub fn default_provider_specs() -> Vec<ProviderSpec> {
+    builtin_provider_specs()
+        .into_iter()
+        .filter(|s| DEFAULT_PROVIDERS.contains(&s.name.as_str()))
+        .collect()
+}
+
+/// Built-in provider templates (the catalog the GUI offers when adding a
+/// provider). Only [`DEFAULT_PROVIDERS`] are active without config; the rest
 pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
     vec![
-        ProviderSpec {
-            name: "zai".into(),
-            kind: ProviderKind::Anthropic,
-            endpoint: Some("https://api.z.ai/api/anthropic/v1".into()),
-            api_key: None,
-            models: Vec::new(),
-            extra: Map::new(),
-        },
         ProviderSpec {
             name: "openai".into(),
             kind: ProviderKind::Openai,
@@ -263,11 +207,6 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
             models: Vec::new(),
             extra: Map::new(),
         },
-        // OpenCode Zen: a curated gateway in front of many vendors. It speaks
-        // the OpenAI Responses protocol under /inference/v1 (the official
-        // CLI sends every request — chat and title generation alike — to
-        // POST {base}/responses), so the generic OpenAI adapter is used
-        // and the model id alone picks the upstream vendor.
         ProviderSpec {
             name: "opencode".into(),
             kind: ProviderKind::Openai,
@@ -284,10 +223,6 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
             models: Vec::new(),
             extra: Map::new(),
         },
-        // GitHub Copilot: OpenAI-compatible chat, but the stored credential is
-        // a GitHub OAuth token (web flow). The chat host is resolved per
-        // account at runtime (see `providers/copilot.rs`); this endpoint is
-        // only the fallback.
         ProviderSpec {
             name: "copilot".into(),
             kind: ProviderKind::Openai,
@@ -304,23 +239,16 @@ pub fn builtin_provider_specs() -> Vec<ProviderSpec> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum ProviderAuth {
-    /// `Authorization: Bearer <key>` (OpenAI and every OpenAI-compatible host).
     #[default]
     Bearer,
-    /// `x-api-key: <key>` (Anthropic Messages API).
     #[serde(rename = "x-api-key")]
     XApiKey,
-    /// No credentials at all (local servers such as Ollama). A GUI must not
-    /// render an API-key field for these.
     None,
-    /// GitHub OAuth token obtained through the web OAuth flow; exchanged for a
-    /// short-lived Copilot token before every chat request.
     #[serde(rename = "github-oauth")]
     GithubOAuth,
 }
 
 impl ProviderAuth {
-    /// Lowercase wire name (`bearer` / `x-api-key` / `none` / `github-oauth`).
     pub fn as_str(&self) -> &'static str {
         match self {
             ProviderAuth::Bearer => "bearer",
@@ -330,8 +258,6 @@ impl ProviderAuth {
         }
     }
 
-    /// False for keyless providers: the GUI should hide the API-key field and
-    /// the engine must not treat a missing key as a misconfiguration.
     pub fn needs_api_key(&self) -> bool {
         !matches!(self, ProviderAuth::None)
     }
@@ -384,7 +310,7 @@ impl ProviderExtraField {
         Self::of_type(key, label, placeholder, ProviderFieldType::Url)
     }
 
-    #[allow(dead_code)] // no built-in field is required today; kept for declaring new ones
+    #[allow(dead_code)]
     fn required(mut self) -> Self {
         self.required = true;
         self
@@ -392,33 +318,19 @@ impl ProviderExtraField {
 }
 
 /// The machine-readable descriptor of a provider, for building a settings UI.
-///
-/// This is deliberately *not* [`ProviderSpec`]: the spec is runtime state
-/// (endpoint, key, model list) that the user edits and the engine persists,
-/// while this is the static shape of the form used to edit it — what the field
-/// is called, whether a key is needed at all, which environment variable is
-/// consulted, and which provider-specific extras exist. Served by
-/// `GET /providers/catalog`; keys are camelCase for the TypeScript client.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderUiSpec {
-    /// Provider id; matches [`ProviderSpec::name`] and the model prefix.
     pub id: String,
-    /// Human-readable name for the settings list.
     pub label: String,
-    /// Wire protocol (`openai` | `anthropic`).
     pub kind: ProviderKind,
-    /// Credential style (`bearer` | `x-api-key` | `none`).
     pub auth: ProviderAuth,
-    /// Environment variable consulted when no key is stored in the config.
     pub env_var: String,
-    /// Default API base URL (what an empty `endpoint` falls back to).
     pub base_url_default: String,
-    /// Provider-specific fields, stored in [`ProviderSpec::extra`].
     pub extra_fields: Vec<ProviderExtraField>,
+    pub is_default: bool,
 }
 
-/// Extra (provider-specific) fields a given built-in exposes.
 fn builtin_extra_fields(name: &str) -> Vec<ProviderExtraField> {
     match name {
         "openai" => vec![
@@ -465,11 +377,8 @@ fn builtin_extra_fields(name: &str) -> Vec<ProviderExtraField> {
     }
 }
 
-/// Display name for a built-in provider id (falls back to the id itself for
-/// custom providers).
 fn provider_label(name: &str) -> String {
     match name {
-        "zai" => "Z.ai",
         "openai" => "OpenAI",
         "anthropic" => "Anthropic",
         "xai" => "xAI",
@@ -487,8 +396,6 @@ fn provider_label(name: &str) -> String {
     .to_string()
 }
 
-/// Credential style of a provider: keyless for local servers, otherwise the
-/// protocol's header (`x-api-key` for Anthropic, bearer for OpenAI-compatible).
 fn provider_auth(name: &str, kind: ProviderKind) -> ProviderAuth {
     match name {
         "ollama" => ProviderAuth::None,
@@ -496,9 +403,6 @@ fn provider_auth(name: &str, kind: ProviderKind) -> ProviderAuth {
         _ => match kind {
             ProviderKind::Anthropic => ProviderAuth::XApiKey,
             ProviderKind::Openai => ProviderAuth::Bearer,
-            // A CLI authenticates itself (`claude` login / its own env var).
-            // `none` also makes `is_configured()` true without an API key, and
-            // hides the key + base-URL fields in the settings UI.
             ProviderKind::Cli => ProviderAuth::None,
         },
     }
@@ -514,6 +418,7 @@ pub fn provider_ui_spec(spec: &ProviderSpec) -> ProviderUiSpec {
         env_var: spec.env_var(),
         base_url_default: default_endpoint(&spec.name, spec.kind).to_string(),
         extra_fields: builtin_extra_fields(&spec.name),
+        is_default: DEFAULT_PROVIDERS.contains(&spec.name.as_str()),
     }
 }
 
@@ -526,21 +431,17 @@ pub fn provider_catalog() -> Vec<ProviderUiSpec> {
         .collect()
 }
 
-/// Resolve the effective provider specs: config entries override built-ins by
-/// name; unknown names are appended (custom/self-hosted providers). Built-in
-/// model lists are empty (only the connection test fills them), so this rule
-/// stays neutral until a config entry sets models explicitly.
-///
-/// Migration: the OpenCode Zen base moved from `/zen/v1` to `/inference/v1`
-/// (the official CLI sends everything to `POST {base}/responses` on the new
-/// base). A saved project/global config still carrying the old endpoint
-/// would otherwise keep hitting the retired base after an upgrade, so an
-/// explicit old-base endpoint on the `opencode` built-in is ignored and the
-/// current built-in default wins. An explicit *custom* endpoint (anything
-/// else) still overrides, as before.
+/// Resolve the effective provider specs: start from the
+/// [`DEFAULT_PROVIDERS`]; a config entry overrides the default of the same
 pub fn resolve_provider_specs(config_specs: &[ProviderSpec]) -> Vec<ProviderSpec> {
-    let mut out = builtin_provider_specs();
+    let templates = builtin_provider_specs();
+    let mut out = default_provider_specs();
     for spec in config_specs {
+        if !out.iter().any(|b| b.name == spec.name)
+            && let Some(template) = templates.iter().find(|t| t.name == spec.name)
+        {
+            out.push(template.clone());
+        }
         match out.iter_mut().find(|b| b.name == spec.name) {
             Some(builtin) => {
                 builtin.kind = spec.kind;
@@ -555,8 +456,6 @@ pub fn resolve_provider_specs(config_specs: &[ProviderSpec]) -> Vec<ProviderSpec
                 if !spec.models.is_empty() {
                     builtin.models = spec.models.clone();
                 }
-                // Extra fields merge key-by-key: a config that sets only
-                // `organization` must not drop a `project` set elsewhere.
                 for (k, v) in &spec.extra {
                     builtin.extra.insert(k.clone(), v.clone());
                 }
@@ -567,11 +466,6 @@ pub fn resolve_provider_specs(config_specs: &[ProviderSpec]) -> Vec<ProviderSpec
     out
 }
 
-/// True when the endpoint is the retired OpenCode Zen base: the official
-/// CLI moved from `/zen/v1` to `/inference/v1` (everything goes to
-/// `POST {base}/responses` on the new base). A config saved before the move
-/// still carries the old URL, and the old base now answers free-tier
-/// requests with `403 FreeTierError`.
 fn is_retired_opencode_endpoint(name: &str, endpoint: &str) -> bool {
     name == "opencode" && endpoint.trim_end_matches('/') == "https://opencode.ai/zen/v1"
 }
@@ -593,15 +487,10 @@ pub fn resolve_api_key(spec: &ProviderSpec) -> Option<String> {
 
 /// List available model ids for a provider by calling its `GET /models` (or
 /// Ollama's `/v1/models`) endpoint. This is the engine-side implementation of
-/// the GUI's "check available models" button.
 pub async fn list_models(spec: &ProviderSpec) -> Result<Vec<String>, LlmError> {
-    // A CLI has no `/models` endpoint: its model ids are whatever the provider
-    // entry declares (or the backend's defaults, merged by the caller).
     if spec.kind == ProviderKind::Cli {
         return Ok(spec.models.clone());
     }
-    // Copilot lists models behind a per-account host and needs a token
-    // exchange first, so it has its own fetcher (chat models only).
     if spec.name == "copilot" {
         return crate::providers::copilot::list_models(spec).await;
     }
@@ -609,11 +498,7 @@ pub async fn list_models(spec: &ProviderSpec) -> Result<Vec<String>, LlmError> {
     let url = format!("{}/models", spec.models_url());
     let mut req = client.get(&url);
 
-    // Keyless providers (Ollama) get no credential header at all, so a stray
-    // `OLLAMA_API_KEY` in the environment cannot make a local server 401.
     match spec.auth() {
-        // GitHub tokens are never sent to the Copilot API directly: the
-        // Copilot provider exchanges them first (handled before this match).
         ProviderAuth::GithubOAuth | ProviderAuth::None => {}
         ProviderAuth::Bearer => {
             if let Some(key) = resolve_api_key(spec) {
@@ -646,11 +531,7 @@ pub async fn list_models(spec: &ProviderSpec) -> Result<Vec<String>, LlmError> {
 }
 
 /// Parse a models-list response across provider shapes:
-/// - OpenAI / Anthropic: `{ "data": [ { "id": "..." }, ... ] }`
-/// - Ollama (native):    `{ "models": [ { "name": "..." }, ... ] }`
-/// - Z.ai error:         `{ "code": ..., "msg": "...", "success": false }`
 pub fn parse_models(value: &serde_json::Value) -> Result<Vec<String>, LlmError> {
-    // Explicit provider-side error envelope.
     if value.get("success").and_then(|s| s.as_bool()) == Some(false) {
         let msg = value
             .get("msg")
@@ -713,7 +594,6 @@ mod catalog_tests {
                 spec.name
             );
         }
-        // Pricing/capabilities still resolve from the vendored catalog.
         let catalog = crate::ModelCatalog::global();
         let caps = catalog.get("openai/gpt-4.1");
         assert!(caps.supports_tools);
@@ -721,18 +601,16 @@ mod catalog_tests {
         assert!(!catalog.provider_models("openai").is_empty());
     }
 
-    /// Every built-in provider is described, in registry order.
     #[test]
     fn catalog_covers_every_builtin_provider() {
         let specs = builtin_provider_specs();
         let catalog = provider_catalog();
         assert_eq!(catalog.len(), specs.len());
-        assert_eq!(catalog.len(), 13, "13 built-in providers today");
+        assert_eq!(catalog.len(), 12, "12 built-in providers today");
         let ids: Vec<&str> = catalog.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(
             ids,
             vec![
-                "zai",
                 "openai",
                 "anthropic",
                 "xai",
@@ -747,6 +625,40 @@ mod catalog_tests {
                 "copilot",
             ]
         );
+    }
+
+    #[test]
+    fn fresh_install_resolves_only_the_default_providers() {
+        let names: Vec<String> = resolve_provider_specs(&[])
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(names, vec!["openrouter", "opencode"]);
+        let defaults: Vec<String> = provider_catalog()
+            .into_iter()
+            .filter(|p| p.is_default)
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(defaults, vec!["openrouter", "opencode"]);
+    }
+
+    #[test]
+    fn added_builtin_is_filled_from_its_template() {
+        let added = ProviderSpec {
+            name: "anthropic".into(),
+            kind: ProviderKind::Anthropic,
+            api_key: Some("k".into()),
+            ..Default::default()
+        };
+        let resolved = resolve_provider_specs(&[added]);
+        let names: Vec<&str> = resolved.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["openrouter", "opencode", "anthropic"]);
+        let anthropic = find_provider_spec(&resolved, "anthropic").unwrap();
+        assert_eq!(
+            anthropic.endpoint.as_deref(),
+            Some("https://api.anthropic.com/v1")
+        );
+        assert_eq!(anthropic.api_key.as_deref(), Some("k"));
     }
 
     #[test]
@@ -814,8 +726,6 @@ mod catalog_tests {
         assert!(anthropic.extra_fields.is_empty());
     }
 
-    /// A custom (non-built-in) provider is describable too: the id doubles as
-    /// the label and the protocol decides the auth header.
     #[test]
     fn custom_provider_is_described_from_its_spec() {
         let spec = ProviderSpec {
@@ -883,11 +793,11 @@ mod extra_tests {
         let resolved = resolve_provider_specs(&[override_spec]);
         let openai = find_provider_spec(&resolved, "openai").unwrap();
         assert_eq!(openai.models, vec!["gpt-4.1".to_string()]);
-        let untouched = find_provider_spec(&resolved, "groq").unwrap();
+        let untouched = find_provider_spec(&resolved, "openrouter").unwrap();
         assert!(untouched.models.is_empty());
+        assert!(find_provider_spec(&resolved, "groq").is_none(), "not added");
     }
 
-    /// Config layers merge extras key-by-key instead of replacing the map.
     #[test]
     fn resolve_merges_extra_into_the_builtin() {
         let mut extra = Map::new();
@@ -901,7 +811,6 @@ mod extra_tests {
         let resolved = resolve_provider_specs(&[override_spec]);
         let openai = find_provider_spec(&resolved, "openai").unwrap();
         assert_eq!(openai.extra["organization"], Value::String("org-1".into()));
-        // Untouched fields of the built-in survive the merge.
         assert_eq!(
             openai.endpoint.as_deref(),
             Some("https://api.openai.com/v1")
@@ -929,8 +838,6 @@ mod extra_tests {
         assert_eq!(openai.extra["project"], Value::String("proj-2".into()));
     }
 
-    /// The catalog declares which keys a provider understands; the values live
-    /// in `ProviderSpec::extra` under exactly those keys.
     #[test]
     fn declared_extra_fields_match_the_extra_map_keys() {
         let ui = provider_catalog()

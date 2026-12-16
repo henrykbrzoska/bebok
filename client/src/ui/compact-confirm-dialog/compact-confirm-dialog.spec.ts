@@ -1,8 +1,3 @@
-/**
- * Compaction confirmation: the modal shows the preview, resolves the user's
- * choice (compact / cancel / send-without), Escape cancels, and the
- * "send without compacting" action exists only in suggest mode.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';

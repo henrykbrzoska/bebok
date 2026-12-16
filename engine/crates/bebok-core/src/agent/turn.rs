@@ -1,12 +1,3 @@
-//! Turn runner (Orchestrator / state machine): `TurnRunner` replaces the
-//! 8-argument `run_turn(...)` with a struct holding
-//! state/agent/tools/provider/permission/bus/abort/model.
-//!
-//! Loop: `build request -> before.request hook -> stream SSE -> append parts
-//! -> permission gate (Strategy) -> execute (exec.rs) -> events (Observer)`.
-//! The `run_turn` free function is kept as a thin delegating shim so existing
-//! callers (`services/turn.rs`, tests) compile unchanged.
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -41,9 +32,6 @@ pub struct TurnRunner {
     pub bus: EventBus,
     pub abort: CancellationToken,
     pub model: String,
-    /// Explicit sampling (delegated children: resolved at spawn; see
-    /// `task_tool::resolve_subagent_sampling`). `None` = resolve from
-    /// config (`sampling_for`) like a normal user turn.
     pub sampling_override: Option<bebok_llm::Sampling>,
 }
 
@@ -72,17 +60,11 @@ impl TurnRunner {
         }
     }
 
-    /// Delegated children: pin the spawn-time resolved sampling
-    /// (defaults → config → explicit `task` override).
     pub fn with_sampling(mut self, sampling: bebok_llm::Sampling) -> Self {
         self.sampling_override = Some(sampling);
         self
     }
 
-    /// Run a full turn: build request -> stream SSE -> append parts -> pending
-    /// tool calls -> permission gate (allow/ask/deny, M2) -> execute -> events.
-    ///
-    /// The turn lock must already be held by the caller (409 otherwise).
     pub async fn run(self) -> Result<()> {
         let Self {
             state,
@@ -99,29 +81,21 @@ impl TurnRunner {
         let config = state.config_snapshot();
         let hooks = PluginHost::global();
 
-        // Agent permission overrides are evaluated before project/global rules.
         let agent_layer = if agent.permissions.is_empty() {
             None
         } else {
             Some(CompiledLayer::compile(&agent.permissions))
         };
 
-        // Steering: messages sent while this loop runs (`/btw`, follow-ups)
-        // are queued on the session and folded in at the next step boundary
-        // instead of waiting for the whole turn to end. The guard closes the
-        // queue on every exit path (errors included).
         state.open_steering();
         let _steer_guard = SteerGuard(Arc::clone(&state));
 
         loop {
             if abort.is_cancelled() {
-                // Persist a clear abort message so the transcript is informative.
                 persist_abort_message(&state, &bus, &agent.name, &model).await;
                 break;
             }
 
-            // Fold steered messages in here: every tool call of the previous
-            // step has its result by now, so the transcript stays well-formed.
             for text in state.take_steer() {
                 if let Ok(idx) = state.append_user_message(&text).await {
                     emit_message(&bus, &state, "message.updated", idx);
@@ -141,11 +115,8 @@ impl TurnRunner {
             )
             .with_sampling(sampling);
             let mut req = builder.build().await?;
-            // Plugin hook: inspect / mutate the request before it is sent.
             builder.apply_request_hook(&mut req).await;
 
-            // ── LLM trace: publish the request immediately so the in-flight
-            // (last) call is visible in GET /debug/log while streaming ──
             let trace_request: serde_json::Value = serde_json::to_value(&req)
                 .unwrap_or_else(|_| serde_json::json!({"_serialize_error": true}));
             let trace_id = begin_llm_call(model.clone(), trace_request);
@@ -166,9 +137,6 @@ impl TurnRunner {
                         ),
                     })),
             );
-            // Transient provider failures (429, 5xx, dropped connection) used
-            // to kill the whole turn on the first try. Retry the stream setup
-            // with exponential backoff before giving up.
             let stream_started = stream_with_retry(
                 &provider,
                 &req,
@@ -195,15 +163,11 @@ impl TurnRunner {
             let mut stream = match stream_started {
                 Ok(s) => s,
                 Err(err) => {
-                    // ── LLM trace: finish the in-flight call with the error ──
                     complete_llm_call(
                         trace_id,
                         serde_json::json!({ "model": model, "error": err.to_string() }),
                     );
 
-                    // A provider-level failure (e.g. a model that refuses tool
-                    // use, invalid request, 5xx): note it in the project config so
-                    // repeat offenders can be handled/filtered later.
                     crate::config::record_llm_error(
                         Path::new(state.directory()),
                         model_ref,
@@ -222,8 +186,6 @@ impl TurnRunner {
                 }
             };
 
-            // Stream into a new assistant message (kept in the session so GET
-            // /message reflects live state; persisted on part completion).
             let (assistant_idx, _assistant_id) = {
                 let mut messages = state.messages.write().await;
                 let msg = Message::assistant_with(&agent.name, &model);
@@ -282,7 +244,6 @@ impl TurnRunner {
                         is_error,
                         source: _,
                     } => {
-                        // Deduplicate by tool_use_id: hooks and JSONL fallback may both emit.
                         let already = {
                             let msgs = state.messages.read().await;
                             msgs.iter().any(|m| {
@@ -339,10 +300,6 @@ impl TurnRunner {
                                 cache_write,
                             )
                             .await;
-                        // Context meter (F6-3): the provider re-sends the whole
-                        // transcript on every call, so the latest call's input
-                        // size *is* the live context usage. Fall back to the
-                        // chars/4 estimate when the provider reported nothing.
                         let context_used = crate::context::context_used_from_usage(&usage)
                             .unwrap_or_else(|| {
                                 crate::context::estimate_chat(&req.messages, &req.system) as u64
@@ -369,12 +326,8 @@ impl TurnRunner {
                 emit_message(&bus, &state, "message.updated", assistant_idx);
             }
 
-            // Drop the stream so the HTTP connection closes promptly.
             drop(stream);
 
-            // ── LLM trace: finish the in-flight call with the response ──
-            // (runs on every exit path — done, abort, stream error — so the
-            // last request/response pair is never missing from the trace).
             {
                 let messages = state.messages.read().await;
                 if let Some(err) = stream_err {
@@ -408,10 +361,7 @@ impl TurnRunner {
             }
 
             if abort.is_cancelled() {
-                // Close any tool calls that were streamed but never executed.
                 close_open_tool_calls(&state, &bus, assistant_idx, "aborted").await;
-                // Persist whatever streamed so far (crash-safe transcript),
-                // then add a clear abort marker.
                 state.persist_message_at(assistant_idx).await;
                 persist_abort_message(&state, &bus, &agent.name, &model).await;
                 break;
@@ -425,11 +375,9 @@ impl TurnRunner {
                 break;
             }
 
-            // Persist the assistant message (parts completed -> flush to disk).
             state.persist_message_at(assistant_idx).await;
             emit_message(&bus, &state, "message.updated", assistant_idx);
 
-            // Pending tool calls.
             let pending = {
                 let messages = state.messages.read().await;
                 messages
@@ -439,16 +387,12 @@ impl TurnRunner {
             };
 
             if pending.is_empty() {
-                // Final answer — unless a steered message arrived meanwhile:
-                // then answer it within this turn.
                 if state.steer_pending_or_close() {
                     continue;
                 }
                 break;
             }
 
-            // Independent read-only calls run concurrently (F3-11); everything
-            // else stays strictly sequential and in model order.
             let batches = schedule_tool_calls(pending, &tools, MAX_PARALLEL_TOOL_CALLS);
 
             let mut stop = false;
@@ -458,11 +402,6 @@ impl TurnRunner {
                     break;
                 }
 
-                // 1. Permission gate (M2): allow / deny / ask — always run one
-                //    call at a time, in model order, so `ask` prompts never
-                //    interleave and the session decision cache still collapses
-                //    duplicates. `ask` may suspend the loop until a client
-                //    resolves the request (oneshot, no polling).
                 let mut runnable: Vec<PendingCall> = Vec::with_capacity(batch.len());
                 for (call_id, tool_name, input) in batch {
                     if abort.is_cancelled() {
@@ -479,10 +418,6 @@ impl TurnRunner {
                         agent_name: &agent.name,
                         assistant_idx,
                     };
-                    // Build-test policy gate: when `verify.buildTest` is
-                    // `Off`, block bash commands that look like test
-                    // runners *before* the permission engine so that a
-                    // catch-all `allow` rule cannot bypass it.
                     if let Some(denied) = check_build_test_policy(&config, &tool_name, &input) {
                         fail_tool(
                             &state,
@@ -511,10 +446,6 @@ impl TurnRunner {
                     }
                 }
 
-                // 2. Execute. A one-element batch keeps the original inline
-                //    path; a parallel batch dispatches all of its calls at once
-                //    and awaits them together, so one slow read does not hold
-                //    up the others. A failing call only fails its own tool part.
                 let exec = ExecCtx {
                     state: &state,
                     bus: &bus,
@@ -544,14 +475,10 @@ impl TurnRunner {
                 }
 
                 if stop {
-                    // Same as before F3-11: stop feeding tool calls and let the
-                    // outer loop decide (an abort is handled at its top).
                     break;
                 }
             }
 
-            // Close any tool calls that remain Pending/Running after the batch
-            // loop exited early (abort, permission deny, or execution failure).
             if stop {
                 close_open_tool_calls(&state, &bus, assistant_idx, "aborted").await;
             }
@@ -559,8 +486,6 @@ impl TurnRunner {
 
         state.touch().await;
 
-        // Plugin hook: turn finished successfully (errors return early above and
-        // surface through `session.updated` events to the observers).
         if hooks.has_plugins().await {
             let mut payload = TurnHook {
                 ok: !abort.is_cancelled(),
@@ -574,7 +499,6 @@ impl TurnRunner {
     }
 }
 
-/// Closes the session's steering queue when the turn loop exits.
 struct SteerGuard(Arc<SessionState>);
 
 impl Drop for SteerGuard {
@@ -584,22 +508,10 @@ impl Drop for SteerGuard {
 }
 
 /// Upper bound on how many tool calls run concurrently inside one batch.
-///
-/// Deliberately small: the point is to overlap I/O latency (three `read_file`
-/// calls on the same turn), not to saturate the machine. Every call still holds
-/// the session lock briefly when it persists, so a large fan-out would only
-/// move the contention.
 pub const MAX_PARALLEL_TOOL_CALLS: usize = 4;
 
-/// Prefix of every MCP-provided tool name (`mcp__<server>__<tool>`).
 const MCP_TOOL_PREFIX: &str = "mcp__";
 
-/// Tools that report `is_read_only() == true` but are *not* side-effect free.
-///
-/// `task` and `fleet` only *spawn* sub-agents — they are marked read-only so the
-/// delegation itself is not an extra approval prompt, but what the sub-agent
-/// then does can write files and run commands. Running two of them concurrently
-/// from one batch would reorder those effects, so they stay sequential.
 const NEVER_PARALLEL: &[&str] = &["task", "fleet"];
 
 /// One pending tool call: `(call_id, tool_name, input)`.
@@ -624,12 +536,6 @@ pub fn is_parallel_safe(tools: &ToolRegistry, tool_name: &str, input: &serde_jso
 }
 
 /// Split one turn's pending tool calls into ordered execution batches.
-///
-/// A run of adjacent parallel-safe calls becomes one batch of at most
-/// `max_parallel` entries; every other call becomes a batch of its own. Batches
-/// run one after another, so a mutating call never overtakes (or is overtaken
-/// by) a call the model emitted before it: only calls that neither write nor
-/// execute anything ever share a batch.
 pub fn schedule_tool_calls(
     pending: Vec<PendingCall>,
     tools: &ToolRegistry,
@@ -644,7 +550,6 @@ pub fn schedule_tool_calls(
                 .last()
                 .is_some_and(|b| b.len() < cap && is_parallel_safe(tools, &b[0].1, &b[0].2));
         if extend {
-            // `extend` is only true when a last batch exists.
             batches.last_mut().expect("checked above").push(call);
         } else {
             batches.push(vec![call]);
@@ -653,9 +558,6 @@ pub fn schedule_tool_calls(
     batches
 }
 
-/// Close all tool calls in the assistant message that are still Pending or
-/// Running. This prevents orphaned open tool parts when a turn is aborted
-/// mid-execution or interrupted before all batches complete.
 async fn close_open_tool_calls(
     state: &Arc<SessionState>,
     bus: &EventBus,
@@ -684,16 +586,12 @@ async fn close_open_tool_calls(
     }
 }
 
-/// Persist a clear "Turn aborted" assistant message so the transcript is
-/// informative when a user (or child task abort) cancels the turn.
 async fn persist_abort_message(
     state: &Arc<SessionState>,
     bus: &EventBus,
     agent_name: &str,
     model: &str,
 ) {
-    // Only add an abort marker if there isn't already a recent assistant
-    // message that ended with an abort indicator (avoid duplicates).
     let already_marked = {
         let messages = state.messages.read().await;
         messages
@@ -719,16 +617,10 @@ async fn persist_abort_message(
 }
 
 /// How the turn retries a failed `provider.stream()` call.
-///
-/// Only the *setup* of the stream is retried: once bytes are flowing the reply
-/// is partially rendered, so re-issuing the request would duplicate output.
 #[derive(Debug, Clone, Copy)]
 pub struct RetryPolicy {
-    /// Total attempts, including the first one (1 = no retries).
     pub max_attempts: u32,
-    /// Delay after the first failure; doubles per attempt.
     pub base_delay: Duration,
-    /// Ceiling for the computed (pre-`retry_after`) delay.
     pub max_delay: Duration,
 }
 
@@ -743,12 +635,6 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
-    /// Delay before attempt `attempt + 1` (1-based `attempt` = the one that
-    /// just failed): exponential backoff with equal jitter, capped at
-    /// `max_delay`, and never shorter than a `retry_after` the provider sent.
-    ///
-    /// Equal jitter (half fixed, half random) keeps the backoff monotonic while
-    /// still de-synchronising parallel agents that got rate-limited together.
     pub fn delay_for(&self, attempt: u32, retry_after: Option<Duration>) -> Duration {
         let exp = self
             .base_delay
@@ -757,18 +643,12 @@ impl RetryPolicy {
         let half = exp / 2;
         let jittered = half + Duration::from_nanos(jitter_nanos(half.as_nanos() as u64));
         match retry_after {
-            // The provider's hint is a floor, not a replacement: a server that
-            // says "1s" while we already backed off 8s gets the 8s.
             Some(hint) => jittered.max(hint),
             None => jittered,
         }
     }
 }
 
-/// Pseudo-random value in `0..=span` nanoseconds, seeded from the clock.
-///
-/// Deliberately not a `rand` dependency: this only has to de-correlate retries
-/// between processes, not be statistically sound.
 fn jitter_nanos(span: u64) -> u64 {
     if span == 0 {
         return 0;
@@ -777,7 +657,6 @@ fn jitter_nanos(span: u64) -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.subsec_nanos() as u64 ^ d.as_secs())
         .unwrap_or(0);
-    // xorshift so nearby nanosecond values do not produce nearby jitter.
     let mut x = seed | 1;
     x ^= x << 13;
     x ^= x >> 7;
@@ -786,11 +665,6 @@ fn jitter_nanos(span: u64) -> u64 {
 }
 
 /// Run `op`, retrying transient provider failures with backoff.
-///
-/// Retryable is decided by [`bebok_llm::ProviderErrorKind::is_transient`] -
-/// rate limits, 5xx and transport errors - so an auth error or an unknown model
-/// fails immediately instead of burning three attempts on a certain failure.
-/// A cancelled `abort` ends the wait (and the retrying) at once.
 pub async fn with_retry<T, F, Fut, R>(
     policy: RetryPolicy,
     abort: &CancellationToken,
@@ -875,9 +749,6 @@ pub async fn run_turn(
     )
     .run()
     .await;
-    // WP-BROWSER: an aborted turn must not leave the session's headless
-    // browser behind (a finished turn keeps it, so the next prompt can
-    // continue on the same page; the driver's idle reaper covers the rest).
     if abort.is_cancelled() {
         bebok_tools::browser::close_session(&session_id).await;
     }
@@ -886,7 +757,6 @@ pub async fn run_turn(
 
 #[cfg(test)]
 mod parallel_tests {
-    /// The config DB an `InstanceStore::with_data_dir(<base>/data)` opens.
     fn test_db(project: &std::path::Path) -> std::path::PathBuf {
         project.parent().unwrap().join("data").join("bebok.db")
     }
@@ -903,8 +773,6 @@ mod parallel_tests {
     use super::*;
     use crate::agent::preset::Agent;
     use crate::store::InstanceStore;
-
-    // ── scheduling ────────────────────────────────────────────────────
 
     fn registry() -> ToolRegistry {
         ToolRegistry::new(builtin_tools())
@@ -925,8 +793,6 @@ mod parallel_tests {
             .collect()
     }
 
-    /// Anything that writes or executes is a batch of its own, and the model's
-    /// order across batches is preserved exactly.
     #[test]
     fn mutating_calls_stay_sequential_and_in_order() {
         let tools = registry();
@@ -959,7 +825,6 @@ mod parallel_tests {
             ],
             "a write must never be reordered against reads around it"
         );
-        // Every call survives exactly once, in the original order.
         let flat: Vec<&str> = batches
             .iter()
             .flat_map(|b| b.iter().map(|c| c.0.as_str()))
@@ -967,7 +832,6 @@ mod parallel_tests {
         assert_eq!(flat, vec!["r1", "r2", "w1", "r3", "b1", "b2", "r4"]);
     }
 
-    /// Concurrency is bounded: a long run of reads is chopped into batches.
     #[test]
     fn batches_are_bounded_by_max_parallel() {
         let tools = registry();
@@ -978,12 +842,10 @@ mod parallel_tests {
         assert_eq!(batches[1].len(), 4);
         assert_eq!(batches[2].len(), 1);
 
-        // max_parallel = 1 degrades to the pre-F3-11 fully sequential loop.
         let seq = schedule_tool_calls(vec![read("a", "x"), read("b", "y")], &tools, 1);
         assert_eq!(shape(&seq), vec![vec!["a"], vec!["b"]]);
     }
 
-    /// Per-call classification wins over the tool-wide flag.
     #[test]
     fn fetch_is_parallel_for_get_but_not_for_post() {
         let tools = registry();
@@ -999,8 +861,6 @@ mod parallel_tests {
         ));
     }
 
-    /// Tools we cannot vouch for are never parallelised, even when they claim
-    /// to be read-only: unknown names, sub-agent spawners, MCP tools.
     #[test]
     fn doubtful_tools_are_never_parallelised() {
         let tools = registry();
@@ -1021,10 +881,6 @@ mod parallel_tests {
         assert_eq!(shape(&batches), vec![vec!["r1"], vec!["m1"], vec!["r2"]]);
     }
 
-    // ── end-to-end: a turn with three parallel reads ──────────────────
-
-    /// A read-only tool that sleeps, records how many copies of itself were
-    /// running at the same time, and optionally reports a failure.
     struct SlowRead {
         name: &'static str,
         delay: Duration,
@@ -1061,7 +917,6 @@ mod parallel_tests {
         }
     }
 
-    /// A provider that streams a scripted group of events per request.
     struct ScriptProvider {
         calls: AtomicUsize,
         script: Vec<Vec<StreamEvent>>,
@@ -1090,9 +945,6 @@ mod parallel_tests {
         }
     }
 
-    /// F6-3: the last call's provider usage (input + cache buckets) lands in
-    /// `Session::context_used`, tagged with the model, and the context window
-    /// resolves from the catalog for that model.
     #[tokio::test]
     async fn turn_records_last_call_context_used() {
         let base = std::env::temp_dir().join(format!("bebok-ctx-{}", uuid::Uuid::new_v4()));
@@ -1142,12 +994,10 @@ mod parallel_tests {
             crate::context::context_window_for(meta.context_model.as_deref()),
             1_048_576
         );
-        // Cumulative usage is untouched by the gauge.
         assert_eq!(meta.usage.input_tokens, 1_200);
         let _ = tokio::fs::remove_dir_all(&base).await;
     }
 
-    /// A provider that omits usage entirely still yields a (estimated) gauge.
     #[tokio::test]
     async fn turn_estimates_context_when_provider_omits_usage() {
         let base = std::env::temp_dir().join(format!("bebok-ctx-{}", uuid::Uuid::new_v4()));
@@ -1181,7 +1031,6 @@ mod parallel_tests {
         .await
         .unwrap();
         let meta = session.meta_snapshot().await;
-        // System prompt + "hello" is never empty: the estimate is positive.
         assert!(meta.context_used.unwrap_or(0) > 0);
         let _ = tokio::fs::remove_dir_all(&base).await;
     }
@@ -1194,8 +1043,6 @@ mod parallel_tests {
         })
     }
 
-    /// Run one turn whose single assistant message asks for `calls`, using a
-    /// registry built from `tools`. Returns the elapsed time and the tool parts.
     async fn run_probe_turn(
         tools: Vec<Arc<dyn Tool>>,
         calls: Vec<StreamEvent>,
@@ -1203,8 +1050,6 @@ mod parallel_tests {
         let base = std::env::temp_dir().join(format!("bebok-loop-{}", uuid::Uuid::new_v4()));
         let project = base.join("project");
         tokio::fs::create_dir_all(&project).await.unwrap();
-        // The probes are test doubles, not real tools: allow them outright so
-        // the mutating one does not suspend the turn on a consent prompt.
         crate::config::store::write_delta_at(
             &test_db(&project),
             &crate::config::store::project_scope(&project),
@@ -1260,9 +1105,6 @@ mod parallel_tests {
         (elapsed, parts)
     }
 
-    /// Three independent read-only calls in one model turn must be dispatched
-    /// concurrently: all three run at the same time, and the whole turn takes
-    /// far less than the sum of their delays.
     #[tokio::test]
     async fn three_read_only_calls_run_concurrently() {
         let live = Arc::new(AtomicUsize::new(0));
@@ -1292,9 +1134,6 @@ mod parallel_tests {
             "all three reads must be in flight at once"
         );
         assert_eq!(parts.len(), 3);
-        // `peak == 3` is the proof of overlap; the wall clock only guards
-        // against a pathological stall (a loaded Windows runner took 1.3 s
-        // for the whole turn, so no tight bound here).
         assert!(
             elapsed < Duration::from_secs(10),
             "turn took {elapsed:?}, something stalled"
@@ -1305,13 +1144,10 @@ mod parallel_tests {
                 "{id} did not complete: {state:?}"
             );
         }
-        // Model order is preserved in the transcript.
         let ids: Vec<&str> = parts.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, vec!["t1", "t2", "t3"]);
     }
 
-    /// One failing call inside a parallel batch must not take its siblings
-    /// down: the other two still complete, and the order is unchanged.
     #[tokio::test]
     async fn a_failing_call_does_not_abort_its_batch() {
         let live = Arc::new(AtomicUsize::new(0));
@@ -1319,8 +1155,6 @@ mod parallel_tests {
         let mk = |name: &'static str, fails: bool| -> Arc<dyn Tool> {
             Arc::new(SlowRead {
                 name,
-                // Long enough to outlast the per-call persist on a slow
-                // Windows runner (50 ms was not: the calls ran back to back).
                 delay: Duration::from_millis(300),
                 fails,
                 live: live.clone(),
@@ -1338,11 +1172,6 @@ mod parallel_tests {
         )
         .await;
 
-        // Concurrency itself is proven by `three_read_only_calls_run_concurrently`
-        // (200 ms delay); full three-way overlap is still timing-dependent
-        // on a loaded runner (each call persists to disk before executing),
-        // so only require *some* overlap — sequential
-        // execution would leave peak at exactly 1.
         assert!(
             peak.load(Ordering::SeqCst) >= 2,
             "batch did not overlap at all"
@@ -1364,7 +1193,6 @@ mod parallel_tests {
         }
     }
 
-    /// A write between two reads must not be overlapped with either of them.
     #[tokio::test]
     async fn a_mutating_call_is_never_overlapped() {
         let live = Arc::new(AtomicUsize::new(0));
@@ -1379,7 +1207,6 @@ mod parallel_tests {
             })
         };
 
-        /// A mutating probe that shares the same concurrency counters.
         struct SlowWrite {
             live: Arc<AtomicUsize>,
             peak: Arc<AtomicUsize>,
@@ -1443,9 +1270,7 @@ mod retry_tests {
 
     use super::*;
 
-    /// A provider that fails a scripted number of times before succeeding.
     struct FlakyProvider {
-        /// Errors to return, in order; once exhausted the stream succeeds.
         script: Mutex<Vec<LlmError>>,
         calls: AtomicU32,
     }
@@ -1528,8 +1353,6 @@ mod retry_tests {
             .await
     }
 
-    /// The headline case: one 429, then success. The turn must get its stream
-    /// instead of failing, having called the provider exactly twice.
     #[tokio::test]
     async fn retries_once_after_a_429_then_succeeds() {
         let provider = FlakyProvider::new(vec![rate_limited(None)]);
@@ -1557,7 +1380,6 @@ mod retry_tests {
         assert!(matches!(events[1], StreamEvent::Done(_)));
     }
 
-    /// Permanent failures must not burn the attempt budget.
     #[tokio::test]
     async fn does_not_retry_auth_or_model_errors() {
         for err in [
@@ -1584,7 +1406,6 @@ mod retry_tests {
         }
     }
 
-    /// The budget is finite: a provider that is down stays down.
     #[tokio::test]
     async fn gives_up_after_max_attempts() {
         let provider = FlakyProvider::new(vec![
@@ -1606,7 +1427,6 @@ mod retry_tests {
         assert_eq!(provider.calls(), 3, "max_attempts calls, no more");
     }
 
-    /// An aborted turn must not sit in a backoff sleep.
     #[tokio::test]
     async fn abort_stops_retrying() {
         let provider = FlakyProvider::new(vec![rate_limited(Some(30))]);
@@ -1626,8 +1446,6 @@ mod retry_tests {
         assert_eq!(provider.calls(), 1);
     }
 
-    /// Backoff doubles per attempt, stays within [half, full] of the window
-    /// thanks to equal jitter, and is capped.
     #[test]
     fn backoff_is_exponential_jittered_and_capped() {
         let policy = RetryPolicy {
@@ -1645,17 +1463,13 @@ mod retry_tests {
                 );
             }
         }
-        // Capped: attempt 5 would be 1600ms, the cap is 1000ms.
         for _ in 0..50 {
             let d = policy.delay_for(5, None).as_millis() as u64;
             assert!((500..=1000).contains(&d), "cap not applied: {d}ms");
         }
-        // And it does not overflow for an absurd attempt number.
         assert!(policy.delay_for(u32::MAX, None) <= policy.max_delay);
     }
 
-    /// `retry_after` is a floor: honoured when longer than the computed
-    /// backoff, ignored when the backoff already exceeds it.
     #[test]
     fn retry_after_is_a_floor_for_the_backoff() {
         let policy = RetryPolicy {

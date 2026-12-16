@@ -27,11 +27,6 @@ static ANTHROPIC_MESSAGES_ADAPTER: crate::AnthropicMessagesAdapter =
     crate::AnthropicMessagesAdapter;
 
 /// The HTTP protocol adapter for a provider kind.
-///
-/// `Cli` has no adapter: those providers are process transports built by the
-/// `bebok-cli-agents` crate. Returning `Err` (rather than panicking) keeps a
-/// mis-configured `kind: "cli"` entry from crashing the engine — the caller
-/// turns it into a normal provider-config error.
 pub fn adapter_for(kind: crate::ProviderKind) -> Result<&'static dyn ProviderAdapter, String> {
     match kind {
         crate::ProviderKind::Openai => Ok(&OPENAI_CHAT_ADAPTER),
@@ -63,7 +58,6 @@ pub enum LlmError {
     Http {
         status: u16,
         body: String,
-        /// `Retry-After` hint (seconds) supplied by the provider, if any.
         retry_after: Option<u64>,
     },
     #[error("stream error: {0}")]
@@ -77,32 +71,19 @@ pub enum LlmError {
 }
 
 /// Vendor-neutral classification of a provider failure.
-///
-/// Both protocol implementations (OpenAI Chat Completions and Anthropic
-/// Messages) funnel their HTTP failures through [`classify_http`], so callers
-/// such as the retry wrapper in the agent loop can reason about "is this worth
-/// retrying?" without knowing which vendor produced the error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderErrorKind {
-    /// 429 / explicit rate-limit envelope. Transient.
     RateLimited,
-    /// 5xx (incl. Anthropic's 529 "overloaded"). Transient.
     ServerError,
-    /// Missing/invalid/forbidden credentials (401, 403, auth error envelopes).
     AuthError,
-    /// The requested model is unknown, unavailable or not permitted.
     ModelError,
-    /// The request itself was rejected (4xx that is not auth/model/rate limit).
     BadRequest,
-    /// Transport-level failure (connect/timeout/broken stream). Transient.
     Network,
-    /// Anything we could not classify.
     Other,
 }
 
 impl ProviderErrorKind {
-    /// Lowercase wire name (`rate_limited`, `server_error`, …).
     pub fn as_str(&self) -> &'static str {
         match self {
             ProviderErrorKind::RateLimited => "rate_limited",
@@ -115,7 +96,6 @@ impl ProviderErrorKind {
         }
     }
 
-    /// True for failures that may succeed on a later attempt.
     pub fn is_transient(&self) -> bool {
         matches!(
             self,
@@ -133,10 +113,6 @@ impl std::fmt::Display for ProviderErrorKind {
 }
 
 /// True when the response body is an OpenCode Zen free-tier gate denial:
-/// `403` with a `FreeTierError` marker (`"free tier … within OpenCode"`).
-/// This is model-scoped client policy, not a credential fault — the same key
-/// keeps serving paid SKUs — so it must never be treated as an auth failure
-/// (no key rotation, no credential invalidation, no "auth error" label).
 pub fn is_opencode_free_tier_denial(status: u16, body: &str) -> bool {
     if status != 403 {
         return false;
@@ -146,17 +122,6 @@ pub fn is_opencode_free_tier_denial(status: u16, body: &str) -> bool {
 }
 
 /// Map an HTTP status plus the response body onto a [`ProviderErrorKind`].
-///
-/// The status is authoritative; the body is only consulted to tell a
-/// model-related 400/404 (`model_not_found`, `not_found_error` on a model id)
-/// apart from a generic bad request, and to catch providers that answer 200/400
-/// with a rate-limit envelope instead of a 429.
-///
-/// Exception: an OpenCode Zen free-tier gate denial (403 `FreeTierError`) is
-/// model-scoped client policy, not a credential fault, so it classifies as
-/// [`ProviderErrorKind::ModelError`] — never [`ProviderErrorKind::AuthError`].
-/// Retrying the same request cannot succeed (non-transient); the fix is a
-/// different model, not a different key.
 pub fn classify_http(status: u16, body: &str) -> ProviderErrorKind {
     if is_opencode_free_tier_denial(status, body) {
         return ProviderErrorKind::ModelError;
@@ -201,11 +166,6 @@ pub fn classify_http(status: u16, body: &str) -> ProviderErrorKind {
     }
 }
 
-/// Collapse the interesting strings of an error envelope into one lowercase
-/// haystack. Handles both shapes seen in the wild:
-/// - OpenAI: `{"error":{"message":..,"type":..,"code":..}}`
-/// - Anthropic: `{"type":"error","error":{"type":..,"message":..}}`
-///   plus the plain `{"msg":..}`/`{"message":..}` envelopes of Z.ai & friends.
 fn error_hint(body: &str) -> String {
     let Ok(v) = serde_json::from_str::<Value>(body) else {
         return body.to_ascii_lowercase();
@@ -267,11 +227,8 @@ pub fn retry_after_from_headers(headers: &reqwest::header::HeaderMap) -> Option<
 }
 
 impl LlmError {
-    /// Vendor-neutral classification of this error.
     pub fn kind(&self) -> ProviderErrorKind {
         match self {
-            // The free-tier gate denial is model-scoped policy, not auth:
-            // keep the `classify_http` scoping for the typed path too.
             LlmError::Http { status, body, .. } if is_opencode_free_tier_denial(*status, body) => {
                 ProviderErrorKind::ModelError
             }
@@ -298,7 +255,6 @@ impl LlmError {
         }
     }
 
-    /// The provider's own retry hint, when it supplied one.
     pub fn retry_after(&self) -> Option<Duration> {
         match self {
             LlmError::Http { retry_after, .. } => retry_after.map(Duration::from_secs),
@@ -306,7 +262,6 @@ impl LlmError {
         }
     }
 
-    /// True when retrying the same request may succeed.
     pub fn is_transient(&self) -> bool {
         self.kind().is_transient()
     }
@@ -355,7 +310,6 @@ pub struct ChatMessage {
     pub tool_calls: Vec<ToolCall>,
     #[serde(default)]
     pub tool_results: Vec<ToolResult>,
-    /// Multimodal parts (e.g. images); empty for text-only messages.
     #[serde(default)]
     pub content_parts: Vec<ContentPart>,
 }
@@ -390,7 +344,6 @@ pub struct ToolDef {
 
 /// Provider-neutral reasoning/thinking effort for a request. `Off` (the
 /// default) leaves the provider's default behaviour; higher levels request
-/// deeper reasoning. Serialized lowercase: `off`/`low`/`medium`/`high`/`max`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Thinking {
@@ -403,7 +356,6 @@ pub enum Thinking {
 }
 
 impl Thinking {
-    /// Lowercase wire name: `off`/`low`/`medium`/`high`/`max`.
     pub fn as_str(&self) -> &'static str {
         match self {
             Thinking::Off => "off",
@@ -414,7 +366,6 @@ impl Thinking {
         }
     }
 
-    /// OpenAI `reasoning_effort` value (`None` = omit, keep provider default).
     pub fn openai_effort(&self) -> Option<&'static str> {
         match self {
             Thinking::Off => None,
@@ -424,7 +375,6 @@ impl Thinking {
         }
     }
 
-    /// Anthropic `thinking.budget_tokens` value (`None` = omit thinking block).
     pub fn anthropic_budget(&self) -> Option<u32> {
         match self {
             Thinking::Off => None,
@@ -438,7 +388,6 @@ impl Thinking {
 
 /// Provider-neutral sampling parameters for a request. Every field is
 /// `Option`: `None` means "omit, keep the provider default". `Default` is
-/// all-`None`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Sampling {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -451,13 +400,11 @@ pub struct Sampling {
     pub presence_penalty: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seed: Option<i64>,
-    /// Anthropic-only (`top_k`); ignored by the OpenAI mapping.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_k: Option<u32>,
 }
 
 impl Sampling {
-    /// True when every field is `None` (nothing to send).
     pub fn is_empty(&self) -> bool {
         self.temperature.is_none()
             && self.top_p.is_none()
@@ -467,7 +414,6 @@ impl Sampling {
             && self.top_k.is_none()
     }
 
-    /// Per-field merge: `Some` fields of `o` win, `None` keeps `self`.
     pub fn merge(self, o: Sampling) -> Sampling {
         Sampling {
             temperature: o.temperature.or(self.temperature),
@@ -488,9 +434,7 @@ pub struct ChatRequest {
     pub messages: Vec<ChatMessage>,
     pub tools: Vec<ToolDef>,
     pub max_tokens: u32,
-    /// Requested reasoning/thinking effort (provider-mapped; `Off` = default).
     pub thinking: Thinking,
-    /// Sampling parameters (`Default` = omit all, provider defaults apply).
     pub sampling: Sampling,
 }
 
@@ -503,15 +447,10 @@ pub struct Usage {
     pub output_tokens: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost: Option<f64>,
-    /// Prompt tokens served from the provider's prompt cache (cache hit).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_read_input_tokens: Option<u64>,
-    /// Prompt tokens written to the provider's prompt cache (cache miss/write).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_creation_input_tokens: Option<u64>,
-    /// Size of the last API-call prompt as reported by the CLI (input + its
-    /// cache buckets from the last `assistant` usage line). Lets the context
-    /// meter show the real window fill instead of the turn's token sum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_tokens: Option<u64>,
 }
@@ -545,8 +484,6 @@ pub enum Transport {
     AgenticCli {
         bebok_tools: bool,
         native_tools: bool,
-        /// Prefix on Bebok tool names inside the CLI. Claude Code uses
-        /// `mcp__bebok__`; Grok uses `bebok__`.
         mcp_name_prefix: &'static str,
     },
 }
@@ -582,7 +519,6 @@ pub trait Provider: Send + Sync {
 mod tests {
     use super::*;
 
-    /// OpenAI-style error envelope: `{"error":{"message","type","code"}}`.
     fn openai_err(kind: &str, code: &str, msg: &str) -> String {
         serde_json::json!({
             "error": { "message": msg, "type": kind, "code": code, "param": null }
@@ -590,7 +526,6 @@ mod tests {
         .to_string()
     }
 
-    /// Anthropic-style error envelope: `{"type":"error","error":{"type","message"}}`.
     fn anthropic_err(kind: &str, msg: &str) -> String {
         serde_json::json!({
             "type": "error",
@@ -699,7 +634,6 @@ mod tests {
             ),
             ProviderErrorKind::BadRequest
         );
-        // Anthropic's "overloaded" is a 529: still a server-side transient.
         assert_eq!(
             classify_http(529, &anthropic_err("overloaded_error", "Overloaded")),
             ProviderErrorKind::ServerError
@@ -707,18 +641,13 @@ mod tests {
     }
 
     #[test]
-    fn classifies_zai_style_envelope_without_status() {
-        // Z.ai answers 200/400 with `{"code":..,"msg":..,"success":false}`.
+    fn classifies_msg_envelope_without_status() {
         let body =
             serde_json::json!({ "code": 1302, "msg": "rate limit reached", "success": false })
                 .to_string();
         assert_eq!(classify_http(400, &body), ProviderErrorKind::RateLimited);
     }
 
-    /// OpenCode Zen free-tier gate denial (oh-my-pi bisection, can1357#12306):
-    /// a 403 `FreeTierError` is model-scoped client policy, not a credential
-    /// fault — it classifies as `ModelError` (non-transient), never
-    /// `AuthError`, so no key rotation / credential invalidation may fire.
     #[test]
     fn opencode_free_tier_denial_is_model_scoped_not_auth() {
         let zen_denial = serde_json::json!({
@@ -740,7 +669,6 @@ mod tests {
             ProviderErrorKind::ModelError
         );
         assert!(!classify_http(403, &zen_denial).is_transient());
-        // A plain 403 without the gate marker stays an auth error.
         assert_eq!(
             classify_http(403, &anthropic_err("permission_error", "not allowed")),
             ProviderErrorKind::AuthError
@@ -792,7 +720,6 @@ mod tests {
         h.insert("x-ratelimit-reset-after", HeaderValue::from_static("4000"));
         assert_eq!(retry_after_from_headers(&h), Some(4));
 
-        // HTTP-date form is not parsed (no chrono dependency) -> no hint.
         let mut h = HeaderMap::new();
         h.insert(
             "retry-after",

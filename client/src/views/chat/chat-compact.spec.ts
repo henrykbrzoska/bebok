@@ -1,10 +1,3 @@
-/**
- * F6-4: "Compact now" (toolbar, palette) and client-side auto-compaction before
- * the next prompt. Every compaction is preview-first: the engine previews the
- * split, the user confirms in the compaction dialog, and only then the engine
- * forks with the previewed cutoff. Compaction is fork-based, so the confirmed
- * paths navigate to the *new* session id the engine returns.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -42,7 +35,6 @@ const FOUR_MESSAGES: Message[] = [
   userMessage('m4', 'four'),
 ];
 
-/** Preview of FOUR_MESSAGES: the first two are summarized, the last two kept. */
 const PREVIEW: CompactPreviewResponse = {
   cutoff: 2,
   total: 4,
@@ -57,7 +49,6 @@ const PREVIEW: CompactPreviewResponse = {
   ],
 };
 
-/** Let awaited promises inside the component settle, then re-render. */
 async function settle(fixture: ComponentFixture<ChatView>): Promise<void> {
   for (let i = 0; i < 8; i++) {
     await Promise.resolve();
@@ -122,7 +113,6 @@ describe('ChatView compaction (F6-4)', () => {
         { provide: EventsStore, useValue: events },
         {
           provide: ActivatedRoute,
-          // `snapshot` is walked by ShellStore.refresh() (pulled in via TextPartComponent).
           useValue: {
             paramMap: of(convertToParamMap({ sessionID: 's1' })),
             snapshot: {
@@ -149,7 +139,6 @@ describe('ChatView compaction (F6-4)', () => {
     return button!;
   }
 
-  /** The open compaction dialog's button, by its data-testid suffix. */
   function dialogButton(name: 'compact' | 'cancel' | 'send-without'): HTMLButtonElement | null {
     return (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>(
       `[data-testid="compact-confirm-${name}"]`,
@@ -178,7 +167,6 @@ describe('ChatView compaction (F6-4)', () => {
 
     expect(engine.previewCompaction).toHaveBeenCalledWith('s1', 100_000);
     expect(dialogOpen()).toBeTrue();
-    // Nothing is forked before the user confirms.
     expect(engine.compactSession).not.toHaveBeenCalled();
 
     dialogButton('compact')!.click();
@@ -263,12 +251,10 @@ describe('ChatView compaction (F6-4)', () => {
   });
 
   it('suggests compaction before sending when the meter is at the threshold, and compacts on accept', async () => {
-    // 85% of 200k: exactly the default threshold.
     await mount(sessionMeta({ context_used: 170_000, context_window: 200_000 }));
     expect(TestBed.inject(ChatSessionStore).needsAutoCompact()).toBeTrue();
 
     fixture.componentInstance.draft.set('next question');
-    // sendPrompt() resolves only after the queue drains, i.e. after the dialog answer.
     const sent = fixture.componentInstance.sendPrompt();
     await settle(fixture);
 
@@ -283,7 +269,6 @@ describe('ChatView compaction (F6-4)', () => {
 
     expect(engine.compactSession).toHaveBeenCalledWith('s1', 100_000, 2);
     expect(navigate).toHaveBeenCalledWith(['/chat', 'fork-1']);
-    // The prompt was carried over to the fork, not sent to the old session.
     expect(engine.prompt).not.toHaveBeenCalled();
   });
 
@@ -301,7 +286,6 @@ describe('ChatView compaction (F6-4)', () => {
     expect(engine.prompt).toHaveBeenCalledTimes(1);
     expect(engine.prompt.calls.mostRecent().args[0]).toBe('s1');
 
-    // The same session is not offered compaction a second time.
     fixture.componentInstance.draft.set('another question');
     const again = fixture.componentInstance.sendPrompt();
     await settle(fixture);
@@ -311,7 +295,7 @@ describe('ChatView compaction (F6-4)', () => {
   });
 
   it('never suggests compaction for a session under the threshold', async () => {
-    await mount(sessionMeta({ context_used: 168_000, context_window: 200_000 })); // 84%
+    await mount(sessionMeta({ context_used: 168_000, context_window: 200_000 }));
     expect(TestBed.inject(ChatSessionStore).needsAutoCompact()).toBeFalse();
 
     fixture.componentInstance.draft.set('next question');

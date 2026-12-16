@@ -26,17 +26,10 @@ export const EMPTY_SAFETY: SafetyCounts = {
 export interface RenderedPart {
   kind: 'part';
   part: Part;
-  /** 0-based index of this part among the tool parts of the same message
-   *  (or, inside a merged run, among the tool parts of the whole run). */
   toolIndex: number;
 }
 
-/**
- * A thin divider marking where one merged turn ends and the next begins
- * inside a cross-message run (F6-1c), carrying that turn's own token usage
- * so it stays visible once the run is expanded even though the group header
- * only shows the sum.
- */
+/** A thin divider marking where one merged turn ends and the next begins */
 export interface TurnStrip {
   kind: 'turn';
   tokensIn: number;
@@ -46,10 +39,8 @@ export interface TurnStrip {
 /** Anything `ToolGroupComponent` can render inside its expanded body. */
 export type GroupRow = RenderedPart | TurnStrip;
 
-/** Names beyond this many are folded into a trailing ellipsis. */
 const MAX_SUMMARY_NAMES = 4;
 
-/** Tools whose completed structured output carries the child's `model` (F9-9). */
 const CHILD_TOOLS: ReadonlySet<string> = new Set(['task', 'fleet']);
 
 /** `openai/gpt-5.6-mini` -> `gpt-5.6-mini` (the badge drops the provider for brevity). */
@@ -58,12 +49,7 @@ export function shortModel(model: string): string {
   return slash >= 0 ? model.slice(slash + 1) : model;
 }
 
-/**
- * F9-9: models of the delegated children in a run (`task` / `fleet` rows
- * whose completed `structured.model` is set) that differ from the session's
- * effective model. Deduplicated, first-appearance order, full ids (the
- * header shortens them for display).
- */
+/** F9-9: models of the delegated children in a run (`task` / `fleet` rows */
 export function childModelsOf(rows: readonly GroupRow[], sessionModel = ''): string[] {
   const out: string[] = [];
   for (const row of rows) {
@@ -78,7 +64,6 @@ export function childModelsOf(rows: readonly GroupRow[], sessionModel = ''): str
     if (typeof model !== 'string' || !model || out.includes(model)) {
       continue;
     }
-    // Same model spelled with or without the provider prefix is not a difference.
     if (model === sessionModel || (sessionModel && shortModel(model) === shortModel(sessionModel))) {
       continue;
     }
@@ -126,19 +111,6 @@ export function summarizeToolRun(
   return { state, names, safety, childModels: childModelsOf(rows, sessionModel) };
 }
 
-/**
- * Collapsible "N tool calls · read ×2, edit" summary row (F6-1), reused for
- * two cases: a run of >= 2 consecutive tool calls inside one message
- * (`message-row.ts`) and a run of >= 2 consecutive tool-only *messages*
- * merged into one group (F6-1c, `tool-run-row.ts`). The caller owns the
- * open/closed state (a per-message record in the first case, a single flag
- * in the second) and passes the already-summarized `state`/`names`/`count`.
- *
- * `rows` interleaves `RenderedPart`s with `TurnStrip` dividers: a lone
- * message never has any strips, a merged run has one before each turn's own
- * rows so the per-turn token counts stay visible once expanded even though
- * the header only shows the combined total.
- */
 @Component({
   selector: 'app-tool-group',
   imports: [PartRendererComponent],
@@ -358,25 +330,18 @@ export class ToolGroupComponent {
   readonly taskLinks = input<Map<string, string>>(new Map());
   readonly toggle = output<void>();
 
-  /** F7-7 per-category counts for the header cluster; defaults to all-zero
-   *  for callers that don't pass one (kept optional so existing call sites -
-   *  and specs - don't have to change). */
   readonly safety = input<SafetyCounts>(EMPTY_SAFETY);
   readonly categories = SAFETY_CATEGORIES;
 
-  /** F9-9: the session's effective model (chat passes `meta.effective_model`). */
   readonly sessionModel = input<string>('');
-  /** F9-9: precomputed child models; `null` derives them from `rows` (merged runs). */
   readonly childModels = input<string[] | null>(null);
   readonly models = computed(
     () => this.childModels() ?? childModelsOf(this.rows(), this.sessionModel()),
   );
-  /** "gpt-5.6-mini" / "gpt-5.6-mini, o5-nano" - deduped, provider prefix stripped. */
   readonly childModelLabel = computed(() => {
     const short = [...new Set(this.models().map(shortModel))];
     return short.join(', ');
   });
-  /** False (legacy single worst-state dot) only when no counts were passed. */
   readonly hasSafety = computed(() => {
     const s = this.safety();
     return this.categories.some((c) => s[c] > 0);

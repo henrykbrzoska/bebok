@@ -59,10 +59,6 @@ use crate::backend::{
 };
 use crate::spec::CliSpec;
 
-/// Credentials Codex reads from the environment. The runner scrubs every
-/// `*API_KEY*` variable from the inherited environment, so these are forwarded
-/// to the Codex child only (never to other CLIs). `codex login`
-/// (`~/.codex/auth.json`) works without them.
 const FORWARDED_ENV: [&str; 2] = ["CODEX_API_KEY", "OPENAI_API_KEY"];
 
 pub struct CodexBackend;
@@ -102,9 +98,6 @@ impl CliBackend for CodexBackend {
         ]
     }
 
-    /// The model list Codex fetched for the signed-in account
-    /// (`$CODEX_HOME/models_cache.json`, default `~/.codex`) — the same list
-    /// its `/model` picker shows.
     fn local_models(&self) -> Vec<String> {
         let home = std::env::var_os("CODEX_HOME")
             .filter(|v| !v.is_empty())
@@ -119,8 +112,6 @@ impl CliBackend for CodexBackend {
             .unwrap_or_default()
     }
 
-    /// `codex debug models` refreshes the catalog for the signed-in account
-    /// and prints it in the same shape as `models_cache.json`.
     fn models_args(&self) -> Option<&'static [&'static str]> {
         Some(&["debug", "models"])
     }
@@ -137,7 +128,6 @@ impl CliBackend for CodexBackend {
         "BEBOK_CODEX_BIN"
     }
 
-    /// `codex --help` lists `resume` as a subcommand; `exec resume` shares it.
     fn resume_flag_available(&self, probe: &CliProbe) -> bool {
         probe.mentions("resume")
     }
@@ -158,8 +148,6 @@ impl CliBackend for CodexBackend {
         let mut args: Vec<String> = vec![
             "exec".to_string(),
             "--json".to_string(),
-            // Bebok projects are not always git repos; Codex refuses to run
-            // outside one without this.
             "--skip-git-repo-check".to_string(),
         ];
 
@@ -173,19 +161,12 @@ impl CliBackend for CodexBackend {
             args.push(model.to_string());
         }
 
-        // Approvals never come from the user's config: "never" refuses what
         // would need one. SECURITY: never an auto-approving policy.
         if probe.has("--config") {
             args.push("--config".to_string());
             args.push("approval_policy=\"never\"".to_string());
         }
 
-        // Images: decoded into the turn scratch and attached by path, before
-        // `--sandbox` (`--image` takes several values on `exec`; the next
-        // flag ends the list). A resumed turn attaches only the first image:
-        // `exec resume` documents a single `--image`, the rest keep their
-        // `[image omitted: …]` placeholder in the prompt. Undecodable payloads
-        // are skipped the same way.
         if probe.has("--image") {
             let limit = if resume_key.is_some() { 1 } else { usize::MAX };
             let images = req
@@ -200,14 +181,10 @@ impl CliBackend for CodexBackend {
                 .take(limit);
             for (n, (media_type, bytes)) in images.enumerate() {
                 let name = format!("image-{n}.{}", image_extension(media_type));
-                // `write_file` creates the file inside this turn's fresh
-                // directory; the bytes then overwrite the empty placeholder.
                 let path = scratch.write_file(&name, "")?;
                 std::fs::write(&path, &bytes)
                     .map_err(|e| CliError::Scratch(format!("{}: {e}", path.display())))?;
                 let path = path.to_string_lossy().into_owned();
-                // Codex splits `--image` values on `,`; such a path (from an
-                // unusual TMPDIR) would attach garbage, so leave it out.
                 if path.contains(',') {
                     continue;
                 }
@@ -217,7 +194,6 @@ impl CliBackend for CodexBackend {
         }
 
         // SECURITY: read-only unless the user opted in with `allow_write`;
-        // never `danger-full-access` or a bypass flag.
         args.push("--sandbox".to_string());
         args.push(
             if req.write {
@@ -230,13 +206,11 @@ impl CliBackend for CodexBackend {
 
         args.extend(spec.args.iter().cloned());
 
-        // Verified live (0.175.0): `exec` flags first, then `resume <id> -`.
         if let Some(key) = resume_key {
             args.push("resume".to_string());
             args.push(key.to_string());
         }
 
-        // Prompt from stdin.
         args.push("-".to_string());
         Ok(("codex".to_string(), args))
     }
@@ -281,7 +255,6 @@ impl CliBackend for CodexBackend {
         Some(text.into_bytes())
     }
 
-    /// Codex reports OpenAI model ids; map to the OpenAI catalog.
     fn catalog_model(&self, cli_model: &str, init_model: Option<&str>) -> Option<String> {
         let known = bebok_llm::ModelCatalog::global().provider_models("openai");
         [init_model, Some(cli_model)]
@@ -302,7 +275,6 @@ impl CliBackend for CodexBackend {
         if line.is_empty() {
             return Ok(None);
         }
-        // Codex may print plain-text notices; only JSON objects are events.
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             return Ok(None);
         };
@@ -319,9 +291,6 @@ impl CliBackend for CodexBackend {
                 let Some(item) = v.get("item") else {
                     return Ok(None);
                 };
-                // The binary repeats its config warnings as separate `error`
-                // items (`item_0`/`item_1`, same message): show each once.
-                // `streamed` is otherwise unused by this backend.
                 if str_field(item, "type") == Some("error") {
                     let key = format!("error:{}", str_field(item, "message").unwrap_or_default());
                     if st.streamed.contains(&key) {
@@ -337,14 +306,11 @@ impl CliBackend for CodexBackend {
                 let input = num("input_tokens");
                 let cached = num("cached_input_tokens").min(input);
                 Ok(Some(CliEvent::Usage(bebok_llm::Usage {
-                    // OpenAI counts cached tokens inside `input_tokens`;
-                    // Bebok keeps the cache bucket separate.
                     input_tokens: input - cached,
                     output_tokens: num("output_tokens"),
                     cost: None,
                     cache_read_input_tokens: (cached > 0).then_some(cached),
                     cache_creation_input_tokens: None,
-                    // Turn totals span every model call; not a window size.
                     context_tokens: None,
                 })))
             }
@@ -361,15 +327,11 @@ impl CliBackend for CodexBackend {
                 st.failure = Some(message.to_string());
                 Ok(None)
             }
-            // `thread.*`/`turn.started`, `item.started`/`item.updated`: the
-            // completed item carries everything; showing both would duplicate.
             _ => Ok(None),
         }
     }
 }
 
-/// Slugs from Codex's `models_cache.json` that its picker lists
-/// (`visibility: "list"`), ordered by `priority`.
 fn parse_models_cache(text: &str) -> Vec<String> {
     let Ok(v) = serde_json::from_str::<Value>(text) else {
         return Vec::new();
@@ -399,15 +361,10 @@ fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
-/// `failed` is what 0.175.0 reports; `declined` is the item status Codex uses
-/// for a refused command or patch.
 fn status_failed(item: &Value) -> bool {
     matches!(str_field(item, "status"), Some("failed" | "declined"))
 }
 
-/// An MCP `result` (`{"content":[{"type":"text","text":…}],
-/// "structured_content":…}`) as display text: the text parts, else the
-/// structured content, else the raw JSON.
 fn mcp_result_text(result: &Value) -> String {
     match result {
         Value::Null => String::new(),
@@ -429,8 +386,6 @@ fn mcp_result_text(result: &Value) -> String {
     }
 }
 
-/// File extension for an image media type (Codex sniffs the content, the
-/// extension only has to be plausible).
 fn image_extension(media_type: &str) -> &'static str {
     match media_type {
         "image/jpeg" | "image/jpg" => "jpg",
@@ -440,9 +395,6 @@ fn image_extension(media_type: &str) -> &'static str {
     }
 }
 
-/// Standard base64 (RFC 4648, `+/`, optional `=` padding, ASCII whitespace
-/// ignored). `None` on any other byte or a dangling 6-bit group. Local because
-/// the crate carries no base64 dependency (same decoder as `copilot.rs`).
 fn decode_base64(input: &str) -> Option<Vec<u8>> {
     fn val(c: u8) -> Option<u32> {
         match c {
@@ -470,14 +422,12 @@ fn decode_base64(input: &str) -> Option<Vec<u8>> {
             acc &= (1 << bits) - 1;
         }
     }
-    // 6 leftover bits = a lone trailing symbol: not valid base64.
     if bits >= 6 {
         return None;
     }
     Some(out)
 }
 
-/// One finished `item` → a presentation event.
 fn parse_item(item: &Value) -> Option<CliEvent> {
     let id = str_field(item, "id").unwrap_or_default().to_string();
     let kind = str_field(item, "type").unwrap_or_default();
@@ -773,8 +723,6 @@ mod tests {
         assert_eq!(st.failure.as_deref(), Some("stream disconnected"));
     }
 
-    // Lines below are recorded from codex-cli 0.175.0 (`exec --json`).
-
     #[test]
     fn recorded_command_execution_maps_to_a_tool_row() {
         let mut st = CliStreamState::default();
@@ -877,7 +825,6 @@ mod tests {
         let second = CodexBackend.parse_line(&warn("item_1"), &mut st).unwrap();
         assert!(matches!(first, Some(CliEvent::Thinking(ref m)) if m.contains("ignoring 3")));
         assert!(second.is_none());
-        // A different message still comes through.
         let other = CodexBackend
             .parse_line(
                 r#"{"type":"item.completed","item":{"id":"item_2","type":"error","message":"something else"}}"#,
@@ -911,7 +858,6 @@ mod tests {
         for _ in 0..n {
             req.blocks.push(PromptBlock::Image {
                 media_type: "image/png".into(),
-                // "\x89PNG"
                 data: "iVBORw==".into(),
             });
         }
@@ -926,7 +872,6 @@ mod tests {
                 .any(|w| w == ["--config", "approval_policy=\"never\""])
         );
         assert!(no_bypass(&a));
-        // Without `--config` in the help nothing is emitted.
         assert!(!args(false, "").iter().any(|x| x == "--config"));
     }
 
@@ -951,7 +896,6 @@ mod tests {
         for p in &paths {
             assert_eq!(std::fs::read(p).unwrap(), b"\x89PNG");
         }
-        // `--image` precedes `--sandbox`, which closes the value list.
         let last_image = a.iter().rposition(|x| x == "--image").unwrap();
         let sandbox = a.iter().position(|x| x == "--sandbox").unwrap();
         assert!(last_image < sandbox);

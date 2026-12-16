@@ -1,24 +1,3 @@
-//! Managed CLI profile: the files Bebok generates for an agentic CLI.
-//!
-//! Instead of handing the CLI Bebok's rules as prompt text, a profile turns
-//! them into the CLI's own configuration (`settings.json`, MCP config, system
-//! prompt file). The CLI then enforces them itself.
-//!
-//! Three steps, kept apart on purpose:
-//!
-//! 1. **Render** ([`ProfileWriter::render`], implemented per backend): a pure
-//!    function from `(spec, request, probe, dir)` to [`RenderedProfile`]. No
-//!    disk writes, so the output is golden-testable.
-//! 2. **Validate** ([`validate_settings`]): the merged settings must not
-//!    contain a permission bypass or drop Bebok's own hook entries.
-//! 3. **Sync** ([`sync_profile`]): write the files atomically (tmp + rename),
-//!    but only when the content hash in `profile.lock.json` differs from the
-//!    freshly rendered one. An unchanged profile costs one file read per turn.
-//!
-//! The profile lives outside the repository (see [`default_profile_dir`]), so
-//! it never shows in `git status`, and it holds no secrets: a turn token goes
-//! through the environment, never into these files.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -31,7 +10,6 @@ use crate::spec::CliSpec;
 
 /// Name of the lock file inside a profile directory.
 pub const LOCK_FILE: &str = "profile.lock.json";
-/// Bump when the lock's own layout changes (not when rendered content does).
 const LOCK_SCHEMA: u64 = 1;
 
 /// One generated file, relative to the profile directory.
@@ -44,16 +22,10 @@ pub struct ProfileFile {
 /// What a backend renders for one turn. Nothing here touches the disk.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RenderedProfile {
-    /// Files to write into the profile directory.
     pub files: Vec<ProfileFile>,
-    /// Extra argv, appended after the backend's own argv. Paths are absolute.
     pub args: Vec<String>,
-    /// Extra environment for the child process.
     pub env: Vec<(String, String)>,
-    /// The CLI flags `args` relies on, recorded in the lock so a flag change
-    /// alone triggers a regeneration.
     pub flags: Vec<String>,
-    /// CLI version the render was made against, recorded in the lock.
     pub version: Option<String>,
 }
 
@@ -63,19 +35,15 @@ pub struct ProfileInput<'a> {
     pub spec: &'a CliSpec,
     pub req: &'a CliRequest,
     pub probe: &'a CliProbe,
-    /// Absolute directory the files will be written to.
     pub dir: &'a Path,
 }
 
 /// A backend's profile generator.
 pub trait ProfileWriter: Send + Sync {
-    /// Render the profile for one turn. Must be deterministic for equal inputs.
     fn render(&self, input: &ProfileInput<'_>) -> Result<RenderedProfile, CliError>;
 }
 
 impl ProfileDir {
-    /// The directory the profile lives in: the explicit one, or the default
-    /// for this project and backend.
     pub fn resolve(&self, project: &Path, backend_id: &str) -> Result<PathBuf, CliError> {
         match &self.dir {
             Some(dir) => Ok(dir.clone()),
@@ -85,9 +53,6 @@ impl ProfileDir {
 }
 
 /// `<user data dir>/bebok/cli-profiles/<hash of project>/<backend>`.
-///
-/// Keyed by the project path, so two providers of the same backend in one
-/// project share a directory; the lock keeps them correct, not separate.
 pub fn default_profile_dir(project: &Path, backend_id: &str) -> Result<PathBuf, CliError> {
     let data = dirs::data_dir().ok_or_else(|| {
         CliError::Scratch("no user data directory; cannot place the CLI profile".into())
@@ -160,11 +125,6 @@ pub fn deep_merge(target: &mut Value, patch: &Value) {
 }
 
 /// Check a merged `settings.json` against Bebok's rules.
-///
-/// * `permissions.defaultMode = bypassPermissions` is never allowed. Bebok's
-///   YOLO mode maps to `acceptEdits` instead.
-/// * Every hook entry in `base` (Bebok's own) must survive the overrides.
-///   Overrides may add hooks, not remove Bebok's.
 pub fn validate_settings(base: &Value, merged: &Value) -> Result<(), CliError> {
     if merged
         .pointer("/permissions/defaultMode")
@@ -235,7 +195,6 @@ pub fn content_hash(rendered: &RenderedProfile) -> String {
 
 /// Write `rendered` into `dir`, unless the lock already records the same
 /// content hash and every file is still present. Returns whether files were
-/// written. An empty render touches nothing.
 pub fn sync_profile(dir: &Path, rendered: &RenderedProfile) -> Result<bool, CliError> {
     if rendered.files.is_empty() {
         return Ok(false);
@@ -282,9 +241,6 @@ fn lock_matches(dir: &Path, hash: &str, rendered: &RenderedProfile) -> bool {
             .all(|file| dir.join(&file.name).is_file())
 }
 
-/// Write via a uniquely named sibling and rename over the target, so a reader
-/// (the CLI starting up) sees either the old file or the new one, never a
-/// half-written one.
 fn write_atomic(path: &Path, contents: &str) -> Result<(), CliError> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = path
@@ -305,8 +261,6 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), CliError> {
 }
 
 /// What the profile would contain for a project, without writing anything.
-/// Shown in Settings; carries no tokens (the turn token is added per turn and
-/// is not part of a render).
 #[derive(Debug, Clone, Serialize)]
 pub struct ProfilePreview {
     pub dir: String,
@@ -319,7 +273,6 @@ pub struct ProfilePreview {
 
 /// Render the profile `backend` would use for `project` under `spec`, given a
 /// probe of the installed binary. The turn-specific system prompt is absent,
-/// so the preview shows the profile's own content only.
 pub fn preview_profile(
     backend: &dyn CliBackend,
     spec: &CliSpec,
@@ -363,7 +316,6 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    /// A fresh directory under the system temp dir, removed on drop.
     struct TempDir(PathBuf);
 
     impl TempDir {
@@ -427,8 +379,6 @@ mod tests {
         let entry = json!({ "matcher": "*", "hooks": [{ "type": "command", "command": "bebok cli-hook pre" }] });
         let base = json!({ "hooks": { "PreToolUse": [entry.clone()] } });
 
-        // Arrays replace on merge, so an override that lists only its own
-        // PreToolUse entry silently drops Bebok's. The check must catch that.
         let mut replaced = base.clone();
         deep_merge(
             &mut replaced,
@@ -436,7 +386,6 @@ mod tests {
         );
         assert!(validate_settings(&base, &replaced).is_err());
 
-        // Keeping Bebok's entry next to the user's own is fine.
         let mut kept = base.clone();
         deep_merge(
             &mut kept,
@@ -499,7 +448,6 @@ mod tests {
             .unwrap();
         assert_eq!(before, after);
 
-        // A changed input rewrites.
         assert!(sync_profile(&dir, &sample("{\"a\":2}\n")).unwrap());
         assert_eq!(
             std::fs::read_to_string(dir.join("settings.json")).unwrap(),

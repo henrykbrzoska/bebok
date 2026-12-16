@@ -3,13 +3,6 @@ import { Component, inject, input } from '@angular/core';
 import { I18nService } from '../../i18n/i18n.service';
 import type { AnsweredQuestion } from './question-dialog';
 
-/**
- * Read-only transcript entry for an answered (or skipped) question.
- *
- * Styled like a collapsed-by-default tool call: every option is listed, the
- * ones the user picked are marked, and a free-text answer is shown below its
- * question. Nothing here is interactive and nothing is sent back to the engine.
- */
 @Component({
   selector: 'app-question-record',
   template: `
@@ -201,7 +194,6 @@ export class QuestionRecord {
     if (typeof answer !== 'string') {
       return '';
     }
-    // A single-select answer equal to an option label is a pick, not free text.
     if (!question.multiple && question.options.some((opt) => opt.label === answer)) {
       return '';
     }

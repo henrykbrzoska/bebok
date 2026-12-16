@@ -1,5 +1,3 @@
-//! Resolve agent-supplied file paths without leaving the instance root.
-
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
@@ -7,8 +5,6 @@ const ESCAPE: &str = "path escapes project root";
 
 /// Reject traversal and absolute paths on both Windows and Unix, then check
 /// every existing ancestor after symlink resolution. Call this immediately
-/// before a filesystem operation; it does not protect against a concurrent
-/// symlink replacement between the check and that operation.
 pub fn resolve_in_root(root: &Path, input: &str) -> Result<PathBuf, String> {
     let portable = input.replace('\\', "/");
     let bytes = portable.as_bytes();
@@ -39,8 +35,6 @@ pub fn resolve_in_root(root: &Path, input: &str) -> Result<PathBuf, String> {
     loop {
         match std::fs::symlink_metadata(ancestor) {
             Ok(_) => {
-                // A dangling symlink is rejected as well: a later write could
-                // otherwise follow it to a new file outside the root.
                 let canonical = std::fs::canonicalize(ancestor)
                     .map_err(|e| format!("cannot resolve path: {e}"))?;
                 if !canonical.starts_with(&canonical_root) {
@@ -88,8 +82,6 @@ mod tests {
         #[cfg(windows)]
         let created = std::os::windows::fs::symlink_file(&outside, &link);
         if let Err(e) = created {
-            // Windows installations without Developer Mode cannot create
-            // symlinks as an ordinary user.
             #[cfg(windows)]
             if e.kind() == ErrorKind::PermissionDenied || e.raw_os_error() == Some(1314) {
                 std::fs::remove_dir_all(base).unwrap();

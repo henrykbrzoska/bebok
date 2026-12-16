@@ -1,12 +1,3 @@
-/**
- * Right-drawer "Terminal" panel (F2-14).
- *
- * A compact PTY view on the `--terminal-bg` block. The PTY plumbing is not
- * re-implemented: this renders the full-screen Terminal's `TerminalTab`
- * (one xterm instance bound to one engine PTY, blinking cursor included) at
- * drawer size. Closing the panel only detaches the client - the PTY keeps
- * running in the engine, exactly as the full-screen view behaves.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -276,13 +267,10 @@ export class TerminalPanel {
   );
 
   constructor() {
-    // The panel is only instantiated while it is open, so a single refresh on
-    // creation is enough to attach to whatever the engine already runs.
     effect(() => {
       this.directory();
       void this.refresh();
     });
-    // F9-14: list the active session's background processes.
     effect(() => {
       const id = this.session.meta()?.id;
       if (id && this.procs.sessionId() !== id) {
@@ -304,7 +292,6 @@ export class TerminalPanel {
       : this.i18n.t('processes.exited');
   }
 
-  /** Select the process' log tab and go to the Terminal screen. */
   async openProcess(p: ProcessInfo): Promise<void> {
     this.procs.select(p.id);
     const dir = this.directory();

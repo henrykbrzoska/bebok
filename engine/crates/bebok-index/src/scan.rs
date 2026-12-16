@@ -1,5 +1,3 @@
-//! Project scan: enumerate indexable files with gitignore support.
-
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};

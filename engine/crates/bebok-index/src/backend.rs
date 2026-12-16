@@ -1,13 +1,3 @@
-//! Stable contract for the per-instance code index backend (PR1 foundation).
-//!
-//! The search/orchestrator stack underneath may evolve (tantivy today,
-//! something else tomorrow); dependent packages (`bebok-server` routes,
-//! `store`, agent tools) must program against [`CodeIndexBackend`] only.
-//! Concrete wiring lives in [`crate::factory`] and is installed in
-//! the single active slot of [`crate::backend_registry`]; the store
-//! asks that registry for a backend (and gets a disabled fallback when the
-//! slot is empty).
-
 use std::path::Path;
 use std::sync::Arc;
 
@@ -57,9 +47,6 @@ pub enum CodeIndexError {
 }
 
 /// Callback invoked on every status transition (bus publishing seam).
-/// Carries the wire DTO, so listeners do not translate: the orchestrator's
-/// internal status *is* [`CodeIndexStatusDto`] and this is the only callback
-/// type in the crate.
 pub type StatusCallback = Arc<dyn Fn(CodeIndexStatusDto) + Send + Sync>;
 
 /// Stable backend contract for the code index.

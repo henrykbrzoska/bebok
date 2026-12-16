@@ -35,18 +35,11 @@ use bebok_llm::{ChatMessage, ChatRequest, ChatRole, ContentPart};
 
 use crate::backend::PromptBlock;
 
-/// Max characters of a tool-call input kept in the prompt.
 const TOOL_INPUT_CAP: usize = 300;
-/// Max characters of a tool result kept in the prompt.
 const TOOL_RESULT_CAP: usize = 500;
 
 /// Flatten the request's conversation into one prompt string, with each image
 /// replaced by a placeholder. This is the form a CLI takes on its command line.
-///
-/// Every message except the last is prefixed with a `## User` / `## Assistant`
-/// marker; the last message is the user's current request and is emitted last
-/// with no marker at all, so a CLI reading the whole blob sees the instruction
-/// at the end where it expects it.
 pub fn render_prompt(req: &ChatRequest) -> String {
     render(req, false)
         .into_iter()
@@ -59,18 +52,12 @@ pub fn render_prompt(req: &ChatRequest) -> String {
 
 /// The same conversation as structured blocks: text runs interleaved with
 /// real image payloads. This is the form a CLI takes on stdin
-/// (`--input-format stream-json`).
 pub fn render_blocks(req: &ChatRequest) -> Vec<PromptBlock> {
     render(req, true)
 }
 
-/// Shared layout for both forms. `keep_images` decides whether an image
-/// becomes a [`PromptBlock::Image`] or a visible placeholder line.
 fn render(req: &ChatRequest, keep_images: bool) -> Vec<PromptBlock> {
     let Some((last, prior)) = req.messages.split_last() else {
-        // No messages: the caller passed an empty conversation. Emitting
-        // nothing lets the provider report a clear config error instead of
-        // sending a prompt that is only scaffolding.
         return Vec::new();
     };
 
@@ -78,8 +65,6 @@ fn render(req: &ChatRequest, keep_images: bool) -> Vec<PromptBlock> {
     for msg in prior {
         let pieces = message_pieces(msg, keep_images);
         if pieces_are_blank(&pieces) {
-            // An empty message carries no information; its marker would only
-            // add noise a CLI might mistake for a real turn.
             continue;
         }
         separate(&mut out);
@@ -95,7 +80,6 @@ fn render(req: &ChatRequest, keep_images: bool) -> Vec<PromptBlock> {
     out
 }
 
-/// One piece of a message body before it is laid out into blocks.
 enum Piece {
     Text(String),
     Image { media_type: String, data: String },
@@ -108,7 +92,6 @@ fn heading(role: ChatRole) -> &'static str {
     }
 }
 
-/// One message body: text, then content parts, then tool calls, then results.
 fn message_pieces(msg: &ChatMessage, keep_images: bool) -> Vec<Piece> {
     let mut pieces: Vec<Piece> = Vec::new();
     if !msg.content.trim().is_empty() {
@@ -134,8 +117,6 @@ fn message_pieces(msg: &ChatMessage, keep_images: bool) -> Vec<Piece> {
         }
     }
     for call in &msg.tool_calls {
-        // `Value::to_string` is already compact JSON and cannot fail, which is
-        // why the input is not re-serialized through a `serde_json::Error` path.
         let input = truncate(&call.input.to_string(), TOOL_INPUT_CAP);
         pieces.push(Piece::Text(format!("Tool call: {}({input})", call.name)));
     }
@@ -157,9 +138,6 @@ fn pieces_are_blank(pieces: &[Piece]) -> bool {
     })
 }
 
-/// Lay pieces out into blocks. Every piece after the first is preceded by a
-/// newline, so concatenating the text blocks (with each image as its
-/// placeholder) reproduces the placeholder form byte for byte.
 fn push_pieces(out: &mut Vec<PromptBlock>, pieces: Vec<Piece>) {
     for (index, piece) in pieces.into_iter().enumerate() {
         if index > 0 {
@@ -174,7 +152,6 @@ fn push_pieces(out: &mut Vec<PromptBlock>, pieces: Vec<Piece>) {
     }
 }
 
-/// Blank line between two messages (no-op before the first one).
 fn separate(out: &mut Vec<PromptBlock>) {
     if !out.is_empty() {
         append_text(out, "\n\n");
@@ -188,11 +165,6 @@ fn append_text(out: &mut Vec<PromptBlock>, text: &str) {
     }
 }
 
-/// Truncate to at most `max` characters, appending `…` when anything was cut.
-///
-/// Counts characters, not bytes: slicing at a byte offset would panic inside a
-/// multi-byte sequence, and a prompt full of mojibake would be worse than a
-/// shorter one.
 fn truncate(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         None => text.to_string(),
@@ -307,13 +279,11 @@ mod tests {
             out,
             "look at this\nextra context\n[image omitted: image/png]"
         );
-        // The base64 payload must never reach the prompt.
         assert!(!out.contains("AAAA"));
     }
 
     #[test]
     fn truncation_is_utf8_safe_and_caps_long_tool_payloads() {
-        // Multi-byte characters only: a byte-offset slice at 300 would panic.
         let long_error: String = "ą".repeat(700);
         let messages = vec![ChatMessage {
             role: ChatRole::User,

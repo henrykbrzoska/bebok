@@ -118,12 +118,10 @@ export const uk: Record<MessageKey, string> = {
   'toolGroup.collapse': 'Згорнути виклики інструментів',
 
   // F7-1: safety-dot legend (green = auto-allowed & read-only, yellow =
-  // asked & approved, orange = mutating/dangerous or a matched deny).
   'tool.safetyAllow': 'дозволено автоматично · лише читання',
   'tool.safetyAsk': 'запитано · схвалено',
   'tool.safetyMutating': 'змінює дані або є ризикованим',
   'toolGroup.safetyTitle': 'Безпека',
-
 
   'thinking.label': 'Міркування - {text}',
 
@@ -233,7 +231,6 @@ export const uk: Record<MessageKey, string> = {
   'settings.saveAppearance': 'Зберегти вигляд',
   'settings.savedAppearance': 'Вигляд збережено.',
 
-  // WP-SETTINGS: redesigned Settings screen (F2-22..F2-29).
   'settings.tab.providers': 'Провайдери',
   'settings.tab.agents': 'Агенти',
   'settings.tab.mcp': 'MCP',
@@ -439,7 +436,6 @@ export const uk: Record<MessageKey, string> = {
   'chat.tooManyImages': 'Забагато зображень (макс. {n}): файл не додано',
   'chat.attachReady': '{n}/5 зображень — готові до надсилання',
 
-  // --- WP-SHELL: app shell, sidebar, topbar, command palette, right drawer
   'shell.openPalette': 'Відкрити палітру команд',
   'shell.collapseSidebar': 'Згорнути бічну панель',
   'shell.expandSidebar': 'Розгорнути бічну панель',
@@ -569,7 +565,6 @@ export const uk: Record<MessageKey, string> = {
   'projectSwitcher.group.move': 'Перемістити до групи…',
   'projectSwitcher.group.placeholder': 'Назва групи',
 
-  // F6-3: context meter
   'chat.context': 'Контекст',
   'chat.contextTitle': 'Використання контекстного вікна (останній запит)',
   'drawer.context': 'Контекст',
@@ -577,7 +572,6 @@ export const uk: Record<MessageKey, string> = {
   'drawer.contextWindow': 'Вікно',
   'drawer.contextNone': 'Ще немає ходів',
 
-  // F6-4: compaction
   'chat.compact': 'Стиснути контекст',
   'chat.compacting': 'Стискання…',
   'chat.compactTitle': 'Підсумувати старіші повідомлення в новій сесії (стискання контексту)',
@@ -597,10 +591,8 @@ export const uk: Record<MessageKey, string> = {
   'settings.compactSuggest': 'Suggest compaction when the context fills up',
   'settings.compactThreshold': 'Threshold (%)',
 
-  // F6-5: unknown pricing
   'drawer.costUnknown': 'Ціни для моделей, використаних у цій сесії, невідомі',
 
-  // F6-13: Agents panel + sub-agent transcript viewer (WP-AGENTS)
   'drawer.agents': 'Агенти',
   'agents.none': 'У цій сесії ще немає субагентів',
   'agents.loading': 'Завантаження субагентів…',
@@ -615,7 +607,6 @@ export const uk: Record<MessageKey, string> = {
   'agents.close': 'Закрити',
   'agents.empty': 'Повідомлень ще немає',
   'agents.tokens': 'токенів',
-  // WP-CHANGES (F6-9): engine-tracked file changes panel + diff overlay
   'drawer.changes': 'Зміни',
   'changes.count': 'Відстежувані файли: {n}',
   'changes.refresh': 'Оновити',
@@ -631,7 +622,6 @@ export const uk: Record<MessageKey, string> = {
   'changes.close': 'Закрити',
   'changes.loadingDiff': 'Завантаження diff…',
   'changes.noDiff': 'Немає відмінностей від базової версії',
-  // F6-10/F6-11: панель Перегляду (markdown/таблиці/посилання + Провідник і чат)
   'drawer.preview': 'Перегляд',
   'drawer.batch': 'Пакет',
   'batch.count': 'Пакети: {n}',
@@ -653,7 +643,6 @@ export const uk: Record<MessageKey, string> = {
   'preview.loading': 'Завантаження…',
   'preview.cannotPreview': 'Не вдалося відкрити {path}.',
 
-  // WP-GIT (F6-16): New-session dialog, branch badge, worktree removal offer
   'newSession.title': 'Нова сесія',
   'newSession.directory': 'Каталог',
   'newSession.agent': 'Агент',
@@ -675,7 +664,6 @@ export const uk: Record<MessageKey, string> = {
   'start.removeWorktreeToo': 'Також видалити git worktree',
   'start.worktreeRemoved': 'Git worktree видалено.',
   'start.worktreeRemoveFailed': 'Сесію видалено, але worktree видалити не вдалося: {error}',
-  // WP-BROWSER (F6-19): headless-browser panel
   'drawer.browser': 'Браузер',
   'browser.none': 'У цій сесії ще немає активності браузера',
   'browser.openExternal': 'Відкрити у моєму браузері',
@@ -683,7 +671,6 @@ export const uk: Record<MessageKey, string> = {
   'browser.screenshotAlt': 'Останній знімок екрана з браузера агента',
   'browser.screenshotOf': 'Знімок екрана',
 
-  // F7-5: Stats screen
   'nav.stats': 'Статистика',
   'sidebar.railStats': 'Us',
   'palette.openStats': 'Відкрити статистику',
@@ -743,7 +730,6 @@ export const uk: Record<MessageKey, string> = {
   'stats.colCost': 'Вартість',
   'stats.colTokens': 'Токени',
   'stats.colToolCalls': 'Виклики інструментів',
-  // WP-BROWSER2 (F7-6): browser display modes + viewer window
   'browser.openWindow': 'Відкрити у вікні',
   'browser.openWindowBlocked': 'Вікно перегляду заблоковано — дозвольте спливаючі вікна для Bebok.',
   'browserView.title': 'Перегляд браузера',
@@ -807,7 +793,6 @@ export const uk: Record<MessageKey, string> = {
   'settings.toolSafetyGroupUncategorized': 'Без категорії (сірий)',
   'settings.toolSafetyBadge': '{n} інструментів без категорії',
 
-  // F8-4: сторінка «Хто такий Бебок?»
   'topbar.about': 'Хто такий Бебок?',
   'palette.openAbout': 'Хто такий Бебок?',
   'about.back': '← Каталог',
@@ -857,7 +842,6 @@ export const uk: Record<MessageKey, string> = {
   'settings.frontendVerifySaved': 'Перевірку фронтенду збережено.',
   'settings.frontendVerifySave': 'Зберегти',
 
-  // Build & test policy
   'settings.buildTestTitle': 'Build & test policy',
   'settings.buildTestHint': 'Whether the agent runs build and test commands itself after writing code, asks you first, or stays silent about it.',
   'settings.buildTestLabel': 'Policy',
@@ -873,7 +857,6 @@ export const uk: Record<MessageKey, string> = {
   'settings.buildTestSaved': 'Build & test policy saved.',
   'settings.buildTestSave': 'Зберегти',
 
-  // WP-DELEGATION (F8-2)
   'agents.queued': 'у черзі',
   'agents.queuedHint': 'чекає на вільне місце',
   'agents.thinking': 'думає…',
@@ -883,11 +866,6 @@ export const uk: Record<MessageKey, string> = {
   'settings.delegationHint': 'Дозволяє головному агентові передавати частини завдання субагентам і наглядати за ними. Кожного субагента можна спостерігати наживо в панелі «Агенти» шухляди чату.',
   'settings.delegationMaxConcurrent': 'Макс. одночасних субагентів',
   'settings.delegationMaxConcurrentHint': 'Зайві субагенти чекають у черзі, доки звільниться місце (1–16).',
-
-
-
-
-
 
   'settings.delegationToolsNote': 'Субагентів запускають інструментом task (у фоні) і наглядають через task_status, task_wait, task_cancel і task_report.',
   'settings.delegationSaved': 'Налаштування делегування збережено.',
@@ -920,7 +898,6 @@ export const uk: Record<MessageKey, string> = {
   'preview.pickerNoMatch': 'Немає відповідних файлів для перегляду.',
   'preview.pickerHint': '↑↓ переміщення · Enter відкрити · Esc закрити',
   'preview.pickerClose': 'Закрити',
-  // F9-14: background process registry (Terminal screen + drawer panel)
   'processes.title': 'Процеси',
   'processes.empty': 'Немає фонових процесів.',
   'processes.stop': 'Зупинити',
@@ -932,7 +909,6 @@ export const uk: Record<MessageKey, string> = {
   'processes.refresh': 'Оновити',
   'processes.log': 'Журнал',
   'processes.agent': 'агент',
-  // F9-5/6/7/9/10: sub-agent permissions, aggregated changes, status rows, model badges, delegation policy
   'perm.subagentHint': 'Субагент {name} ({agent}) хоче запустити {tool}',
   'perm.allowAlwaysToolTitle': 'Завжди дозволяти інструмент {tool} у цьому проєкті (записує правило дозволів)',
   'perm.allowedToast': '{tool} дозволено для цього проєкту (Налаштування → Дозволи)',
@@ -1017,7 +993,6 @@ export const uk: Record<MessageKey, string> = {
   'find.counter': '{current}/{total}',
   'find.counterLimited': '{current}/{total}+',
 
-  // Schedules
   'nav.schedules': 'Schedules',
   'palette.openSchedules': 'Open Schedules',
   'schedules.title': 'Schedules',
@@ -1055,13 +1030,10 @@ export const uk: Record<MessageKey, string> = {
   'schedules.day.sat': 'Sat',
   'schedules.day.sun': 'Sun',
 
-  // Stats link in General tab
   'schedules.statsCard': 'Statistics',
   'schedules.statsCardHint': 'View usage statistics and metrics',
   'schedules.statsCardLink': 'Open Statistics',
-  // Schedules
 
-  // Persistent SSH sessions (password dialog)
   'ssh.title': 'Потрібен пароль SSH',
   'ssh.hint': 'Введіть пароль для {host}. Він передається один раз процесу ssh і ніколи не зберігається та не показується в транскрипті.',
   'ssh.password': 'Пароль',
@@ -1071,7 +1043,6 @@ export const uk: Record<MessageKey, string> = {
   'ssh.failed': 'Не вдалося передати пароль: {error}',
   'ssh.sudoTitle': 'Потрібні права root',
   'ssh.sudoHint': 'Для цієї команди {host} потрібен пароль sudo. Він надсилається один раз на віддалений хост і повторно використовується для наступних команд sudo у цій сесії; відхилений пароль забувається.',
-  // CLI agents (agentic CLIs driven as providers).
   'settings.cliAgentsTitle': 'Агенти CLI',
   'settings.cliAgentsHint': 'Агентні CLI, встановлені на цій машині, використовуються як провайдери. CLI запускає власні інструменти, тому його зміни залишаються поза правилами дозволів і відстеженням змін Bebok.',
   'settings.cliAgentsEmpty': 'Рушій не повідомляє жодного бекенду CLI.',
@@ -1119,7 +1090,6 @@ export const uk: Record<MessageKey, string> = {
   'settings.copilotCopyRedirect': 'Копіювати адресу',
   'settings.cliAllowWriteWarning': 'CLI редагує файли власними інструментами: правила дозволів і відстеження змін Bebok не діють, і ці зміни ніколи не зявляться на панелі Changes. Вмикайте лише якщо це прийнятно.',
 
-  // --- WP-CTXMENU: context menu
   'ctx.close': 'Close',
   'ctx.copySelection': 'Copy selection',
   'ctx.copyMessage': 'Copy message',
@@ -1336,7 +1306,6 @@ export const uk: Record<MessageKey, string> = {
   'git.graph': 'Graph',
   'git.working': 'Working…',
 
-  // Settings: per-tool enable/disable + descriptions.
   'settings.tab.tools': 'Інструменти',
   'settings.toolsTitle': 'Інструменти',
   'settings.toolsHint': 'Увімкнюйте або вимикайте окремі інструменти та редагуйте опис, який бачить модель. Вимкнений інструмент зникає з кожного запиту; порожній опис відновлює вбудований.',
@@ -1356,7 +1325,6 @@ export const uk: Record<MessageKey, string> = {
   'settings.toolsSource': 'Джерело',
   'settings.toolsNoSelected': 'Виберіть інструмент ліворуч.',
 
-  // Explorer: History / Blame column.
   'explorer.viewMode': 'Режим перегляду',
   'explorer.viewCode': 'Код',
   'explorer.viewHistory': 'Історія',
@@ -1454,7 +1422,6 @@ export const uk: Record<MessageKey, string> = {
   'tutorial.codeIntel.title': 'Аналіз коду',
   'tutorial.codeIntel.body': 'У Загальні → Аналіз коду: індекс коду (увімкнений за замовчуванням) дає агентам змогу швидко знаходити код; карта коду, граф залежностей і AST-пошук необов’язкові - вмикайте їх у проєкті для великих кодових баз.',
 
-  // Xdebug debugger
   'drawer.debug': "Налагодження",
   'xdebug.debug': "Налагодження",
   'xdebug.dockToggle': "Показати вікно налагодження (Xdebug)",

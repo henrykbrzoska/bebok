@@ -1,20 +1,9 @@
-/**
- * Sidebar session context-menu provider (`sidebar.session`).
- *
- * Right-clicking a session row offers copy actions (selection, title, id,
- * path), opening the session directory in the full-screen Explorer, and
- * revealing it in the OS file manager (`POST /fs/reveal` — local engine
- * only). The view passes its own callbacks through the payload, so the
- * provider stays free of engine calls — every side effect lives in
- * `Sidebar.sessionMenuData()`.
- */
 
 import type { SessionMeta } from '../../core/engine.dtos';
 import type { ContextMenuItem, ContextMenuProvider } from '../context-menu/context-menu.types';
 
 export interface SidebarSessionPayload {
   session: SessionMeta;
-  /** True when the engine runs on another host (`fsReveal` unavailable). */
   remoteEngine: boolean;
   actions: {
     copyText: (text: string) => void;
@@ -28,12 +17,7 @@ export function sidebarSessionTitle(session: SessionMeta): string {
   return session.alias?.trim() || session.title?.trim() || '';
 }
 
-/**
- * True when the engine URL points at another host — `POST /fs/reveal`
- * opens a file manager on the engine's machine, so it is only useful for
- * `localhost` / `127.0.0.1` / `[::1]`. Unparseable or empty URLs count as
- * remote (the item stays disabled rather than firing at the wrong host).
- */
+/** True when the engine URL points at another host — `POST /fs/reveal` */
 export function isRemoteEngineUrl(url: string): boolean {
   const trimmed = (url ?? '').trim();
   if (!trimmed) {

@@ -1,15 +1,3 @@
-/**
- * F6-1b: default expand state of a tool call.
- *
- * Every call - regardless of `toolIndex`, regardless of state - starts
- * collapsed; the only thing that opens a call by default is the "Expand tool
- * calls by default" preference, which opens every call at once. The header bar
- * is a non-interactive `<div class="tool-head">` holding two sibling controls:
- * a link (for delegation calls with a known child session) and a real
- * `<button class="head-toggle">` with `aria-expanded` that owns the empty
- * space and chevron - so clicking the bar's empty space or chevron toggles
- * the call, while the link navigates to the sub-agent session.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -104,12 +92,10 @@ describe('ToolPartComponent default state (F6-1b)', () => {
   let fixture: ComponentFixture<ToolPartComponent>;
   let prefs: UiPrefsStore;
 
-  /** The bar container — now a DIV, not a button. */
   function head(): HTMLElement {
     return fixture.nativeElement.querySelector('.tool-head');
   }
 
-  /** The real toggle button inside the bar. */
   function toggle(): HTMLButtonElement {
     return fixture.nativeElement.querySelector('.head-toggle');
   }
@@ -230,7 +216,6 @@ describe('ToolPartComponent default state (F6-1b)', () => {
     setPart({ ...BASH, safety: 'dangerous', permission: 'allow', mutating: false });
     await fixture.whenStable();
     dot = head().querySelector('.dot')!;
-    // The runtime verdict (auto-allowed) does not turn a dangerous tool green.
     expect(dot.classList.contains('safety-dangerous')).toBeTrue();
     expect(dot.classList.contains('safety-safe')).toBeFalse();
 
@@ -245,7 +230,6 @@ describe('ToolPartComponent default state (F6-1b)', () => {
     const store = TestBed.inject(ToolSafetyStore);
     setPart(READ);
     await fixture.whenStable();
-    // Map not loaded yet: gray.
     expect(head().querySelector('.dot')!.classList.contains('safety-uncategorized')).toBeTrue();
 
     store.entries.set([entry('read_file', 'safe'), entry('bash', 'dangerous')]);
@@ -256,7 +240,6 @@ describe('ToolPartComponent default state (F6-1b)', () => {
     await fixture.whenStable();
     expect(head().querySelector('.dot')!.classList.contains('safety-dangerous')).toBeTrue();
 
-    // A tool the engine no longer lists stays gray.
     setPart({ ...OTHER, name: 'mcp__gone__thing' });
     await fixture.whenStable();
     expect(head().querySelector('.dot')!.classList.contains('safety-uncategorized')).toBeTrue();
@@ -296,8 +279,6 @@ describe('ToolPartComponent default state (F6-1b)', () => {
     expect(link.getAttribute('href')).toBe('https://example.com/logs');
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
-    // The trailing period stays out of the link, and raw HTML in the error
-    // message is escaped rather than rendered.
     expect(errorPanel.textContent).toBe('failed: see https://example.com/logs.');
   });
 
@@ -355,10 +336,8 @@ describe('ToolPartComponent delegation bar (task link + empty-space toggle)', ()
     expect(link.getAttribute('href')).toBe('/chat/child-1');
     expect(link.getAttribute('title')).toBe('Open sub-agent session');
     expect(link.textContent).toContain('auth-audit');
-    // The link carries the muted-off state (a real navigation target).
     expect(link.classList.contains('muted')).toBeFalse();
 
-    // The toggle button is a sibling of the link, not nested inside it.
     const children = [...head().children];
     const linkIdx = children.indexOf(link);
     const toggleBtn = toggle();
@@ -367,7 +346,6 @@ describe('ToolPartComponent delegation bar (task link + empty-space toggle)', ()
     expect(toggleIdx).not.toBe(-1);
     expect(linkIdx).not.toBe(toggleIdx);
 
-    // No .task-row exists anywhere.
     expect(fixture.nativeElement.querySelector('.task-row')).toBeNull();
   });
 
@@ -375,27 +353,22 @@ describe('ToolPartComponent delegation bar (task link + empty-space toggle)', ()
     setPart(TASK_NO_CHILD);
     await fixture.whenStable();
 
-    // No navigational link (routerLink is null without a child id).
     const target = head().querySelector('.target-name') as HTMLAnchorElement;
     expect(target).not.toBeNull();
     expect(target.getAttribute('href')).toBeNull();
 
-    // A muted label shows the task name.
     expect(target.classList.contains('muted')).toBeTrue();
     expect(target.textContent!.trim()).toBe('research-x');
 
-    // The toggle button is still present; the label cluster sits beside it.
     expect(toggle()).not.toBeNull();
     expect(head().querySelector('.tool-name')!.textContent!.trim()).toBe('task');
     expect(head().querySelector('.badge.delegation')).not.toBeNull();
 
-    // Clicking the toggle expands the call.
     toggle().click();
     await fixture.whenStable();
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
     expect(fixture.nativeElement.querySelector('.tool-details')).not.toBeNull();
 
-    // No .task-row exists anywhere.
     expect(fixture.nativeElement.querySelector('.task-row')).toBeNull();
   });
 
@@ -404,7 +377,6 @@ describe('ToolPartComponent delegation bar (task link + empty-space toggle)', ()
     await fixture.whenStable();
 
     expect(head().querySelector('a.target-name')).toBeNull();
-    // No muted target-name either (fleet is not a task).
     expect(head().querySelector('.target-name')).toBeNull();
   });
 
@@ -417,14 +389,12 @@ describe('ToolPartComponent delegation bar (task link + empty-space toggle)', ()
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
     expect(head().classList.contains('collapsed')).toBeTrue();
 
-    // Click the empty space — the click bubbles to the toggle button.
     space.click();
     await fixture.whenStable();
     expect(toggle().getAttribute('aria-expanded')).toBe('true');
     expect(head().classList.contains('collapsed')).toBeFalse();
     expect(fixture.nativeElement.querySelector('.tool-details')).not.toBeNull();
 
-    // Click again to collapse.
     space.click();
     await fixture.whenStable();
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
@@ -488,7 +458,6 @@ describe('ToolPartComponent copy buttons', () => {
     return fixture.nativeElement.querySelector(`[data-testid="${testid}"]`);
   }
 
-  /** copyText resolves asynchronously; let the click handler finish. */
   async function settle(): Promise<void> {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     await fixture.whenStable();

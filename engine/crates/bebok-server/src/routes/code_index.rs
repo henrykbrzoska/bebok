@@ -1,15 +1,3 @@
-//! Built-in code index routes:
-//!
-//! - `GET  /code-index/status?directory=`  -> `{ ok, status, files, symbols, directory }`
-//! - `POST /code-index/search?directory=`  body `{ query, limit?, extension? }`
-//!   -> `{ ok, results: [{ path, score }], directory }` (or `{ ok: false, error }`)
-//! - `POST /code-index/rebuild?directory=` -> status snapshot after the kick
-//!
-//! The payloads keep the shape of the former `bebok-index` plugin, whose
-//! `/plugins/bebok-index/*` routes forward here for one release
-//! (see [`super::plugins`]). Gated on `code_index.enabled`: a disabled
-//! project answers `status: "disabled"` and never touches the disk.
-
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::Response;
@@ -129,7 +117,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(s["ok"], true);
-        // Default config: the index is on (unless the kill-switch is set).
         if bebok_core::code_index::indexing_disabled() {
             assert_eq!(s["status"], "disabled");
             let _ = std::fs::remove_dir_all(&base);

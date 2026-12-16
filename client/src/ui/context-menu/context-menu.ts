@@ -1,10 +1,3 @@
-/**
- * Context menu overlay (WP-CTXMENU): the single floating menu for the whole
- * app, mounted once in `AppShell`. Positioned at the click point and clamped
- * into the viewport; closes on Escape, outside click, scroll (capture),
- * resize or navigation. Submenus open to the right (flipped left when there
- * is no room). Keyboard: arrows move, Enter runs, Escape closes.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -47,7 +40,6 @@ export class ContextMenuComponent {
   private readonly openSubmenuId = signal<string | null>(null);
   private readonly focusIndex = signal(0);
 
-  /** Items built by the provider for the current right-click. */
   readonly items = computed<ContextMenuItem[]>(() => {
     const open = this.menus.openMenu();
     if (!open) {
@@ -64,7 +56,6 @@ export class ContextMenuComponent {
     }
   });
 
-  /** Flat list of focusable (leaf, enabled) items for keyboard navigation. */
   private readonly focusable = computed<ContextMenuItem[]>(() =>
     this.items().filter((item) => !item.disabled && !item.children),
   );
@@ -83,7 +74,6 @@ export class ContextMenuComponent {
     };
   });
 
-  /** Submenu of the currently hovered parent, or null. */
   readonly submenu = computed<ContextMenuItem[] | null>(() => {
     const id = this.openSubmenuId();
     if (!id) {
@@ -94,7 +84,6 @@ export class ContextMenuComponent {
 
   constructor() {
     effect(() => {
-      // Reset hover/focus state on every open; focus the menu for keys.
       if (this.menus.openMenu()) {
         this.openSubmenuId.set(null);
         this.focusIndex.set(0);
@@ -102,7 +91,6 @@ export class ContextMenuComponent {
       }
     });
     effect(() => {
-      // Close on scroll (capture: any scrollable ancestor) and on resize.
       const open = this.menus.openMenu();
       if (!open) {
         return;
@@ -137,7 +125,6 @@ export class ContextMenuComponent {
     try {
       void item.run?.();
     } catch {
-      /* provider callbacks report their own errors */
     }
   }
 
@@ -149,7 +136,6 @@ export class ContextMenuComponent {
     try {
       void item.run?.();
     } catch {
-      /* provider callbacks report their own errors */
     }
   }
 
@@ -190,7 +176,6 @@ export class ContextMenuComponent {
     el?.focus();
   }
 
-  /** Outside click closes; clicks inside the menu are left to the buttons. */
   onDocumentClick(event: MouseEvent): void {
     if (!this.menus.openMenu()) {
       return;
@@ -200,14 +185,8 @@ export class ContextMenuComponent {
     }
   }
 
-  /** A second right-click elsewhere moves the menu; on the menu it is ignored. */
   onDocumentContextMenu(event: MouseEvent): void {
     if (!this.menus.openMenu()) {
-      // No provider claimed this right-click (plain text, gaps between
-      // rows): still swallow the native menu — in the Tauri webview it
-      // would otherwise show the useless Back/Forward/Reload popup.
-      // Text inputs keep their native menu (spellcheck, IME) unless a
-      // provider is attached to them.
       const target = event.target as HTMLElement | null;
       const editable = target?.closest?.('input, textarea, [contenteditable="true"]');
       if (!editable || target?.closest?.('[appContextMenu]')) {

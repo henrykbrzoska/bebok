@@ -1,14 +1,3 @@
-//! In-memory share grants: invite links and the guests who redeemed them.
-//!
-//! Nothing is persisted. An engine restart drops every invite and guest.
-//! Lock order is always `invites` before `guests` before `leases` to avoid
-//! deadlocks; `pending_joins` is never held together with another lock.
-//!
-//! Besides invites and guests the registry holds the host-approval queue
-//! (`pending_joins`, [`ShareRegistry::ask_join`]) and the guest turn leases
-//! ([`Lease`]). Revoking or expiring a guest cancels its leases; the server
-//! side watches each lease's token and releases the session turn.
-
 use std::collections::HashMap;
 use std::sync::{Mutex, RwLock};
 use std::time::Instant;
@@ -32,7 +21,6 @@ pub enum Role {
 
 /// A share link. `token` is the secret that goes into the URL; it is 64 hex
 /// characters. Not `Debug`/`Serialize` on purpose, so the token is not logged
-/// or returned by accident.
 #[derive(Clone)]
 pub struct Invite {
     pub id: String,
@@ -46,7 +34,6 @@ pub struct Invite {
 }
 
 /// A guest who redeemed an invite. `token` authenticates later requests.
-/// `role` starts as the invite's role and may be changed by the host.
 #[derive(Clone)]
 pub struct Guest {
     pub id: String,
@@ -84,7 +71,6 @@ pub struct JoinRequestView {
 pub struct DecidedJoin {
     pub session_id: String,
     pub directory: String,
-    /// False when the waiting guest had already gone (timeout / disconnect).
     pub delivered: bool,
 }
 
@@ -96,9 +82,7 @@ pub struct Lease {
     pub session_id: String,
     pub guest_id: String,
     pub nick: String,
-    /// Cancelled on guest abort, host abort, revoke or idle timeout.
     pub cancel: CancellationToken,
-    /// Index of the working assistant message, once the first chunk arrived.
     pub assistant_idx: Option<usize>,
     pub last_activity: Instant,
 }
@@ -116,7 +100,6 @@ impl ShareRegistry {
         Self::default()
     }
 
-    /// Create an invite for `session_id`. `max_guests` is clamped to at least 1.
     pub fn create_invite(
         &self,
         session_id: &str,
@@ -143,9 +126,6 @@ impl ShareRegistry {
         invite
     }
 
-    /// Revoke an invite and every guest admitted through it. Returns the
-    /// dropped guests (`None` when the invite is unknown); their leases are
-    /// cancelled.
     pub fn revoke_invite(&self, id: &str) -> Option<Vec<Guest>> {
         let mut invites = self.invites.write().expect("share invites lock poisoned");
         invites.remove(id)?;
@@ -158,8 +138,6 @@ impl ShareRegistry {
         Some(dropped)
     }
 
-    /// Remove guests matching `pred` and cancel their leases. Caller may hold
-    /// the `invites` lock (lock order invites -> guests -> leases).
     fn drop_guests_where(&self, pred: impl Fn(&Guest) -> bool) -> Vec<Guest> {
         let mut guests = self.guests.write().expect("share guests lock poisoned");
         let ids: Vec<String> = guests
@@ -180,8 +158,6 @@ impl ShareRegistry {
         dropped
     }
 
-    /// Check that `invite_token` can admit one more guest named `nick`.
-    /// Returns the invite and the trimmed nickname.
     fn admissible(&self, invite_token: &str, nick: &str) -> Result<(Invite, String), ShareError> {
         let nick = nick.trim();
         if nick.is_empty() || nick.chars().count() > MAX_NICK_CHARS {
@@ -203,8 +179,6 @@ impl ShareRegistry {
         Ok((invite.clone(), nick.to_string()))
     }
 
-    /// Redeem an invite token. Fails when the invite is unknown, expired,
-    /// full, or the nickname is blank or too long.
     pub fn add_guest(&self, invite_token: &str, nick: &str) -> Result<Guest, ShareError> {
         let nick = nick.trim();
         if nick.is_empty() || nick.chars().count() > MAX_NICK_CHARS {
@@ -236,13 +210,10 @@ impl ShareRegistry {
         Ok(guest)
     }
 
-    /// Remove a single guest (the invite stays valid for others) and cancel
-    /// its leases. Returns the removed guest.
     pub fn revoke_guest(&self, id: &str) -> Option<Guest> {
         self.drop_guests_where(|g| g.id == id).into_iter().next()
     }
 
-    /// Change a guest's role. Returns the updated guest.
     pub fn set_guest_role(&self, id: &str, role: Role) -> Option<Guest> {
         let mut guests = self.guests.write().expect("share guests lock poisoned");
         let guest = guests.get_mut(id)?;
@@ -250,7 +221,6 @@ impl ShareRegistry {
         Some(guest.clone())
     }
 
-    /// Rename a guest. Fails on a blank / too long nickname.
     pub fn set_guest_nick(&self, id: &str, nick: &str) -> Result<Option<Guest>, ShareError> {
         let nick = nick.trim();
         if nick.is_empty() || nick.chars().count() > MAX_NICK_CHARS {
@@ -264,12 +234,6 @@ impl ShareRegistry {
         Ok(Some(guest.clone()))
     }
 
-    // ---- host approval queue -------------------------------------------
-
-    /// Park a join request for host approval. Validates the invite, the
-    /// nickname and the guest limit up front (the limit is checked again on
-    /// admission). The receiver yields the host decision; dropping it (guest
-    /// timeout) leaves the request to [`Self::cancel_join`].
     pub fn ask_join(
         &self,
         invite_token: &str,
@@ -294,8 +258,6 @@ impl ShareRegistry {
         Ok((view, rx))
     }
 
-    /// Deliver the host decision for a pending request. `None` when the
-    /// request is unknown (already decided, timed out or revoked).
     pub fn decide_join(&self, request_id: &str, approve: bool) -> Option<DecidedJoin> {
         let req = self
             .pending_joins
@@ -310,7 +272,6 @@ impl ShareRegistry {
         })
     }
 
-    /// Drop a pending request (guest-side timeout). Returns whether it existed.
     pub fn cancel_join(&self, request_id: &str) -> bool {
         self.pending_joins
             .lock()
@@ -319,7 +280,6 @@ impl ShareRegistry {
             .is_some()
     }
 
-    /// Pending join requests for one session (host status view).
     pub fn pending_joins(&self, session_id: &str) -> Vec<JoinRequestView> {
         self.pending_joins
             .lock()
@@ -330,10 +290,6 @@ impl ShareRegistry {
             .collect()
     }
 
-    // ---- turn leases ---------------------------------------------------
-
-    /// Record a new lease for `guest` on `session_id`. The caller must have
-    /// claimed the session turn slot first.
     pub fn insert_lease(&self, session_id: &str, guest: &Guest) -> Lease {
         let lease = Lease {
             id: new_id(),
@@ -351,7 +307,6 @@ impl ShareRegistry {
         lease
     }
 
-    /// The lease `id` if it belongs to `guest_id` (and refresh its activity).
     pub fn guest_lease(&self, id: &str, guest_id: &str) -> Option<Lease> {
         let mut leases = self.leases.write().expect("share leases lock poisoned");
         let lease = leases.get_mut(id).filter(|l| l.guest_id == guest_id)?;
@@ -359,7 +314,6 @@ impl ShareRegistry {
         Some(lease.clone())
     }
 
-    /// Remember the working assistant message index of a lease.
     pub fn set_lease_assistant(&self, id: &str, idx: usize) {
         if let Some(lease) = self
             .leases
@@ -371,7 +325,6 @@ impl ShareRegistry {
         }
     }
 
-    /// Remove a lease. Exactly one caller wins; it must release the turn.
     pub fn remove_lease(&self, id: &str) -> Option<Lease> {
         self.leases
             .write()
@@ -379,7 +332,6 @@ impl ShareRegistry {
             .remove(id)
     }
 
-    /// True when `guest_id` currently holds a lease on `session_id`.
     pub fn guest_holds_lease(&self, guest_id: &str, session_id: &str) -> bool {
         self.leases
             .read()
@@ -388,8 +340,6 @@ impl ShareRegistry {
             .any(|l| l.guest_id == guest_id && l.session_id == session_id)
     }
 
-    /// Cancel every lease held by `guest_id` (role downgrade to viewer). The
-    /// lease owners release the turn when they observe the cancel.
     pub fn cancel_guest_leases(&self, guest_id: &str) -> usize {
         let leases = self.leases.read().expect("share leases lock poisoned");
         let mut n = 0;
@@ -402,8 +352,6 @@ impl ShareRegistry {
         n
     }
 
-    /// Cancel leases idle for longer than `idle` (a guest that vanished).
-    /// Returns how many were cancelled.
     pub fn cancel_idle_leases(&self, idle: std::time::Duration) -> usize {
         let leases = self.leases.read().expect("share leases lock poisoned");
         let mut n = 0;
@@ -416,8 +364,6 @@ impl ShareRegistry {
         n
     }
 
-    /// Return the guest for a bearer token if it is still admitted, i.e. its
-    /// invite exists and has not expired.
     pub fn validate_guest_token(&self, token: &str) -> Option<Guest> {
         let invites = self.invites.read().expect("share invites lock poisoned");
         let guests = self.guests.read().expect("share guests lock poisoned");
@@ -426,7 +372,6 @@ impl ShareRegistry {
         (invite.expires_at > Utc::now()).then(|| guest.clone())
     }
 
-    /// Drop expired invites and their guests. Returns the number of invites removed.
     pub fn cleanup_expired(&self) -> usize {
         let now = Utc::now();
         let mut invites = self.invites.write().expect("share invites lock poisoned");
@@ -449,7 +394,6 @@ impl ShareRegistry {
         expired.len()
     }
 
-    /// Invites + guests for one session (host `GET /session/{id}/share`).
     pub fn session_view(&self, session_id: &str) -> (Vec<Invite>, Vec<Guest>) {
         let invites: Vec<Invite> = self
             .invites
@@ -471,18 +415,14 @@ impl ShareRegistry {
         (invites, guests)
     }
 
-    /// Admitted guests of one session (through any of its live invites).
     pub fn session_guests(&self, session_id: &str) -> Vec<Guest> {
         self.session_view(session_id).1
     }
 
-    /// True when at least one guest is admitted to `session_id`.
     pub fn session_has_guests(&self, session_id: &str) -> bool {
         !self.session_guests(session_id).is_empty()
     }
 
-    /// True when any session of `directory` has an admitted guest (file locks
-    /// and stale checks are only enforced then).
     pub fn directory_has_guests(&self, directory: &str) -> bool {
         let norm = |d: &str| {
             let d = d.replace('\\', "/");
@@ -507,7 +447,6 @@ impl ShareRegistry {
             .any(|g| ids.contains(&&g.invite_id))
     }
 
-    /// The guest currently holding a turn lease on `session_id`, if any.
     pub fn lease_holder(&self, session_id: &str) -> Option<(String, String)> {
         self.leases
             .read()
@@ -517,7 +456,6 @@ impl ShareRegistry {
             .map(|l| (l.guest_id.clone(), l.nick.clone()))
     }
 
-    /// Find an invite by id (host `GET /share/{invite}/qr.svg`).
     pub fn find_invite(&self, id: &str) -> Option<Invite> {
         self.invites
             .read()
@@ -526,7 +464,6 @@ impl ShareRegistry {
             .cloned()
     }
 
-    /// Find an invite by its secret token (guest `POST /s/api/join`).
     pub fn find_invite_by_token(&self, token: &str) -> Option<Invite> {
         self.invites
             .read()
@@ -536,7 +473,6 @@ impl ShareRegistry {
             .cloned()
     }
 
-    /// Find a guest by id (host `PATCH /share/guest/{id}`).
     pub fn find_guest(&self, id: &str) -> Option<Guest> {
         self.guests
             .read()
@@ -545,7 +481,6 @@ impl ShareRegistry {
             .cloned()
     }
 
-    /// True when at least one unexpired invite exists.
     pub fn has_active_invites(&self) -> bool {
         let now = Utc::now();
         self.invites
@@ -583,7 +518,6 @@ fn new_id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
-/// Constant-time string comparison for secrets.
 fn ct_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
@@ -742,7 +676,6 @@ mod tests {
         assert_eq!(r.cancel_guest_leases(&ala.id), 1);
         assert!(ala_lease.cancel.is_cancelled());
         assert!(!bob_lease.cancel.is_cancelled());
-        // Already cancelled leases are not counted twice.
         assert_eq!(r.cancel_guest_leases(&ala.id), 0);
     }
 
@@ -760,10 +693,8 @@ mod tests {
         let g = r.add_guest(&inv.token, "Ala").unwrap();
         let lease = r.insert_lease("s1", &g);
         std::thread::sleep(std::time::Duration::from_millis(80));
-        // The token no longer validates, so the server cannot act on the lease.
         assert!(r.validate_guest_token(&g.token).is_none());
         assert_eq!(r.cleanup_expired(), 1);
-        // Cleanup cancels the lease, so its watcher releases the turn.
         assert!(lease.cancel.is_cancelled());
     }
 

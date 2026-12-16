@@ -1,16 +1,5 @@
 //! Built-in code index: one lazily-created [`bebok_index`] backend per
 //! project directory.
-//!
-//! Replaces the former `bebok-index` stdio plugin. Callers (agent tools,
-//! the auto-rescan hook, Find in Files, the `/code-index/*` routes) go
-//! through [`CodeIndexManager::global`]; responses keep the plugin's JSON
-//! shape (`{ ok, status, files, symbols, directory }` /
-//! `{ ok, results: [{ path, score }], directory }`) so clients need no
-//! translation.
-//!
-//! The switch is `code_index.enabled` (default on) plus the
-//! `BEBOK_NO_INDEX=1` kill-switch. A disabled project never spawns a backend
-//! (zero I/O) and a running one is dropped when the switch flips off.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -31,20 +20,16 @@ pub use bebok_index::{index_dir_for, indexing_disabled};
 pub const DEFAULT_LIMIT: usize = 5;
 /// How long `search` waits for the first build before giving up.
 pub const QUERY_WAIT_TOTAL_MS: u64 = 25_000;
-/// Poll interval while waiting for `ready`.
 const QUERY_POLL_MS: u64 = 100;
 
 /// Effective index settings for one project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IndexSettings {
-    /// `code_index.enabled` with the `BEBOK_NO_INDEX` kill-switch applied.
     pub enabled: bool,
-    /// `code_index.max_files` scan cap.
     pub max_files: usize,
 }
 
 impl IndexSettings {
-    /// Settings derived from a resolved config (kill-switch applied).
     pub fn from_config(cfg: &ResolvedConfig) -> Self {
         Self {
             enabled: cfg.code_index.enabled && !bebok_index::indexing_disabled(),
@@ -52,7 +37,6 @@ impl IndexSettings {
         }
     }
 
-    /// Settings for `root`, read from the config DB.
     pub fn for_root(root: &Path) -> Self {
         Self::from_config(&crate::config::load(root))
     }
@@ -66,7 +50,6 @@ struct Entry {
 /// Process-wide registry of per-project index backends.
 pub struct CodeIndexManager {
     backends: Mutex<HashMap<String, Entry>>,
-    /// Index storage root override (tests); `None` = [`bebok_index::index_dir_for`].
     storage: Option<PathBuf>,
 }
 
@@ -86,7 +69,6 @@ impl CodeIndexManager {
         }
     }
 
-    /// The process-wide manager.
     pub fn global() -> &'static CodeIndexManager {
         static GLOBAL: OnceLock<CodeIndexManager> = OnceLock::new();
         GLOBAL.get_or_init(|| CodeIndexManager::new(None))
@@ -103,14 +85,10 @@ impl CodeIndexManager {
         }
     }
 
-    /// Whether the index is on for `root` (config + kill-switch).
     pub fn is_enabled(root: &Path) -> bool {
         IndexSettings::for_root(root).enabled
     }
 
-    /// Backend for `root`, created on first use. `None` when disabled (any
-    /// running backend is dropped, which stops its worker). A changed
-    /// `max_files` recreates the backend.
     fn backend(&self, root: &Path, settings: IndexSettings) -> Option<Arc<dyn CodeIndexBackend>> {
         let key = directory_key(root);
         let mut map = self.backends.lock().unwrap();
@@ -160,16 +138,11 @@ impl CodeIndexManager {
         })
     }
 
-    /// `{ ok, status, files, symbols, directory }`; starts the first build
-    /// when the index is enabled and not yet created.
     pub fn status(&self, root: &Path, settings: IndexSettings) -> Value {
         let backend = self.backend(root, settings);
         Self::status_json(root, backend.as_ref())
     }
 
-    /// Full-text search. Waits up to [`QUERY_WAIT_TOTAL_MS`] for the first
-    /// build. Returns `{ ok, results: [{ path, score }], directory }` or
-    /// `{ ok: false, error }`.
     pub async fn search(
         &self,
         root: &Path,
@@ -192,7 +165,6 @@ impl CodeIndexManager {
                 break;
             }
             if state == CODE_INDEX_DISABLED {
-                // The orchestrator parks as `disabled` when a build failed.
                 return err("code index build failed");
             }
             if waited >= QUERY_WAIT_TOTAL_MS {
@@ -214,7 +186,6 @@ impl CodeIndexManager {
         }
     }
 
-    /// Trigger a full rebuild; returns the status snapshot.
     pub fn rebuild(&self, root: &Path, settings: IndexSettings) -> Value {
         let backend = self.backend(root, settings);
         if let Some(b) = &backend {
@@ -223,15 +194,10 @@ impl CodeIndexManager {
         Self::status_json(root, backend.as_ref())
     }
 
-    /// Drop the backend of `root` (stops its worker); the next use while
-    /// enabled creates a fresh one over the persisted index.
     pub fn release(&self, root: &Path) {
         self.backends.lock().unwrap().remove(&directory_key(root));
     }
 
-    /// Nudge a debounced incremental rescan after a file change. A project
-    /// whose index was never created is left alone: its first build scans
-    /// everything anyway.
     pub fn notify(&self, root: &Path, settings: IndexSettings, rel_path: Option<&str>) {
         if !settings.enabled {
             self.release(root);
@@ -248,8 +214,6 @@ impl CodeIndexManager {
         }
     }
 
-    /// Project-relative paths ranked best for `query` (empty when the index
-    /// is disabled, not ready or the query fails). Used by Find in Files.
     pub async fn ranked_paths(
         &self,
         root: &Path,
@@ -305,7 +269,6 @@ mod tests {
         assert_eq!(r["ok"], false);
         assert!(r["error"].as_str().unwrap().contains("disabled"), "{r}");
         assert!(m.ranked_paths(&root, OFF, "x", 5).await.is_empty());
-        // Nothing was written for a disabled project.
         assert!(!base.join("idx").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -319,7 +282,6 @@ mod tests {
         std::fs::write(root.join("src").join("other.ts"), "managerprobefn()").unwrap();
         let m = CodeIndexManager::new(Some(base.join("idx")));
 
-        // search waits for the first build itself.
         let r = m.search(&root, ON, "managerprobefn", None, 5).await;
         assert_eq!(r["ok"], true, "{r}");
         assert_eq!(r["results"].as_array().unwrap().len(), 2);
@@ -330,11 +292,8 @@ mod tests {
         assert_eq!(s["status"], "ready");
         assert_eq!(s["files"], 2);
 
-        // A file written after the build shows up after notify.
         std::fs::write(root.join("src").join("late.rs"), "fn latecomerfn() {}").unwrap();
         m.notify(&root, ON, Some("src/late.rs"));
-        // Debounce is 1.5 s; the margin covers a loaded Windows CI runner and
-        // one failed-build retry.
         let mut found = false;
         for _ in 0..300 {
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -351,7 +310,6 @@ mod tests {
             vec!["src/late.rs".to_string()]
         );
 
-        // Flipping the switch off drops the backend.
         assert_eq!(m.status(&root, OFF)["status"], "disabled");
         assert!(m.backends.lock().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&base);

@@ -1,16 +1,3 @@
-//! Host collaboration routes of a shared session (session sharing cz. 2):
-//!
-//! - `GET /session/{id}/locks`, `POST /session/{id}/locks` `{path, reason?}`,
-//!   `DELETE /session/{id}/locks` `{path, force?}` — the project's file locks;
-//!   the host may `force` someone else's lock away
-//! - `GET /session/{id}/share/chat?after=`, `POST /session/{id}/share/chat`
-//!   `{text, to_model?}`
-//! - `GET /session/{id}/share/presence`
-//! - `GET /session/{id}/share/conflicts` — conflicts addressed to the host;
-//!   they are answered through `POST /session/{id}/question/{requestID}`
-//!
-//! Every route answers 404 while `share.guest_policy.enabled` is off.
-
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
@@ -26,7 +13,6 @@ use crate::error::err_response;
 use crate::share_guest_api::{AfterQuery, ChatBody, LockBody, off, tool_answer};
 use crate::state::AppState;
 
-/// The session plus the live `share` config, or 404 with collaboration off.
 async fn host_ctx(
     state: &AppState,
     id: Uuid,

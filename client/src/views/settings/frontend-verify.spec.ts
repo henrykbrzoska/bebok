@@ -1,9 +1,3 @@
-/**
- * Frontend verification card specs - WP-AUTOVERIFY (F8-1): the radio group
- * stages a pending selection, and an explicit Save button persists
- * `{ verify: { frontend } }` to the chosen config layer (project by default).
- * A project override is reported when the project layer sets its own value.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -20,8 +14,8 @@ import { SettingsStore } from './settings.store';
 function configResponse(verify?: Record<string, unknown>, projectContent = '{}'): ConfigResponse {
   return {
     config: {
-      model: 'zai/glm-4.6',
-      provider: 'zai',
+      model: 'opencode/glm-4.6',
+      provider: 'opencode',
       max_tokens: 4096,
       models: {},
       permission: { rules: [] },
@@ -107,7 +101,6 @@ describe('FrontendVerifyCard (F8-1)', () => {
     const helps = Array.from(host.querySelectorAll('.mode-help')).map((e) => e.textContent?.trim());
     expect(helps.length).toBe(3);
     expect(helps.every((h) => !!h)).toBeTrue();
-    // The permission implication of `auto` is documented on the card.
     expect(host.querySelector('.perm-note')?.textContent).toContain('browser_eval');
   });
 
@@ -126,9 +119,7 @@ describe('FrontendVerifyCard (F8-1)', () => {
     expect(component.pending()).toBe('off');
     expect(component.hasChanges()).toBeTrue();
     expect(component.effectiveMode()).toBe('off');
-    // Radio reflects the pending selection.
     expect(radio('off').checked).toBeTrue();
-    // No PUT was made.
     expect(engine.putConfig).not.toHaveBeenCalled();
   });
 
@@ -184,7 +175,6 @@ describe('FrontendVerifyCard (F8-1)', () => {
     expect((engine.putConfig as jasmine.Spy).calls.mostRecent().args[1]).toEqual({
       verify: { frontend: 'ask' },
     });
-    // pending reset after save
     expect(component.pending()).toBeNull();
   });
 

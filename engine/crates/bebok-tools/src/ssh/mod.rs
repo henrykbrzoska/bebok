@@ -48,40 +48,25 @@ pub mod tools;
 
 pub use tools::SshTool;
 
-/// Largest command output kept for the model (the tool-output cap trims further).
 const MAX_OUTPUT_BYTES: usize = 200 * 1024;
-/// Largest amount of `ssh`'s own stderr kept for diagnostics.
 const MAX_STDERR_BYTES: usize = 64 * 1024;
-/// The non-interactive auth probe must answer quickly.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long a `connect` waits for the user to type a password.
 const PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
 /// Default per-command timeout.
 pub const DEFAULT_RUN_TIMEOUT_MS: u64 = 120_000;
 /// Upper bound for the per-command timeout.
 pub const MAX_RUN_TIMEOUT_MS: u64 = 600_000;
-/// Live sessions kept at once (each holds an SSH connection).
 const MAX_SESSIONS: usize = 8;
 
 /// A password prompt the user has to answer in the UI.
-///
-/// `requestID` / `sessionID` keep the caps the rest of the wire API uses
-/// (`permission.asked`, the `POST /ssh/prompt/{requestID}` path); a plain
-/// camelCase rename would emit `requestId` and the client would drop the
-/// event as unparseable.
 #[derive(Debug, Clone, Serialize)]
 pub struct SshPrompt {
     #[serde(rename = "requestID")]
     pub request_id: String,
-    /// Bebok session that is trying to connect.
     #[serde(rename = "sessionID")]
     pub session_id: String,
-    /// Project directory (the client routes events by it).
     pub directory: String,
-    /// `user@host:port` as shown to the user.
     pub host: String,
-    /// What is being asked: `"password"` (SSH login) or `"sudo"` (a
-    /// command that needs root on the remote host).
     pub prompt: String,
 }
 
@@ -91,19 +76,12 @@ pub type PromptSink = Arc<dyn Fn(SshPrompt) + Send + Sync>;
 /// How to reach the host.
 #[derive(Debug, Clone, Default)]
 pub struct ConnectOpts {
-    /// `host`, `user@host`, an IP or a `~/.ssh/config` alias.
     pub host: String,
     pub user: Option<String>,
     pub port: Option<u16>,
-    /// Private key path (`-i`).
     pub identity: Option<String>,
-    /// Refuse hosts whose key is not already known (`accept-new` otherwise).
     pub strict_host_key: bool,
-    /// Remote directory to `cd` into once connected.
     pub cwd: Option<String>,
-    /// Extra arguments for `ssh` itself, e.g. `-o PreferredAuthentications=password`.
-    /// A value without a leading `-` is passed as `-o <value>`, so
-    /// `"PreferredAuthentications=password"` works on its own.
     pub options: Vec<String>,
 }
 
@@ -126,17 +104,13 @@ pub struct SshInfo {
     pub host: String,
     pub label: String,
     pub cwd: String,
-    /// Remote jail root: the session may not leave this directory.
-    /// Always set after `connect` (canonical `pwd -P` of the entry dir).
     pub jail: String,
     pub started_at: i64,
     pub last_used: i64,
     pub commands: u32,
-    /// `"running"` or `"dead"`.
     pub status: String,
 }
 
-/// The pipes of the persistent remote shell.
 struct Conn {
     stdin: ChildStdin,
     stdout: ChildStdout,
@@ -147,43 +121,28 @@ pub struct SshSession {
     id: String,
     pub session_id: String,
     pub directory: String,
-    /// A short, human-readable target (`user@host:port`).
     pub label: String,
-    /// The `user@host` argument handed to `ssh`.
     target: String,
-    /// Random per-session output marker.
     nonce: String,
-    /// `sudo` password typed by the user for this session. Memory only, never
-    /// persisted, dropped on close or as soon as the host rejects it.
     sudo_password: Mutex<Option<String>>,
-    /// Whether the remote `sudo` works without a password (`NOPASSWD`), probed
-    /// once at connect so the user is not asked for a password nobody needs.
     sudo_nopasswd: AtomicBool,
     cwd: Mutex<String>,
-    /// Canonical remote jail root (`pwd -P` of the entry dir at connect).
-    /// The shell is never allowed to leave it: `cwd` params outside it are
-    /// rejected, `cd`/`pushd`/`popd` are wrapped to bounce back, and a
-    /// post-command `$PWD` check drags an escaped shell back in.
     jail: Mutex<String>,
     started_at: i64,
     last_used: Mutex<i64>,
     commands: AtomicU32,
-    /// Serializes commands: one remote shell, one command at a time.
     run_lock: AsyncMutex<()>,
     conn: AsyncMutex<Conn>,
     child: Mutex<Option<Child>>,
-    /// `ssh`'s own diagnostics (banners, host-key warnings, errors).
     stderr: Arc<Mutex<String>>,
     dead: Mutex<Option<String>>,
 }
 
 impl SshSession {
-    /// Registry id.
     pub fn id(&self) -> &str {
         &self.id
     }
 
-    /// Remote directory the shell is currently in (best effort).
     pub fn cwd(&self) -> String {
         self.cwd.lock().map(|c| c.clone()).unwrap_or_default()
     }
@@ -196,17 +155,14 @@ impl SshSession {
         }
     }
 
-    /// Why the session is unusable, if it is.
     pub fn dead_reason(&self) -> Option<String> {
         self.dead.lock().ok().and_then(|d| d.clone())
     }
 
-    /// Remote jail root; empty when the session may use the whole server.
     pub fn jail(&self) -> String {
         self.jail.lock().map(|j| j.clone()).unwrap_or_default()
     }
 
-    /// Everything `ssh` itself printed (never the remote command's output).
     pub fn stderr_tail(&self) -> String {
         self.stderr
             .lock()
@@ -214,7 +170,6 @@ impl SshSession {
             .unwrap_or_default()
     }
 
-    /// Snapshot for `GET /ssh`.
     pub fn info(&self) -> SshInfo {
         let dead = self.dead_reason();
         SshInfo {
@@ -232,11 +187,6 @@ impl SshSession {
         }
     }
 
-    /// Run one command in the persistent shell.
-    ///
-    /// `cwd` changes the directory for this command *and* for every following
-    /// one (it is a real `cd` in the remote shell) — pass `None` to stay where
-    /// the shell already is.
     pub async fn run(
         &self,
         command: &str,
@@ -253,12 +203,7 @@ impl SshSession {
         }
         let timeout_ms = timeout_ms.clamp(1_000, MAX_RUN_TIMEOUT_MS);
         let _serial = self.run_lock.lock().await;
-        // `sudo` reads its password from stdin in a non-interactive shell, so
-        // the password is piped in together with the command. It is asked in
-        // the UI once per session and reused for the following commands.
         let wants_root = sudo || needs_sudo(command);
-        // A host with `NOPASSWD` needs no password: try it that way first and
-        // only ask when the server actually demands one.
         let mut assume_nopasswd = wants_root && self.sudo_nopasswd.load(Ordering::Relaxed);
 
         loop {
@@ -272,7 +217,6 @@ impl SshSession {
                 self.exec_frame(&frame, timeout_ms, abort).await?;
 
             if password.is_some() && exit_code != 0 && rejects_password(&text) {
-                // Forget the password so the next sudo asks the user again.
                 self.forget_sudo_password();
                 return Err(format!(
                     "the remote host rejected the sudo password for {}; it was cleared, so the \
@@ -281,7 +225,6 @@ impl SshSession {
                 ));
             }
             if password.is_none() && assume_nopasswd && exit_code != 0 && asks_for_password(&text) {
-                // `sudo -n` was assumed to work; it does not. Ask, then retry.
                 assume_nopasswd = false;
                 self.sudo_nopasswd.store(false, Ordering::Relaxed);
                 continue;
@@ -300,8 +243,6 @@ impl SshSession {
         }
     }
 
-    /// Write one framed command and read its output back. Serialized by
-    /// [`SshSession::run`] through `run_lock`.
     async fn exec_frame(
         &self,
         frame: &str,
@@ -374,7 +315,6 @@ impl SshSession {
                 return Ok((text, exit_code, cwd, truncated));
             }
             if out.len() > MAX_OUTPUT_BYTES * 2 {
-                // Keep a window; the marker always arrives at the very end.
                 let drop = out.len() - MAX_OUTPUT_BYTES;
                 out.drain(..drop);
                 truncated = true;
@@ -382,7 +322,6 @@ impl SshSession {
         }
     }
 
-    /// The `sudo` password for this session, asking the user the first time.
     async fn sudo_password(&self) -> Result<String, String> {
         if let Ok(cached) = self.sudo_password.lock()
             && let Some(password) = cached.as_ref()
@@ -398,20 +337,16 @@ impl SshSession {
         Ok(password)
     }
 
-    /// Drop the remembered `sudo` password (the host refused it, or the
-    /// session is closing) so the next sudo command asks the user again.
     fn forget_sudo_password(&self) {
         if let Ok(mut cached) = self.sudo_password.lock() {
             *cached = None;
         }
     }
 
-    /// The shell snippet wrapping one command (see the module docs).
     fn frame(&self, command: &str, cwd: Option<&str>, sudo_password: Option<&str>) -> String {
         build_frame(&self.nonce, &self.jail(), command, cwd, sudo_password)
     }
 
-    /// Close the connection (idempotent).
     pub fn kill(&self) {
         self.mark_dead("closed");
         if let Ok(mut guard) = self.child.lock()
@@ -435,7 +370,6 @@ impl Drop for SshSession {
 /// Process-wide session registry.
 pub struct SshRegistry {
     sessions: Mutex<HashMap<String, Arc<SshSession>>>,
-    /// Pending password prompts, keyed by request id.
     prompts: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
     sink: OnceLock<PromptSink>,
 }
@@ -443,7 +377,6 @@ pub struct SshRegistry {
 static REGISTRY: OnceLock<SshRegistry> = OnceLock::new();
 
 impl SshRegistry {
-    /// The process-wide registry.
     pub fn global() -> &'static SshRegistry {
         REGISTRY.get_or_init(|| SshRegistry {
             sessions: Mutex::new(HashMap::new()),
@@ -452,12 +385,10 @@ impl SshRegistry {
         })
     }
 
-    /// Install the prompt sink (called once by `bebok-core`).
     pub fn set_prompt_sink(&self, sink: PromptSink) {
         let _ = self.sink.set(sink);
     }
 
-    /// Live sessions, newest first.
     pub fn list(&self) -> Vec<SshInfo> {
         let sessions = self.sessions.lock().map(|s| s.clone()).unwrap_or_default();
         let mut out: Vec<SshInfo> = sessions.values().map(|s| s.info()).collect();
@@ -465,12 +396,10 @@ impl SshRegistry {
         out
     }
 
-    /// One session by id.
     pub fn get(&self, id: &str) -> Option<Arc<SshSession>> {
         self.sessions.lock().ok()?.get(id).cloned()
     }
 
-    /// Live sessions opened from one project directory.
     pub fn for_directory(&self, directory: &str) -> Vec<Arc<SshSession>> {
         let mut out: Vec<Arc<SshSession>> = self
             .sessions
@@ -486,7 +415,6 @@ impl SshRegistry {
         out
     }
 
-    /// Answer (or cancel, with `None`) a pending password prompt.
     pub fn answer_prompt(&self, request_id: &str, answer: Option<String>) -> bool {
         let sender = self
             .prompts
@@ -499,7 +427,6 @@ impl SshRegistry {
         }
     }
 
-    /// Close a session and forget it.
     pub fn close(&self, id: &str) -> bool {
         let session = self.sessions.lock().ok().and_then(|mut s| s.remove(id));
         match session {
@@ -511,7 +438,6 @@ impl SshRegistry {
         }
     }
 
-    /// Close every session (engine shutdown / tests).
     pub fn close_all(&self) {
         let sessions: Vec<Arc<SshSession>> = self
             .sessions
@@ -523,7 +449,6 @@ impl SshRegistry {
         }
     }
 
-    /// Resolve the target string (`user@host`) from [`ConnectOpts`].
     fn target_of(opts: &ConnectOpts) -> Result<String, String> {
         let host = opts.host.trim();
         if host.is_empty() {
@@ -551,7 +476,6 @@ impl SshRegistry {
         Ok(target)
     }
 
-    /// Option flags shared by the auth probe and the session itself.
     fn option_args(opts: &ConnectOpts) -> Vec<String> {
         let mut args: Vec<String> = vec![
             "-o".into(),
@@ -578,9 +502,6 @@ impl SshRegistry {
         } else {
             "StrictHostKeyChecking=accept-new".to_string()
         });
-        // Caller-supplied arguments win over the defaults above (`ssh` keeps
-        // the last value of an `-o` pair), so `PreferredAuthentications=password`
-        // can force password auth on a host that also accepts keys.
         for extra in &opts.options {
             let extra = extra.trim();
             if extra.is_empty() || extra.contains(['\n', '\r']) {
@@ -596,7 +517,6 @@ impl SshRegistry {
         args
     }
 
-    /// Open a persistent session. Blocks while a password prompt is pending.
     pub async fn connect(
         &self,
         directory: &str,
@@ -616,8 +536,6 @@ impl SshRegistry {
                 "too many open SSH sessions ({live}); close one with action: \"close\" first"
             ));
         }
-        // Reuse a healthy session for the same host instead of burning a
-        // second connection (the agent may lose the id between turns).
         let existing = self.sessions.lock().ok().and_then(|s| {
             s.values()
                 .find(|s| s.target == target && s.dead_reason().is_none())
@@ -627,9 +545,6 @@ impl SshRegistry {
             return Ok(existing);
         }
 
-        // Phase 1: does the host accept key/agent auth? Fast and silent.
-        // When the caller already forced password auth (`options`), skip the
-        // probe: a key attempt could burn the host's `MaxAuthTries` budget.
         let password = if forces_password(&opts.options) {
             Some(
                 self.ask_password(directory, session_id, &label, "password")
@@ -650,7 +565,6 @@ impl SshRegistry {
             }
         };
 
-        // Phase 2: the long-lived shell.
         let nonce = Uuid::new_v4().simple().to_string();
         let mut command = Command::new(ssh_bin());
         command
@@ -719,9 +633,6 @@ impl SshRegistry {
             sudo_password: Mutex::new(None),
             sudo_nopasswd: AtomicBool::new(false),
             cwd: Mutex::new(initial_cwd.clone().unwrap_or_default()),
-            // Filled in from the canonical `pwd -P` right after the handshake:
-            // a connect with `cwd` jails the session to that directory, a
-            // connect without one leaves the whole server reachable.
             jail: Mutex::new(String::new()),
             started_at: now_ms(),
             last_used: Mutex::new(now_ms()),
@@ -733,8 +644,6 @@ impl SshRegistry {
             dead: Mutex::new(None),
         });
 
-        // Handshake: consume the banner/MOTD so the first real command's
-        // output starts clean, and prove the shell answers.
         match session
             .run(
                 ":",
@@ -759,9 +668,6 @@ impl SshRegistry {
                 ));
             }
         }
-        // Does the remote sudo work without a password? Ask before the user is
-        // ever bothered with a prompt for it. (`sudo -n` needs no password, so
-        // this cannot itself trigger a prompt.)
         let nopasswd = matches!(
             session
                 .run(
@@ -776,7 +682,6 @@ impl SshRegistry {
         );
         session.sudo_nopasswd.store(nopasswd, Ordering::Relaxed);
 
-        // The password is used once, by the now-established connection.
         drop(askpass);
 
         self.sessions
@@ -786,7 +691,6 @@ impl SshRegistry {
         Ok(session)
     }
 
-    /// Publish a password prompt and wait for the client's answer.
     async fn ask_password(
         &self,
         directory: &str,
@@ -851,8 +755,6 @@ pub fn ssh_bin() -> String {
         .unwrap_or_else(|| "ssh".to_string())
 }
 
-/// Whether the caller explicitly asked for a password login
-/// (`-o PreferredAuthentications=password` or `-o BatchMode=no` …).
 fn forces_password(options: &[String]) -> bool {
     options.iter().any(|option| {
         let option = option.to_ascii_lowercase().replace(' ', "");
@@ -866,18 +768,9 @@ fn forces_password(options: &[String]) -> bool {
     })
 }
 
-/// The `ssh` argv for the long-lived session shell.
-///
-/// Every option must come *before* `-- <target>`: anything after the target
-/// is treated as the remote command, so a stray `-o PubkeyAuthentication=no`
-/// there makes the remote shell run `-o ...` and abort with
-/// `bash: - : invalid option`.
 fn connection_args(options: &[String], password: bool, target: &str) -> Vec<String> {
     let mut args = options.to_vec();
     if password {
-        // The password is the only credential this connection may use: with
-        // an agent holding many keys the host aborts the handshake with
-        // "Too many authentication failures" before asking for one.
         args.extend([
             "-o".to_string(),
             "PreferredAuthentications=password,keyboard-interactive".to_string(),
@@ -899,18 +792,11 @@ fn connection_args(options: &[String], password: bool, target: &str) -> Vec<Stri
     args
 }
 
-/// Whether a failed key probe means "this host wants a password".
-///
-/// `permission denied` is the plain case; `too many authentication failures`
-/// is the same thing seen through an agent that holds more keys than the
-/// host's `MaxAuthTries`, so the handshake aborts before the password method
-/// is ever offered.
 fn wants_password(reason: &str) -> bool {
     let lower = reason.to_ascii_lowercase();
     lower.contains("permission denied") || lower.contains("too many authentication failures")
 }
 
-/// Non-interactive auth check: `ssh -o BatchMode=yes host true`.
 async fn probe_auth(options: &[String], target: &str) -> Result<(), String> {
     let mut command = Command::new(ssh_bin());
     command
@@ -951,7 +837,6 @@ async fn probe_auth(options: &[String], target: &str) -> Result<(), String> {
     })
 }
 
-/// The temporary askpass helper that hands the password to `ssh` once.
 struct Askpass {
     dir: PathBuf,
     script: PathBuf,
@@ -991,7 +876,6 @@ impl Drop for Askpass {
     }
 }
 
-/// Write a file only the current user can read.
 fn write_private(path: &Path, contents: &str) -> Result<(), String> {
     std::fs::write(path, contents).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     #[cfg(unix)]
@@ -1003,12 +887,10 @@ fn write_private(path: &Path, contents: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// POSIX single-quote a value.
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 
-/// Expand a leading `~/` (the `ssh` CLI would, our own paths would not).
 fn expand_home(path: &str) -> String {
     if let Some(rest) = path.strip_prefix("~/")
         && let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))
@@ -1018,13 +900,7 @@ fn expand_home(path: &str) -> String {
     path.to_string()
 }
 
-/// Whether a command line invokes `sudo` (so its password can be piped in).
-///
-/// Tokens are compared after trimming shell punctuation, so `$(sudo ...)`,
-/// `&& sudo ...` and `(sudo ...)` all count.
 fn needs_sudo(command: &str) -> bool {
-    // A command "uses sudo" when a shell segment *starts* with it; `echo sudo`
-    // or `chmod +x sudo` must not trigger a password prompt.
     command.split([';', '&', '|', '`', '\n']).any(|segment| {
         let mut tokens = segment
             .split_whitespace()
@@ -1035,7 +911,6 @@ fn needs_sudo(command: &str) -> bool {
         if tokens.next() != Some("sudo") {
             return false;
         }
-        // `sudo -n` / `-v` / `-l` / `-K` never ask for a password.
         match tokens.next() {
             Some(next) if next.starts_with('-') => {
                 let flag = next.trim_start_matches('-');
@@ -1046,7 +921,6 @@ fn needs_sudo(command: &str) -> bool {
     })
 }
 
-/// Whether the output shows that `sudo` wanted a password it was not given.
 fn asks_for_password(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
     lower.contains("sudo: a password is required")
@@ -1055,7 +929,6 @@ fn asks_for_password(output: &str) -> bool {
         || lower.contains("no askpass program")
 }
 
-/// Whether `sudo` refused the password it was given.
 fn rejects_password(output: &str) -> bool {
     let lower = output.to_ascii_lowercase();
     [
@@ -1070,10 +943,6 @@ fn rejects_password(output: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
-/// The shell snippet wrapping one command, framed with the session marker.
-///
-/// `jail` (when not empty) is the directory the shell may not leave; with
-/// `sudo_password` the command runs as root through `sudo -S` instead.
 fn build_frame(
     nonce: &str,
     jail: &str,
@@ -1093,9 +962,6 @@ fn build_frame(
 
     let mut frame = String::new();
     match sudo_password {
-        // `sudo -S` reads the password from stdin, `-p ''` kills the
-        // prompt text; the password is a shell builtin argument, so it
-        // never shows up in the remote process list.
         Some(password) => frame.push_str(&format!(
             "printf '%s\\n' {} | sudo -S -p '' sh -c {} 2>&1\n",
             shell_quote(password),
@@ -1107,9 +973,6 @@ fn build_frame(
             frame.push_str("\n} 2>&1\n");
         }
     }
-    // Remember the exit status, then make sure the shell did not leave the
-    // jail (`cd`, `pushd`, a sourced script, ...). With no jail the shell
-    // goes wherever the user asks on the server.
     frame.push_str("__bebok_rc=$?\n");
     if !jail.is_empty() && jail != "/" {
         frame.push_str(&format!(
@@ -1125,7 +988,6 @@ fn build_frame(
     frame
 }
 
-/// Locate the marker and return `(output_end, rest_of_marker_line)`.
 fn find_marker(buf: &[u8], nonce: &str) -> Option<(usize, String)> {
     let needle = format!("__BEBOK_EOF_{nonce}__");
     let needle = needle.as_bytes();
@@ -1141,7 +1003,6 @@ fn find_marker(buf: &[u8], nonce: &str) -> Option<(usize, String)> {
     ))
 }
 
-/// `"<exit code> <pwd>"` -> `(exit code, pwd)`; keeps `fallback` if unparsable.
 fn parse_tail(tail: &str, fallback: &str) -> (i32, String) {
     let mut parts = tail.splitn(2, ' ');
     let code = parts
@@ -1157,7 +1018,6 @@ fn parse_tail(tail: &str, fallback: &str) -> (i32, String) {
     (code, cwd)
 }
 
-/// `"\n\nssh: ..."` when there is something worth showing.
 fn stderr_suffix(stderr: &str) -> String {
     if stderr.is_empty() {
         String::new()
@@ -1232,7 +1092,6 @@ mod tests {
             "only `-- <target>` may follow the options: {args:?}"
         );
         assert_eq!(args[separator + 1], "rajner@host");
-        // Nothing that looks like a remote command may be left over.
         assert!(!args[..separator].contains(&"rajner@host".to_string()));
         let joined = args[..separator].join(" ");
         assert!(joined.contains("PubkeyAuthentication=no"), "{joined}");
@@ -1287,7 +1146,6 @@ mod tests {
         assert!(frame.starts_with("{\n"));
         assert!(frame.contains("cd -- '/srv/app/etc'"));
         assert!(frame.contains("__BEBOK_EOF_n__"));
-        // The jail is enforced after the command ran.
         assert!(frame.contains("case \"$PWD/\" in '/srv/app'/*"));
     }
 
@@ -1296,8 +1154,6 @@ mod tests {
         let frame = build_frame("n", "", "id -u", None, Some("s3cr3t"));
         assert!(frame.contains("printf '%s\\n' 's3cr3t' | sudo -S -p '' sh -c"));
         assert!(frame.contains("'/srv'") || frame.contains("id -u"));
-        // The password never becomes its own command, and the marker still
-        // reports sudo's exit code.
         assert!(frame.contains("__BEBOK_EOF_n__ %s %s"));
         assert!(!frame.contains("jail"));
     }

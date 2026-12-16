@@ -1,18 +1,8 @@
-//! Embedded AST-aware structural code search using tree-sitter.
-//!
-//! This module is built directly into `bebok-core` — no external CLI binary
-//! required. It supports Rust (.rs), TypeScript (.ts/.tsx), JavaScript
-//! (.js/.jsx/.mjs/.cjs), PHP (.php) and Python (.py) files.
-
 use regex::Regex;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
 use tree_sitter::{Language, Parser, Query, QueryCursor, StreamingIterator};
-
-// ---------------------------------------------------------------------------
-// Filters
-// ---------------------------------------------------------------------------
 
 /// Filters extracted from the request JSON.
 #[derive(Debug, Clone, Default)]
@@ -48,8 +38,6 @@ impl Filters {
         }
     }
 
-    /// Returns the file extensions relevant for a given kind,
-    /// intersected with the configured `languages` (if non-empty).
     pub fn exts_for_kind(&self, kind: &str, languages: &[String]) -> Vec<String> {
         if let Some(ref ext) = self.ext {
             return vec![ext.clone()];
@@ -126,10 +114,6 @@ pub struct MatchResult {
     pub snippet: String,
 }
 
-// ---------------------------------------------------------------------------
-// File walking
-// ---------------------------------------------------------------------------
-
 /// Collected files plus whether the `max_files` cap cut the walk short.
 pub struct CollectedFiles {
     pub files: Vec<std::path::PathBuf>,
@@ -137,10 +121,6 @@ pub struct CollectedFiles {
 }
 
 /// Collect files matching the given extensions, filtered by `path_regex`
-/// *before* the `max_files` cap is applied (so a path filter can never be
-/// starved by unrelated files earlier in walk order). The result is sorted
-/// for stable output across calls. Uses the `ignore` crate to respect
-/// `.gitignore`.
 pub fn collect_files(
     root: &Path,
     exts: &[String],
@@ -191,10 +171,6 @@ pub fn collect_files(
         hit_cap,
     }
 }
-
-// ---------------------------------------------------------------------------
-// Rust language handler
-// ---------------------------------------------------------------------------
 
 pub struct RustLang {
     language: Language,
@@ -387,10 +363,6 @@ fn extract_snippet(content: &str, start_row: usize, max_lines: usize) -> String 
     lines[start_row..end].join("\n")
 }
 
-// ---------------------------------------------------------------------------
-// TypeScript language handler
-// ---------------------------------------------------------------------------
-
 pub struct TsLang {
     ts_language: Language,
     tsx_language: Language,
@@ -536,10 +508,6 @@ fn extract_ts_snippet(content: &str, start_row: usize, max_lines: usize) -> Stri
     lines[start_row..end].join("\n")
 }
 
-// ---------------------------------------------------------------------------
-// JavaScript language handler (.js/.jsx/.mjs/.cjs)
-// ---------------------------------------------------------------------------
-
 pub struct JsLang {
     language: Language,
 }
@@ -599,9 +567,6 @@ fn extract_js_name(node: tree_sitter::Node, source: &[u8]) -> String {
     {
         return fn_node.utf8_text(source).unwrap_or("").to_string();
     }
-    // `const world = () => 42` / `const f = function() {}`: the arrow /
-    // function node itself is anonymous — the name lives on the parent
-    // `variable_declarator` (or `assignment_expression` left side).
     if matches!(
         node.kind(),
         "arrow_function" | "function_expression" | "generator_function"
@@ -620,10 +585,6 @@ fn extract_js_name(node: tree_sitter::Node, source: &[u8]) -> String {
     }
     "<?>".to_string()
 }
-
-// ---------------------------------------------------------------------------
-// PHP language handler (.php)
-// ---------------------------------------------------------------------------
 
 pub struct PhpLang {
     language: Language,
@@ -711,10 +672,6 @@ fn extract_php_name(node: tree_sitter::Node, source: &[u8]) -> String {
     "<?>".to_string()
 }
 
-// ---------------------------------------------------------------------------
-// Python language handler (.py)
-// ---------------------------------------------------------------------------
-
 pub struct PyLang {
     language: Language,
 }
@@ -768,7 +725,6 @@ fn extract_py_name(node: tree_sitter::Node, source: &[u8]) -> String {
         return fn_node.utf8_text(source).unwrap_or("").to_string();
     }
     if node.kind() == "decorated_definition" {
-        // `def`/`class` wrapped in decorators: dig into the definition child.
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
             if child.kind() == "function_definition" || child.kind() == "class_definition" {
@@ -779,12 +735,6 @@ fn extract_py_name(node: tree_sitter::Node, source: &[u8]) -> String {
     "<?>".to_string()
 }
 
-// ---------------------------------------------------------------------------
-// Shared generic query driver (JS / PHP / Python)
-// ---------------------------------------------------------------------------
-
-/// Run a tree-sitter query with a language-specific name extractor and the
-/// shared name/test filters. Keeps the three C-like handlers small.
 fn query_generic(
     language: &Language,
     content: &str,
@@ -838,8 +788,6 @@ fn query_generic(
     results
 }
 
-/// Shared `test`-kind name heuristic for JS/PHP/Python: PHPUnit (`test*`),
-/// pytest (`test_*`), JS (`test*`, `it(`, `describe(`).
 fn is_test_name(name: &str) -> bool {
     let lower = name.to_lowercase();
     lower.starts_with("test")
@@ -848,10 +796,6 @@ fn is_test_name(name: &str) -> bool {
         || lower.starts_with("it ")
         || lower.starts_with("describe ")
 }
-
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 /// Response shape for `code_ast`.
 #[derive(Debug, serde::Serialize)]
@@ -862,11 +806,8 @@ pub struct AstResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub parsed_files: usize,
-    /// Files matching the extension filter (before `path_regex`).
     pub scanned_files: usize,
-    /// Project-relative search root the query ran against.
     pub root: String,
-    /// True when `max_files` or `limit` cut the result set short.
     pub truncated: bool,
     pub duration_ms: u128,
 }
@@ -911,8 +852,6 @@ pub fn search(
     let exts = filters.exts_for_kind(kind, languages);
     let collected = collect_files(root, &exts, max_files, filters);
     let files = collected.files;
-    // Full denominator walk only when the cap actually cut the walk short;
-    // otherwise everything matching was collected.
     let scanned_files = if collected.hit_cap {
         count_ext_files(root, &exts)
     } else {
@@ -997,7 +936,6 @@ pub fn search(
 
     let mut results = Vec::new();
     let mut parsed_files = 0usize;
-    // The walk stopped at the cap: more matching files may exist.
     let mut truncated = collected.hit_cap;
 
     for path in &files {
@@ -1054,8 +992,6 @@ pub fn search(
     }
 }
 
-/// Count files matching the extension filter (ignores `max_files` and
-/// `path_regex`): the denominator for `truncated`.
 fn count_ext_files(root: &Path, exts: &[String]) -> usize {
     let ext_set: HashSet<&str> = exts.iter().map(|s| s.as_str()).collect();
     let walker = ignore::WalkBuilder::new(root)
@@ -1103,18 +1039,10 @@ pub fn is_known_kind(kind: &str) -> bool {
     )
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// One test for every language backend instead of one per language: each
-    /// must find the two top-level functions and the one type/class by name.
-    /// Per-language *features* (derives, return types, `#[test]`) are covered
-    /// separately below; this only pins the shared `fn` / `struct` contract.
     #[test]
     fn every_language_finds_functions_and_types() {
         let f = Filters::default();
@@ -1248,8 +1176,6 @@ fn c() {}
 
     #[test]
     fn search_path_regex_survives_max_files_cap() {
-        // Regression: path_regex used to be applied AFTER the max_files cut,
-        // so a matching file beyond the cap was silently missed.
         let root = std::env::temp_dir().join(format!("bebok-ast-cap-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("aaa")).unwrap();
         std::fs::create_dir_all(root.join("zzz")).unwrap();
@@ -1266,7 +1192,6 @@ fn c() {}
             path_regex: Some(Regex::new("zzz/").unwrap()),
             ..Default::default()
         };
-        // max_files smaller than the noise, but the filter must still win.
         let resp = search(&root, "fn", &filters, 10, 2, &[]);
         assert!(resp.ok);
         let results = resp.results.unwrap();

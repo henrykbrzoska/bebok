@@ -1,8 +1,3 @@
-/**
- * WP-CHANGES (F6-9): the diff overlay fetches the engine diff, reverts only
- * after confirmation, and hands off to the Explorer through the shared
- * selection store + `/explorer?directory=` navigation.
- */
 
 import { Component, provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -140,7 +135,6 @@ describe('DiffOverlay (F6-9)', () => {
     (el().querySelector('.backdrop') as HTMLElement).click();
     await settle();
     expect(fixture.componentInstance.closed).toBe(2);
-    // Clicks inside the card do not close.
     (el().querySelector('.card') as HTMLElement).click();
     await settle();
     expect(fixture.componentInstance.closed).toBe(2);

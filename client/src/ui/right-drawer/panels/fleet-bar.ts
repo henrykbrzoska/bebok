@@ -1,12 +1,3 @@
-/**
- * Fleet indicator bar at the top of the right-drawer Agents panel.
- *
- * Shows whether the open session can fan out to the fleet right now (and why
- * not), the member count and concurrency slots, and - when the engine reports
- * something repairable - a revive action (`POST /session/{id}/fleet/revive`):
- * config reload, missing delegation tools, stale children, leaked slots, or a
- * switch to the orchestrator agent. Clicking the summary expands the roster.
- */
 
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 
@@ -257,7 +248,6 @@ export class FleetBar {
     () => REASON_LABEL[this.fleet.status()?.reason ?? 'ok'] ?? 'fleet.reason.ok',
   );
 
-  /** The revive action for a non-orchestrator session is the agent switch. */
   readonly switchesAgent = computed(() => this.fleet.status()?.reason === 'notOrchestrator');
 
   async revive(): Promise<void> {

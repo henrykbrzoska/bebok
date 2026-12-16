@@ -43,8 +43,6 @@ use std::time::{Duration, Instant};
 /// normal path revokes it at the end of the turn).
 pub const TURN_TOKEN_TTL: Duration = Duration::from_secs(12 * 60 * 60);
 
-/// The engine's own listening URL, e.g. `http://127.0.0.1:8787`. Set once by
-/// `server::serve` after binding (the desktop sidecar binds a random port).
 static ENGINE_BASE_URL: OnceLock<String> = OnceLock::new();
 
 /// Remember the bound address so CLI turns can hand their hooks a URL.
@@ -58,25 +56,12 @@ pub fn engine_base_url() -> Option<&'static str> {
 }
 
 /// Issue the per-turn hook environment for a CLI session.
-///
-/// Returns `(token, env)`: the token so the caller can revoke it when the turn
-/// ends, and the environment (`BEBOK_HOOK_URL`, `BEBOK_HOOK_TOKEN`) the CLI
-/// child must see. `None` when the engine does not know its own address — then
-/// no hooks are wired at all, which is safer than a URL pointing nowhere.
-///
-/// Lives in core (not the server route) because *every* path that builds a CLI
-/// provider must issue it: a delegated child (`task` / `fleet`) runs in-process
-/// here, and a child whose CLI has the managed profile's hooks but no
-/// `BEBOK_HOOK_TOKEN` has every tool call denied fail-closed by `cli-hook`.
-/// The token is scoped to the session it is issued for, so a child gets its own.
 pub fn issue_hook_env(session: &str) -> Option<(String, Vec<(String, String)>)> {
     Some(issue_hook_env_at(engine_base_url()?, session))
 }
 
 /// The pure part of [`issue_hook_env`]: build the credential for one session
 /// against a known engine `base` URL. Kept separate so tests can cover both the
-/// "engine knows its address" and the "no address" cases without racing on the
-/// process-wide [`ENGINE_BASE_URL`].
 pub fn issue_hook_env_at(base: &str, session: &str) -> (String, Vec<(String, String)>) {
     let (token, _scope) = TurnTokenStore::global().issue(session);
     let env = vec![
@@ -97,19 +82,14 @@ pub fn revoke_hook_token(token: &str) {
 /// What a token is bound to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnScope {
-    /// Bebok session id (the hook route's `{session}` path segment).
     pub session: String,
-    /// Turn id, for diagnostics: one token per started turn.
     pub turn: String,
 }
 
 struct Token {
     scope: TurnScope,
     expires_at: Instant,
-    /// Whether a turn is currently active for this token. `pre` hooks are
-    /// denied when `false` (fail-closed).
     active: bool,
-    /// Persistent tokens live as long as the CLI process (no TTL expiry).
     persistent: bool,
 }
 
@@ -124,32 +104,21 @@ impl TurnTokenStore {
         Self::default()
     }
 
-    /// The process-wide store. The hook route and the turn runner must agree on
-    /// exactly one instance, so it lives here rather than in `AppState` (the CLI
-    /// child cannot be handed an `Arc`).
     pub fn global() -> &'static Self {
         static GLOBAL: OnceLock<TurnTokenStore> = OnceLock::new();
         GLOBAL.get_or_init(TurnTokenStore::new)
     }
 
-    /// Issue a fresh token bound to `session`, using the default TTL.
-    /// Token starts **inactive** — caller must `set_active(token,true)` at turn
-    /// start (or use `issue_active` for tests / legacy callers).
     pub fn issue(&self, session: &str) -> (String, TurnScope) {
         self.issue_with_ttl(session, TURN_TOKEN_TTL)
     }
 
-    /// Issue a token that is immediately active (convenience for tests and
-    /// legacy one-shot callers that have not yet adopted explicit activation).
     pub fn issue_active(&self, session: &str) -> (String, TurnScope) {
         let (token, scope) = self.issue(session);
         self.set_active(&token, true);
         (token, scope)
     }
 
-    /// Issue a persistent token (lives until explicitly revoked, no TTL).
-    /// Starts inactive; caller must `set_active` / `set_turn_active` around
-    /// each turn.
     pub fn issue_persistent(&self, session: &str) -> (String, TurnScope) {
         let token = format!(
             "{}{}",
@@ -200,8 +169,6 @@ impl TurnTokenStore {
         (token, scope)
     }
 
-    /// Resolve a token to its scope. `None` when unknown or expired (persistent
-    /// tokens never expire via TTL).
     pub fn validate(&self, token: &str) -> Option<TurnScope> {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let t = inner.get(token)?;
@@ -211,13 +178,11 @@ impl TurnTokenStore {
         Some(t.scope.clone())
     }
 
-    /// Whether the token's turn is currently active.
     pub fn is_active(&self, token: &str) -> bool {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.get(token).is_some_and(|t| t.active)
     }
 
-    /// Set the active flag for one token. Returns whether the token existed.
     pub fn set_active(&self, token: &str, active: bool) -> bool {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(t) = inner.get_mut(token) {
@@ -228,8 +193,6 @@ impl TurnTokenStore {
         }
     }
 
-    /// Set the active flag for all tokens of a session.
-    /// Returns number of tokens updated.
     pub fn set_turn_active(&self, session: &str, active: bool) -> usize {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut n = 0;
@@ -240,7 +203,6 @@ impl TurnTokenStore {
         n
     }
 
-    /// Drop one token (turn finished / cancelled). Returns whether it existed.
     pub fn revoke(&self, token: &str) -> bool {
         self.inner
             .lock()
@@ -249,7 +211,6 @@ impl TurnTokenStore {
             .is_some()
     }
 
-    /// Drop every token of one session (session deleted, engine-side cleanup).
     pub fn revoke_session(&self, session: &str) -> usize {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let before = inner.len();
@@ -257,7 +218,6 @@ impl TurnTokenStore {
         before - inner.len()
     }
 
-    /// Drop all tokens (engine shutdown).
     pub fn clear_all(&self) -> usize {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let n = inner.len();
@@ -325,10 +285,23 @@ mod tests {
     }
 
     #[test]
+    fn hook_env_token_starts_inactive_and_revoke_session_clears_it() {
+        let (token, _env) = issue_hook_env_at("http://127.0.0.1:8787", "child-inactive");
+        let store = TurnTokenStore::global();
+        assert!(!store.is_active(&token), "issued token must start inactive");
+        store.set_active(&token, true);
+        assert!(store.is_active(&token));
+        store.set_active(&token, false);
+        assert!(!store.is_active(&token));
+        assert!(store.validate(&token).is_some());
+        assert_eq!(store.revoke_session("child-inactive"), 1);
+        assert!(store.validate(&token).is_none());
+    }
+
+    #[test]
     fn persistent_token_does_not_expire_via_ttl() {
         let store = TurnTokenStore::new();
         let (token, scope) = store.issue_persistent("sess-p");
-        // Even with a short sleep, persistent token still validates.
         std::thread::sleep(Duration::from_millis(5));
         assert_eq!(store.validate(&token), Some(scope));
         assert!(!store.is_active(&token), "starts inactive");

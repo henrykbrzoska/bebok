@@ -1,13 +1,3 @@
-/**
- * F7-5: Stats store.
- *
- * - the two filters must map onto the `GET /stats` query (directory only for
- *   "current", `from` only for bounded ranges);
- * - a filter change reloads, a no-op change does not;
- * - a failing request surfaces as `error` and leaves the last data alone;
- * - `dayBars` scales every day against the tallest one and `sortRows`
- *   orders numbers/strings with unknown costs sinking to the bottom.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';

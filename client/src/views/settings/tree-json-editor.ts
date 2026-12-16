@@ -1,12 +1,3 @@
-/**
- * Clickable/editable JSON tree for the Settings RAW JSON tab (left column).
- *
- * Thin standalone wrapper around `vanilla-jsoneditor` (MIT, zero runtime
- * deps). The component owns the editor instance: the parent passes the parsed
- * object via `value`, receives edits via `changed`, and can push a freshly
- * parsed raw text back with `setValue()`. All sync/validation policy lives in
- * RawJsonTab — this component only bridges signals and the editor.
- */
 
 import {
   Component,
@@ -31,14 +22,11 @@ function isJsonContent(content: Content): content is { json: unknown } {
 export class TreeJsonEditor implements OnDestroy {
   private readonly host = viewChild.required<ElementRef<HTMLElement>>('host');
 
-  /** Parsed object from the store (raw text is the source of truth). */
   readonly value = input<unknown>({});
   readonly changed = output<unknown>();
 
   private editor?: ReturnType<typeof createJSONEditor>;
-  /** Last value pushed into the editor (echo guard for setValue). */
   private lastPushed = '';
-  /** Last value emitted via onChange (echo guard for value round-trips). */
   private lastEmitted = '';
 
   constructor() {
@@ -65,11 +53,6 @@ export class TreeJsonEditor implements OnDestroy {
     });
   }
 
-  /**
-   * Push a freshly parsed raw text into the tree. No-op when the value is
-   * identical to what the editor already holds (either pushed or emitted),
-   * so keystrokes never echo back and collapse state is preserved.
-   */
   setValue(next: unknown): void {
     const serialized = JSON.stringify(next ?? {});
     if (serialized === this.lastEmitted || serialized === this.lastPushed) return;

@@ -1,13 +1,3 @@
-//! GitHub Copilot as an OpenAI-compatible chat provider.
-//!
-//! The stored credential is a GitHub OAuth token (`gho_…`) obtained through the
-//! classic web OAuth flow ([`authorize_url`] → browser → [`exchange_code`]).
-//! Every chat or
-//! model request first exchanges it for a short-lived Copilot token; the same
-//! response names the account's API host, so the chat endpoint is resolved
-//! per account instead of being hard-coded (the `spec.rs` endpoint is only the
-//! fallback). Chat itself is delegated to [`OpenAiProvider`].
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -28,11 +18,8 @@ pub const AUTHORIZE_URL: &str = "https://github.com/login/oauth/authorize";
 pub const COPILOT_SCOPE: &str = "read:user copilot";
 const TOKEN_EXCHANGE_URL: &str = "https://api.github.com/copilot_internal/v2/token";
 const DEFAULT_API_BASE: &str = "https://api.githubcopilot.com";
-/// Account info incl. `endpoints.api`; works for any token with Copilot access.
 const USER_INFO_URL: &str = "https://api.github.com/copilot_internal/user";
-/// How long a direct-mode entry (GitHub token + resolved host) stays cached.
 const DIRECT_TTL_SECS: u64 = 1800;
-/// Refresh a Copilot token this many seconds before it expires.
 const REFRESH_MARGIN_SECS: u64 = 120;
 const RELOGIN: &str = "GitHub Copilot: zaloguj się ponownie (token GitHub został odrzucony)";
 const DEFAULT_EDITOR_VERSION: &str = "vscode/1.99.3";
@@ -81,8 +68,6 @@ pub async fn exchange_code(
     Err(map_oauth_error(&v))
 }
 
-/// Form body for the authorization-code exchange. Kept separate so the
-/// encoding can be tested without network access.
 fn token_form(client_id: &str, client_secret: &str, code: &str, redirect_uri: &str) -> String {
     form_encode(&[
         ("client_id", client_id),
@@ -92,8 +77,6 @@ fn token_form(client_id: &str, client_secret: &str, code: &str, redirect_uri: &s
     ])
 }
 
-/// Maps a GitHub OAuth error body (HTTP 200 with an `error` field) to a
-/// user-facing error. Pure, so it is unit-tested without calling GitHub.
 fn map_oauth_error(v: &Value) -> LlmError {
     let error = v["error"].as_str().unwrap_or("");
     let desc = v["error_description"].as_str().unwrap_or("");
@@ -124,8 +107,6 @@ fn map_oauth_error(v: &Value) -> LlmError {
     LlmError::Provider(format!("GitHub OAuth: {detail}"))
 }
 
-// Device-flow helpers: no route calls them yet, so each is allowed to be unused
-// until the login route is wired up.
 /// GitHub's device-code endpoint (device flow: no client secret, no redirect).
 #[allow(dead_code)]
 pub const DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
@@ -180,7 +161,6 @@ pub async fn device_start(client_id: &str) -> Result<DeviceStart, LlmError> {
     parse_device_start(&v)
 }
 
-/// Parses the device-code response. Pure, so it is unit-tested offline.
 #[allow(dead_code)]
 fn parse_device_start(v: &Value) -> Result<DeviceStart, LlmError> {
     if v["error"].as_str().is_some() {
@@ -221,7 +201,6 @@ pub async fn device_poll_once(client_id: &str, device_code: &str) -> Result<Devi
     map_device_poll(&v)
 }
 
-/// Maps a device-flow poll body to its outcome. Pure, so it is unit-tested.
 #[allow(dead_code)]
 fn map_device_poll(v: &Value) -> Result<DevicePoll, LlmError> {
     if let Some(token) = v["access_token"].as_str() {
@@ -250,8 +229,6 @@ struct CopilotToken {
     api_base: String,
 }
 
-/// Copilot tokens keyed by the blake3 hash of the GitHub token, so the raw
-/// `gho_` value is never kept as a map key.
 static TOKENS: OnceLock<Mutex<HashMap<String, CopilotToken>>> = OnceLock::new();
 
 async fn copilot_token(gho: &str, editor_version: &str) -> Result<CopilotToken, LlmError> {
@@ -283,9 +260,6 @@ async fn exchange(gho: &str, editor_version: &str, now: u64) -> Result<CopilotTo
         return Err(relogin());
     }
     if uses_direct_token(resp.status()) {
-        // The internal exchange only serves tokens of GitHub's own OAuth
-        // clients; a token from the user's OAuth App gets 403 here, but
-        // the Copilot API accepts it directly as a Bearer token.
         return direct(gho, now).await;
     }
     let v = read_json(resp).await?;
@@ -296,7 +270,6 @@ async fn exchange(gho: &str, editor_version: &str, now: u64) -> Result<CopilotTo
     })
 }
 
-/// Exchange statuses that mean "use the GitHub token directly".
 fn uses_direct_token(status: reqwest::StatusCode) -> bool {
     matches!(
         status,
@@ -304,8 +277,6 @@ fn uses_direct_token(status: reqwest::StatusCode) -> bool {
     )
 }
 
-/// Direct mode: the GitHub token itself is the Bearer credential; the
-/// account's API host comes from `copilot_internal/user` (default on failure).
 async fn direct(gho: &str, now: u64) -> Result<CopilotToken, LlmError> {
     let resp = reqwest::Client::new()
         .get(USER_INFO_URL)
@@ -374,7 +345,6 @@ impl Provider for CopilotProvider {
             return Err(relogin());
         }
         let token = copilot_token(&self.gho, &self.editor_version).await?;
-        // Copilot bills a turn as "user" unless it continues after a tool call.
         let initiator = if req
             .messages
             .last()
@@ -393,8 +363,6 @@ impl Provider for CopilotProvider {
     }
 }
 
-/// Builds the Copilot chat provider from its spec and resolved GitHub token.
-/// A missing token is reported at request time as an auth error.
 pub(crate) fn build(
     spec: &ProviderSpec,
     api_key: Option<String>,
@@ -406,7 +374,6 @@ pub(crate) fn build(
     }))
 }
 
-/// Lists chat-capable models the account can pick (`model_picker_enabled`).
 pub(crate) async fn list_models(spec: &ProviderSpec) -> Result<Vec<String>, LlmError> {
     let gho = resolve_api_key(spec).unwrap_or_default();
     if gho.is_empty() {
@@ -431,14 +398,6 @@ pub(crate) async fn list_models(spec: &ProviderSpec) -> Result<Vec<String>, LlmE
     Ok(chat_model_ids(&v))
 }
 
-/// Chat-capable model ids from a `/models` payload, one per family.
-///
-/// `model_picker_enabled` is a UI hint for the official client's picker, not
-/// an entitlement flag: an individual/free plan reports *every* chat model
-/// with it `false`, and filtering on it returned an empty list even though
-/// all of those models answer. So the flag only orders the result — the
-/// filter is `capabilities.type == "chat"`. Dated snapshots collapse into
-/// their undated alias (`gpt-4o-mini` over `gpt-4o-mini-2024-07-18`).
 fn chat_model_ids(v: &Value) -> Vec<String> {
     let mut rows: Vec<(bool, String, String)> = Vec::new();
     for m in v["data"].as_array().into_iter().flatten() {
@@ -470,7 +429,6 @@ fn chat_model_ids(v: &Value) -> Vec<String> {
         .collect()
 }
 
-/// True for a `-YYYY-MM-DD` snapshot suffix.
 fn is_dated_snapshot(id: &str) -> bool {
     let b = id.as_bytes();
     b.len() >= 11 && b[b.len() - 11] == b'-' && b[b.len() - 6] == b'-' && b[b.len() - 3] == b'-'
@@ -526,7 +484,6 @@ fn unix_now() -> u64 {
         .unwrap_or(0)
 }
 
-/// `application/x-www-form-urlencoded` body (reqwest here has no `form` feature).
 fn form_encode(pairs: &[(&str, &str)]) -> String {
     pairs
         .iter()
@@ -551,7 +508,6 @@ fn percent_encode(input: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Inverse of `percent_encode` for the test round-trip.
     fn percent_decode(input: &str) -> String {
         let bytes = input.as_bytes();
         let mut out = Vec::with_capacity(bytes.len());
@@ -750,8 +706,6 @@ mod tests {
 
     #[test]
     fn chat_models_ignore_the_picker_flag_but_prefer_it() {
-        // Shape taken from a live `api.*.githubcopilot.com/models` response on
-        // an individual plan: every chat model reports picker=false.
         let payload = serde_json::json!({ "data": [
             { "id": "gpt-4o-mini-2024-07-18", "model_picker_enabled": false,
               "capabilities": { "type": "chat", "family": "gpt-4o-mini" } },
@@ -765,11 +719,9 @@ mod tests {
               "capabilities": { "type": "chat", "family": "picker-model" } }
         ]});
         let ids = chat_model_ids(&payload);
-        // Non-chat models are dropped, and no family is listed twice.
         assert!(!ids.iter().any(|m| m.contains("embedding")));
         assert_eq!(ids.iter().filter(|m| *m == "gpt-4o-mini").count(), 1);
         assert!(!ids.contains(&"gpt-4o-mini-2024-07-18".to_string()));
-        // The picker-visible model still sorts first.
         assert_eq!(ids.first().map(String::as_str), Some("picker-model"));
         assert!(ids.contains(&"gpt-4o".to_string()));
     }

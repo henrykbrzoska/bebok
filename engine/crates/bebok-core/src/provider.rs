@@ -1,20 +1,3 @@
-//! Provider factory (Factory): build a provider client for a `provider/model`
-//! string. Lives in core (not the server) so core-side features — e.g. the
-//! sub-agent `task` tool — can build providers without depending on the
-//! server layer.
-//!
-//! Selection is by model prefix (`zai/...`, `openai/...`, `anthropic/...`,
-//! `xai/...`, `deepseek/...`, `google/...`, `openrouter/...`, `ollama/...` or
-//! any provider name from config). The API key comes from the provider spec
-//! (`api_key` field or the provider env var) with a final fallback to the
-//! resolved `config.api_key`.
-//!
-//! Two shapes of provider are built here:
-//! - HTTP (`openai` / `anthropic`) — delegated to [`bebok_llm::build_provider`];
-//! - `kind: "cli"` — an agentic CLI driven as a transport, built by
-//!   `bebok-cli-agents`. That needs the project root (the CLI's `current_dir`),
-//!   which is why [`build_provider_for`] takes a [`ProviderCtx`].
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -29,53 +12,29 @@ use crate::session::{CliSessionMeta, Message, Part};
 /// A CLI conversation the next turn may continue (see [`cli_resume_hint`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResumeHint {
-    /// The CLI's conversation id.
     pub key: String,
-    /// First session message the CLI has not seen; the turn sends from here.
     pub from_msg: usize,
-    /// Profile digest the conversation was recorded with.
     pub profile_hash: String,
 }
 
 /// Everything a provider may need beyond the config: where to run, the
 /// per-turn environment and, for CLI providers, the conversation to continue.
-///
-/// - [`ProviderCtx::none`] preserves the pre-CLI behaviour (HTTP providers only);
-/// - [`ProviderCtx::root`] is what every real turn uses.
 #[derive(Debug, Clone, Default)]
 pub struct ProviderCtx {
     pub project_root: Option<PathBuf>,
-    /// Extra environment a CLI provider must pass to its child for this turn:
-    /// the hook endpoint and its turn-scoped token (`cli_turn_token`), and any
-    /// profile override (`CLAUDE_CONFIG_DIR` in `isolated` mode). Ignored by
-    /// HTTP providers.
     pub hook_env: Vec<(String, String)>,
-    /// CLI conversation to continue on this turn. Ignored by HTTP providers.
     pub resume: Option<ResumeHint>,
-    /// Receives the CLI conversation key at turn end. Ignored by HTTP providers.
     pub session_sink: Option<CliSessionSink>,
-    /// Where a CLI provider publishes its live stdin (mid-turn prompts).
     pub input_slot: Option<bebok_cli_agents::CliInputSlot>,
-    /// Override for `extra.allow_write` for this turn. `None` (default) keeps
-    /// the config value; `Some` forces it. Set from the agent preset: a preset
-    /// with full tool access (`code`/`debug`/`orchestrator`, i.e. an empty
-    /// tool whitelist) forces write on, a read-only preset (`ask`/`plan`/`hub`)
-    /// forces it off — otherwise a `code` turn would run the CLI in `plan`
-    /// mode, and an `ask` turn could mutate the tree. Ignored by HTTP providers.
     pub cli_allow_write: Option<bool>,
-    /// Session whose long-lived CLI (`extra.persistent`) this turn may use.
-    /// Set only for a main session's turn: `None` (the default, and what a
-    /// delegated child's context carries) keeps the CLI one-shot.
     pub cli_pool_session: Option<String>,
 }
 
 impl ProviderCtx {
-    /// No project root: CLI providers cannot be built from here.
     pub fn none() -> Self {
         Self::default()
     }
 
-    /// Run CLI providers in `root`.
     pub fn root(root: impl Into<PathBuf>) -> Self {
         Self {
             project_root: Some(root.into()),
@@ -83,38 +42,31 @@ impl ProviderCtx {
         }
     }
 
-    /// Add the per-turn environment the CLI child must see (see `hook_env`).
     pub fn with_hook_env(mut self, env: Vec<(String, String)>) -> Self {
         self.hook_env = env;
         self
     }
 
-    /// Continue the CLI conversation described by `hint` (see [`ResumeHint`]).
     pub fn with_resume(mut self, hint: Option<ResumeHint>) -> Self {
         self.resume = hint;
         self
     }
 
-    /// Have the CLI provider report its conversation key into `sink`.
     pub fn with_session_sink(mut self, sink: CliSessionSink) -> Self {
         self.session_sink = Some(sink);
         self
     }
 
-    /// Let the CLI provider accept prompts while it works (see `input_slot`).
     pub fn with_input_slot(mut self, slot: bebok_cli_agents::CliInputSlot) -> Self {
         self.input_slot = Some(slot);
         self
     }
 
-    /// Force the CLI write flag for this turn (see `cli_allow_write`).
     pub fn with_cli_allow_write(mut self, allow: Option<bool>) -> Self {
         self.cli_allow_write = allow;
         self
     }
 
-    /// Allow the CLI provider to keep `session`'s process alive between turns
-    /// when its config asks for it (see `cli_pool_session`). Main sessions only.
     pub fn with_cli_pool_session(mut self, session: impl Into<String>) -> Self {
         self.cli_pool_session = Some(session.into());
         self
@@ -126,9 +78,6 @@ impl ProviderCtx {
 }
 
 /// Build the provider for a model (see module docs for selection rules).
-///
-/// Kept for call sites that only ever see HTTP providers; equivalent to
-/// [`build_provider_for`] with [`ProviderCtx::none`].
 pub fn build_provider(
     config: &ResolvedConfig,
     model: &str,
@@ -148,9 +97,6 @@ pub fn build_provider_for(
         .ok_or_else(|| CoreError::ProviderConfig(format!("unknown provider '{name}'")))?;
 
     if spec.kind == ProviderKind::Cli {
-        // A CLI runs in a project directory; without one there is nothing
-        // coherent to point it at, and guessing a cwd would let it read or
-        // edit the wrong tree. Failing loudly beats a surprise.
         let root = ctx.project_root().ok_or_else(|| {
             CoreError::ProviderConfig(format!(
                 "provider '{name}' is a CLI provider but no project root was supplied"
@@ -182,30 +128,16 @@ pub type ChildProviderFactory =
     dyn Fn(&str) -> Result<(Arc<dyn Provider>, Option<String>), String> + Send + Sync;
 
 /// How a delegated child (`task` / `fleet`) gets its provider.
-///
-/// An HTTP provider is built once, eagerly. A CLI provider cannot be: its
-/// managed profile runs `bebok-server cli-hook <event>` before and after every
-/// tool call, and that hook child needs `BEBOK_HOOK_URL` / `BEBOK_HOOK_TOKEN` in
-/// its environment (see [`crate::cli_turn_token`]). Those are scoped to one
-/// session, so the provider has to be built *after* the child session exists —
-/// otherwise the profile's hooks are wired but carry no credential, `cli-hook`
-/// fails closed, and the CLI reports every tool as "could not run".
 pub enum ChildProvider {
-    /// Already built (HTTP providers, and tests).
     Ready(Arc<dyn Provider>),
-    /// Built per child session; the closure also returns the hook token to
-    /// revoke when the child's turn ends (`None` for a provider without hooks).
     PerSession(Box<ChildProviderFactory>),
 }
 
 impl ChildProvider {
-    /// Wrap an already built provider (no per-session hook credentials).
     pub fn ready(provider: Arc<dyn Provider>) -> Self {
         Self::Ready(provider)
     }
 
-    /// The provider for `child_session`, plus the hook token its CLI hooks were
-    /// issued (revoke it when the child's turn ends).
     pub fn resolve(
         &self,
         child_session: &str,
@@ -218,16 +150,6 @@ impl ChildProvider {
 }
 
 /// Build the provider for a delegated child running in `root`.
-///
-/// HTTP providers come back ready. A CLI provider is deferred to
-/// [`ChildProvider::resolve`] so that the hook environment handed to the CLI
-/// child is scoped to the child's own session — a child is a separate session,
-/// and a token of the parent would be refused by the hook route.
-///
-/// `agent_name` selects the CLI write flag for the child's preset (see
-/// [`Agent::cli_allow_write`]): a `code` child gets `acceptEdits`, an `ask`
-/// child stays in `plan` mode. `None` keeps the provider's `extra.allow_write`.
-/// `catalog` resolves file-based presets too; without it only built-ins map.
 pub fn child_provider(
     config: &ResolvedConfig,
     model: &str,
@@ -261,9 +183,6 @@ pub fn child_provider_with_catalog(
     let config = config.clone();
     let model = model.to_string();
     let root = root.to_path_buf();
-    // Resolve the preset's CLI write flag now: the closure only sees the
-    // child session id, not the agent. File-based presets resolve through
-    // the catalog when given, otherwise through built-ins.
     let cli_allow_write = agent_name.and_then(|name| {
         let agent = match catalog {
             Some(catalog) => catalog.resolve(name),
@@ -277,9 +196,6 @@ pub fn child_provider_with_catalog(
         let (token, env) = match crate::cli_turn_token::issue_hook_env(child_session) {
             Some((token, env)) => (Some(token), env),
             None => {
-                // No engine URL (MCP mode / unit tests): the profile's hooks
-                // cannot call back, so they would deny every tool call. Say so
-                // instead of letting the CLI look broken.
                 tracing::warn!(
                     provider = %name,
                     "no engine URL for CLI hook callbacks; this CLI child has no permission gate"
@@ -308,13 +224,6 @@ pub fn system_hash(system: &str) -> String {
 }
 
 /// Decide whether the next CLI turn can continue the recorded conversation.
-///
-/// `messages` is the transcript *including* the new user message. Resuming
-/// requires the same provider, model and system prompt, a non-empty tail, and
-/// a prefix in which every message maps to exactly one request message: a
-/// tool call expands into an extra synthetic message (see
-/// `agent::request`), which would make the recorded index point at the wrong
-/// place. Anything else returns `None` and the full transcript is sent.
 pub fn cli_resume_hint(
     recorded: Option<&CliSessionMeta>,
     provider: &str,
@@ -424,7 +333,6 @@ mod tests {
         assert!(
             cli_resume_hint(None, "claude-cli", "claude-cli/sonnet", &sys, &messages).is_none()
         );
-        // The record claims the CLI has seen everything, leaving nothing to send.
         assert!(
             cli_resume_hint(
                 Some(&recorded(5)),
@@ -451,8 +359,6 @@ mod tests {
 
     #[test]
     fn a_tool_call_before_the_record_disables_resume() {
-        // A tool call expands into a synthetic request message, so the recorded
-        // index would no longer point at the same place in the request.
         let mut messages = plain_transcript(5);
         messages[2].add_tool_call("t1".into(), "read_file".into(), serde_json::json!({}));
         assert!(
@@ -493,10 +399,6 @@ mod tests {
         assert!(token.is_none(), "HTTP providers have no hooks");
     }
 
-    /// A delegated CLI child must be handed hook credentials scoped to *its*
-    /// session: with the parent's token (or none at all) the managed profile's
-    /// hooks answer `deny` fail-closed and the CLI reports every tool as
-    /// "could not run".
     #[test]
     fn a_cli_child_provider_is_deferred_until_the_child_session_exists() {
         crate::cli_turn_token::set_engine_base_url("http://127.0.0.1:8787");

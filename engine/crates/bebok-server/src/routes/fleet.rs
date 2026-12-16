@@ -1,20 +1,3 @@
-//! Fleet availability for one session, and its revive action.
-//!
-//! `GET /session/{id}/fleet` answers "could this session fan out to the fleet
-//! right now?" with the same rules the prompt assembler uses
-//! (`FleetContext::from_config_and_tools`: orchestrator agent + registered
-//! `fleet` tool + `fleet.enabled` + members), plus the reasons the request
-//! builder adds on top (CLI provider, sub-agent session). The right-drawer
-//! Agents panel renders it as an indicator.
-//!
-//! `POST /session/{id}/fleet/revive` repairs what can be repaired without a
-//! restart: re-reads the config, re-registers missing delegation tools, drops
-//! stale live-map children left behind by a dead turn (only while the parent
-//! is idle, so a child that is just starting is never touched), recovers
-//! leaked concurrency slots, and with `{ "switchAgent": true }` switches the
-//! session to the orchestrator preset. It publishes `fleet.revived` and
-//! returns the report together with the fresh status.
-
 use axum::Json;
 use axum::extract::{Path, State};
 use serde::{Deserialize, Serialize};
@@ -33,21 +16,13 @@ use crate::state::AppState;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FleetReason {
-    /// Everything in place: `fleet` would run the roster.
     Ok,
-    /// The session itself is a sub-agent (never carries delegation tools).
     Subagent,
-    /// The session's agent is not the orchestrator.
     NotOrchestrator,
-    /// The session runs on a CLI provider (no `task` / `fleet` there).
     Cli,
-    /// `fleet.enabled` is false.
     Disabled,
-    /// `fleet.members` is empty.
     NoMembers,
-    /// `tool_config` switched the `fleet` tool off.
     ToolDisabled,
-    /// The `fleet` tool is missing from the instance registry.
     ToolMissing,
 }
 
@@ -56,8 +31,6 @@ pub struct FleetMemberStatus {
     pub name: String,
     pub agent: String,
     pub model: String,
-    /// `false` when the model is set but not in any provider's model list
-    /// (the same warning the settings page shows).
     #[serde(rename = "modelListed")]
     pub model_listed: bool,
 }
@@ -66,7 +39,6 @@ pub struct FleetMemberStatus {
 pub struct FleetStatus {
     pub available: bool,
     pub reason: FleetReason,
-    /// The session's current agent preset.
     pub agent: String,
     pub enabled: bool,
     #[serde(rename = "toolRegistered")]
@@ -74,25 +46,18 @@ pub struct FleetStatus {
     pub members: Vec<FleetMemberStatus>,
     #[serde(rename = "maxConcurrent")]
     pub max_concurrent: usize,
-    /// Concurrency slots currently held by children of this session.
     #[serde(rename = "slotsHeld")]
     pub slots_held: usize,
-    /// Live-map children (running + queued).
     pub live: usize,
-    /// Live-map children whose own session is not running while the parent
-    /// is idle — leftovers a revive would clean up.
     pub stale: usize,
-    /// The parent session has a turn in flight.
     #[serde(rename = "parentRunning")]
     pub parent_running: bool,
-    /// Whether `POST .../fleet/revive` has something to do.
     #[serde(rename = "canRevive")]
     pub can_revive: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
 pub struct ReviveBody {
-    /// Also switch the session's agent to the orchestrator.
     #[serde(default, rename = "switchAgent")]
     pub switch_agent: bool,
 }
@@ -110,9 +75,6 @@ pub struct FleetRevive {
     pub status: FleetStatus,
 }
 
-/// Children in the live map whose own session is not running. Only
-/// meaningful while the parent is idle (during a turn a child may hold a slot
-/// before its loop started).
 async fn stale_children(
     store: &bebok_core::InstanceStore,
     session: &SessionState,
@@ -242,11 +204,9 @@ pub async fn revive_fleet(
         ));
     }
 
-    // 1. Fresh config + tool_config, then put back missing delegation tools.
     let instance = state.store.reload_instance(session.directory()).await?;
     let tools_restored = state.store.ensure_delegation_tools(&instance);
 
-    // 2. Stale children + leaked slots: only while the parent is idle.
     let mut stale_count = 0;
     let mut slots_freed = 0;
     if !session.is_running() {
@@ -268,7 +228,6 @@ pub async fn revive_fleet(
         slots_freed = before.saturating_sub(running);
     }
 
-    // 3. Optional switch to the orchestrator (never mid-turn).
     let mut agent_switched = false;
     if body.switch_agent && !session.is_running() {
         let current = session.meta_snapshot().await.agent;

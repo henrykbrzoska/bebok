@@ -1,30 +1,3 @@
-//! Per-session browser lifecycle (WP-BROWSER / F6-17, WP-BROWSER2 / F7-6).
-//!
-//! One Chromium process + one page per Bebok session, launched lazily by the
-//! first `browser_*` call and owned by the process-wide [`BrowserDriver`].
-//! Two sessions never share a page (each gets its own browser process with
-//! its own `user-data-dir`), so parallel sessions cannot fight over
-//! navigation state.
-//!
-//! Display modes (F7-6, see [`super::settings`]): the instance's `browser`
-//! config section decides whether the browser is launched **headed** (a
-//! visible 1280x800 OS window the user can watch) or **headless** (viewer /
-//! drawer modes). CDP control is identical in both. The driver also owns the
-//! live frame stream for the viewer window ([`super::frames`]): while a tool
-//! call is active on a session (tracked by [`ActivityGuard`]) a streamer task
-//! captures the page at most 2 fps and hands frames to the installed
-//! [`FrameSink`].
-//!
-//! Teardown paths (all funnel into [`BrowserDriver::close`]):
-//! * explicit — `bebok-core` calls [`close_session`] when a turn is aborted or
-//!   a session is deleted;
-//! * idle — a reaper task closes browsers unused for [`IDLE_TIMEOUT`];
-//! * process exit — chromiumoxide spawns the child with `kill_on_drop`, so
-//!   dropping the driver (or the whole process) takes the browser down.
-//!
-//! Talks CDP through the `chromiumoxide` crate (tokio runtime, no bundled
-//! browser download: the executable comes from [`super::discovery`]).
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, Weak};
@@ -53,29 +26,20 @@ pub const VIEWPORT_WIDTH: u32 = 1280;
 pub const VIEWPORT_HEIGHT: u32 = 800;
 /// A browser unused for this long is closed by the reaper.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// How often the reaper checks for idle browsers.
 const REAP_INTERVAL: Duration = Duration::from_secs(60);
-/// Upper bound on launching the browser process + CDP handshake.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
-/// Upper bound on a single CDP request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// One live browser bound to a session.
 struct SessionBrowser {
     browser: Browser,
     page: Page,
     handler: JoinHandle<()>,
     last_used: Instant,
     user_data_dir: PathBuf,
-    /// Instance directory the session belongs to (frames carry it).
     directory: String,
-    /// Launched with a visible OS window.
     headed: bool,
-    /// Frame counter (monotonic per browser).
     seq: u64,
-    /// Console / exception / log capture (WP-AUTOVERIFY / F8-1).
     console: SharedConsole,
-    /// The capture task feeding `console`; aborted on shutdown.
     console_task: Option<JoinHandle<()>>,
 }
 
@@ -96,12 +60,9 @@ pub enum HistoryAction {
     Reload,
 }
 
-/// Streamer bookkeeping for one session.
 #[derive(Default)]
 struct Activity {
-    /// Number of tool calls currently running on the session.
     active: usize,
-    /// The frame streamer task, while one runs.
     streamer: Option<JoinHandle<()>>,
 }
 
@@ -110,14 +71,9 @@ struct Activity {
 pub struct BrowserDriver {
     sessions: Mutex<HashMap<String, SessionBrowser>>,
     reaper: OnceLock<JoinHandle<()>>,
-    /// `browser` config section per instance root (set by `bebok-core` on
-    /// instance load/reload; consulted at launch time).
     settings: std::sync::RwLock<HashMap<PathBuf, BrowserSettings>>,
-    /// Where streamed frames go (installed once by `bebok-core`).
     frame_sink: std::sync::RwLock<Option<FrameSink>>,
-    /// Last time a viewer window asked for a frame, per session.
     viewers: std::sync::Mutex<HashMap<String, Instant>>,
-    /// Active tool calls + streamer per session.
     activity: std::sync::Mutex<HashMap<String, Activity>>,
 }
 
@@ -139,18 +95,12 @@ impl Drop for ActivityGuard {
 }
 
 impl BrowserDriver {
-    /// The process-wide driver shared by every `browser_*` tool.
     pub fn global() -> Arc<BrowserDriver> {
         DRIVER
             .get_or_init(|| Arc::new(BrowserDriver::default()))
             .clone()
     }
 
-    // ── settings / sink ─────────────────────────────────────────────────
-
-    /// Remember the `browser` config section for an instance root. Applies
-    /// to the next launch for sessions of that root (a running browser is
-    /// not restarted).
     pub fn configure(&self, root: &Path, settings: BrowserSettings) {
         self.settings
             .write()
@@ -158,7 +108,6 @@ impl BrowserDriver {
             .insert(normalize_root(root), settings);
     }
 
-    /// The settings for `root` (defaults when never configured).
     pub fn settings_for(&self, root: &Path) -> BrowserSettings {
         self.settings
             .read()
@@ -168,7 +117,6 @@ impl BrowserDriver {
             .unwrap_or_default()
     }
 
-    /// Install the frame sink (replaces a previous one).
     pub fn set_frame_sink(&self, sink: FrameSink) {
         *self.frame_sink.write().unwrap() = Some(sink);
     }
@@ -177,22 +125,10 @@ impl BrowserDriver {
         self.frame_sink.read().unwrap().clone()
     }
 
-    // ── pages ───────────────────────────────────────────────────────────
-
-    /// The page bound to `session_id`, launching the browser on first use
-    /// with the settings of `root` (the session's instance directory).
-    ///
-    /// Automatically selects between local Chromium and remote extension based
-    /// on the `browser.remote.enabled` config setting.
     pub async fn page(self: &Arc<Self>, session_id: &str, root: &Path) -> Result<AnyPage, String> {
         self.page_with_display(session_id, root, None).await
     }
 
-    /// Like [`page`](Self::page) but can force a display mode for this launch.
-    /// `browser_solve_captcha` uses `Some(BrowserDisplay::Headed)` so the user
-    /// can type into a challenge page: a headless browser already running for
-    /// the session is shut down and relaunched with a visible window (its
-    /// cookies go with it — that is exactly what the caller wants).
     pub async fn page_with_display(
         self: &Arc<Self>,
         session_id: &str,
@@ -202,11 +138,7 @@ impl BrowserDriver {
         self.ensure_reaper();
         let settings = self.settings_for(root);
 
-        // Decide whether to use remote extension. Remote mode never touches
-        // the local Chromium: the page lives in the user's own browser and
-        // is driven through the Companion extension over HTTP.
         if settings.remote.enabled {
-            // Get extension port from settings
             let port = settings.remote.extension_port.ok_or_else(|| {
                 "remote browser enabled but no extension port configured; set browser.remote.extensionPort".to_string()
             })?;
@@ -214,7 +146,6 @@ impl BrowserDriver {
             let client = RemoteClient::new(port, session_id)?;
             Ok(Arc::new(RemotePage::new(client)))
         } else {
-            // Local browser: existing behavior
             let headless = settings.headless_with(forced);
             let mut sessions = self.sessions.lock().await;
             if let Some(mut sb) = sessions.remove(session_id) {
@@ -225,7 +156,6 @@ impl BrowserDriver {
                     sessions.insert(session_id.to_string(), sb);
                     return Ok(page);
                 }
-                // Dead browser, or the wrong window mode for this call.
                 shutdown(sb).await;
             }
             let sb = launch(session_id, root, &settings, headless).await?;
@@ -235,12 +165,10 @@ impl BrowserDriver {
         }
     }
 
-    /// True when `session_id` currently has a live browser.
     pub async fn has_session(&self, session_id: &str) -> bool {
         self.sessions.lock().await.contains_key(session_id)
     }
 
-    /// Facts about the session's browser (`None` when it has none).
     pub async fn info(&self, session_id: &str) -> Option<BrowserInfo> {
         let (page, headed, directory) = {
             let sessions = self.sessions.lock().await;
@@ -257,8 +185,6 @@ impl BrowserDriver {
         })
     }
 
-    /// The console buffer of the session's page (`None` without a browser).
-    /// WP-AUTOVERIFY (F8-1): read by `browser_console`.
     pub async fn console(&self, session_id: &str) -> Option<SharedConsole> {
         self.sessions
             .lock()
@@ -267,7 +193,6 @@ impl BrowserDriver {
             .map(|sb| sb.console.clone())
     }
 
-    /// Whether the session's browser has a visible window.
     pub async fn is_headed(&self, session_id: &str) -> Option<bool> {
         self.sessions
             .lock()
@@ -276,8 +201,6 @@ impl BrowserDriver {
             .map(|sb| sb.headed)
     }
 
-    /// Back / forward / reload on the session's page (viewer toolbar).
-    /// Returns the resulting `(url, title)`.
     pub async fn navigate_history(
         &self,
         session_id: &str,
@@ -297,10 +220,6 @@ impl BrowserDriver {
         Ok((url, title))
     }
 
-    // ── frames / viewer ─────────────────────────────────────────────────
-
-    /// Capture one frame of the session's page right now (viewer on-demand
-    /// request). Also counts as a viewer poll, keeping the stream alive.
     pub async fn capture_frame(self: &Arc<Self>, session_id: &str) -> Result<Frame, String> {
         self.mark_viewer(session_id);
         let (page, directory, headed, seq) = {
@@ -317,9 +236,6 @@ impl BrowserDriver {
         ))
     }
 
-    /// Record that a viewer window is watching `session_id` (keeps the frame
-    /// stream on for [`frames::VIEWER_TTL`] in non-viewer display modes) and
-    /// start the streamer if a tool call is already running.
     pub fn mark_viewer(self: &Arc<Self>, session_id: &str) {
         self.viewers
             .lock()
@@ -337,7 +253,6 @@ impl BrowserDriver {
         }
     }
 
-    /// Whether a viewer window polled `session_id` within [`frames::VIEWER_TTL`].
     pub fn viewer_recent(&self, session_id: &str) -> bool {
         self.viewers
             .lock()
@@ -346,7 +261,6 @@ impl BrowserDriver {
             .is_some_and(|t| t.elapsed() < frames::VIEWER_TTL)
     }
 
-    /// Whether frames should be streamed for `session_id` right now.
     fn should_stream(&self, session_id: &str, directory: &str) -> bool {
         if self.sink().is_none() {
             return false;
@@ -355,8 +269,6 @@ impl BrowserDriver {
             || self.viewer_recent(session_id)
     }
 
-    /// Mark the start of a tool call on `session_id`; the returned guard ends
-    /// it. Starts the frame streamer when someone is watching.
     pub fn activity(self: &Arc<Self>, session_id: &str) -> ActivityGuard {
         {
             let mut activity = self.activity.lock().unwrap();
@@ -369,7 +281,6 @@ impl BrowserDriver {
         }
     }
 
-    /// Number of tool calls currently running on `session_id`.
     pub fn active_calls(&self, session_id: &str) -> usize {
         self.activity
             .lock()
@@ -379,7 +290,6 @@ impl BrowserDriver {
             .unwrap_or(0)
     }
 
-    /// Whether a frame streamer task is currently running for `session_id`.
     pub fn is_streaming(&self, session_id: &str) -> bool {
         self.activity
             .lock()
@@ -397,9 +307,6 @@ impl BrowserDriver {
     }
 
     fn maybe_start_streamer(self: &Arc<Self>, session_id: &str) {
-        // The directory is only known once the browser exists; a call that
-        // launches the browser starts streaming on its next tick (the guard
-        // is taken before `page()`), which is fine: nothing to show yet.
         let directory = match self.sessions.try_lock() {
             Ok(sessions) => sessions.get(session_id).map(|sb| sb.directory.clone()),
             Err(_) => None,
@@ -427,7 +334,6 @@ impl BrowserDriver {
                 if let (Some(sink), Ok(frame)) = (sink, driver.capture_frame_quiet(&sid).await) {
                     sink(frame);
                 }
-                // One final frame after the last call ended, then stop.
                 if active == 0 || !driver.has_session(&sid).await {
                     break;
                 }
@@ -437,7 +343,6 @@ impl BrowserDriver {
         }));
     }
 
-    /// `capture_frame` without touching the viewer timestamp (streamer use).
     async fn capture_frame_quiet(self: &Arc<Self>, session_id: &str) -> Result<Frame, String> {
         let (page, directory, headed, seq) = {
             let mut sessions = self.sessions.lock().await;
@@ -453,9 +358,6 @@ impl BrowserDriver {
         ))
     }
 
-    // ── teardown ────────────────────────────────────────────────────────
-
-    /// Close (and reap) the browser bound to `session_id`, if any.
     pub async fn close(&self, session_id: &str) -> bool {
         let removed = self.sessions.lock().await.remove(session_id);
         self.forget_activity(session_id);
@@ -468,7 +370,6 @@ impl BrowserDriver {
         }
     }
 
-    /// Close every browser (server shutdown).
     pub async fn close_all(&self) {
         let all: Vec<(String, SessionBrowser)> = self.sessions.lock().await.drain().collect();
         for (id, sb) in all {
@@ -477,7 +378,6 @@ impl BrowserDriver {
         }
     }
 
-    /// Close browsers idle for longer than `max_idle`. Returns how many were closed.
     pub async fn reap_idle(&self, max_idle: Duration) -> usize {
         let now = Instant::now();
         let idle: Vec<(String, SessionBrowser)> = {
@@ -527,8 +427,6 @@ impl BrowserDriver {
 
 /// Back / forward / reload on a raw local page; shared by
 /// [`BrowserDriver::navigate_history`] and [`super::page::LocalPage`].
-/// Returns `Ok` on completion (history navigation waits for the load event,
-/// best effort).
 pub async fn navigate_page_history(page: &Page, action: HistoryAction) -> Result<(), String> {
     match action {
         HistoryAction::Reload => {
@@ -598,13 +496,9 @@ pub fn set_frame_sink(sink: FrameSink) {
 }
 
 fn tracing_debug(msg: &str) {
-    // `bebok-tools` has no tracing dependency; keep the hook in one place so
-    // it can be swapped for `tracing::debug!` without touching call sites.
     let _ = msg;
 }
 
-/// Settings are keyed by the root as the engine spells it; only trailing
-/// separators are stripped so `C:\p\` and `C:\p` agree.
 fn normalize_root(root: &Path) -> PathBuf {
     let s = root.to_string_lossy();
     let trimmed = s.trim_end_matches(['/', '\\']);
@@ -615,8 +509,6 @@ fn normalize_root(root: &Path) -> PathBuf {
     }
 }
 
-/// Per-session profile directory: keeps two browsers from fighting over one
-/// `user-data-dir` (Chrome refuses to start a second instance on a profile).
 fn user_data_dir_for(session_id: &str) -> PathBuf {
     let safe: String = session_id
         .chars()
@@ -634,7 +526,6 @@ fn user_data_dir_for(session_id: &str) -> PathBuf {
 }
 
 fn cleanup_user_data_dir(dir: &PathBuf) {
-    // Best effort; Chrome may still hold a lock for a moment on Windows.
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -654,9 +545,6 @@ pub fn resolve_executable() -> Result<PathBuf, String> {
 
 /// One Chrome switch for the launch command line, kept as `key` + `values`
 /// (no leading dashes) because chromiumoxide's `BrowserConfigBuilder::args`
-/// adds the `--` itself and merges values of a repeated key (`disable-features`
-/// is also set by its defaults). Passing pre-prefixed strings produced
-/// `----disable-gpu`, which Chrome silently ignored (E2E B3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchArg {
     pub key: String,
@@ -678,7 +566,6 @@ impl LaunchArg {
         }
     }
 
-    /// The switch as chromiumoxide will put it on the command line.
     pub fn render(&self) -> String {
         if self.values.is_empty() {
             format!("--{}", self.key)
@@ -690,8 +577,6 @@ impl LaunchArg {
 
 /// Extra Chrome arguments for a launch. Headed: a real window of the nominal
 /// viewport size, optionally placed where the desktop client asked, and no
-/// first-run / automation chrome that would cover the page. Headless: the
-/// nominal viewport is emulated so screenshots are stable.
 pub fn launch_args(settings: &BrowserSettings, headless: bool) -> Vec<LaunchArg> {
     let mut args = vec![
         LaunchArg::key("disable-gpu"),
@@ -734,8 +619,6 @@ async fn launch(
         builder = builder.arg((arg.key.as_str(), values.as_slice()));
     }
     if headless {
-        // `--headless=new`: the only headless mode current Chrome/Edge ship.
-        // The viewport is emulated so captures are exactly 1280x800.
         builder = builder.new_headless_mode().viewport(Viewport {
             width: VIEWPORT_WIDTH,
             height: VIEWPORT_HEIGHT,
@@ -745,13 +628,8 @@ async fn launch(
             has_touch: false,
         });
     } else {
-        // Headed: no viewport emulation - what the user sees in the window is
-        // exactly what screenshots and viewer frames show, so coordinates
-        // from a screenshot map 1:1 onto the visible page.
         builder = builder.with_head().viewport(None);
     }
-    // Linux CI images and containers commonly run as root, where Chrome's
-    // sandbox refuses to start; the user can opt out of the sandbox there.
     if std::env::var_os("BEBOK_BROWSER_NO_SANDBOX").is_some() {
         builder = builder.no_sandbox();
     }
@@ -775,8 +653,6 @@ async fn launch(
                 ));
             }
         };
-    // The handler must be polled for the whole life of the browser: it pumps
-    // CDP events and resolves every command future.
     let handler_task = tokio::spawn(async move {
         while let Some(item) = handler.next().await {
             if item.is_err() {
@@ -785,9 +661,6 @@ async fn launch(
         }
     });
 
-    // Headed: reuse the tab Chrome opened at startup instead of adding a
-    // second one next to it (the user would see two tabs). Headless keeps
-    // the proven `new_page` path.
     let mut page = None;
     if !headless
         && let Ok(Ok(mut pages)) =
@@ -817,9 +690,6 @@ async fn launch(
         }
     };
 
-    // Console capture must be listening before the first navigation so
-    // `browser_console` can report everything since that navigation. A
-    // failure here is not fatal: the tool then reports an empty buffer.
     let console: SharedConsole = Arc::new(std::sync::Mutex::new(ConsoleBuffer::default()));
     let console_task = match console::attach(&page, console.clone()).await {
         Ok(task) => Some(task),
@@ -844,8 +714,6 @@ async fn launch(
 }
 
 async fn shutdown(mut sb: SessionBrowser) {
-    // Graceful close first (lets Chrome flush its profile), then make sure
-    // the process is gone so nothing is orphaned.
     let _ = tokio::time::timeout(Duration::from_secs(5), sb.browser.close()).await;
     if !matches!(sb.browser.try_wait(), Ok(Some(_))) {
         let _ = sb.browser.kill().await;
@@ -887,7 +755,6 @@ mod tests {
             },
         );
         assert_eq!(driver.settings_for(root).display, BrowserDisplay::Viewer);
-        // Trailing separators do not create a second key.
         assert_eq!(
             driver.settings_for(Path::new("C:/projects/a/")).display,
             BrowserDisplay::Viewer
@@ -924,16 +791,12 @@ mod tests {
         assert!(!headless.iter().any(|a| a.starts_with("--window-position")));
         assert!(!headless.iter().any(|a| a == "--disable-infobars"));
         assert!(headless.iter().any(|a| a == "--no-first-run"));
-        // No position configured and no env hint: Chrome decides.
         let none = launch_args(&BrowserSettings::default(), false);
         if std::env::var_os("BEBOK_BROWSER_WINDOW_POS").is_none() {
             assert!(!none.iter().any(|a| a.key == "window-position"));
         }
     }
 
-    /// E2E B3: chromiumoxide prefixes every key with `--` itself, so the keys
-    /// we hand it must carry no dashes, and the rendered switch exactly one
-    /// `--` (the observed bug was `----disable-gpu`, ignored by Chrome).
     #[test]
     fn launch_args_are_prefixed_exactly_once() {
         let settings = BrowserSettings {
@@ -969,7 +832,6 @@ mod tests {
         assert!(driver.viewer_recent("s"));
         driver.close("s").await;
         assert!(!driver.viewer_recent("s"));
-        // Capturing without a browser is an error, not a panic.
         let err = driver.capture_frame("s").await.unwrap_err();
         assert!(err.contains("no page is open"), "{err}");
         let err = driver
@@ -991,11 +853,9 @@ mod tests {
                 ..BrowserSettings::default()
             },
         );
-        // Viewer mode but no sink installed: nothing to deliver to.
         assert!(!driver.should_stream("s", root));
         driver.set_frame_sink(Arc::new(|_f| {}));
         assert!(driver.should_stream("s", root));
-        // Headed/drawer: only while a viewer window polls.
         driver.configure(Path::new(root), BrowserSettings::default());
         assert!(!driver.should_stream("s", root));
         driver.mark_viewer("s");
@@ -1004,7 +864,6 @@ mod tests {
 
     #[test]
     fn remote_enabled_without_port_returns_error() {
-        // Remote enabled but no port configured: should error
         let driver = BrowserDriver::default();
         let root = Path::new("C:/projects/b");
         driver.configure(

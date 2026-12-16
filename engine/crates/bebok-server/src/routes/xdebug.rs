@@ -1,25 +1,3 @@
-//! Xdebug (DBGp) debugger routes - the Debug panel and the editor gutter.
-//! All take `?directory=<project>`; state lives in
-//! [`bebok_core::xdebug::XdebugManager`] (events `xdebug.*`, see its docs).
-//!
-//! - `GET    /xdebug/status`
-//! - `POST   /xdebug/listen`                    `{ enabled }`
-//! - `POST   /xdebug/run`                       `{ url?, method?, body?, command? }` - Bebok
-//!   starts the request / CLI command with the Xdebug trigger in the background
-//! - `GET    /xdebug/breakpoints`
-//! - `POST   /xdebug/breakpoints`               `{ file, line, condition? }`
-//! - `DELETE /xdebug/breakpoints`               (clear all)
-//! - `POST   /xdebug/breakpoints/toggle`        `{ file, line }`
-//! - `PATCH  /xdebug/breakpoints/{id}`          `{ enabled?, condition? }`
-//! - `DELETE /xdebug/breakpoints/{id}`
-//! - `POST   /xdebug/sessions/clear`            (forget ended sessions)
-//! - `GET    /xdebug/session/{id}/stack`
-//! - `GET    /xdebug/session/{id}/contexts?depth=`
-//! - `GET    /xdebug/session/{id}/variables?depth=&context=`
-//! - `GET    /xdebug/session/{id}/property?name=&depth=&context=&page=`
-//! - `POST   /xdebug/session/{id}/eval`         `{ expression }`
-//! - `POST   /xdebug/session/{id}/{action}`     run | step_into | step_over | step_out | stop | detach
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -275,7 +253,6 @@ pub async fn eval(
     }
     match s.eval(&body.expression).await {
         Ok(p) => Ok(Json(json!({ "ok": true, "result": p }))),
-        // An eval error is a normal answer for the Evaluate box.
         Err(e) => Ok(Json(json!({ "ok": false, "error": e }))),
     }
 }

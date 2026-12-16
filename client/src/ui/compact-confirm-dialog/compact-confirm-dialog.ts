@@ -11,11 +11,7 @@ import {
 import type { CompactPreviewResponse } from '../../core/engine.dtos';
 import { I18nService } from '../../i18n/i18n.service';
 
-/**
- * Window event the command palette dispatches to request "compact the open
- * session" (`detail: { sessionID }`). The chat view handles it; it is the only
- * handler, so the event is a no-op when no chat view is mounted.
- */
+/** Window event the command palette dispatches to request "compact the open */
 export const COMPACT_REQUESTED_EVENT = 'bebok:compact-requested';
 
 export type CompactConfirmMode = 'manual' | 'suggest';
@@ -32,17 +28,6 @@ export function formatCompactTokens(n: number): string {
   return String(Math.round(n));
 }
 
-/**
- * Compaction confirmation (modal). `open(preview, mode)` shows what a
- * compaction would do and resolves with the user's choice:
- *
- * - `compact`: fork the session and summarize the older messages;
- * - `cancel`: do nothing (Escape, backdrop, Anuluj or a dismissed dialog);
- * - `send-without`: skip compaction and send the queued prompt (suggest mode only).
- *
- * Only one confirmation is open at a time: opening a new one resolves the
- * previous one as `cancel`.
- */
 @Component({
   selector: 'app-compact-confirm-dialog',
   templateUrl: './compact-confirm-dialog.html',
@@ -53,11 +38,9 @@ export class CompactConfirmDialog {
   readonly t = this.i18n.t.bind(this.i18n);
   readonly formatTokens = formatCompactTokens;
 
-  /** Preview on screen; `null` = dialog closed. */
   readonly preview = signal<CompactPreviewResponse | null>(null);
   readonly mode = signal<CompactConfirmMode>('manual');
 
-  /** Messages at index < cutoff are summarized, the rest are kept. */
   readonly summarizedCount = computed(() => this.preview()?.cutoff ?? 0);
   readonly keptCount = computed(() => this.preview()?.kept ?? 0);
   readonly summaryText = computed(() =>
@@ -79,7 +62,6 @@ export class CompactConfirmDialog {
   private readonly dialog = viewChild<ElementRef<HTMLElement>>('dialog');
 
   constructor() {
-    // Focus the primary action when a confirmation opens, for keyboard users.
     effect(() => {
       if (!this.preview()) {
         return;
@@ -90,7 +72,6 @@ export class CompactConfirmDialog {
     });
   }
 
-  /** Show the preview; resolves with the user's choice. */
   open(preview: CompactPreviewResponse, mode: CompactConfirmMode = 'manual'): Promise<CompactConfirmOutcome> {
     this.resolve('cancel');
     return new Promise<CompactConfirmOutcome>((resolve) => {
@@ -100,7 +81,6 @@ export class CompactConfirmDialog {
     });
   }
 
-  /** Close without a choice (e.g. the view navigated away). Resolves `cancel`. */
   close(): void {
     this.resolve('cancel');
   }

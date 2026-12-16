@@ -1,16 +1,3 @@
-/**
- * PR1 host: session sharing dialog ("Udostępnij").
- *
- * A modal over the chat that creates and manages invites for the open
- * session: an invite lifetime, an opt-in "require my approval" flag (off by
- * default), the QR code and the link/code to hand to a guest, and the list of
- * connected guests with a role selector and a kick button. Everything is state
- * from `ShareStore` - the engine owns the tunnel, the invites and the guests -
- * and the dialog is a plain renderer of it.
- *
- * The public-URL warning is deliberately loud: whoever holds the link can read
- * this conversation until the invite is revoked.
- */
 
 import { Component, ElementRef, OnDestroy, effect, inject, input, output, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -52,24 +39,17 @@ export class ShareDialog implements OnDestroy {
   readonly store = inject(ShareStore);
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /** Working directory of the open chat (the engine resolves the instance by it). */
   readonly directory = input<string>('');
-  /** Session being shared. */
   readonly sessionID = input<string>('');
 
-  /** Emitted when the user closes the dialog (backdrop, Escape, Close). */
   readonly closed = output<void>();
 
   readonly ttlOptions = SHARE_TTL_MINUTES;
   readonly roles = SHARE_GUEST_ROLES;
 
-  /** Selected invite lifetime (minutes; 0 = no expiry). */
   readonly ttl = signal(60);
-  /** "Require my approval" - off by default, as the engine's default. */
   readonly requireApproval = signal(false);
-  /** Invite whose QR/link is expanded (the newest by default after creation). */
   readonly selectedInvite = signal<string | null>(null);
-  /** Feedback after a copy click (`copy:link` / `copy:code`). */
   readonly copied = signal<string | null>(null);
 
   private readonly closeBtn = viewChild<ElementRef<HTMLButtonElement>>('closeBtn');
@@ -89,7 +69,6 @@ export class ShareDialog implements OnDestroy {
       void this.store.load(directory, session);
     });
     effect(() => {
-      // Focus the close button once the dialog is on screen.
       const btn = this.closeBtn()?.nativeElement;
       btn?.focus();
     });
@@ -103,19 +82,12 @@ export class ShareDialog implements OnDestroy {
     this.store.reset();
   }
 
-  /** The invite whose QR/link the dialog shows (explicit pick or the newest). */
   currentInvite(): ShareInvite | null {
     const picked = this.selectedInvite();
     const list = this.store.invites();
     return list.find((i) => i.invite === picked) ?? list[0] ?? null;
   }
 
-  /**
-   * Public join link for an invite. The engine's `url` is authoritative
-   * (`<tunnel>/j/<id>#<token>`); when it was built before the tunnel came up
-   * it is relative, so it gets the current tunnel base prepended. Without a
-   * secret token (`#...`) there is no usable link - the id alone cannot join.
-   */
   linkOf(invite: { url?: string; invite: string; token?: string }): string {
     const base = (this.store.publicUrl() ?? '').replace(/\/+$/, '');
     const url = invite.url ?? '';
@@ -129,7 +101,6 @@ export class ShareDialog implements OnDestroy {
       return `${base}${url}`;
     }
     if (invite.token) {
-      // The guest listener serves the landing page at `/j/{invite_id}`.
       return `${base}/j/${invite.invite}#${invite.token}`;
     }
     return '';
@@ -184,7 +155,6 @@ export class ShareDialog implements OnDestroy {
     await this.store.setGuestRole(guest, role);
   }
 
-  /** Copy the link / the short code of an invite. */
   async copy(kind: 'link' | 'code', value: string): Promise<void> {
     if (!value) {
       return;

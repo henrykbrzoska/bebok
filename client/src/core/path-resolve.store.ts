@@ -1,35 +1,10 @@
-/**
- * File-path resolution for links rendered from model text (chat markdown,
- * Preview panel).
- *
- * A path mentioned in prose is only a *guess*: the model writes
- * `template/sf/kawy/listing.phtml` while the real file sits at
- * `app/design/frontend/base/default/template/sf/kawy/listing.phtml`, and the
- * old behaviour - blindly joining the mention with the project root and
- * calling `GET /fs/file` - produced dead links ("Cannot open
- * template/sf/kawy/listing.phtml", HTTP 400 "not a file").
- *
- * This store asks the engine instead (`POST /fs/resolve`), which checks the
- * exact path first and then falls back to a suffix match against the project
- * file list, so a link either points at a real file or stops being a link.
- *
- * Requests are batched (one round-trip per project directory per ~120 ms
- * burst), de-duplicated and cached briefly, because a single chat message can
- * carry a dozen path chips and the same mention repeats across turns.
- *
- * Graceful degradation: an engine that does not serve `/fs/resolve` (older
- * build, MCP-derived client) makes every entry come back as `unavailable`,
- * and callers keep the pre-existing behaviour instead of breaking the link.
- */
 
 import { Injectable, inject } from '@angular/core';
 
 import { EngineClient } from './engine-client.service';
 import type { FsResolveResult, PathResolveStatus } from './engine.dtos';
 
-/** How long a resolution stays cached (project files change under us). */
 const CACHE_TTL_MS = 60_000;
-/** Burst window: anchors rendered together share one request. */
 const BATCH_DELAY_MS = 120;
 
 interface CacheEntry {
@@ -45,20 +20,11 @@ interface Deferred {
 export class PathResolveStore {
   private readonly engine = inject(EngineClient);
 
-  /** `stamp(directory) + input` → resolution. */
   private readonly cache = new Map<string, CacheEntry>();
-  /** `stamp(directory) + input` → promise of a resolution in flight. */
   private readonly inflight = new Map<string, Promise<FsResolveResult>>();
-  /** Pending batch per directory. */
   private readonly pending = new Map<string, Map<string, Deferred>>();
   private timer: ReturnType<typeof setTimeout> | null = null;
 
-  /**
-   * Resolve `inputs` (as they appear in the rendered text, e.g.
-   * `src/main.rs:42`) against `directory`. Returns a map keyed by the *input
-   * string exactly as passed*; a missing key means resolution was not
-   * possible at all.
-   */
   async resolve(
     directory: string,
     inputs: readonly string[],
@@ -78,7 +44,6 @@ export class PathResolveStore {
     return out;
   }
 
-  /** One input: cache → in-flight → queued in the next batch. */
   private one(directory: string, input: string): Promise<FsResolveResult> {
     const key = `${directory}\u0000${input}`;
     const cached = this.cache.get(key);
@@ -142,7 +107,6 @@ export class PathResolveStore {
     }
   }
 
-  /** Drop every cached resolution (called when the project files change). */
   clear(): void {
     this.cache.clear();
   }

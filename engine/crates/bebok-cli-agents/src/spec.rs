@@ -1,9 +1,3 @@
-//! `CliSpec` — the CLI-specific knobs, read out of a provider's `extra` map.
-//!
-//! No new config sections: a CLI provider is an ordinary entry in
-//! `providers[]` with `kind: "cli"`, and everything CLI-specific lives in
-//! `extra`, which the config store already round-trips verbatim.
-
 use serde_json::Value;
 
 use crate::backend::{CliError, CliMode};
@@ -16,13 +10,6 @@ pub const MIN_TIMEOUT_SECS: u64 = 30;
 pub const MAX_TIMEOUT_SECS: u64 = 7200;
 
 /// `extra.profile`: how much of the CLI's own configuration a turn sees.
-///
-/// * `bebok` (default): Bebok's managed profile on top of the user's settings
-///   (`--setting-sources user`, strict MCP).
-/// * `user`: the user's configuration as today; only overrides and project
-///   files are layered on top.
-/// * `isolated`: `CLAUDE_CONFIG_DIR` points at the profile, so none of the
-///   user's configuration is read. Needs its own login.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ProfileMode {
     #[default]
@@ -33,7 +20,6 @@ pub enum ProfileMode {
 
 /// `extra.system_prompt_mode`: whether Bebok's system prompt is appended to the
 /// CLI's default prompt or replaces it. Applies to `bebok` and `isolated`;
-/// `user` keeps the historical append.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SystemPromptMode {
     #[default]
@@ -43,33 +29,16 @@ pub enum SystemPromptMode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CliSpec {
-    /// Backend id (`extra.backend`, e.g. `"claude"`).
     pub backend: String,
-    /// Explicit binary path (`extra.command`), bypassing discovery.
     pub command: Option<String>,
-    /// Extra user flags appended verbatim (`extra.args`).
     pub args: Vec<String>,
-    /// `extra.mode`: `agent` (default) or `text`.
     pub mode: CliMode,
-    /// `extra.allow_write`. **False by default**: CLI edits bypass Bebok's
-    /// permission engine and change tracking.
     pub allow_write: bool,
-    /// `extra.timeout_secs`, clamped to [`MIN_TIMEOUT_SECS`]..=[`MAX_TIMEOUT_SECS`].
     pub timeout_secs: u64,
-    /// `extra.max_turns`.
     pub max_turns: Option<u32>,
-    /// `extra.profile`.
     pub profile: ProfileMode,
-    /// `extra.profile_overrides`: an object deep-merged over the profile's
-    /// `settings.json` (objects merge key by key, anything else replaces).
     pub profile_overrides: Option<Value>,
-    /// `extra.system_prompt_mode`.
     pub system_prompt_mode: SystemPromptMode,
-    /// `extra.bebok_tools` (default **true**): mount Bebok's own tools in the
-    /// CLI as the `bebok` MCP server (`bebok-server mcp`). Only takes effect
-    /// in a managed profile (`bebok` / `isolated`), gated by Bebok's hooks or,
-    /// for a CLI without them, by `allow_write` / the read-only mount; see
-    /// [`CliSpec::bebok_mcp_active_for`].
     pub bebok_tools: bool,
 }
 
@@ -80,14 +49,10 @@ pub const DEFAULT_MAX_PROCESSES: usize = 4;
 
 /// `extra.persistent` and its knobs: keep one CLI process per main session
 /// alive between turns (see [`crate::session_pool`]). Parsed separately from
-/// [`CliSpec`] because it says how the process is *kept*, not what it runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PersistentOpts {
-    /// `extra.persistent` (default **false**: one process per turn, as before).
     pub enabled: bool,
-    /// `extra.idle_secs` (default [`DEFAULT_IDLE_SECS`], at least 1).
     pub idle_secs: u64,
-    /// `extra.max_processes` (default [`DEFAULT_MAX_PROCESSES`], at least 1).
     pub max_processes: usize,
 }
 
@@ -102,8 +67,6 @@ impl Default for PersistentOpts {
 }
 
 impl PersistentOpts {
-    /// Read the options out of a provider entry's `extra` map. Anything
-    /// missing or of the wrong type keeps its default.
     pub fn from_extra(extra: &serde_json::Map<String, Value>) -> Self {
         let d = Self::default();
         Self {
@@ -131,10 +94,6 @@ impl PersistentOpts {
 }
 
 impl CliSpec {
-    /// Read a spec out of a provider entry's `extra` map.
-    ///
-    /// Missing `extra.backend` is an error rather than a default: guessing the
-    /// backend from the provider name would silently run the wrong binary.
     pub fn from_extra(extra: &serde_json::Map<String, Value>) -> Result<Self, CliError> {
         let backend = extra
             .get("backend")
@@ -228,8 +187,6 @@ impl CliSpec {
         };
 
         // SECURITY: a permission bypass smuggled in through the user's own
-        // flags would defeat the profile's rules. Refused outright, not
-        // filtered, so the user learns why the turn did not run.
         if let Some(bad) = args.iter().find(|arg| {
             arg.contains("bypassPermissions")
                 || arg.contains("danger-full-access")
@@ -301,14 +258,10 @@ impl CliSpec {
             && (has_hooks || self.allow_write || self.bebok_mcp_read_only())
     }
 
-    /// Whether the `bebok` MCP server is mounted with `--read-only`: exactly
-    /// when the turn may not write (`req.write` mirrors `allow_write`, see
-    /// `provider.rs`), matching `bebok_mcp_server(cwd, write)`.
     pub fn bebok_mcp_read_only(&self) -> bool {
         !self.allow_write
     }
 
-    /// The turn timeout.
     pub fn timeout(&self) -> std::time::Duration {
         std::time::Duration::from_secs(self.timeout_secs)
     }

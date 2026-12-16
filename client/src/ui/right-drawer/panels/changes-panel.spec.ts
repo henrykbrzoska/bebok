@@ -1,7 +1,3 @@
-/**
- * WP-CHANGES (F6-9): the Changes panel lists engine-tracked files from
- * `GET /session/{id}/changes` and opens the diff overlay on a row click.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -29,7 +25,6 @@ const CHANGES: ChangeEntry[] = [
   { path: 'docs/new.md', added: 12, removed: 0, baseline: 'snapshot', exists: true },
 ];
 
-/** F9-6: the aggregated list (main session first, then children in spawn order). */
 const AGGREGATED: ChangeEntry[] = [
   { path: 'src/a.ts', added: 3, removed: 1, baseline: 'git', exists: true, sessionID: 's1', agent: 'main', isChild: false },
   { path: 'api/orders.ts', added: 5, removed: 0, baseline: 'git', exists: true, sessionID: 'c1', agent: 'api-orders', isChild: true },
@@ -129,7 +124,6 @@ describe('ChangesPanel (F6-9)', () => {
     expect(list[0].textContent).toContain('-1');
     expect(list[1].textContent).toContain('docs/new.md');
     expect(list[1].textContent).toContain('+12');
-    // E2E R10: the basename is rendered in its own, non-truncating span.
     expect(list[0].querySelector('.file-dir')?.textContent).toBe('src/');
     expect(list[0].querySelector('.file-name')?.textContent).toBe('a.ts');
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Tracked files: 2');
@@ -171,7 +165,6 @@ describe('ChangesPanel (F6-9)', () => {
     ]);
     expect(heads[0].classList.contains('child')).toBeFalse();
     expect(heads[1].classList.contains('child')).toBeTrue();
-    // Existing row look is kept: path split + counts, tagged with the owning session.
     const list = rows();
     expect(list.length).toBe(4);
     expect(list[1].getAttribute('data-session')).toBe('c1');

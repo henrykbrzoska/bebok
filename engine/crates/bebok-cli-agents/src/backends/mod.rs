@@ -1,9 +1,4 @@
 //! Backend registry.
-//!
-//! Adding a CLI is: write `backends/<name>.rs` implementing
-//! [`crate::backend::CliBackend`], then add one line to [`all_backends`]. If a
-//! new backend needs a change anywhere outside its own file, the trait is
-//! wrong — that is the acceptance test for this abstraction.
 
 use std::sync::Arc;
 
@@ -26,9 +21,6 @@ pub fn all_backends() -> Vec<Arc<dyn CliBackend>> {
 }
 
 /// Look up a backend by its `extra.backend` id.
-///
-/// Matching is case-insensitive: the id is typed by hand (raw JSON editor) and
-/// `"Claude"` is not a different backend.
 pub fn backend_for(id: &str) -> Option<Arc<dyn CliBackend>> {
     let wanted = id.trim();
     all_backends()

@@ -1,8 +1,3 @@
-/**
- * F6-10: the shared markdown-view renderer. Pins headings/code/table/link
- * parsing - the four things the Preview panel needs that `explorer-markdown.ts`
- * deliberately does not support (see that file's header comment).
- */
 
 import { preloadLanguage } from '../code-highlight/code-highlight';
 import { renderMarkdownView } from './markdown-view.render';
@@ -19,12 +14,8 @@ describe('renderMarkdownView', () => {
     await preloadLanguage('ts');
     const html = renderMarkdownView('```ts\nconst a = <b>1</b>;\n```');
     expect(html).toContain('<pre><code class="hljs language-typescript">');
-    // Never a raw, unescaped `<b>` - highlight.js escapes as it tokenizes.
     expect(html).not.toContain('<b>1</b>');
-    // Once the `xml` grammar is registered (by any earlier spec), TypeScript
-    // tokenizes `<b>` as embedded markup; compare the text between the spans.
     expect(html.replace(/<\/?span[^>]*>/g, '')).toContain('&lt;b&gt;1&lt;/b&gt;');
-    // Actually tokenized, not just escaped verbatim.
     expect(html).toContain('hljs-keyword');
   });
 

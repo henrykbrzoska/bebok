@@ -1,9 +1,3 @@
-/**
- * Engine REST client (SPEC §7 / §5 subset implemented in M1–M2).
- *
- * GUI only renders and sends input; every state change lives in the engine.
- * This service is a thin typed wrapper over `fetch`.
- */
 
 import { Injectable, computed, signal } from '@angular/core';
 
@@ -158,47 +152,15 @@ export interface PermissionDecisionInput {
 export class EngineClient {
   private readonly transport = new TransportStrategy();
 
-  /** The resolved engine connection (null until `connect()` succeeds). */
   readonly connection = signal<EngineConnection | null>(null);
   readonly connected = computed(() => this.connection() !== null);
-  /**
-   * True when the runtime is the Tauri desktop webview. Deliberately based on
-   * the PLATFORM, not on `connection` - the connection is null until connect()
-   * succeeds, so the start view must know the platform before that.
-   */
   readonly isTauri = signal(this.transport.platform === 'tauri');
-  /**
-   * True once the engine rejected our capability token (401): the engine was
-   * restarted (new per-launch token) or the address changed. Every request
-   * keeps failing until the user hands us the new `BEBOK_READY` address (or,
-   * on the desktop shell, we re-read it from the sidecar), so the shell shows
-   * a blocking reconnect prompt while this is set. Cleared by `reconnect()`.
-   */
   readonly unauthorized = signal(false);
 
-  /**
-   * True when the user explicitly disconnected (sidebar Disconnect button).
-   * `connect()` is a no-op while this flag is set until `reconnect()` clears
-   * it. This prevents the event store or start view from reconnecting
-   * automatically after a deliberate disconnect.
-   */
   readonly isDisconnected = signal(false);
 
-  /**
-   * The engine's base URL (`http://host:port`), empty while disconnected.
-   * Everything that shows the address to a human should use
-   * `engineUrlWithToken()` instead: the engine refuses a request without the
-   * per-launch capability token, so a bare base URL pasted into a browser is
-   * a 401.
-   */
   readonly engineBaseUrl = computed(() => this.connection()?.baseUrl ?? '');
 
-  /**
-   * Base URL plus the current capability token,
-   * e.g. `http://127.0.0.1:38117/?token=…` - the exact string a browser needs
-   * to open the engine. Falls back to the bare base URL when this engine
-   * issued no token (`BEBOK_NO_AUTH=1`).
-   */
   readonly engineUrlWithToken = computed(() => {
     const base = this.engineBaseUrl();
     if (!base) {
@@ -212,9 +174,6 @@ export class EngineClient {
     onEngineUnauthorized(() => this.unauthorized.set(true));
   }
 
-  /** Origin of this client app (`http://localhost:4200` in dev), read lazily
-   * so the value is correct even if the service was instantiated before the
-   * DOM was ready (tests / early bootstrap). Empty inside the desktop shell. */
   private clientOrigin(): string {
     try {
       const origin = globalThis.location?.origin ?? '';
@@ -224,18 +183,6 @@ export class EngineClient {
     }
   }
 
-  /**
-   * Turn a URL into one the user's own browser can actually open, i.e. one
-   * that is already authenticated. Used by the "open in my browser" entry
-   * points (browser panel, browser viewer):
-   *
-   * - a page on the engine itself gets `?token=<capability token>`;
-   * - a page on this client app (the agent browsing Bebok's own UI, e.g.
-   *   `http://localhost:4200/explorer`) gets `?engine=<engine url + token>`,
-   *   which is how the opened tab adopts the same engine and token instead of
-   *   starting up disconnected;
-   * - anything else (the web at large) is handed back untouched.
-   */
   withEngineToken(url: string): string {
     const base = this.engineBaseUrl();
     const trimmed = (url ?? '').trim();
@@ -276,15 +223,11 @@ export class EngineClient {
     return this.transport.platform;
   }
 
-  /** True on the Capacitor (mobile) shell: remote engine over LAN. */
   get isCapacitor(): boolean {
     return this.transport.isCapacitor;
   }
 
-  /** Resolve (and cache) the engine connection for the current platform. */
   async connect(): Promise<EngineConnection> {
-    // A deliberate disconnect blocks automatic reconnection until the user
-    // explicitly reconnects (sidebar button or start screen).
     if (this.isDisconnected()) {
       throw new Error('engine disconnected by user');
     }
@@ -297,22 +240,10 @@ export class EngineClient {
     return conn;
   }
 
-  /**
-   * Replace the connection (used when the remote engine URL changes). The URL
-   * may carry the engine capability token (`?token=…` from `BEBOK_READY`);
-   * `adoptRemote` stores it and returns the connection with a clean base URL.
-   */
   reconfigure(conn: EngineConnection): void {
     this.connection.set(this.transport.adoptRemote(conn));
   }
 
-  /**
-   * Recover from a rejected token. Browser/remote mode: `rawUrl` is the new
-   * `BEBOK_READY http://host:port/?token=…` line (a plain URL keeps the saved
-   * token). Desktop shell: re-reads the sidecar's current address. Resolves
-   * once a probe gets through; rejects (leaving `unauthorized` set) when the
-   * engine still answers 401 or is unreachable.
-   */
   async reconnect(rawUrl?: string): Promise<void> {
     if (rawUrl !== undefined) {
       const normalized = rawUrl.trim().replace(/\/+$/, '');
@@ -332,31 +263,23 @@ export class EngineClient {
     }
   }
 
-  /**
-   * Reachability probe. Any response proves the engine is up (the `/session`
-   * route without a `directory` answers 400).
-   */
   async ping(): Promise<void> {
     const conn = this.requireConnection();
     await authFetch(`${conn.baseUrl}/session`, { method: 'GET' });
   }
 
-  /** `GET /version` -> the engine's own version (workspace version). */
   getVersion(): Promise<{ version: string }> {
     return this.request<{ version: string }>('GET', '/version');
   }
 
-  /** Tauri native directory picker; null in browser/http mode. */
   pickDirectory(title: string): Promise<string | null> {
     return this.transport.pickDirectory(title);
   }
 
-  /** Tauri native file picker (executable paths); null in browser/http mode. */
   pickFile(title: string): Promise<string | null> {
     return this.transport.pickFile(title);
   }
 
-  /** Last saved remote engine location (browser/http mode). */
   remoteDefaults(): { baseUrl: string } {
     return {
       baseUrl: this.transport.readRemoteUrl(),
@@ -371,56 +294,28 @@ export class EngineClient {
     return this.transport.readLastDirectory();
   }
 
-  // -------------------------------------------------------------------------
-  // Connection profile (Phase 2)
-  // -------------------------------------------------------------------------
-
-  /** Read the persisted connection profile (kind, URL, token). */
   getProfile(): ConnectionProfile {
     return this.transport.readProfile();
   }
 
-  /**
-   * Persist a fixed-engine profile (URL + token + kind). The Start screen
-   * and sidebar call this after the user pastes a BEBOK_READY URL and opts
-   * to "save as fixed".
-   */
   saveFixedProfile(baseUrl: string, token?: string | null): void {
     this.transport.saveFixedProfile(baseUrl, token);
   }
 
-  /** Clear the connection profile, reverting to manual mode. */
   clearProfile(): void {
     this.transport.clearProfile();
   }
 
-  /** True when the user explicitly configured a fixed-engine connection. */
   isFixedProfile(): boolean {
     return this.transport.isFixedProfile();
   }
 
-  /**
-   * Disconnect from the engine: clear the connection, drop the token, stop
-   * the event stream and set `isDisconnected` so automatic reconnect is
-   * suppressed until the user explicitly reconnects.
-   */
   disconnect(): void {
     this.connection.set(null);
     this.unauthorized.set(false);
     this.isDisconnected.set(true);
   }
 
-  // ---------------------------------------------------------------------------
-  // REST endpoints
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Create a session in `directory`. With a `worktree` spec (WP-GIT) the
-   * engine first runs `git worktree add <directory>/.bebok/worktrees/<branch>`
-   * and binds the session to that worktree instead; the response then also
-   * carries `directory` + `worktree` (see `CreateWorktreeSessionResponse`).
-   * An empty directory is allowed for global/hub mode.
-   */
   createSession(
     directory: string,
     agent?: string,
@@ -435,11 +330,6 @@ export class EngineClient {
     });
   }
 
-  /**
-   * Create an independent branch of a session, retaining messages through
-   * `messageIndex`. Callers that need the state before a message pass its
-   * preceding index.
-   */
   forkSession(
     directory: string,
     sessionID: string,
@@ -451,7 +341,6 @@ export class EngineClient {
     });
   }
 
-  /** Resume the most recent session for a directory (`continueLast`). */
   continueLast(directory: string): Promise<CreateSessionResult> {
     return this.request<CreateSessionResult>('POST', '/session', {
       directory,
@@ -459,11 +348,6 @@ export class EngineClient {
     });
   }
 
-  /**
-   * Rewind a session in place (`POST /session/{id}/truncate`): drop every
-   * message from `keep` onwards so the transcript ends right before the point
-   * being rolled back to. Returns the same session (no fork / new session).
-   */
   truncateSession(sessionID: string, keep: number): Promise<CreateSessionResult> {
     return this.request<CreateSessionResult>(
       'POST',
@@ -472,11 +356,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * Permanently delete a session (`DELETE /session/{id}`): removes the
-   * in-memory state and the on-disk transcript. The engine refuses with 409
-   * while a turn is running on the session.
-   */
   deleteSession(sessionID: string): Promise<DeleteSessionResponse> {
     return this.request<DeleteSessionResponse>(
       'DELETE',
@@ -502,20 +381,16 @@ export class EngineClient {
     );
   }
 
-  /** F6-12: live + finished sub-agents delegated from `id` (`task`/`fleet`). */
   sessionAgents(id: string): Promise<AgentEntry[]> {
     return this.request<SessionAgentsResponse>('GET', `/session/${id}/agents`).then(
       (d) => d.agents,
     );
   }
 
-  /** Fleet availability of a session (Agents panel indicator). */
   sessionFleet(id: string): Promise<FleetStatus> {
     return this.request<FleetStatus>('GET', `/session/${id}/fleet`);
   }
 
-  /** Repair the session's fleet (config reload, missing tools, stale
-   *  children, leaked slots; optionally switch to the orchestrator). */
   reviveFleet(id: string, switchAgent = false): Promise<FleetReviveResult> {
     return this.request<FleetReviveResult>('POST', `/session/${id}/fleet/revive`, {
       switchAgent,
@@ -526,17 +401,12 @@ export class EngineClient {
     return this.request<ExportResponse>('GET', `/session/${id}/export`);
   }
 
-  /** Dry-run of a compaction: what would be summarized and kept (no fork). */
   previewCompaction(id: string, budget?: number): Promise<CompactPreviewResponse> {
     return this.request<CompactPreviewResponse>('POST', `/session/${id}/compact/preview`, {
       ...(budget ? { budget } : {}),
     });
   }
 
-  /**
-   * Fork-based compaction. `cutoff` (from a preview) pins the split point;
-   * omitted, the engine chooses it.
-   */
   compactSession(id: string, budget?: number, cutoff?: number): Promise<CompactResponse> {
     return this.request<CompactResponse>('POST', `/session/${id}/compact`, {
       ...(budget ? { budget } : {}),
@@ -544,22 +414,12 @@ export class EngineClient {
     });
   }
 
-  // ---------------------------------------------------------------------------
-  // WP-CHANGES (F6-9): engine-tracked file changes
-  // ---------------------------------------------------------------------------
-
-  /** `GET /session/{id}/changes` -> tracked files with +/- line counts. */
   sessionChanges(id: string): Promise<ChangeEntry[]> {
     return this.request<ChangesResponse>('GET', `/session/${encodeURIComponent(id)}/changes`).then(
       (d) => d.changes,
     );
   }
 
-  /**
-   * `GET /session/{id}/changes/diff?path=[&session=]` -> unified diff against
-   * the baseline. F9-6: `session` picks the (descendant) session whose
-   * tracker holds the path; omitted, the engine searches main then children.
-   */
   sessionChangeDiff(id: string, path: string, session?: string): Promise<ChangeDiffResponse> {
     const query =
       `path=${encodeURIComponent(path)}` +
@@ -570,7 +430,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /session/{id}/changes/revert` -> restore the baseline (bytes or absence). */
   revertSessionChange(id: string, path: string, session?: string): Promise<RevertChangeResponse> {
     return this.request<RevertChangeResponse>(
       'POST',
@@ -603,19 +462,14 @@ export class EngineClient {
     return this.request<AbortResponse>('POST', `/session/${id}/abort`);
   }
 
-  // --- browser viewer (WP-BROWSER2 / F7-6) ---------------------------------
-
-  /** State of the session's agent browser (open/headed/url/display). */
   browserState(id: string): Promise<BrowserState> {
     return this.request<BrowserState>('GET', `/session/${id}/browser`);
   }
 
-  /** One frame right now; rejects with a 404 error when no browser is open. */
   browserFrame(id: string): Promise<BrowserFrame> {
     return this.request<BrowserFrame>('GET', `/session/${id}/browser/frame`);
   }
 
-  /** Drive the session's browser by hand (same tools + permission rules as the model). */
   browserAction(
     id: string,
     action: BrowserAction,
@@ -628,7 +482,6 @@ export class EngineClient {
     );
   }
 
-  /** Abort a specific child task spawned by the orchestrator. */
   abortTask(sessionID: string, taskID: string): Promise<AbortTaskResponse> {
     return this.request<AbortTaskResponse>(
       'POST',
@@ -636,12 +489,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * Resolve a pending `permission.asked` request.
-   *
-   * The first resolver wins; a late resolution returns 404 which we treat as
-   * "already resolved" instead of an error (another client answered first).
-   */
   async resolvePermission(
     id: string,
     requestId: string,
@@ -674,20 +521,11 @@ export class EngineClient {
     ).then((response) => response.asks);
   }
 
-  // ---------------------------------------------------------------------------
-  // Persistent SSH sessions (`ssh` tool)
-  // ---------------------------------------------------------------------------
-
-  /** Open persistent SSH sessions of the engine. */
   async listSshSessions(): Promise<SshSessionInfo[]> {
     const response = await this.request<{ sessions: SshSessionInfo[] }>('GET', '/ssh');
     return response.sessions ?? [];
   }
 
-  /**
-   * Deliver (or cancel) the password prompt of a pending `ssh` connect. The
-   * password goes straight to the `ssh` process and is never persisted.
-   */
   async answerSshPrompt(
     requestID: string,
     body: { answer?: string; cancel?: boolean },
@@ -699,11 +537,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * Answer a `question.asked` prompt (or skip it with `skipped: true`):
-   * `POST /session/{id}/question/{requestID}`. The engine, not the GUI,
-   * decides what the blocked agent turn does with the answers.
-   */
   async answerQuestion(
     sessionID: string,
     requestID: string,
@@ -718,10 +551,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * Pending `ask_user` prompts of a session (missed `question.asked` events,
-   * e.g. after a reconnect): `GET /session/{id}/question`.
-   */
   async pendingQuestions(sessionID: string): Promise<
     { requestID: string; messageIndex: number; questions: QuestionItem[] }[]
   > {
@@ -739,20 +568,14 @@ export class EngineClient {
     return list;
   }
 
-  /** Close an open SSH session. */
   async closeSshSession(id: string): Promise<void> {
     await this.request<unknown>('POST', `/ssh/${encodeURIComponent(id)}/close`);
   }
 
-  /** Absolute URL of the global SSE stream (used by `EventsStore`). */
   eventUrl(): string {
     const conn = this.requireConnection();
     return `${conn.baseUrl}/event`;
   }
-
-  // ---------------------------------------------------------------------------
-  // M4: agents, MCP, config
-  // ---------------------------------------------------------------------------
 
   listAgents(directory: string): Promise<AgentInfo[]> {
     return this.request<AgentListResponse>(
@@ -809,10 +632,6 @@ export class EngineClient {
     }
   }
 
-  /**
-   * `PUT /mcp/{name}?directory=` -> replace one MCP server definition.
-   * Falls back to the `PUT /config` merge described on {@link addMcp}.
-   */
   async updateMcp(
     directory: string,
     name: string,
@@ -835,11 +654,6 @@ export class EngineClient {
     }
   }
 
-  /**
-   * `DELETE /mcp/{name}?directory=` -> remove one MCP server.
-   * Falls back to the `PUT /config` merge described on {@link addMcp}
-   * (the entry is dropped from the map sent back).
-   */
   async deleteMcp(
     directory: string,
     name: string,
@@ -862,10 +676,6 @@ export class EngineClient {
     }
   }
 
-  /**
-   * TOR C: `GET /plugins?directory=` -> declared plugins from
-   * `<project>/.bebok/plugins/*.json`. Requires `?directory=` (422 without).
-   */
   listPlugins(directory: string): Promise<PluginsResponse> {
     return this.request<PluginsResponse>(
       'GET',
@@ -873,18 +683,10 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `GET /plugins/registry` -> the installable-plugin catalogue from the
-   * central registry (no `?directory=`; engine-wide, cached server-side).
-   */
   pluginRegistry(): Promise<PluginRegistryResponse> {
     return this.request<PluginRegistryResponse>('GET', '/plugins/registry');
   }
 
-  /**
-   * TOR C: `POST /plugins/{name}/install?directory=` -> the created
-   * declaration (`{plugin: {name, repo, url, enabled, installed}}`).
-   */
   installPlugin(directory: string, name: string): Promise<PluginResponse> {
     return this.request<PluginResponse>(
       'POST',
@@ -892,10 +694,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * TOR C: `POST /plugins/{name}/toggle?directory=` with `{enabled}` ->
-   * the parsed plugin object (at least `{enabled, installed}`).
-   */
   togglePlugin(directory: string, name: string, enabled: boolean): Promise<PluginResponse> {
     return this.request<PluginResponse>(
       'POST',
@@ -904,12 +702,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * Plan B: `POST /plugins/{name}/update?directory=` -> re-resolve the
-   * plugin's release, download the binary for the running platform when it is
-   * absent and refresh the declaration (`{plugin: {…, version, binary}}`).
-   * The engine answers `503 binary_missing` when no asset matches the platform.
-   */
   updatePlugin(directory: string, name: string): Promise<PluginResponse> {
     return this.request<PluginResponse>(
       'POST',
@@ -917,11 +709,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `GET /code-index/status?directory=` -> live snapshot of the built-in
-   * code index (`{ ok, status, files, symbols, directory }`). A project with
-   * `code_index.enabled = false` answers `status: "disabled"` (not an error).
-   */
   getIndexStatus(directory: string): Promise<IndexStatusResponse> {
     return this.request<IndexStatusResponse>(
       'GET',
@@ -929,11 +716,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `POST /code-index/rebuild?directory=` -> kicks a full rebuild and returns
-   * the status snapshot right after (`status: "disabled"` when the index is
-   * off for this project — nothing is rebuilt then).
-   */
   rebuildIndex(directory: string): Promise<IndexRebuildResponse> {
     return this.request<IndexRebuildResponse>(
       'POST',
@@ -942,10 +724,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `GET /code-map?directory=` -> cache status + rendered section.
-   * Answers 404 (surfaced as an error) when no cache exists.
-   */
   getCodeMap(directory: string): Promise<CodeMapResponse> {
     return this.request<CodeMapResponse>(
       'GET',
@@ -953,7 +731,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /code-map/regenerate?directory=` -> rebuilt cache. */
   regenerateCodeMap(directory: string): Promise<CodeMapResponse> {
     return this.request<CodeMapResponse>(
       'POST',
@@ -962,10 +739,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `GET /code-graph?directory=` -> cached graph meta (module/edge counts).
-   * Answers 404 (surfaced as an error) when no graph was built yet.
-   */
   getCodeGraph(directory: string): Promise<CodeGraphResponse> {
     return this.request<CodeGraphResponse>(
       'GET',
@@ -973,7 +746,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /code-graph/regenerate?directory=` -> rebuilt graph. */
   regenerateCodeGraph(directory: string): Promise<CodeGraphResponse> {
     return this.request<CodeGraphResponse>(
       'POST',
@@ -1001,10 +773,6 @@ export class EngineClient {
     return this.request<ConfigResponse>('PUT', `/config?${query}`, delta);
   }
 
-  /**
-   * `POST /config/copy?directory=<target>` — the engine copies the source
-   * project's config scope into the target project (secrets stay server-side).
-   */
   copyConfig(targetDirectory: string, sourceDirectory: string): Promise<ConfigResponse> {
     const body: ConfigCopyRequest = { source_directory: sourceDirectory };
     return this.request<ConfigResponse>(
@@ -1014,11 +782,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `POST /fleet/generate?directory=` -> the engine proposes fleet members
-   * (name/agent/model) from the configured providers. Every field of `opts` is
-   * optional; an empty provider pool is answered with 400 by the engine.
-   */
   generateFleet(
     directory: string,
     opts?: { minPerType?: number; types?: string[] },
@@ -1038,11 +801,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * F7-7: merge category overrides into a config layer's `tool_safety` map
-   * (`null` removes an override = reset to default). Global by default - a
-   * category is a user-level judgement shared by every project.
-   */
   putToolSafety(
     directory: string,
     overrides: Record<string, SafetyCategory | null>,
@@ -1066,12 +824,6 @@ export class EngineClient {
     ).then((d) => normalizeTools(d));
   }
 
-  /**
-   * `PUT /tools/config?directory=` -> merge a per-tool patch
-   * (`{ "<tool>": { enabled?, description? } }`) into the project's tool
-   * config. Returns the refreshed list; callers fall back to `listTools`
-   * when the engine answers without one.
-   */
   putToolsConfig(
     directory: string,
     tools: Record<string, ToolConfigPatch>,
@@ -1083,17 +835,12 @@ export class EngineClient {
     ).then((d) => normalizeTools(d));
   }
 
-  /** Probe Docker access for a directory (resolves `runtimes.docker`). */
   checkDocker(directory: string): Promise<DockerStatus> {
     return this.request<{ docker: DockerStatus }>(
       'GET',
       `/docker?directory=${encodeURIComponent(directory)}`,
     ).then((d) => d.docker);
   }
-
-  // ---------------------------------------------------------------------------
-  // M6: explorer (/fs/*), providers (/models)
-  // ---------------------------------------------------------------------------
 
   fsTree(directory: string, path?: string): Promise<FsTreeResponse> {
     const query = `directory=${encodeURIComponent(directory)}${
@@ -1116,11 +863,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `GET /fs/extract?directory=&path=[&pages=]` -> plain text extracted from a
-   * document (kind sniffed from the payload). Errors: 413 too large, 415 not a
-   * document, 400 bad path / pages, 422 encrypted / corrupt / unsupported.
-   */
   fsExtract(directory: string, path: string, pages?: string): Promise<FsExtractResponse> {
     return this.request<FsExtractResponse>(
       'GET',
@@ -1142,7 +884,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /fs/file` — create an empty file (explorer "New file"). */
   fsFileCreate(directory: string, path: string): Promise<{ path: string; created: boolean }> {
     return this.request<{ path: string; created: boolean }>(
       'POST',
@@ -1150,7 +891,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /fs/dir` — create a directory (explorer "New folder"). */
   fsDirCreate(directory: string, path: string): Promise<{ path: string; created: boolean }> {
     return this.request<{ path: string; created: boolean }>(
       'POST',
@@ -1158,7 +898,6 @@ export class EngineClient {
     );
   }
 
-  /** `DELETE /fs/path` — delete a file or directory (explorer "Delete"). */
   fsPathDelete(
     directory: string,
     path: string,
@@ -1170,9 +909,6 @@ export class EngineClient {
     return this.request<{ path: string; deleted: boolean }>('DELETE', `/fs/path?${query}`);
   }
 
-  /** `POST /fs/rename` — atomic rename/move (explorer "Rename"). */
-  /** Go-to-definition (tree-sitter: Rust, TS/JS, PHP, Go, Python). `path` is
-   *  the file the click happened in - it picks the language and ranks first. */
   fsDefinition(directory: string, path: string, symbol: string): Promise<FsDefinitionResponse> {
     return this.request<FsDefinitionResponse>(
       'GET',
@@ -1180,8 +916,6 @@ export class EngineClient {
     );
   }
 
-  /** Scope-aware go-to-definition for the unsaved buffer: locals, imports and
-   *  same-file definitions come from `text`; `offset` is a UTF-8 byte offset. */
   fsDefinitionAt(
     directory: string,
     body: { path: string; symbol: string; text: string; offset: number },
@@ -1193,7 +927,6 @@ export class EngineClient {
     );
   }
 
-  /** Editor completion for the unsaved buffer (Explorer editor popup). */
   fsComplete(directory: string, body: FsCompleteRequest, signal?: AbortSignal): Promise<FsCompleteResponse> {
     return this.request<FsCompleteResponse>(
       'POST',
@@ -1203,18 +936,15 @@ export class EngineClient {
     );
   }
 
-  /** Every project file, gitignore-aware (Explorer Go to File, Ctrl/Cmd+Shift+N). */
   fsFiles(directory: string): Promise<FsFilesResponse> {
     return this.request<FsFilesResponse>('GET', `/fs/files?directory=${encodeURIComponent(directory)}`);
   }
 
-  /** Definitions whose name contains `query` (Explorer Go to Class / Symbol). */
   fsSymbols(directory: string, query: string, limit = 200): Promise<FsSymbolsResponse> {
     const p = new URLSearchParams({ directory, q: query, limit: String(limit) });
     return this.request<FsSymbolsResponse>('GET', `/fs/symbols?${p.toString()}`);
   }
 
-  /** Project-wide text + symbol search (Explorer Ctrl/Cmd+Shift+F). */
   fsSearch(directory: string, query: string, opts: FsSearchOptions = {}): Promise<FsSearchResponse> {
     const p = new URLSearchParams({ directory, q: query });
     if (opts.caseSensitive) p.set('case', 'true');
@@ -1238,11 +968,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `POST /fs/resolve` - map path mentions from prose (`src/main.rs:42`,
-   * `template/sf/kawy/listing.phtml`) onto real project files. One request
-   * per rendered burst; see `core/path-resolve.store.ts`.
-   */
   fsResolve(directory: string, paths: string[]): Promise<FsResolveResult[]> {
     return this.request<{ results: FsResolveResult[] }>(
       'POST',
@@ -1251,7 +976,6 @@ export class EngineClient {
     ).then((d) => d.results ?? []);
   }
 
-  /** `POST /fs/reveal` — otwiera katalog w systemowym menedżerze plików (engine musi działać lokalnie). */
   fsReveal(directory: string, path = ''): Promise<{ ok: boolean; path: string }> {
     return this.request<{ ok: boolean; path: string }>(
       'POST',
@@ -1260,7 +984,6 @@ export class EngineClient {
     );
   }
 
-  /** List available models for a provider ("check available models"). */
   listModels(directory: string, provider: string): Promise<ModelsResponse> {
     return this.request<ModelsResponse>(
       'GET',
@@ -1268,14 +991,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `GET /cli/backends` -> the agentic CLIs (Claude Code, …) installed on this
-   * machine, each with availability, version and default models.
-   *
-   * The engine wraps the list in `{ "backends": [...] }` (like
-   * `/providers/catalog`) so it can grow another key later; a bare array is
-   * tolerated too so a shape change cannot blank the settings card.
-   */
   async cliBackends(): Promise<CliBackend[]> {
     const body = await this.request<{ backends?: CliBackend[] } | CliBackend[]>(
       'GET',
@@ -1287,10 +1002,6 @@ export class EngineClient {
     return Array.isArray(body?.backends) ? body.backends : [];
   }
 
-  /**
-   * `POST /cli/backends/{id}/probe` -> exit code + stdout/stderr of one bounded
-   * `--version` run. "Not installed" is a 200 with `ok: false`, not an error.
-   */
   probeCliBackend(id: string): Promise<CliProbeResult> {
     return this.request<CliProbeResult>(
       'POST',
@@ -1298,12 +1009,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `POST /cli/backends/{id}/deploy?directory=` -> whether the next turn can
-   * mount Bebok's tools (binary, flags/version, and the `bebok-server mcp`
-   * handshake). Read-only with respect to the CLI's own config; "not ready" is a
-   * 200 with `ok: false`.
-   */
   deployCliBackend(id: string, directory: string): Promise<CliDeployResult> {
     return this.request<CliDeployResult>(
       'POST',
@@ -1311,12 +1016,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `GET /cli/profile/{provider}?directory=` -> read-only preview of the managed
-   * profile (files, argv, env, probed flags). Nothing is written by the engine.
-   * An engine without this route answers 404: that resolves to `null` so the
-   * settings card just hides the preview instead of showing an error.
-   */
   async cliProfile(providerName: string, directory: string): Promise<CliProfilePreview | null> {
     try {
       return await this.request<CliProfilePreview>(
@@ -1331,40 +1030,22 @@ export class EngineClient {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // GitHub Copilot web OAuth flow (`/providers/copilot/*`)
-  // ---------------------------------------------------------------------------
-
-  /**
-   * `POST /providers/copilot/authorize` -> start a GitHub web-OAuth login
-   * (`loginId`, `authorizeUrl`, `redirectUri`, `mode`, `expiresIn`).
-   */
   authorizeCopilot(redirectUri?: string): Promise<CopilotAuthorizeStart> {
     return this.request<CopilotAuthorizeStart>('POST', '/providers/copilot/authorize', {
       redirectUri,
     });
   }
 
-  /**
-   * `POST /providers/copilot/device/start` -> start a GitHub Device Flow login
-   * (`loginId`, `userCode`, `verificationUri`, `expiresIn`, `interval`).
-   * Used when the provider has no OAuth App client secret.
-   */
   authorizeCopilotDevice(): Promise<CopilotDeviceStart> {
     return this.request<CopilotDeviceStart>('POST', '/providers/copilot/device/start');
   }
 
-  /** `POST /providers/copilot/device/cancel` -> abandon a pending Device Flow login. */
   cancelCopilotDevice(loginId: string): Promise<{ ok: boolean }> {
     return this.request<{ ok: boolean }>('POST', '/providers/copilot/device/cancel', {
       loginId,
     });
   }
 
-  /**
-   * `GET /providers/copilot/login/{id}` -> `pending` | `done` | `failed`.
-   * The wait-for-callback poll (`loopback` mode) and the Device Flow poll.
-   */
   pollCopilotLogin(loginId: string): Promise<CopilotLoginPoll> {
     return this.request<CopilotLoginPoll>(
       'GET',
@@ -1372,10 +1053,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `POST /providers/copilot/exchange` -> trade the OAuth code (or the whole
-   * pasted redirect URL) for a stored token.
-   */
   exchangeCopilot(loginId: string, code: string): Promise<CopilotExchangeResult> {
     return this.request<CopilotExchangeResult>('POST', '/providers/copilot/exchange', {
       loginId,
@@ -1383,26 +1060,18 @@ export class EngineClient {
     } satisfies CopilotExchangeBody);
   }
 
-  /** `GET /providers/copilot/status` -> whether Copilot is logged in. */
   copilotStatus(): Promise<CopilotStatus> {
     return this.request<CopilotStatus>('GET', '/providers/copilot/status');
   }
 
-  /** `POST /providers/copilot/logout` -> forget the stored Copilot token. */
   logoutCopilot(): Promise<{ ok: boolean }> {
     return this.request<{ ok: boolean }>('POST', '/providers/copilot/logout');
   }
 
-  // ---------------------------------------------------------------------------
-  // F5: projects registry (/projects) + directory picker (/fs/browse)
-  // ---------------------------------------------------------------------------
-
-  /** Registered projects, already in display order (pinned, recent, name). */
   listProjects(): Promise<ProjectEntry[]> {
     return this.request<ProjectsListResponse>('GET', '/projects').then((d) => d.projects);
   }
 
-  /** Register a directory. Re-adding a known path returns the existing entry. */
   addProject(path: string, name?: string): Promise<ProjectEntry> {
     return this.request<ProjectEntry>('POST', '/projects', {
       path,
@@ -1414,7 +1083,6 @@ export class EngineClient {
     return this.request<ProjectEntry>('PATCH', `/projects/${encodeURIComponent(id)}`, patch);
   }
 
-  /** Forget a project. The directory itself is never touched. */
   removeProject(id: string): Promise<{ removed: boolean; id: string }> {
     return this.request<{ removed: boolean; id: string }>(
       'DELETE',
@@ -1422,28 +1090,14 @@ export class EngineClient {
     );
   }
 
-  /** Stamp `last_opened_at` and get back the normalised path to switch to. */
   openProject(id: string): Promise<ProjectEntry> {
     return this.request<ProjectEntry>('POST', `/projects/${encodeURIComponent(id)}/open`);
   }
 
-  // ---------------------------------------------------------------------------
-  // WP-GIT: git probe + worktree removal (/projects/{id}/git*)
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Probe the registered project's git state. Never fails for a non-repo:
-   * `is_repo` is false and the other fields null (missing `git` included).
-   */
   projectGit(id: string): Promise<ProjectGitInfo> {
     return this.request<ProjectGitInfo>('GET', `/projects/${encodeURIComponent(id)}/git`);
   }
 
-  /**
-   * Remove a Bebok worktree (`git worktree remove --force`). Explicit and
-   * separate from `deleteSession` by design; the engine refuses (400) any
-   * path outside the project's own `.bebok/worktrees/`.
-   */
   removeWorktree(id: string, path: string): Promise<RemoveWorktreeResponse> {
     return this.request<RemoveWorktreeResponse>(
       'POST',
@@ -1452,16 +1106,10 @@ export class EngineClient {
     );
   }
 
-  /** `GET /projects/{id}/git/status` - branch, ahead/behind, per-file rows. */
   gitStatus(projectId: string): Promise<GitStatus> {
     return this.request<GitStatus>('GET', `/projects/${encodeURIComponent(projectId)}/git/status`);
   }
 
-  /**
-   * `GET /projects/{id}/git/log` - commit history, newest first. `limit` is
-   * clamped by the engine to 1..200 (default 50); `path` is a project-relative
-   * file filter.
-   */
   gitLog(
     projectId: string,
     limit?: number,
@@ -1485,7 +1133,6 @@ export class EngineClient {
     );
   }
 
-  /** `GET /projects/{id}/git/branches` - local branches with tracking info. */
   gitBranches(projectId: string): Promise<GitBranchesResponse> {
     return this.request<GitBranchesResponse>(
       'GET',
@@ -1493,12 +1140,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `GET /projects/{id}/git/show?rev=[&path=]` - one commit with its unified
-   * diff. `path` is an optional project-relative file filter the engine may
-   * not know yet: when a server rejects the query the call is retried without
-   * it, so the caller can always ask and simply filter the answer itself.
-   */
   async gitShow(projectId: string, rev: string, path?: string | null): Promise<GitShow> {
     const base = `/projects/${encodeURIComponent(projectId)}/git/show?rev=${encodeURIComponent(rev)}`;
     if (!path) {
@@ -1510,16 +1151,10 @@ export class EngineClient {
         `${base}&path=${encodeURIComponent(path)}`,
       );
     } catch {
-      // Older engine (or a proxy rejecting the extra query): ignore `path`.
       return this.request<GitShow>('GET', base);
     }
   }
 
-  /**
-   * `GET /projects/{id}/git/file/diff?path=&rev=` - per-file hunks for the
-   * explorer gutter. Falls back to `gitStatus` (whole file marked modified)
-   * when the engine has no such route yet, so the client still compiles.
-   */
   async gitFileDiff(projectId: string, path: string, rev?: string): Promise<FileDiffHunk[]> {
     const q = `path=${encodeURIComponent(path)}` + (rev ? `&rev=${encodeURIComponent(rev)}` : '');
     try {
@@ -1530,7 +1165,6 @@ export class EngineClient {
       if (Array.isArray(res)) return res;
       return res?.hunks ?? [];
     } catch {
-      // Fallback: simplified gutter - mark the file modified if git status lists it.
       try {
         const st = await this.gitStatus(projectId);
         const hit = (st.files ?? []).some((f) => f.path === path);
@@ -1542,11 +1176,6 @@ export class EngineClient {
     }
   }
 
-  /**
-   * `GET /projects/{id}/git/file/blame?path=&rev=` - per-line authorship
-   * (`git blame --line-porcelain`). Throws when the engine has no such route
-   * yet, so callers can fall back to the client-side best-effort blame.
-   */
   async gitFileBlame(projectId: string, path: string, rev?: string): Promise<BlameLine[]> {
     const q = `path=${encodeURIComponent(path)}` + (rev ? `&rev=${encodeURIComponent(rev)}` : '');
     const res = await this.request<FileBlameResponse | { lines?: BlameLine[] } | BlameLine[]>(
@@ -1557,11 +1186,6 @@ export class EngineClient {
     return res?.lines ?? [];
   }
 
-  /**
-   * `GET /projects/{id}/git/file/content?path=&rev=` - file text at a
-   * revision (default HEAD). The engine parallel change adds this endpoint;
-   * `exists` may be absent on older engines, so it is optional here.
-   */
   async gitFileContent(
     projectId: string,
     path: string,
@@ -1575,12 +1199,6 @@ export class EngineClient {
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Git panel (write ops): every call answers `{ok:true}` unless stated and
-  // makes the engine publish `git.changed`, which the panel listens to.
-  // ---------------------------------------------------------------------------
-
-  /** `POST /projects/{id}/git/stage` `{paths}` -> `git add`. */
   gitStage(projectId: string, paths: readonly string[]): Promise<{ ok: boolean }> {
     return this.request<{ ok: boolean }>(
       'POST',
@@ -1589,7 +1207,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/unstage` `{paths}` -> `git reset -- <paths>`. */
   gitUnstage(projectId: string, paths: readonly string[]): Promise<{ ok: boolean }> {
     return this.request<{ ok: boolean }>(
       'POST',
@@ -1598,7 +1215,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/commit` `{message, amend?}` -> `{hash}`. */
   gitCommit(projectId: string, message: string, amend = false): Promise<GitCommitResponse> {
     return this.request<GitCommitResponse>(
       'POST',
@@ -1607,7 +1223,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/reset` `{mode, rev, confirm?}`; `hard` needs `confirm`. */
   gitReset(
     projectId: string,
     mode: GitResetMode,
@@ -1621,7 +1236,6 @@ export class EngineClient {
     );
   }
 
-  /** `GET /projects/{id}/git/stash` -> stash entries, newest first. */
   gitStashList(projectId: string): Promise<GitStashListResponse> {
     return this.request<GitStashListResponse>(
       'GET',
@@ -1629,7 +1243,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/stash/push` `{message?}`. */
   gitStashPush(projectId: string, message?: string): Promise<{ ok: boolean }> {
     const body = message ? { message } : {};
     return this.request<{ ok: boolean }>(
@@ -1639,7 +1252,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/stash/{pop|apply|drop}` `{index}`. */
   gitStashAction(
     projectId: string,
     action: 'pop' | 'apply' | 'drop',
@@ -1652,7 +1264,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/checkout` `{target, force?, confirm?}`. */
   gitCheckout(
     projectId: string,
     target: string,
@@ -1673,7 +1284,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/branch` `{name, base?}`. */
   gitBranchCreate(
     projectId: string,
     name: string,
@@ -1686,7 +1296,6 @@ export class EngineClient {
     );
   }
 
-  /** `DELETE /projects/{id}/git/branch?name=&force=&confirm=`; `force` needs `confirm`. */
   gitBranchDelete(
     projectId: string,
     name: string,
@@ -1706,7 +1315,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/branch/rename` `{from, to}`. */
   gitBranchRename(
     projectId: string,
     from: string,
@@ -1719,7 +1327,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/cherry-pick` `{rev}`. */
   gitCherryPick(projectId: string, rev: string): Promise<{ ok: boolean }> {
     return this.request<{ ok: boolean }>(
       'POST',
@@ -1728,7 +1335,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/cherry-pick/abort` `{}`. */
   gitCherryPickAbort(projectId: string): Promise<{ ok: boolean }> {
     return this.request<{ ok: boolean }>(
       'POST',
@@ -1737,7 +1343,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/cherry-pick/continue` `{}`. */
   gitCherryPickContinue(projectId: string): Promise<{ ok: boolean }> {
     return this.request<{ ok: boolean }>(
       'POST',
@@ -1746,7 +1351,6 @@ export class EngineClient {
     );
   }
 
-  /** `GET /projects/{id}/git/conflicts` -> unresolved merge paths. */
   gitConflicts(projectId: string): Promise<GitConflictsResponse> {
     return this.request<GitConflictsResponse>(
       'GET',
@@ -1754,7 +1358,6 @@ export class EngineClient {
     );
   }
 
-  /** `GET /projects/{id}/git/remotes` -> remotes with their fetch URL. */
   gitRemotes(projectId: string): Promise<GitRemotesResponse> {
     return this.request<GitRemotesResponse>(
       'GET',
@@ -1762,7 +1365,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/remotes/set-url` `{remote, url}`. */
   gitSetRemoteUrl(
     projectId: string,
     remote: string,
@@ -1775,7 +1377,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/sync/fetch` `{remote}`. */
   gitSyncFetch(projectId: string, remote: string): Promise<{ ok: boolean }> {
     return this.request<{ ok: boolean }>(
       'POST',
@@ -1784,7 +1385,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/sync/pull` `{remote, refspec?}`. */
   gitSyncPull(
     projectId: string,
     remote: string,
@@ -1797,7 +1397,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/sync/push` `{remote, refspec}`. */
   gitSyncPush(
     projectId: string,
     remote: string,
@@ -1810,7 +1409,6 @@ export class EngineClient {
     );
   }
 
-  /** `GET /projects/{id}/git/config?key=` -> the value, `null` when unset. */
   gitConfigGet(projectId: string, key: string): Promise<GitConfigResponse> {
     return this.request<GitConfigResponse>(
       'GET',
@@ -1818,10 +1416,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `POST /projects/{id}/git/config` `{key, value, scope, confirm?}`. A
-   * `global` write needs `confirm: true` (the engine rejects it otherwise).
-   */
   gitConfigSet(
     projectId: string,
     key: string,
@@ -1840,11 +1434,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `POST /git/clone` `{source, dest, branch?}` - clones into `dest` and
-   * registers it as a project. Not project-scoped: the new project does not
-   * exist yet when the call is made.
-   */
   gitClone(source: string, dest: string, branch?: string | null): Promise<GitCloneResponse> {
     return this.request<GitCloneResponse>(
       'POST',
@@ -1853,7 +1442,6 @@ export class EngineClient {
     );
   }
 
-  /** `GET /projects/{id}/git/tools` -> which of git / gh / glab exist on the host. */
   gitTools(projectId: string): Promise<GitToolsResponse> {
     return this.request<GitToolsResponse>(
       'GET',
@@ -1861,7 +1449,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /projects/{id}/git/forge` `{tool, args}` -> the CLI's output. */
   gitForge(
     projectId: string,
     tool: 'gh' | 'glab',
@@ -1874,20 +1461,12 @@ export class EngineClient {
     );
   }
 
-  /**
-   * List the subdirectories of `path`, or the host's roots when `path` is
-   * omitted. Directory names only - this endpoint never returns file contents.
-   */
   browseDirectory(path?: string | null, showHidden = false): Promise<FsBrowseResponse> {
     const query =
       (path ? `path=${encodeURIComponent(path)}&` : '') +
       `show_hidden=${showHidden ? 'true' : 'false'}`;
     return this.request<FsBrowseResponse>('GET', `/fs/browse?${query}`);
   }
-
-  // ---------------------------------------------------------------------------
-  // M6: debug log
-  // ---------------------------------------------------------------------------
 
   debugLog(): Promise<DebugLogResponse> {
     return this.request<DebugLogResponse>('GET', '/debug/log');
@@ -1897,11 +1476,6 @@ export class EngineClient {
     return this.request<{ ok: boolean }>('DELETE', '/debug/log');
   }
 
-  // ---------------------------------------------------------------------------
-  // F7-5: usage statistics
-  // ---------------------------------------------------------------------------
-
-  /** `GET /stats` - aggregates over every persisted session (all projects when `directory` is omitted). */
   stats(query: StatsQuery = {}): Promise<StatsResponse> {
     const params = new URLSearchParams();
     if (query.directory) {
@@ -1917,10 +1491,6 @@ export class EngineClient {
     return this.request<StatsResponse>('GET', qs ? `/stats?${qs}` : '/stats');
   }
 
-  // ---------------------------------------------------------------------------
-  // M5: terminal (PTY)
-  // ---------------------------------------------------------------------------
-
   createPty(directory: string, cols?: number, rows?: number): Promise<CreatePtyResponse> {
     return this.request<CreatePtyResponse>('POST', '/pty', {
       ...(directory ? { directory } : {}),
@@ -1933,7 +1503,6 @@ export class EngineClient {
     return this.request<PtyListResponse>('GET', '/pty').then((d) => d.ptys);
   }
 
-  /** One-time, short-lived connect ticket for a terminal session. */
   async getTicket(ptyId: string): Promise<string> {
     const res = await this.request<PtyTicketResponse>(
       'POST',
@@ -1942,11 +1511,6 @@ export class EngineClient {
     return res.ticket;
   }
 
-  /**
-   * Absolute WebSocket URL of a terminal connect endpoint, including the
-   * one-time `?ticket=`. Browsers cannot set custom headers on a WS upgrade,
-   * hence the ticket in the query string.
-   */
   async ptyWebSocketUrl(ptyId: string): Promise<string> {
     const conn = this.requireConnection();
     const ticket = await this.getTicket(ptyId);
@@ -1954,11 +1518,6 @@ export class EngineClient {
     return `${wsBase}/pty/${encodeURIComponent(ptyId)}/connect?ticket=${encodeURIComponent(ticket)}`;
   }
 
-  // ---------------------------------------------------------------------------
-  // F9-14: background process registry
-  // ---------------------------------------------------------------------------
-
-  /** `GET /session/{id}/processes` -> processes of the session and its descendants. */
   sessionProcesses(sessionId: string): Promise<ProcessInfo[]> {
     return this.request<SessionProcessesResponse>(
       'GET',
@@ -1966,7 +1525,6 @@ export class EngineClient {
     ).then((d) => d.processes ?? []);
   }
 
-  /** `GET /processes/{id}/log?tail=<bytes>` -> the (tail of the) log file. */
   processLog(id: string, tail?: number): Promise<ProcessLogResponse> {
     const query = tail !== undefined ? `?tail=${encodeURIComponent(String(tail))}` : '';
     return this.request<ProcessLogResponse>(
@@ -1975,16 +1533,10 @@ export class EngineClient {
     );
   }
 
-  /** `POST /processes/{id}/kill` -> the process row after the kill (whole tree). */
   killProcess(id: string): Promise<ProcessInfo> {
     return this.request<ProcessInfo>('POST', `/processes/${encodeURIComponent(id)}/kill`);
   }
 
-  // ---------------------------------------------------------------------------
-  // Batch (OpenRouter Batch API, async bulk jobs)
-  // ---------------------------------------------------------------------------
-
-  /** `POST /session/{id}/batch` -> `{ batchID }`. */
   submitBatch(
     sessionId: string,
     body: { directory: string; model: string; items: { messages: unknown[] }[] },
@@ -1996,7 +1548,6 @@ export class EngineClient {
     );
   }
 
-  /** `GET /session/{id}/batches?directory=` -> batches of the session. */
   sessionBatches(sessionId: string, directory: string): Promise<BatchRecord[]> {
     return this.request<{ batches: BatchRecord[] }>(
       'GET',
@@ -2004,7 +1555,6 @@ export class EngineClient {
     ).then((d) => d.batches ?? []);
   }
 
-  /** `GET /batch/{id}?directory=` -> one batch record. */
   getBatch(id: string, directory: string): Promise<BatchRecord> {
     return this.request<BatchRecord>(
       'GET',
@@ -2012,7 +1562,6 @@ export class EngineClient {
     );
   }
 
-  /** `POST /batch/{id}/cancel?directory=` -> `{ cancelled }`. */
   cancelBatch(id: string, directory: string): Promise<{ cancelled: boolean }> {
     return this.request<{ cancelled: boolean }>(
       'POST',
@@ -2020,25 +1569,18 @@ export class EngineClient {
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // Xdebug (DBGp) - see engine routes/xdebug.rs
-  // ---------------------------------------------------------------------------
-
   private xdebugPath(path: string, directory: string, extra = ''): string {
     return `/xdebug${path}?directory=${encodeURIComponent(directory)}${extra}`;
   }
 
-  /** `GET /xdebug/status` -> listener, tunnels, sessions and breakpoints. */
   xdebugStatus(directory: string): Promise<XdebugStatus> {
     return this.request<XdebugStatus>('GET', this.xdebugPath('/status', directory));
   }
 
-  /** `POST /xdebug/listen` `{ enabled }` -> status after the change. */
   xdebugListen(directory: string, enabled: boolean): Promise<XdebugStatus> {
     return this.request<XdebugStatus>('POST', this.xdebugPath('/listen', directory), { enabled });
   }
 
-  /** `POST /xdebug/run` -> start a debugged request (`url`) or CLI `command` in the background. */
   xdebugRun(
     directory: string,
     spec: { url?: string; command?: string; method?: string; body?: string },
@@ -2063,7 +1605,6 @@ export class EngineClient {
     });
   }
 
-  /** `POST /xdebug/breakpoints/toggle` -> the new breakpoint, or `null` when removed. */
   xdebugToggleBreakpoint(
     directory: string,
     file: string,
@@ -2099,7 +1640,6 @@ export class EngineClient {
     return this.request<{ ok: boolean }>('DELETE', this.xdebugPath('/breakpoints', directory));
   }
 
-  /** `POST /xdebug/sessions/clear` -> forget ended sessions. */
   xdebugClearSessions(directory: string): Promise<XdebugStatus> {
     return this.request<XdebugStatus>('POST', this.xdebugPath('/sessions/clear', directory));
   }
@@ -2134,7 +1674,6 @@ export class EngineClient {
     );
   }
 
-  /** `GET .../property?name=` -> one property with its children (one page). */
   xdebugProperty(
     directory: string,
     session: string,
@@ -2161,7 +1700,6 @@ export class EngineClient {
     );
   }
 
-  /** Resume / step / stop / detach a session. */
   xdebugAction(
     directory: string,
     session: string,
@@ -2173,15 +1711,6 @@ export class EngineClient {
     );
   }
 
-  // ---------------------------------------------------------------------------
-  // PR1 host: session sharing
-  // ---------------------------------------------------------------------------
-
-  /**
-   * `POST /session/{id}/share` -> create an invite for that session.
-   * `ttlMinutes` 0/absent = no expiry; `requireApproval` makes every guest
-   * join wait for the host's decision.
-   */
   createShare(
     directory: string,
     session: string,
@@ -2197,7 +1726,6 @@ export class EngineClient {
       if (parsed) {
         return parsed;
       }
-      // Some engines wrap the invite in `{ invite: {...} }`.
       const wrapped = parseShareInvite((reply as Record<string, unknown> | null)?.['invite']);
       if (wrapped) {
         return wrapped;
@@ -2206,10 +1734,6 @@ export class EngineClient {
     });
   }
 
-  /**
-   * `GET /session/{id}/share` -> invites, guests and tunnel state of the
-   * session. Tolerates snake_case and a wrapped `{ share: {...} }` reply.
-   */
   async listShare(directory: string, session: string): Promise<ShareStatusResponse> {
     const query = directory ? `?directory=${encodeURIComponent(directory)}` : '';
     const reply = await this.request<unknown>(
@@ -2219,17 +1743,14 @@ export class EngineClient {
     return normalizeShareStatus(reply);
   }
 
-  /** `DELETE /share/{invite}` -> revoke one invite. */
   revokeInvite(directory: string, invite: string): Promise<void> {
     return this.request<void>('DELETE', this.sharePath(`/share/${encodeURIComponent(invite)}`, directory));
   }
 
-  /** `GET /share/{invite}/qr.svg` -> an authenticated URL for the QR `<img>`. */
   shareQrUrl(directory: string, invite: string): string {
     return this.authenticatedUrl(this.sharePath(`/share/${encodeURIComponent(invite)}/qr.svg`, directory));
   }
 
-  /** `POST /share/join/{request}/decide` -> approve or reject a join request. */
   decideJoin(
     directory: string,
     requestID: string,
@@ -2243,12 +1764,10 @@ export class EngineClient {
     );
   }
 
-  /** `DELETE /share/guest/{id}` -> kick a guest off the shared session. */
   kickGuest(directory: string, guest: string): Promise<void> {
     return this.request<void>('DELETE', this.sharePath(`/share/guest/${encodeURIComponent(guest)}`, directory));
   }
 
-  /** `PATCH /share/guest/{id}` with `{ role }` -> change a guest's role. */
   updateGuestRole(
     directory: string,
     guest: string,
@@ -2261,10 +1780,6 @@ export class EngineClient {
     ).then((reply) => parseShareGuest(reply));
   }
 
-  /**
-   * `GET /share/probe` -> is sharing usable here (config on + tunnel binary)
-   * and which public URL the host would hand out.
-   */
   async probeShare(directory: string): Promise<ShareProbeResponse> {
     const reply = await this.request<unknown>(
       'GET',
@@ -2298,28 +1813,19 @@ export class EngineClient {
     };
   }
 
-  // --- guest side: sessions joined on another Bebok (`/share/remote/*`) ---
-
-  /** `POST /share/remote/join` -> redeem a join link (`.../j/<id>#<token>`). */
   joinRemoteShare(link: string, nick: string): Promise<RemoteShare> {
     return this.request<RemoteShare>('POST', '/share/remote/join', { link, nick });
   }
 
-  /** `GET /share/remote` -> sessions joined as a guest (engine memory only). */
   async listRemoteShares(): Promise<RemoteShare[]> {
     const reply = await this.request<{ sessions?: RemoteShare[] }>('GET', '/share/remote');
     return Array.isArray(reply?.sessions) ? reply.sessions : [];
   }
 
-  /**
-   * `GET /share/remote/{id}` -> one joined session; `collab` is refreshed
-   * from the host on every call.
-   */
   getRemoteShare(id: string): Promise<RemoteShare> {
     return this.request<RemoteShare>('GET', `/share/remote/${encodeURIComponent(id)}`);
   }
 
-  /** `GET /share/remote/{id}/messages` -> the host transcript. */
   async remoteShareMessages(id: string): Promise<RemoteShareMessage[]> {
     const reply = await this.request<{ messages?: RemoteShareMessage[] }>(
       'GET',
@@ -2328,10 +1834,6 @@ export class EngineClient {
     return Array.isArray(reply?.messages) ? reply.messages : [];
   }
 
-  /**
-   * `POST /share/remote/{id}/prompt` -> post a prompt into the host session;
-   * the reply is produced by the local model and streamed over there.
-   */
   promptRemoteShare(id: string, text: string, directory: string, model?: string): Promise<unknown> {
     return this.request<unknown>('POST', `/share/remote/${encodeURIComponent(id)}/prompt`, {
       text,
@@ -2340,27 +1842,18 @@ export class EngineClient {
     });
   }
 
-  /** `DELETE /share/remote/{id}` -> forget a joined session. */
   leaveRemoteShare(id: string): Promise<unknown> {
     return this.request<unknown>('DELETE', `/share/remote/${encodeURIComponent(id)}`);
   }
 
-  /**
-   * One collaboration call (locks, chat, presence, conflicts) on the host
-   * routes or, for a joined session, through the engine's
-   * `/share/remote/{id}/collab/*` proxy. `path` is the full engine path; see
-   * `core/collab.store.ts` for the mapping. Throws on non-2xx (404 = off).
-   */
   collabRequest<T>(method: string, path: string, body?: unknown): Promise<T> {
     return this.request<T>(method, path, body);
   }
 
-  /** Absolute URL of the proxied host SSE stream (read with `authFetch`). */
   remoteShareEventUrl(id: string): string {
     return `${this.requireConnection().baseUrl}/share/remote/${encodeURIComponent(id)}/event`;
   }
 
-  /** Add `?directory=` to a share route (the engine resolves the instance by it). */
   private sharePath(path: string, directory: string): string {
     if (!directory) {
       return path;
@@ -2369,7 +1862,6 @@ export class EngineClient {
     return `${path}${sep}directory=${encodeURIComponent(directory)}`;
   }
 
-  /** Append the capability token to an engine URL the browser loads directly. */
   private authenticatedUrl(path: string): string {
     const conn = this.connection();
     if (!conn) {
@@ -2379,10 +1871,6 @@ export class EngineClient {
     const sep = path.includes('?') ? '&' : '?';
     return `${conn.baseUrl}${path}${token ? `${sep}token=${encodeURIComponent(token)}` : ''}`;
   }
-
-  // ---------------------------------------------------------------------------
-  // helpers
-  // ---------------------------------------------------------------------------
 
   private requireConnection(): EngineConnection {
     const conn = this.connection();
@@ -2409,7 +1897,6 @@ export class EngineClient {
       try {
         detail = (await res.text()).trim();
       } catch {
-        /* keep status only */
       }
       throw new Error(`engine ${method} ${path} -> ${res.status}${detail ? `: ${detail}` : ''}`);
     }
@@ -2419,9 +1906,6 @@ export class EngineClient {
     return (await res.json()) as T;
   }
 
-  /**
-   * `GET /schedules?directory=` -> list of scheduled tasks (plain array).
-   */
   listSchedules(directory: string): Promise<ScheduleTask[]> {
     return this.request<ScheduleTask[]>(
       'GET',
@@ -2429,16 +1913,10 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `POST /schedules` with body {directory, ...task} -> create a new schedule.
-   */
   createSchedule(task: Partial<ScheduleTask>): Promise<ScheduleTask> {
     return this.request<ScheduleTask>('POST', '/schedules', task);
   }
 
-  /**
-   * `PATCH /schedules/{id}` with body {name?, enabled?, prompt?} -> update a schedule.
-   */
   patchSchedule(id: string, body: { name?: string; enabled?: boolean; prompt?: string }): Promise<ScheduleTask> {
     return this.request<ScheduleTask>(
       'PATCH',
@@ -2447,9 +1925,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `POST /schedules/{id}/run` -> run a schedule now.
-   */
   runSchedule(id: string): Promise<ScheduleTask> {
     return this.request<ScheduleTask>(
       'POST',
@@ -2457,9 +1932,6 @@ export class EngineClient {
     );
   }
 
-  /**
-   * `DELETE /schedules/{id}` -> delete a schedule.
-   */
   deleteSchedule(id: string): Promise<void> {
     return this.request<void>(
       'DELETE',
@@ -2468,12 +1940,6 @@ export class EngineClient {
   }
 }
 
-/**
- * `GET /tools/list` / `PUT /tools/config` reply -> typed rows. Accepts either
- * a `{ tools: [...] }` wrapper or a bare array, and tolerates snake_case
- * fields from a Rust serializer (`is_read_only`), so a small engine/DTO
- * casing mismatch cannot blank the Tools tab.
- */
 function normalizeTools(reply: ToolListResponse | ResolvedTool[] | null | undefined): ResolvedTool[] {
   const raw = Array.isArray(reply) ? reply : (reply?.tools ?? []);
   return raw.map((entry) => {
@@ -2493,11 +1959,7 @@ function normalizeTools(reply: ToolListResponse | ResolvedTool[] | null | undefi
   });
 }
 
-/**
- * Tolerant `ShareStatusResponse` normaliser: accepts `{ invites, guests,
- * tunnel: { state, url } }`, snake_case keys and a `{ share: {...} }` wrapper,
- * so an engine/DTO casing mismatch cannot blank the share dialog.
- */
+/** Tolerant `ShareStatusResponse` normaliser: accepts `{ invites, guests, */
 export function normalizeShareStatus(reply: unknown): ShareStatusResponse {
   const outer = (reply && typeof reply === 'object' ? reply : {}) as Record<string, unknown>;
   const inner =
@@ -2537,11 +1999,7 @@ export function normalizeShareStatus(reply: unknown): ShareStatusResponse {
   };
 }
 
-/**
- * True when an engine error means "no such route" (404/405) — the signal to
- * use the `PUT /config` fallback for the MCP CRUD endpoints the engine does
- * not expose yet. `request()` embeds the status in the message text.
- */
+/** True when an engine error means "no such route" (404/405) — the signal to */
 export function isMissingEndpoint(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return /-> (404|405)\b/.test(msg);

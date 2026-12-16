@@ -1,16 +1,3 @@
-/**
- * Stats store (F7-5).
- *
- * Owns the two filters of the Stats screen (project: all / current, range:
- * 7d / 30d / all), the `GET /stats` request they map to, and the derived
- * view models (summary tiles, daily bars). Table sorting is a pure helper
- * (`sortRows`) shared by every breakdown table so it can be unit-tested
- * without a component.
- *
- * The engine does the heavy lifting (one disk scan cached across requests);
- * this store only re-fetches when a filter changes, when the user asks, or
- * when a turn finishes (end-of-turn `session.updated`).
- */
 
 import { Injectable, computed, inject, signal } from '@angular/core';
 
@@ -38,12 +25,7 @@ export function rangeFrom(range: RangeScope, now: number): number | null {
   return days === null ? null : now - days * DAY_MS;
 }
 
-/**
- * Sort rows by one column. Numbers sort numerically, strings case-insensitively;
- * unknown values (null cost, empty label) sink to the bottom regardless of
- * direction.
- * Stable: equal keys keep their incoming order. Never mutates `rows`.
- */
+/** Sort rows by one column. Numbers sort numerically, strings case-insensitively; */
 export function sortRows<T extends object>(
   rows: readonly T[],
   sort: SortState<keyof T & string> | null,
@@ -59,7 +41,6 @@ export function sortRows<T extends object>(
       const bv = b.row[sort.key] as unknown;
       const an = av === null || av === undefined || av === '';
       const bn = bv === null || bv === undefined || bv === '';
-      // Unknown values (null cost, empty label) sink to the bottom in both directions.
       if (an !== bn) {
         return an ? 1 : -1;
       }
@@ -91,10 +72,8 @@ function compareValues(a: unknown, b: unknown): number {
 /** One bar of the daily chart. */
 export interface DayBar {
   day: string;
-  /** `9/10` style short label. */
   label: string;
   total: number;
-  /** Segment heights as a percentage of the tallest bar. */
   inPct: number;
   outPct: number;
   cachePct: number;
@@ -139,9 +118,7 @@ export class StatsStore {
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
 
-  /** Directory the "current" scope resolves to (null = no project open). */
   readonly currentDirectory = computed(() => this.project.directory());
-  /** True when "current" is selected but nothing is open: the request falls back to all projects. */
   readonly scopeFallback = computed(() => this.scope() === 'current' && !this.currentDirectory());
 
   readonly totals = computed(() => this.data()?.totals ?? null);
@@ -167,7 +144,6 @@ export class StatsStore {
     }
   }
 
-  /** The query the current filters map to (exposed for specs). */
   query(now = Date.now()): { directory: string | null; from: number | null } {
     const directory = this.scope() === 'current' ? this.currentDirectory() : null;
     return { directory, from: rangeFrom(this.range(), now) };

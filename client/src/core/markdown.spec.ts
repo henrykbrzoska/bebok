@@ -1,9 +1,3 @@
-/**
- * E2E-B1/B4: the chat markdown renderer must HTML-escape model text before
- * applying any markup (raw `<main>` / `<script>` from the model must never
- * reach the DOM), while fenced code keeps its syntax highlighting, and ATX
- * headings render as real heading elements.
- */
 
 import { preloadLanguage } from '../ui/code-highlight/code-highlight';
 import { renderMarkdown } from './markdown';
@@ -22,8 +16,6 @@ describe('renderMarkdown', () => {
   });
 
   it('escapes tags inside inline code and list items', () => {
-    // F8-3: none of these classify as anything special, so they keep the
-    // plain fallback chip (`class="ic"`, no kind modifier).
     const html = renderMarkdown('- uses a real `<main>`, `<header>`\n- and `<nav>`');
     expect(html).toContain('<ul><li>uses a real <code class="ic">&lt;main&gt;</code>, <code class="ic">&lt;header&gt;</code></li>');
     expect(html).toContain('<li>and <code class="ic">&lt;nav&gt;</code></li></ul>');
@@ -53,8 +45,6 @@ describe('renderMarkdown', () => {
     const html = renderMarkdown('```ts\nconst a = <b>1</b>;\n```');
     expect(html).toContain('<pre><code class="hljs language-typescript">');
     expect(html).not.toContain('<b>1</b>');
-    // Once the `xml` grammar is registered (by any earlier spec), TypeScript
-    // tokenizes `<b>` as embedded markup; compare the text between the spans.
     expect(html.replace(/<\/?span[^>]*>/g, '')).toContain('&lt;b&gt;1&lt;/b&gt;');
     expect(html).toContain('hljs-keyword');
   });

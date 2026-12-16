@@ -1,11 +1,3 @@
-//! Agent presets: pure configuration (name, prompt, tool whitelist,
-//! permission overrides, model override). Agents are presets, not code.
-//!
-//! The five built-ins (SPEC §3.3 + orchestrator) live here as prompt data.
-//! This is the future seam for config/plugin editable prompts (Task 2):
-//! overrides replace `Agent.prompt` before `request.rs` assembles the
-//! provider request; the turn loop never hard-codes prompt text.
-
 use std::path::{Path, PathBuf};
 
 use crate::permission::{Action, Rule};
@@ -214,12 +206,8 @@ in one line that delegation tools were unavailable so you proceeded solo.
 
 /// Sentence that replaces the delegation paragraphs for a CLI transport that
 /// does not mount Bebok's tools. With the MCP bridge those tools are forwarded
-/// into the live session, so the paragraphs stay. Without it `request.rs`
-/// withholds them (`delegation_owner` is false) and the preset must not
-/// describe them.
 pub const CLI_SOLO_NOTE: &str = "You work alone in this CLI session: delegation tools (task/fleet) are not available; do the work directly with your own tools.";
 
-/// Section headers that open a delegation paragraph in the orchestrator / hub presets.
 const DELEGATION_HEADERS: &[&str] = &[
     "Delegation:",
     "Parallel fleet:",
@@ -229,7 +217,6 @@ const DELEGATION_HEADERS: &[&str] = &[
     "Parity guard:",
 ];
 
-/// Backticked tool / policy references that only make sense with delegation on.
 const DELEGATION_MARKERS: &[&str] = &[
     "`task`",
     "`task_",
@@ -240,8 +227,6 @@ const DELEGATION_MARKERS: &[&str] = &[
     "`mcp__bebok__fleet",
 ];
 
-/// Exact phrasing inside the hub / orchestrator presets that would dangle once
-/// their delegation paragraph is removed, rewritten before paragraph filtering.
 const CLI_PHRASE_REWRITES: &[(&str, &str)] = &[
     (
         " When the user asks for\ncoding work in a project, delegate to the `code` preset via a `task` call.",
@@ -258,11 +243,6 @@ const CLI_PHRASE_REWRITES: &[(&str, &str)] = &[
 ];
 
 /// Removes delegation instructions from a preset prompt for CLI transports.
-///
-/// Paragraphs (split on blank lines) that open with a delegation section header
-/// or mention a delegation tool / `Fleet:` line are dropped; when anything was
-/// dropped, [`CLI_SOLO_NOTE`] is appended once. Prompts without delegation text
-/// are returned unchanged, and the function is idempotent.
 pub fn strip_delegation_for_cli(prompt: &str) -> String {
     let mut text = prompt.to_string();
     for (from, to) in CLI_PHRASE_REWRITES {
@@ -296,18 +276,11 @@ pub fn strip_delegation_for_cli(prompt: &str) -> String {
 pub struct Agent {
     pub name: String,
     pub prompt: String,
-    /// Human-readable description (shown in the GUI).
     pub description: Option<String>,
-    /// Whitelist of tool names; empty means all registered tools. MCP tools
-    /// are matched by their `mcp__<server>__` prefix.
     pub tools: Vec<String>,
-    /// Permission overrides, evaluated before project/global rules (SPEC §3.5).
     pub permissions: Vec<Rule>,
-    /// `provider/model` override (frontmatter `model`).
     pub model: Option<String>,
-    /// True for built-in presets, false for file-based ones.
     pub builtin: bool,
-    /// Source file for file-based presets.
     pub source: Option<PathBuf>,
 }
 
@@ -542,7 +515,6 @@ impl Agent {
         }
     }
 
-    /// The six built-in presets (SPEC §3.5 + orchestrator).
     pub fn builtins() -> Vec<Agent> {
         vec![
             Self::code(),
@@ -554,15 +526,6 @@ impl Agent {
         ]
     }
 
-    /// Whether a CLI provider running this preset may modify files.
-    ///
-    /// A CLI's edits bypass Bebok's permission engine and change tracking, so
-    /// this is opt-in per preset, not per provider: presets whose own rules
-    /// do not deny `write_file(*)`/`edit_file(*)` return `Some(true)`,
-    /// read-only presets (`ask`/`plan`/`hub`) return `Some(false)`.
-    /// File-based presets are judged by their own `permissions` frontmatter
-    /// the same way. Without this a `code` turn would run the CLI in `plan`
-    /// mode, and an `ask` turn could mutate the tree.
     pub fn cli_allow_write(&self) -> Option<bool> {
         if !self.builtin {
             return Some(Self::preset_allows_write(&self.permissions));
@@ -574,11 +537,6 @@ impl Agent {
         }
     }
 
-    /// Whether a preset's own permission rules leave file writes allowed.
-    /// Any `deny` rule matching `write_file(*)` or `edit_file(*)` means
-    /// read-only; anything else (allow/ask/no rule) means the CLI may run in
-    /// write mode — the managed profile's hooks still gate every tool call
-    /// through the agent's rules at turn time.
     fn preset_allows_write(rules: &[Rule]) -> bool {
         for rule in rules {
             if rule.action != Action::Deny {
@@ -593,11 +551,6 @@ impl Agent {
         true
     }
 
-    /// Parse an agent preset from a markdown file with frontmatter.
-    ///
-    /// Frontmatter fields: `name`, `prompt`, `description`, `tools`,
-    /// `permissions`, `model`. The body is the prompt when no `prompt` key is
-    /// present.
     pub fn from_file(path: &Path) -> Option<Self> {
         let text = std::fs::read_to_string(path).ok()?;
         let (fm, body) = bebok_skills::frontmatter::parse(&text);
@@ -684,6 +637,12 @@ mod tests {
         );
     }
 
+    // NOTE: orchestrator/hub are never routed through `strip_delegation_for_cli`
+    // anymore — `RequestBuilder` keeps `delegation_owner = true` for
+    // DELEGATING_AGENTS regardless of transport, so the strip only applies to
+    // non-delegating agents (e.g. CODE_PROMPT). These tests pin the strip's
+    // behavior on delegating prompts anyway (it must stay total and
+    // idempotent), but the production path for orchestrator/hub bypasses it.
     #[test]
     fn strip_delegation_removes_orchestrator_tools() {
         let stripped = strip_delegation_for_cli(ORCHESTRATOR_PROMPT);
@@ -720,7 +679,6 @@ mod tests {
     #[test]
     fn ask_permissions_allow_fetch_deny_write() {
         let layer = CompiledLayer::compile(&Agent::ask().permissions);
-        // fetch GET → Allow
         let (pat, action) = layer
             .first_match(&crate::permission::matcher::call_string(
                 "fetch",
@@ -730,7 +688,6 @@ mod tests {
         assert_eq!(pat, "fetch(*)");
         assert_eq!(action, Action::Allow);
 
-        // fetch POST → Allow (same pattern)
         let (pat, action) = layer
             .first_match(&crate::permission::matcher::call_string(
                 "fetch",
@@ -740,7 +697,6 @@ mod tests {
         assert_eq!(pat, "fetch(*)");
         assert_eq!(action, Action::Allow);
 
-        // write_file → Deny
         let (_, action) = layer
             .first_match(&crate::permission::matcher::call_string(
                 "write_file",
