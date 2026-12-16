@@ -1,8 +1,3 @@
-/**
- * F6-4: the "Compact context now" palette action. Only offered while a chat
- * session with enough messages is open; running it compacts that session and
- * navigates to the fork the engine returns.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';

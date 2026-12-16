@@ -1,7 +1,3 @@
-/**
- * F9-5: the toast store keeps a signal list, auto-dismisses after the TTL
- * and drops a toast on demand.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -57,7 +53,6 @@ describe('ToastStore (F9-5)', () => {
     store.show('b');
     store.dismiss(a);
     expect(store.toasts().map((t) => t.text)).toEqual(['b']);
-    // Dismissing an unknown id is a no-op (same array instance).
     const before = store.toasts();
     store.dismiss(999);
     expect(store.toasts()).toBe(before);

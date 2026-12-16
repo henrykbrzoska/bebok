@@ -1,9 +1,3 @@
-/**
- * F7-4: diff-view syntax highlighting. Add/remove line *backgrounds* still
- * come from `line.cls` (`.line.add`/`.line.del`, unchanged CSS) - only the
- * code inside each line is tokenized, and the leading `+`/`-`/` ` marker is
- * kept outside the highlighted span so it never gets a token color.
- */
 
 import { Component, provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -59,10 +53,8 @@ describe('DiffViewComponent syntax highlighting (F7-4)', () => {
 
     expect(addLine.innerHTML.startsWith('+')).toBeTrue();
     expect(delLine.innerHTML.startsWith('-')).toBeTrue();
-    // Tokenized: a `const` keyword span, not just escaped verbatim text.
     expect(addLine.innerHTML).toContain('hljs-keyword');
     expect(delLine.innerHTML).toContain('hljs-keyword');
-    // The line's own text is still intact (marker + code), just wrapped.
     expect(addLine.textContent).toBe('+const value: number = 2;');
     expect(delLine.textContent).toBe('-const old = 1;');
   });
@@ -103,9 +95,7 @@ describe('DiffViewComponent syntax highlighting (F7-4)', () => {
   it('F9-11: keeps a URL in a `// comment` intact under TS highlighting (the // line-comment rule would otherwise split it)', () => {
     const el = render('// see https://example.com/docs for the API', 'src/a.ts');
     const code = el.querySelector('pre.plain code') as HTMLElement;
-    // Still recognized/highlighted as a TS comment...
     expect(code.innerHTML).toContain('hljs-comment');
-    // ...but the URL survived as one link rather than being split at `//`.
     const link = code.querySelector('a') as HTMLAnchorElement;
     expect(link.getAttribute('href')).toBe('https://example.com/docs');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');

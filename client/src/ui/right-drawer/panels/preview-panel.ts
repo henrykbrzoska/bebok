@@ -1,33 +1,3 @@
-/**
- * Right-drawer "Preview" panel (F6-10, reworked in F9-15).
- *
- * Renders whatever file `ExplorerSelectionStore.previewRequest()` last pointed
- * at (set by Explorer's "Open in preview" action, by a `.md` link clicked in
- * chat text - see `explorer.ts` and `text-part.ts` - or by the panel's own
- * "Open file…" picker) through the shared `app-markdown-view` component, with
- * a small in-panel back/forward stack for relative links followed inside the
- * previewed document. File content is fetched with `EngineClient.fsFile` -
- * the same call `explorer.ts` already uses - so there is exactly one
- * file-read path, not two.
- *
- * F9-15 additions (the panel used to be "a file you cannot name, change or
- * refresh"):
- * - header line: file *name* in monospace with the full path as tooltip;
- * - toolbar: back/forward, "Open file…" (compact picker over the project
- *   tree, filtered as you type, previewable text types only), "Open in
- *   Explorer", "Refresh", "Pin";
- * - Pin keeps the current file: while pinned an incoming preview request is
- *   parked as `blockedRequest` and offered with an "Open anyway" action
- *   instead of replacing the document;
- * - a "modified on disk" indicator: while a file is shown and the panel is
- *   visible the content is re-read every `POLL_MS` (there is no fs-watch
- *   event; `/fs/file` has no mtime either) and compared with what was loaded;
- *   a difference shows the badge + a Reload action;
- * - the empty state explains how to fill the panel and carries an inline
- *   "Open file…" button.
- *
- * Read-only by design: editing stays in the full-screen Explorer.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -101,7 +71,6 @@ export function isImagePath(path: string): boolean {
   return IMAGE_EXTENSIONS.includes(path.slice(dot + 1).toLowerCase());
 }
 
-/** Directories never worth walking for the picker even when not gitignored. */
 const SKIP_DIRS: ReadonlySet<string> = new Set([
   '.git',
   'node_modules',
@@ -113,11 +82,9 @@ const SKIP_DIRS: ReadonlySet<string> = new Set([
   '.cache',
 ]);
 
-/** Picker walk limits: the list is a quick chooser, not a full index. */
 const PICKER_MAX_FILES = 1500;
 const PICKER_MAX_DEPTH = 8;
 const PICKER_MAX_RESULTS = 40;
-/** Re-walk the tree when the picker is opened again after this long. */
 const PICKER_CACHE_MS = 30_000;
 /** "Modified on disk" poll period (visible panel with a loaded file only). */
 export const POLL_MS = 5_000;
@@ -139,30 +106,20 @@ export class PreviewPanel {
 
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /** Directory captured at the last "open in preview" request (not the mini
-   *  Explorer's live selection, so idle tree browsing cannot yank the panel
-   *  to a different file mid-read). */
   private readonly activeDirectory = signal<string | null>(null);
-  /** In-panel visited-path stack (not browser history, not a route - F6-10). */
   private readonly history = signal<string[]>([]);
   private readonly historyIndex = signal(-1);
 
   readonly content = signal('');
-  /** Raw base64 image data (when an image file is loaded). */
   readonly imageData = signal<string | null>(null);
-  /** MIME type of the loaded image (e.g. "image/png"). */
   readonly imageMime = signal<string | null>(null);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
 
-  /** F9-15: pin - keep the current document when links would replace it. */
   readonly pinned = signal(false);
-  /** F9-15: the request a pin refused (offered as "Open anyway"). */
   readonly blockedRequest = signal<PreviewRequest | null>(null);
-  /** F9-15: the file on disk differs from what is shown. */
   readonly modified = signal(false);
 
-  /** F9-15: "Open file…" picker state. */
   readonly pickerOpen = signal(false);
   readonly pickerQuery = signal('');
   readonly pickerLoading = signal(false);
@@ -175,17 +132,9 @@ export class PreviewPanel {
 
   readonly currentPath = computed<string | null>(() => this.history()[this.historyIndex()] ?? null);
 
-  /** "Go to line" target of the current document (a `a.rs:23` link, a picker
-   *  query `a.rs:23`); null when the document was opened without one. */
   readonly targetLine = signal<number | null>(null);
   private targetColumn: number | undefined;
-  /** Set when a target arrives; the next render scrolls it into view once. */
   private scrollToTarget = false;
-  /**
-   * The raw view split around the target line, so that one line can be
-   * highlighted without re-rendering the file line by line. Null when there
-   * is no target or the file is shorter than the target.
-   */
   readonly rawParts = computed<{ before: string; hit: string; after: string } | null>(() => {
     const line = this.targetLine();
     const text = this.content();
@@ -204,9 +153,7 @@ export class PreviewPanel {
     const stop = end < 0 ? text.length : end;
     return { before: text.slice(0, start), hit: text.slice(start, stop), after: text.slice(stop) };
   });
-  /** Show the source (not the rendered markdown) when a line was asked for. */
   readonly showRendered = computed(() => this.isMarkdown() && this.targetLine() === null);
-  /** Last path segment - the header shows this, the tooltip the full path. */
   readonly currentName = computed(() => {
     const p = this.currentPath();
     if (!p) {
@@ -230,14 +177,11 @@ export class PreviewPanel {
     }
     return `data:${mime};base64,${data}`;
   });
-  /** Directory the picker/explorer actions apply to: the previewed file's,
-   *  else the project the chat is bound to. */
   readonly directory = computed(
     () => this.activeDirectory() ?? this.selection.directory() ?? this.engine.readLastDirectory(),
   );
 
   readonly pickerResults = computed<string[]>(() => {
-    // `a.rs:23` / `a.rs line 23` filter by the file part only.
     const q = splitLineRef(this.pickerQuery()).path.toLowerCase();
     const files = this.pickerFiles();
     const list = q ? files.filter((f) => fuzzyMatch(f.toLowerCase(), q)) : files;
@@ -262,7 +206,6 @@ export class PreviewPanel {
         this.openRequest(req);
       });
     });
-    // Bring the targeted line into view once per target (not on every poll).
     afterRenderEffect(() => {
       if (!this.rawParts()) {
         return;
@@ -282,8 +225,6 @@ export class PreviewPanel {
     this.destroyRef.onDestroy(() => window.clearInterval(this.pollTimer));
   }
 
-  /** Follow a relative link resolved by `app-markdown-view` (a string from
-   *  older callers, or `{path, line, column}` for `[x](a.rs#L23)`). */
   navigate(link: string | MarkdownLinkTarget): Promise<void> {
     const { path, line, column } = typeof link === 'string' ? { path: link } : link;
     const dir = this.activeDirectory();
@@ -320,12 +261,10 @@ export class PreviewPanel {
     return this.reload();
   }
 
-  /** F9-15: re-read the current file (also clears the modified badge). */
   refresh(): Promise<void> {
     return this.reload();
   }
 
-  /** F9-15: keep/unkeep the current document. */
   togglePin(): void {
     this.pinned.update((p) => !p);
     if (!this.pinned()) {
@@ -333,7 +272,6 @@ export class PreviewPanel {
     }
   }
 
-  /** F9-15: the pin refused a request - open it after all (and unpin). */
   openBlocked(): void {
     const req = this.blockedRequest();
     if (!req) {
@@ -342,7 +280,6 @@ export class PreviewPanel {
     this.pinned.set(false);
     this.blockedRequest.set(null);
     if (req.nonce === -1) {
-      // A relative link inside the document: keep it in the history stack.
       void this.navigate({ path: req.path, line: req.line, column: req.column });
       return;
     }
@@ -353,7 +290,6 @@ export class PreviewPanel {
     this.blockedRequest.set(null);
   }
 
-  /** F9-15: jump to the file in the full-screen Explorer (editing lives there). */
   async openInExplorer(): Promise<void> {
     const dir = this.activeDirectory();
     const path = this.currentPath();
@@ -363,8 +299,6 @@ export class PreviewPanel {
     this.selection.openInExplorer(dir, path, this.targetLine() ?? undefined, this.targetColumn);
     await this.router.navigate(['/explorer'], { queryParams: { directory: dir } });
   }
-
-  // --- F9-15: "Open file…" picker ------------------------------------------
 
   openPicker(): void {
     const dir = this.directory();
@@ -379,7 +313,6 @@ export class PreviewPanel {
     if (this.pickerLoadedFor !== dir || stale) {
       void this.loadPickerFiles(dir);
     }
-    // Focus after the input renders (zoneless: the view updates on the next tick).
     window.setTimeout(() => this.pickerInput()?.nativeElement.focus(), 0);
   }
 
@@ -426,23 +359,17 @@ export class PreviewPanel {
     if (!dir) {
       return;
     }
-    // A deliberate pick always wins over the pin.
     this.pinned.set(false);
     this.blockedRequest.set(null);
-    // Goes through the shared request path so the drawer reveal + history
-    // reset behave exactly like an Explorer "Open in preview" (F9-3).
     const { line, column } = splitLineRef(this.pickerQuery());
     this.selection.openInPreview(dir, path, line, column);
   }
 
-  /** Visible for the spec: the walk that feeds the picker. */
   async loadPickerFiles(dir: string): Promise<void> {
     this.pickerLoading.set(true);
     this.pickerError.set(null);
     const files: string[] = [];
     try {
-      // Breadth-first over `/fs/tree` (lazy, gitignore-aware on the engine
-      // side) with hard caps so a huge repo cannot stall the panel.
       let frontier: { path: string; depth: number }[] = [{ path: '', depth: 0 }];
       while (frontier.length > 0 && files.length < PICKER_MAX_FILES) {
         const next: { path: string; depth: number }[] = [];
@@ -452,7 +379,7 @@ export class PreviewPanel {
           }
           const res = await this.engine.fsTree(dir, node.path || undefined);
           if (this.directory() !== dir) {
-            return; // project switched mid-walk
+            return;
           }
           for (const entry of res.entries) {
             if (entry.is_dir) {
@@ -476,8 +403,6 @@ export class PreviewPanel {
       this.pickerLoading.set(false);
     }
   }
-
-  // --- internals --------------------------------------------------------------
 
   private openRequest(req: PreviewRequest): void {
     this.blockedRequest.set(null);
@@ -517,8 +442,6 @@ export class PreviewPanel {
         this.imageMime.set(null);
       }
     } catch (err) {
-      // Graceful degrade (F6-10 acceptance): a missing or unreadable target
-      // shows a clear message instead of crashing the panel.
       this.content.set('');
       this.imageData.set(null);
       this.imageMime.set(null);
@@ -528,9 +451,6 @@ export class PreviewPanel {
     }
   }
 
-  /** F9-15: compare the file on disk with what is shown (the poll tick;
-   *  public so the spec can drive it without a fake clock). `force` skips
-   *  the visibility gate. */
   async checkModified(force = false): Promise<void> {
     const dir = this.activeDirectory();
     const path = this.currentPath();
@@ -538,7 +458,7 @@ export class PreviewPanel {
       return;
     }
     if (!force && (document.hidden || this.host.nativeElement.getClientRects().length === 0)) {
-      return; // collapsed panel / hidden drawer / background tab: do not poll
+      return;
     }
     try {
       if (isImagePath(path)) {
@@ -553,13 +473,10 @@ export class PreviewPanel {
         }
       }
     } catch {
-      /* transient read error: the next tick retries */
     }
   }
 }
 
-/** Every query character appears in order (subsequence match), or the query
- *  is a plain substring - cheap, good enough for a few hundred paths. */
 function fuzzyMatch(haystack: string, query: string): boolean {
   if (haystack.includes(query)) {
     return true;

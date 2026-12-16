@@ -1,23 +1,3 @@
-/**
- * Right-drawer "Agents" panel (F6-13).
- *
- * Live list of the sub-agents delegated from the open session via the `task`
- * / `fleet` tools. The source of truth is `GET /session/{id}/agents`
- * (F6-12), which merges the engine's in-memory running-task map with the
- * finished child sessions; the panel refetches it on every `task.started` /
- * `task.ended` / `task.aborted` SSE event for the current session (plus when
- * the parent turn settles), so it never polls and never shows a stale
- * "running" row. Clicking a row (anywhere on the card, Enter/Space from the
- * keyboard) opens the read-only transcript overlay (`ui/agent-transcript`);
- * a small secondary "Open session" action on the card navigates to the
- * child's own chat instead (F9-4) - the same target as the underlined task
- * link in the chat transcript.
- *
- * WP-DELEGATION (F8-2): `task.progress` events (<= 1/s per child) patch the
- * matching row in place - last tool, one-line summary, tokens - without a
- * refetch, and a `queued` row (waiting for a `delegation.max_concurrent`
- * slot) is shown as such.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -47,7 +27,6 @@ import { AgentTranscript } from '../../agent-transcript/agent-transcript';
 import { TaskProgressLine } from '../../task-progress-line/task-progress-line';
 import { FleetBar } from './fleet-bar';
 
-/** SSE events that change the answer of `GET /session/{id}/agents`. */
 const REFRESH_EVENTS: ReadonlySet<string> = new Set([
   'task.started',
   'task.ended',
@@ -56,7 +35,6 @@ const REFRESH_EVENTS: ReadonlySet<string> = new Set([
   'fleet.revived',
 ]);
 
-/** Debounce for bursts of events (a `fleet` spawns N children at once). */
 const REFRESH_DEBOUNCE_MS = 150;
 
 const STATUS_LABEL: Record<AgentStatus, MessageKey> = {
@@ -415,10 +393,8 @@ export class AgentsPanel {
 
   readonly agents = signal<AgentEntry[]>([]);
   readonly loading = signal(false);
-  /** Row whose transcript overlay is open. */
   readonly selected = signal<AgentEntry | null>(null);
 
-  /** Ticks every 30 s so the relative "started" labels stay honest. */
   private readonly clock = signal(Date.now());
   private readonly sessionId = computed(() => this.session.meta()?.id ?? null);
   private refreshTimer: number | undefined;
@@ -437,8 +413,6 @@ export class AgentsPanel {
         void this.refresh(id);
       }
     });
-    // A transcript-level reconnect may have swallowed task events. Skip the
-    // initial run: the effect above already fetched for the current session.
     effect(() => {
       const version = this.events.reconnectVersion();
       if (version === this.lastReconnectVersion) {
@@ -465,8 +439,6 @@ export class AgentsPanel {
     this.selected.set(agent);
   }
 
-  /** F9-4: secondary action - go to the child's own chat (what the
-   *  underlined task link in the transcript does). Never opens the overlay. */
   openSession(agent: AgentEntry, event: Event): void {
     event.stopPropagation();
     void this.router.navigate(['/chat', agent.childSessionID]);
@@ -480,12 +452,10 @@ export class AgentsPanel {
     return this.t(STATUS_LABEL[status] ?? 'agents.unknown');
   }
 
-  /** Status of the selected row, tracked live so the overlay header updates. */
   liveStatus(childId: string): AgentStatus {
     return this.agents().find((a) => a.childSessionID === childId)?.status ?? 'unknown';
   }
 
-  /** WP-DELEGATION: progress of the selected row, tracked live. */
   liveProgress(childId: string): TaskProgress | null {
     return this.agents().find((a) => a.childSessionID === childId)?.progress ?? null;
   }
@@ -507,7 +477,6 @@ export class AgentsPanel {
     return value.toLocaleString();
   }
 
-  /** "3 minutes ago" in the UI language (`Intl.RelativeTimeFormat`). */
   relative(startedAt: number): string {
     const now = this.clock();
     const seconds = Math.round((startedAt - now) / 1000);
@@ -525,7 +494,6 @@ export class AgentsPanel {
     }
   }
 
-  /** Compact wall-clock duration: `12s`, `3m 05s`, `1h 02m`. */
   duration(startedAt: number, endedAt: number): string {
     const total = Math.max(0, Math.round((endedAt - startedAt) / 1000));
     if (total < 60) {
@@ -553,13 +521,11 @@ export class AgentsPanel {
       return;
     }
     if (ev.type === 'session.updated' && ev.properties?.['running'] !== false) {
-      // Only the "turn settled" edge matters for this panel.
       return;
     }
     this.scheduleRefresh();
   }
 
-  /** WP-DELEGATION: patch one running row from a `task.progress` event. */
   applyProgress(p: TaskProgressEvent | undefined): void {
     if (!p || !p.taskID) {
       return;
@@ -589,7 +555,6 @@ export class AgentsPanel {
       return out;
     });
     if (!found) {
-      // A child we have not fetched yet (the event raced the refetch).
       this.scheduleRefresh();
       return;
     }
@@ -619,7 +584,6 @@ export class AgentsPanel {
     this.loading.set(true);
     try {
       const agents = await this.engine.sessionAgents(id);
-      // Session switched mid-fetch: never paint A's children into B.
       if (this.sessionId() !== id) {
         return;
       }
@@ -632,7 +596,6 @@ export class AgentsPanel {
         }
       }
     } catch {
-      /* the agents list is non-critical; the next event retries */
     } finally {
       if (this.sessionId() === id) {
         this.loading.set(false);

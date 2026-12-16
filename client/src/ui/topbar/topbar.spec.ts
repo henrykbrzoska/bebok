@@ -1,7 +1,3 @@
-/**
- * F9-12: the breadcrumb of a sub-agent chat reads "<parent> ↳ <child>" with
- * the parent clickable; an ordinary chat keeps the monospace session id.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';

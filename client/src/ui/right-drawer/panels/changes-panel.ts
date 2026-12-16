@@ -1,19 +1,3 @@
-/**
- * Right-drawer "Changes" panel (WP-CHANGES / F6-9).
- *
- * Lists the files the engine tracked for the open session
- * (`GET /session/{id}/changes`: real first-write snapshots, `+`/`-` line
- * counts against the git `HEAD` or snapshot baseline) - the replacement for
- * the old client-side "FILES CHANGED" heuristic. Clicking a row opens the
- * `<app-diff-overlay>` with the real unified diff; a revert from the overlay
- * re-lists. The list refreshes whenever the turn settles and, while a turn is
- * running, on each transcript update (debounced).
- *
- * F9-6: the engine list now includes the changes of descendant (sub-agent)
- * sessions; rows are grouped under a small header per agent (label + count,
- * main session first) and the overlay is told which session's tracker to
- * diff/revert against.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -36,19 +20,13 @@ const REFRESH_DEBOUNCE_MS = 400;
 
 /** F9-6: one agent's rows in the panel (`main` first, then children in spawn order). */
 export interface ChangeGroup {
-  /** `sessionID` of the rows (`''` for rows from an engine without the field). */
   sessionID: string;
-  /** Agent label: the child's alias, or the main session's agent name. */
   label: string;
   isChild: boolean;
   rows: ChangeEntry[];
 }
 
-/**
- * Group the engine list by owning session, keeping the engine order (main
- * session first, then children in spawn order; paths sorted within). Rows
- * lacking the F9-6 fields all land in one unlabeled group.
- */
+/** Group the engine list by owning session, keeping the engine order (main */
 export function groupChanges(changes: readonly ChangeEntry[]): ChangeGroup[] {
   const groups: ChangeGroup[] = [];
   const byKey = new Map<string, ChangeGroup>();
@@ -67,7 +45,6 @@ export function groupChanges(changes: readonly ChangeEntry[]): ChangeGroup[] {
     }
     group.rows.push(row);
   }
-  // Main session first even if the engine sent children ahead of it.
   groups.sort((a, b) => Number(a.isChild) - Number(b.isChild));
   return groups;
 }
@@ -320,14 +297,10 @@ export class ChangesPanel {
   readonly changes = signal<ChangeEntry[]>([]);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
-  /** Path currently shown in the diff overlay (null = closed). */
   readonly openPath = signal<string | null>(null);
-  /** F9-6: session that owns the change shown in the overlay (undefined = let the engine search). */
   readonly openSession = signal<string | undefined>(undefined);
 
-  /** F9-6: rows grouped by owning session/agent, main first. */
   readonly groups = computed(() => groupChanges(this.changes()));
-  /** Headers only earn their space once a child session contributed a change. */
   readonly showGroupHeaders = computed(() => this.groups().some((g) => g.isChild));
 
   private loadedFor: string | null = null;
@@ -336,7 +309,6 @@ export class ChangesPanel {
   constructor() {
     effect(() => {
       const id = this.sessionId();
-      // Re-read when the session changes and whenever a turn starts/settles.
       this.session.running();
       if (!id) {
         this.loadedFor = null;
@@ -367,13 +339,11 @@ export class ChangesPanel {
     }
   }
 
-  /** Directory part of a path including the trailing `/` ('' for a root file). */
   dirOf(path: string): string {
     const i = path.lastIndexOf('/');
     return i < 0 ? '' : path.slice(0, i + 1);
   }
 
-  /** Basename of a path. */
   nameOf(path: string): string {
     return path.slice(path.lastIndexOf('/') + 1);
   }
@@ -383,7 +353,6 @@ export class ChangesPanel {
     this.openPath.set(file.path);
   }
 
-  /** "main" for the main session, the alias for a child. */
   groupLabel(group: ChangeGroup): string {
     if (group.label) {
       return group.label;
@@ -391,14 +360,12 @@ export class ChangesPanel {
     return group.isChild ? group.sessionID.slice(0, 8) : this.t('changes.agentMain');
   }
 
-  /** Row tooltip: the path, plus the agent that changed it when known. */
   rowTitle(file: ChangeEntry): string {
     return file.agent
       ? `${file.path} · ${this.t('changes.byAgent', { agent: file.agent })}`
       : file.path;
   }
 
-  /** Tool writes land mid-turn: re-list on transcript updates, debounced. */
   private handleEvent(ev: EngineEvent): void {
     const id = this.sessionId();
     if (!id || ev.sessionID !== id || !this.session.running()) {

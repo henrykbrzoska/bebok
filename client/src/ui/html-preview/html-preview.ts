@@ -1,9 +1,3 @@
-/**
- * Sandboxed HTML preview (Task 6): renders untrusted HTML in an
- * `<iframe sandbox="">` (no scripts, no same-origin, no forms) via `srcdoc`.
- * Used by explorer (right-click "Preview HTML") and chat text parts
- * (right-click an HTML code block). Pure display — never executed.
- */
 
 import { Component, inject, input, output } from '@angular/core';
 
@@ -56,9 +50,7 @@ export class HtmlPreviewComponent {
   private readonly i18n = inject(I18nService);
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /** Raw HTML source (untrusted; `sandbox=""` blocks scripts). */
   readonly html = input.required<string>();
-  /** Caption shown in the header (e.g. file name). */
   readonly label = input<string>('');
   readonly closed = output<void>();
 }

@@ -1,15 +1,3 @@
-/**
- * Xdebug Debug panel - the PhpStorm-style debugger window.
- *
- * Rendered in two places from one component:
- * - `layout="wide"`: docked at the bottom of the Explorer (Frames | Variables
- *   | Watches + Console side by side, breakpoints and output below);
- * - `layout="stack"`: the right-drawer "Debug" section (everything stacked).
- *
- * All state lives in `XdebugStore`; this component only renders and sends
- * input. Shortcuts while a session is paused: F9 resume, F8 step over,
- * F7 step into, Shift+F8 step out (PhpStorm defaults).
- */
 
 import {
   ChangeDetectionStrategy,
@@ -45,7 +33,6 @@ function runKey(directory: string): string {
   return `bebok.xdebug.runTarget:${directory}`;
 }
 
-/** Last path segment (`src/a/b.php` -> `b.php`). */
 function baseName(path: string): string {
   const i = path.replace(/\\/g, '/').lastIndexOf('/');
   return i >= 0 ? path.slice(i + 1) : path;
@@ -80,14 +67,11 @@ export class DebugPanel {
   readonly evalHistory = signal<EvalEntry[]>([]);
   readonly evalBusy = signal(false);
   readonly watchInput = signal('');
-  /** URL or CLI command to debug (remembered per project). */
   readonly runInput = signal('');
-  /** Site URL of the first server (ddev detected), offered as the default target. */
   readonly defaultTarget = computed(
     () => this.store.status()?.servers.find((s) => s.host)?.host ?? '',
   );
 
-  /** Breakpoint whose condition is being edited. */
   readonly editingCondition = signal<string | null>(null);
   readonly conditionDraft = signal('');
 
@@ -131,8 +115,6 @@ export class DebugPanel {
       const dir = this.store.directory();
       untracked(() => this.runInput.set(dir ? (localStorage.getItem(runKey(dir)) ?? '') : ''));
     });
-    // Reload contexts + variables whenever execution pauses, the frame or
-    // the session changes (`pauseVersion`) or another context tab is picked.
     effect(() => {
       this.store.pauseVersion();
       const paused = this.paused();
@@ -175,8 +157,6 @@ export class DebugPanel {
     }
   }
 
-  // -- toolbar ---------------------------------------------------------------
-
   toggleListen(): void {
     void this.store.setListening(!this.store.listening());
   }
@@ -211,7 +191,6 @@ export class DebugPanel {
     }
   }
 
-  /** Start the URL / command with the Xdebug trigger (empty = the site URL). */
   runTarget(): void {
     const target = this.runInput().trim() || this.defaultTarget();
     const dir = this.store.directory();
@@ -224,7 +203,6 @@ export class DebugPanel {
         localStorage.setItem(runKey(dir), target);
       }
     } catch {
-      /* storage unavailable */
     }
     void this.store.runTarget(target);
   }
@@ -245,8 +223,6 @@ export class DebugPanel {
     return parts.join(' · ');
   }
 
-  // -- frames ----------------------------------------------------------------
-
   selectFrame(frame: XdebugFrame): void {
     this.store.selectFrame(frame.level);
   }
@@ -263,13 +239,9 @@ export class DebugPanel {
     return `${baseName(file)}:${frame.line}`;
   }
 
-  // -- variables -------------------------------------------------------------
-
   selectContext(id: number): void {
     this.contextId.set(id);
   }
-
-  // -- evaluate / watches ----------------------------------------------------
 
   async evaluate(): Promise<void> {
     const expression = this.evalInput().trim();
@@ -300,8 +272,6 @@ export class DebugPanel {
     this.watchInput.set('');
   }
 
-  // -- breakpoints -----------------------------------------------------------
-
   openBreakpoint(bp: XdebugBreakpoint): void {
     this.store.reveal(bp.file, bp.line, true);
   }
@@ -320,8 +290,6 @@ export class DebugPanel {
       void this.store.setBreakpointCondition(bp, this.conditionDraft());
     }
   }
-
-  // -- helpers ---------------------------------------------------------------
 
   valueOfInput(event: Event): string {
     return (event.target as HTMLInputElement).value;

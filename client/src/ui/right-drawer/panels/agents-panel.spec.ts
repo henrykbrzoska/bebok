@@ -1,9 +1,3 @@
-/**
- * F6-13: the Agents panel renders `GET /session/{id}/agents` and refetches it
- * on `task.started` / `task.ended`, so a child moves running -> done without
- * polling. `EngineClient` and `EventsStore` are mocked; the SSE listener the
- * panel registers is captured and driven by hand.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -102,7 +96,6 @@ describe('AgentsPanel (F6-13)', () => {
     expect(row.textContent).toContain('fix-ci');
     expect(row.textContent).toContain('code');
     expect(row.textContent).toContain('test-model');
-    // F9-9: the model is a small badge with its own test id.
     const badge = row.querySelector('[data-testid="agent-model"]');
     expect(badge).not.toBeNull();
     expect(badge!.textContent!.trim()).toBe('test-model');
@@ -121,7 +114,6 @@ describe('AgentsPanel (F6-13)', () => {
       sessionID: 'parent-1',
       properties: { taskID: 'task-1', status: 'completed', childSessionID: 'child-1' },
     });
-    // The refetch is debounced (bursts from `fleet`), so give it a moment.
     await wait(250);
     await settle();
 
@@ -165,8 +157,6 @@ describe('AgentsPanel (F6-13)', () => {
     expect(fixture.nativeElement.querySelector('textarea')).toBeNull();
   });
 
-  // -- F9-4 ------------------------------------------------------------------
-
   it('F9-4: the whole card is the transcript trigger (keyboard: Enter on the focused card)', async () => {
     await settle();
     const [card] = rows();
@@ -174,7 +164,7 @@ describe('AgentsPanel (F6-13)', () => {
     expect(card.getAttribute('aria-label')).toContain('fix-ci');
     card.focus();
     card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    card.click(); // a native <button> maps Enter/Space to click
+    card.click();
     await settle();
     expect(fixture.nativeElement.querySelector('[data-testid="agent-transcript"]')).toBeTruthy();
     expect(fixture.nativeElement.querySelector('.view-hint')?.textContent).toContain(
@@ -205,8 +195,6 @@ describe('AgentsPanel (F6-13)', () => {
     expect(rows().length).toBe(0);
     expect(fixture.nativeElement.textContent).toContain('No sub-agents');
   });
-
-  // -- WP-DELEGATION (F8-2) --------------------------------------------------
 
   it('patches a running row in place from task.progress without a refetch', async () => {
     await settle();

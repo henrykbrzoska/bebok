@@ -20,7 +20,6 @@
   width: var(--sidebar-collapsed-width);
 }
 
-/* Dragging must not fight the expand/collapse width transition. */
 .sidebar.resizing {
   transition: none;
 }
@@ -39,8 +38,6 @@
 .resize-handle:hover {
   background: color-mix(in srgb, var(--accent) 45%, transparent);
 }
-
-/* --- Header ----------------------------------------------------------- */
 
 .head {
   display: flex;
@@ -113,8 +110,6 @@
   background: transparent;
 }
 
-/* --- Collapsed icon rail ---------------------------------------------- */
-
 .rail {
   flex: 1;
   display: flex;
@@ -163,8 +158,6 @@
   display: flex;
   position: relative;
 }
-
-/* --- Project switcher -------------------------------------------------- */
 
 .project-block {
   padding: var(--space-12) var(--space-12) var(--space-8);
@@ -220,8 +213,6 @@
   flex: none;
   margin-left: var(--space-6);
 }
-
-/* --- Search / new session --------------------------------------------- */
 
 .search-block {
   padding: 0 var(--space-12) var(--space-8);
@@ -279,8 +270,6 @@
 .new-btn:hover:not(:disabled) {
   background: var(--accent-hover);
 }
-
-/* --- Session list ------------------------------------------------------ */
 
 .session-list {
   flex: 1 1 auto;
@@ -344,8 +333,6 @@
   font-weight: 600;
 }
 
-/* --- F9-12: nested sub-agent rows ------------------------------------- */
-
 .session-row.subagent .session-title {
   color: var(--text-muted);
   font-size: var(--fs-12);
@@ -386,10 +373,6 @@
   font-size: var(--fs-12);
   color: var(--text-faint);
 }
-
-/* --- Bottom nav rail + footer ------------------------------------------ */
-
-/* --- F9-13: icon rail (expanded sidebar: one horizontal row) ---------- */
 
 .nav-rail {
   border-top: 1px solid var(--border);
@@ -432,8 +415,6 @@
   outline-offset: 1px;
 }
 
-/* Small custom tooltip above the icon, ~300ms after hover/focus; the
-   collapsed rail (60px, overflow hidden) uses the native `title` instead. */
 .nav-btn[data-tip]::after {
   content: attr(data-tip);
   position: absolute;
@@ -460,7 +441,6 @@
   transform: translateX(-50%) translateY(0);
 }
 
-/* First/last tooltips would overflow the 252px sidebar - pin them inward. */
 .nav-btn:first-child[data-tip]::after {
   left: 0;
   transform: translateX(0) translateY(2px);
@@ -482,7 +462,6 @@
   transform: translateX(0) translateY(0);
 }
 
-/* Badge dot (Settings while tools remain uncategorized). */
 .nav-badge {
   position: absolute;
   top: 5px;
@@ -502,7 +481,6 @@
   gap: var(--space-8);
   font-size: var(--fs-11-5);
   flex: none;
-  /* The engine URL (with its capability token) wraps onto its own line. */
   flex-wrap: wrap;
 }
 
@@ -561,7 +539,6 @@
   max-width: 110px;
 }
 
-/* Density: compact tightens the vertical rhythm of the lists (F1-12). */
 :host-context(.density-compact) .session-row {
   padding: 5px var(--space-8);
 }

@@ -1,5 +1,3 @@
-/* PR1 host: session sharing dialog. Modal backdrop + card, same language as
-   the permission / question prompts (warning accent, panel surface). */
 
 .share-backdrop {
   position: fixed;

@@ -12,15 +12,11 @@
   flex-direction: column;
   background: var(--surface);
   position: relative;
-  /* F9-2: the drawer itself is not the scroller any more - `.panels` is,
-     so the pill row stays put without `position: sticky` tricks. */
   overflow: hidden;
 }
 
 .resize-handle {
   position: absolute;
-  /* Fully inside the drawer: `overflow: hidden` used to clip the outboard
-     half, leaving a 3px strip that was almost impossible to grab. */
   left: 0;
   top: 0;
   bottom: 0;
@@ -42,8 +38,6 @@
 .pill-row {
   display: flex;
   align-items: center;
-  /* The pills do not all fit on one line at 320px - wrap instead of
-     clipping the last pill. */
   flex-wrap: wrap;
   gap: var(--space-6);
   border-bottom: 1px solid var(--border);
@@ -92,16 +86,12 @@
   background: var(--success);
 }
 
-/* --- F9-2: the stacked sections ------------------------------------- */
-
 .panels {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  /* `offsetTop` of a section is measured against this box (reveal scroll). */
   position: relative;
-  /* Sticky headers overlap the last body's bottom border otherwise. */
   overscroll-behavior: contain;
 }
 
@@ -110,11 +100,6 @@
   flex: none;
 }
 
-/* The last open section can always be scrolled up to the top of the stack
-   (so a programmatic reveal of e.g. Preview - usually the lowest section -
-   gets the whole drawer, not a sliver at the bottom). The extra room is the
-   section's own surface, not a dangling spacer, so it never reads as blank
-   "page" below the drawer. */
 .panels {
   display: flex;
   flex-direction: column;
@@ -130,7 +115,6 @@
   align-items: stretch;
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
-  /* Pinned while the section's body scrolls underneath it. */
   position: sticky;
   top: 0;
   z-index: 2;
@@ -209,7 +193,6 @@
   min-width: 0;
 }
 
-/* Fleet availability of the open session, on the Agents pill. */
 .fleet-mark {
   width: 7px;
   height: 7px;

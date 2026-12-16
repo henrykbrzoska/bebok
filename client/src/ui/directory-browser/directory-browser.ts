@@ -1,12 +1,3 @@
-/**
- * Directory browser modal (F5-5): the engine-backed folder picker used in
- * browser and Capacitor mode, where no native dialog can produce a filesystem
- * path (see `core/directory-picker.service.ts` for why).
- *
- * Always mounted next to the command palette; it only paints while
- * `DirectoryPicker.request()` is set. Same overlay pattern as the palette:
- * dim backdrop, centered card, Escape/backdrop-click cancels.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -42,14 +33,12 @@ export class DirectoryBrowser {
   readonly request = this.picker.request;
   readonly open = computed(() => this.request() !== null);
 
-  /** The directory currently listed; null means "showing the host roots". */
   readonly currentPath = signal<string | null>(null);
   readonly entries = signal<FsBrowseEntry[]>([]);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
   readonly filter = signal('');
   readonly showHidden = signal(false);
-  /** Free-text path box, validated by attempting to list it. */
   readonly manualPath = signal('');
   readonly highlighted = signal(0);
   private loadVersion = 0;
@@ -60,7 +49,6 @@ export class DirectoryBrowser {
     return needle ? rows.filter((e) => e.name.toLowerCase().includes(needle)) : rows;
   });
 
-  /** Breadcrumbs also drive the parent-directory action, so keep parsing in one tested helper. */
   readonly crumbs = computed(() => pathCrumbs(this.currentPath()));
 
   constructor() {
@@ -91,7 +79,6 @@ export class DirectoryBrowser {
         this.move(-1);
         return;
       case 'Backspace':
-        // Only when not typing into the filter/path boxes.
         if ((event.target as HTMLElement | null)?.tagName !== 'INPUT') {
           event.preventDefault();
           void this.up();
@@ -110,7 +97,6 @@ export class DirectoryBrowser {
     }
   }
 
-  /** List a directory (null lists the host roots). */
   async load(path: string | null): Promise<void> {
     const version = ++this.loadVersion;
     this.loading.set(true);
@@ -144,7 +130,6 @@ export class DirectoryBrowser {
     await this.load(entry.path);
   }
 
-  /** Up one level: to the parent crumb, or back to the roots list. */
   async up(): Promise<void> {
     const crumbs = this.crumbs();
     if (crumbs.length <= 1) {
@@ -154,7 +139,6 @@ export class DirectoryBrowser {
     await this.load(crumbs[crumbs.length - 2].path);
   }
 
-  /** Navigate to a typed path; an invalid one shows an inline error instead. */
   async goManual(): Promise<void> {
     const value = this.manualPath().trim();
     if (!value) {
@@ -163,7 +147,6 @@ export class DirectoryBrowser {
     }
     const before = this.currentPath();
     await this.load(value);
-    // Stay where we were and explain, rather than navigating nowhere.
     if (this.error()) {
       this.currentPath.set(before);
       this.error.set(this.t('browser.invalidPath'));
@@ -175,7 +158,6 @@ export class DirectoryBrowser {
     await this.load(this.currentPath());
   }
 
-  /** Confirm the directory currently being browsed (not a child row). */
   select(): void {
     const path = this.currentPath();
     if (path) {
@@ -202,11 +184,7 @@ export interface PathCrumb {
   path: string;
 }
 
-/**
- * Turn an engine-normalised absolute path into navigable ancestors. Windows
- * UNC shares need special handling: `\\server\\share` is their root, while a
- * drive root and Unix `/` are each a single root segment.
- */
+/** Turn an engine-normalised absolute path into navigable ancestors. Windows */
 export function pathCrumbs(path: string | null): PathCrumb[] {
   if (!path) {
     return [];

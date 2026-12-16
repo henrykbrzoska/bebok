@@ -1,21 +1,3 @@
-/**
- * Right-drawer "Explorer" panel (F2-13).
- *
- * A compact version of the full-screen Explorer tree: the same lazy,
- * gitignore-aware `GET /fs/tree` walk, rendered at drawer width. The selected
- * file is kept in `ExplorerSelectionStore` so the full-screen Explorer and this
- * mini tree stay on the same file instead of forking the state.
- *
- * F7-3: clicking a file row also opens the full-screen Explorer with that
- * file selected and its content loaded (`ExplorerSelectionStore.openInExplorer`
- * + a navigation to `/explorer`, consumed once by `ExplorerView`). The drawer
- * itself is otherwise unchanged - it still just tracks the selection.
- *
- * F9-3: every file row also carries a small "Open in preview" action (shown
- * on hover/focus) that points the drawer's Preview panel at the file without
- * leaving the chat - `ExplorerSelectionStore.openInPreview` opens, expands
- * and scrolls the Preview section into view.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -47,7 +29,6 @@ interface DirState {
   expanded: boolean;
 }
 
-/** Windows extended-length path prefix the engine normalizes directories to. */
 const UNC_PREFIX = '\\\\?\\';
 
 @Component({
@@ -272,7 +253,6 @@ export class ExplorerPanel {
   readonly directory = computed(
     () => this.projects.directory() ?? this.engine.readLastDirectory(),
   );
-  /** The engine normalizes to the Win32 `\\?\C:\dir` form - show it plain. */
   readonly prettyDirectory = computed(() => {
     const dir = this.directory() ?? '';
     return dir.startsWith(UNC_PREFIX) ? dir.slice(UNC_PREFIX.length) : dir;
@@ -281,7 +261,6 @@ export class ExplorerPanel {
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
 
-  /** Directory state keyed by path ('' = root). */
   private readonly dirs = signal<Record<string, DirState>>({});
 
   readonly rows = computed<FsNode[]>(() => {
@@ -297,8 +276,6 @@ export class ExplorerPanel {
     effect(() => {
       const dir = this.directory();
       if (!this.engine.connected()) {
-        // The drawer can mount before the HTTP handshake completes. Retry the
-        // tree load when the engine reconnects instead of keeping a stale error.
         this.loadedDirectory = null;
         return;
       }
@@ -310,7 +287,6 @@ export class ExplorerPanel {
     });
   }
 
-  /** F9-3: point the drawer's Preview panel at this file (stays in chat). */
   preview(node: FsNode): void {
     const dir = this.directory();
     if (!dir || node.is_dir) {
@@ -319,8 +295,6 @@ export class ExplorerPanel {
     this.selection.openInPreview(dir, node.path);
   }
 
-  /** Folders expand/collapse (lazy-loading children); files open the
-   *  full-screen Explorer with that file selected (F7-3). */
   async activate(node: FsNode): Promise<void> {
     const dir = this.directory();
     if (!dir) {

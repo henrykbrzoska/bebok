@@ -1,9 +1,3 @@
-/**
- * F6-10: the Preview panel's in-panel navigation - open a file via
- * `ExplorerSelectionStore.openInPreview`, follow a relative link, then go
- * back. Content comes from `EngineClient.fsFile`, the same call `explorer.ts`
- * already uses (no second file-read path).
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -126,8 +120,6 @@ describe('PreviewPanel (F6-10)', () => {
     expect(panel.canForward()).toBeFalse();
   });
 
-  // -- F9-3 / F9-15 -----------------------------------------------------------
-
   it('F9-3: opening a file also reveals the Preview drawer section', () => {
     const prefs = TestBed.inject(UiPrefsStore);
     prefs.setRightDrawerOpen(false);
@@ -170,7 +162,6 @@ describe('PreviewPanel (F6-10)', () => {
     expect(panel.blockedRequest()?.path).toBe('docs/b.md');
     expect(fixture.nativeElement.querySelector('[data-testid="preview-blocked"]')).toBeTruthy();
 
-    // A relative link inside the document is parked the same way.
     await panel.navigate('docs/c.md');
     expect(panel.currentPath()).toBe('docs/a.md');
     expect(panel.blockedRequest()?.path).toBe('docs/c.md');
@@ -201,7 +192,7 @@ describe('PreviewPanel (F6-10)', () => {
     await settle();
     expect(panel.modified()).toBeFalse();
     await panel.checkModified(true);
-    expect(panel.modified()).toBeFalse(); // unchanged content -> no badge
+    expect(panel.modified()).toBeFalse();
 
     fsFile.and.callFake((_d: string, path: string) =>
       Promise.resolve({ path, content: `NEW content of ${path}` }),

@@ -1,12 +1,3 @@
-/**
- * Toast notifications (F9-5).
- *
- * A root service holding a signal list of short, transient messages; the
- * `<app-toast-host>` (mounted once in the chat view) renders them as a
- * bottom-right stack. `show()` returns the toast id so callers can dismiss
- * early. Auto-dismiss defaults to 5 s; `ttlMs: 0` keeps a toast until it is
- * clicked or dismissed programmatically.
- */
 
 import { Injectable, signal } from '@angular/core';
 
@@ -16,18 +7,15 @@ export interface Toast {
   id: number;
   text: string;
   kind: ToastKind;
-  /** Unix ms. */
   at: number;
 }
 
 export interface ToastOptions {
   kind?: ToastKind;
-  /** Auto-dismiss delay; `0` disables it. Default 5000. */
   ttlMs?: number;
 }
 
 export const DEFAULT_TOAST_TTL_MS = 5_000;
-/** Older toasts are dropped once the stack grows beyond this. */
 const MAX_TOASTS = 5;
 
 @Injectable({ providedIn: 'root' })
@@ -36,7 +24,6 @@ export class ToastStore {
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>();
   private seq = 0;
 
-  /** Visible toasts, oldest first. */
   readonly toasts = this.list.asReadonly();
 
   show(text: string, options: ToastOptions = {}): number {

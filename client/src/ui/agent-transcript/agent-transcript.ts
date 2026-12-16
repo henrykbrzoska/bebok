@@ -1,20 +1,3 @@
-/**
- * Read-only sub-agent transcript viewer (F6-13).
- *
- * An in-app overlay (dim backdrop + large card, same family as the command
- * palette / project switcher) that shows one child session's transcript
- * without any way to mutate it: no composer, no queue, no rollback. It
- * fetches `GET /session/{id}/message` once and then follows the same SSE
- * stream the chat view uses, filtered by the child session id:
- *
- * - `message.part.updated` carries the full message snapshot -> patched in
- *   place by `messageIndex` (fast path, no refetch);
- * - `message.updated` / `session.updated{running:false}` / an SSE reconnect
- *   -> debounced full refetch, so nothing that fell into a gap is lost.
- *
- * `app-message-row` (the chat's own row component) is reused as-is; it is
- * self-contained and `rollbackEnabled` stays at its default `false`.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -286,13 +269,11 @@ export class AgentTranscript {
 
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /** The child session to show. */
   readonly sessionId = input.required<string>();
   readonly name = input('');
   readonly agent = input('');
   readonly model = input('');
   readonly status = input<AgentStatus>('unknown');
-  /** WP-DELEGATION: live progress line (fed by the Agents panel). */
   readonly progress = input<TaskProgress | null>(null);
   readonly progressTokens = input<number>(0);
   readonly closed = output<void>();
@@ -302,7 +283,6 @@ export class AgentTranscript {
   readonly error = signal<string | null>(null);
 
   private readonly scrollArea = viewChild<ElementRef<HTMLElement>>('scrollArea');
-  /** Auto-scroll follows the newest message until the user scrolls up. */
   private follow = true;
   private refreshTimer: number | undefined;
 
@@ -315,7 +295,6 @@ export class AgentTranscript {
       void this.load(id);
     });
     effect(() => {
-      // Skip the initial value: `load()` already fetched the transcript.
       if (this.events.reconnectVersion() > 0) {
         this.scheduleRefresh();
       }
@@ -353,7 +332,6 @@ export class AgentTranscript {
     this.follow = el.scrollHeight - el.scrollTop - el.clientHeight < 90;
   }
 
-  /** Route one SSE event: only the child session's own events matter here. */
   handleEvent(event: EngineEvent): void {
     if (event.sessionID !== this.sessionId()) {
       return;
@@ -375,7 +353,6 @@ export class AgentTranscript {
     }
   }
 
-  /** Fast path: the event carries the full message snapshot - patch by index. */
   private applyPartEvent(event: EngineEvent): void {
     const props = event.properties;
     if (!props) {
@@ -389,14 +366,11 @@ export class AgentTranscript {
     const message = raw as Message;
     this.messages.update((list) => {
       if (index < 0 || index > list.length) {
-        // Out of range (events from before our snapshot): resync instead.
         this.scheduleRefresh();
         return list;
       }
       const next = [...list];
       if (index === list.length) {
-        // A brand-new message we have not fetched yet (the child appended
-        // its assistant turn after our snapshot): append it in place.
         next.push(message);
       } else {
         next[index] = message;

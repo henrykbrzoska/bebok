@@ -1,6 +1,3 @@
-/**
- * Find bar wiring: query/toggle rendering and store integration.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';

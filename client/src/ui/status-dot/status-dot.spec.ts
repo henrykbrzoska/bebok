@@ -1,10 +1,3 @@
-/**
- * F9-1: the hidden-label variant of the status dot must not leak out of its
- * row. The label is visually hidden with `position: absolute`; if the host
- * were not positioned, the label's containing block would be the document and
- * every dot in a scrolled-out sidebar row would extend the page's scrollable
- * overflow (the "second scrollbar / topbar scrolls away" bug).
- */
 
 import { Component, provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -42,8 +35,6 @@ describe('StatusDot (F9-1 hidden label containment)', () => {
     const dot = host.querySelector('app-status-dot') as HTMLElement;
     expect(getComputedStyle(dot).position).toBe('relative');
     const label = host.querySelector('app-status-dot .label') as HTMLElement;
-    // offsetParent is the nearest positioned ancestor: the dot itself, never
-    // <body> (which would mean the label is laid out against the document).
     expect(label.offsetParent).toBe(dot);
   });
 
@@ -54,8 +45,6 @@ describe('StatusDot (F9-1 hidden label containment)', () => {
     const host = fixture.nativeElement as HTMLElement;
     const labels = host.querySelectorAll('app-status-dot .label');
     expect(labels.length).toBe(200);
-    // 200 rows x 30px live inside the 40px scroll box. Were the hidden labels
-    // laid out against the document, the page would grow by ~6000px.
     const grown = document.documentElement.scrollHeight - before;
     expect(grown).toBeLessThan(200);
   });

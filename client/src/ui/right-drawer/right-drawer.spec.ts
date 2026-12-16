@@ -1,9 +1,3 @@
-/**
- * F9-2 / F9-3: the right drawer's collapsible sticky sections and the
- * programmatic reveal. Only the Preview section is opened (its panel has no
- * network side effects until a file is requested), which is enough to
- * exercise the header toggle, the ✕, the keyboard path and the scroll.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -67,7 +61,7 @@ describe('RightDrawer (F9-2 collapse / sticky headers / reveal)', () => {
     fixture.detectChanges();
     const body = section('preview').querySelector(':scope > .section-body') as HTMLElement;
     expect(body.hidden).toBeTrue();
-    expect(body.querySelector('app-preview-panel')).toBeTruthy(); // not destroyed
+    expect(body.querySelector('app-preview-panel')).toBeTruthy();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(prefs.rightDrawerCollapsed().preview).toBeTrue();
     toggle.click();

@@ -1,19 +1,3 @@
-/**
- * Shell topbar (WP-SHELL / F1-8): 46px tall, `--bg`, bottom hairline.
- *
- * Left: breadcrumb - "Directory" always links back to Start, followed by the
- * current context (the session id in monospace on Chat, the screen name
- * elsewhere). Right: "Shared sessions" chip (only while this engine has
- * joined a session shared by another Bebok; opens `/join`), version chip, About, the `?` chip that replays the
- * onboarding tour (every screen) and, on Chat only, the right-drawer toggle which highlights
- * while the drawer is open. The density toggle that used to sit here was
- * removed in F7-2 (compact spacing is now the app's only layout).
- *
- * F9-12: when the open chat is a sub-agent session the crumb reads
- * "<parent title> ↳ <child label>" with the parent clickable (it navigates
- * to the parent's chat); the parent title comes from the project session
- * list, falling back to the short parent id while that list is loading.
- */
 
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { RouterLink } from '@angular/router';
@@ -56,10 +40,6 @@ export class Topbar {
   readonly isChat = this.shell.isChat;
   readonly sessionId = this.shell.currentSessionId;
 
-  /**
-   * F9-12: "<parent> ↳ <child>" data when the open chat is a delegated
-   * sub-agent session, null otherwise (the crumb then shows the session id).
-   */
   readonly subAgentCrumb = computed<SubAgentCrumb | null>(() => {
     const meta = this.chat.meta();
     const id = this.sessionId();
@@ -78,7 +58,6 @@ export class Topbar {
     };
   });
 
-  /** Breadcrumb tail for non-chat screens (null on Start and Chat). */
   readonly contextLabel = computed<string | null>(() => {
     switch (this.shell.activeScreen()) {
       case 'explorer':
@@ -113,7 +92,6 @@ export class Topbar {
     return this.t('topbar.version', { version: this.update.currentVersion() ?? '?' });
   });
 
-  /** Number of sessions joined from another Bebok (chip hidden at 0). */
   readonly joinedCount = this.joinedShares.count;
 
   readonly drawerOpen = this.shell.rightDrawerOpen;
@@ -122,16 +100,13 @@ export class Topbar {
     this.shell.toggleRightDrawer();
   }
 
-  /** Whether the onboarding tour is running (highlights the `?` chip). */
   readonly tutorialActive = this.tutorial.active;
 
-  /** Replay the onboarding tour (the `?` chip, always visible). */
   startTutorial(): void {
     this.tutorial.start();
   }
 }
 
-/** Same precedence as the sidebar: alias, then prompt-derived title, then id. */
 function titleOf(session: SessionMeta, untitled: string): string {
   return (
     session.alias?.trim() || session.title?.trim() || `${session.id.slice(0, 8)} — ${untitled}`

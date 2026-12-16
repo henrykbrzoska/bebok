@@ -1,12 +1,3 @@
-/**
- * App shell (WP-SHELL / F1-2): the persistent three-zone desktop layout.
- *
- * `display:flex; height:100vh` - left sidebar at its fixed width, then a main
- * column (`flex:1`) made of the 46px topbar and a content row. Screens are
- * still routes; the `<router-outlet>` lives in the content area, so every
- * existing deep link keeps working while sidebar, topbar, right drawer and
- * command palette stay mounted across navigations.
- */
 
 import { ChangeDetectionStrategy, Component, afterNextRender, computed, inject } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
@@ -45,16 +36,11 @@ import { ShellStore } from './shell.store';
 export class AppShell {
   readonly shell = inject(ShellStore);
 
-  /** The right drawer belongs to the Chat screen only. */
   readonly showDrawer = computed(() => this.shell.isChat() && this.shell.rightDrawerOpen());
 
   constructor() {
-    // F9-2: Agents/Browser panels surface themselves on task.started /
-    // browser_* tool calls for the open session (see the service).
     inject(DrawerAutoReveal).start();
 
-    // First run: the onboarding tour, once the shell has painted (the
-    // project / session list settle in the meantime).
     const tutorial = inject(TutorialStore);
     afterNextRender(() => {
       setTimeout(() => tutorial.maybeAutoStart(), 600);

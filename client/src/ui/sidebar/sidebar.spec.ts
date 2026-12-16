@@ -1,7 +1,3 @@
-/**
- * WP-GIT / F6-16: the sidebar's "+ New" opens the New-session dialog instead
- * of creating a session directly, and worktree sessions carry a branch badge.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -113,8 +109,6 @@ describe('Sidebar (F6-16 new-session dialog + branch badge)', () => {
     expect(fixture.componentInstance.worktreeBranch(session({ worktree_branch: '  ' }))).toBeNull();
   });
 
-  // -- F9-12: nested sub-agent rows --------------------------------------------
-
   describe('F9-12 sub-agent nesting', () => {
     const t0 = Date.now();
     const parent = session({ id: 'parent-0001', title: 'Add orders', updated_at: t0 - 1000, created_at: t0 - 9000 });
@@ -137,7 +131,7 @@ describe('Sidebar (F6-16 new-session dialog + branch badge)', () => {
       expect(rows[1].subAgent).toBeTrue();
       expect(rows[1].parent?.id).toBe('parent-0001');
       expect(tree.rows(fork)[0].subAgent).toBeFalse();
-      expect(tree.rows(orphan)[0].subAgent).toBeTrue(); // glyph even without its parent
+      expect(tree.rows(orphan)[0].subAgent).toBeTrue();
       expect(tree.rows(orphan)[0].depth).toBe(0);
     });
 
@@ -153,7 +147,7 @@ describe('Sidebar (F6-16 new-session dialog + branch badge)', () => {
       expect(child.querySelector('.subagent-glyph svg')).toBeTruthy();
       expect(child.getAttribute('title')).toContain('Sub-agent of Add orders');
       expect(parseFloat(child.style.paddingLeft)).toBeGreaterThan(parseFloat(rows[1].style.paddingLeft));
-      expect(rows[1].querySelector('.subagent-glyph')).toBeNull(); // the fork is a normal row
+      expect(rows[1].querySelector('.subagent-glyph')).toBeNull();
     });
 
     it('a child whose parent is filtered out still shows the glyph at depth 0', () => {
@@ -167,8 +161,6 @@ describe('Sidebar (F6-16 new-session dialog + branch badge)', () => {
       expect(rows[0].getAttribute('title')).toContain('Sub-agent of parent-0');
     });
   });
-
-  // -- F9-13: icon rail ----------------------------------------------------------
 
   describe('F9-13 icon rail', () => {
     it('renders five inline SVG icons with tooltips and aria-labels in the expanded sidebar', () => {

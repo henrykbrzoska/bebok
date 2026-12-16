@@ -144,8 +144,6 @@
       }
     </div>
 
-    <!-- F9-13: icon rail (horizontal in the expanded sidebar). Tooltip: a
-         small CSS tooltip after ~300ms (`data-tip`) + aria-label. -->
     <nav class="nav-rail" [attr.aria-label]="t('sidebar.navLabel')" data-tour="nav">
       @for (item of navItems; track item.screen) {
         <button
@@ -242,6 +240,4 @@
   }
 </aside>
 
-<!-- WP-GIT: "New session" dialog, mounted once here (the sidebar is always
-     present in the shell) and opened from "+ New" and the Start screen. -->
 <app-new-session-dialog />

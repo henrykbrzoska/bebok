@@ -1,5 +1,4 @@
 <div class="panel-body" data-testid="preview-panel">
-  <!-- F9-15: what is shown + the toolbar -->
   <div class="head">
     <button
       type="button"
@@ -168,7 +167,6 @@
       />
     </div>
   } @else {
-    <!-- One line on purpose: whitespace inside <pre> is kept verbatim. -->
     <pre class="raw" data-testid="preview-raw"><code>@if (rawParts(); as parts) {<span>{{ parts.before }}</span><mark class="line-hit" data-testid="preview-line-hit" [attr.data-line]="targetLine()">{{ parts.hit }}</mark><span>{{ parts.after }}</span>} @else {<span>{{ content() }}</span>}</code></pre>
   }
 </div>

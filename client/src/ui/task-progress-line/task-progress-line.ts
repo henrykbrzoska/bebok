@@ -1,12 +1,3 @@
-/**
- * WP-DELEGATION (F8-2): one-line "what is this sub-agent doing" strip.
- *
- * Pure presentational: `status` + `progress` + `tokens` in, one dense line
- * out - `● write_file · Adding the About route · 4 calls · 12.3k tok`. Used
- * by the chat's `task`/`fleet` tool rows (live sub-row while the call runs),
- * the Agents drawer panel and the transcript overlay header, so the three
- * places read the same way.
- */
 
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 
@@ -125,7 +116,6 @@ export class TaskProgressLine {
 
   readonly status = input<string>('running');
   readonly progress = input<TaskProgress | null | undefined>(null);
-  /** Input + output tokens of the child so far. */
   readonly tokens = input<number>(0);
 
   readonly live = computed(() => this.status() === 'running' || this.status() === 'queued');

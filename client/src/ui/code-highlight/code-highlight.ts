@@ -30,26 +30,16 @@ import { signal } from '@angular/core';
 import hljs from 'highlight.js/lib/core';
 import type { LanguageFn } from 'highlight.js';
 
-/** Files/snippets larger than this skip highlighting entirely (perf guard). */
-const MAX_HIGHLIGHT_CHARS = 300 * 1024; // ~300 kB
-/** `highlightAuto` is only attempted for a hint-less snippet this short. */
+const MAX_HIGHLIGHT_CHARS = 300 * 1024;
 const AUTO_DETECT_MAX_CHARS = 400;
-/** Minimum hljs relevance score to trust an auto-detected guess. */
 const AUTO_DETECT_MIN_RELEVANCE = 5;
-/** Seeded in the background the first time auto-detect is needed, so later
- *  hint-less snippets in the same session have something to guess against. */
 const AUTO_DETECT_SEED = ['javascript', 'typescript', 'python', 'bash', 'json'] as const;
 
 interface LanguageSpec {
-  /** hljs registration id (also the `language` passed to `hljs.highlight`). */
   id: string;
   load: () => Promise<{ default: LanguageFn }>;
 }
 
-/**
- * The most popular languages (F7-4's list), keyed by a canonical short name.
- * `ALIASES` below maps fence hints and file extensions onto these keys.
- */
 const LANGUAGES: Record<string, LanguageSpec> = {
   typescript: { id: 'typescript', load: () => import('highlight.js/lib/languages/typescript') },
   javascript: { id: 'javascript', load: () => import('highlight.js/lib/languages/javascript') },
@@ -93,7 +83,6 @@ const LANGUAGES: Record<string, LanguageSpec> = {
   diff: { id: 'diff', load: () => import('highlight.js/lib/languages/diff') },
 };
 
-/** Fence hint / file extension (lowercased, no leading dot) -> `LANGUAGES` key. */
 const ALIASES: Record<string, string> = {
   ts: 'typescript',
   tsx: 'typescript',
@@ -207,12 +196,7 @@ const registered = new Set<string>();
 const pending = new Map<string, Promise<void>>();
 let autoDetectSeeded = false;
 
-/**
- * Bumped after every lazily-loaded grammar registers. A pure module-level
- * Angular signal - reading it inside any `computed()`/`effect()` (even
- * transitively, through `highlightCode`) makes that computation re-run once
- * a grammar this call needed finishes loading.
- */
+/** Bumped after every lazily-loaded grammar registers. A pure module-level */
 export const highlightLanguagesVersion = signal(0);
 
 function escapeHtml(value: string): string {
@@ -265,14 +249,6 @@ export function resolveLanguage(
   return toLanguageKey(hint) ?? toLanguageKey(extensionOf(filename ?? null));
 }
 
-/**
- * Kick off (idempotently) loading + registering one grammar and return a
- * promise that resolves once it is ready (or immediately if it already is).
- * The highlighting path itself never awaits this - it stays synchronous and
- * fire-and-forget, relying on `highlightLanguagesVersion` for reactivity -
- * but `preloadLanguage` below exposes it for callers (mainly specs) that
- * want a deterministic "after the grammar loaded" assertion.
- */
 function ensureLanguage(key: string): Promise<void> {
   const spec = LANGUAGES[key];
   if (!spec || registered.has(spec.id)) {
@@ -292,8 +268,6 @@ function ensureLanguage(key: string): Promise<void> {
       }
     })
     .catch(() => {
-      // Grammar failed to load (offline chunk fetch, etc.) - leave the
-      // fallback (escaped, unhighlighted) text in place.
     })
     .finally(() => {
       pending.delete(spec.id);
@@ -302,12 +276,7 @@ function ensureLanguage(key: string): Promise<void> {
   return promise;
 }
 
-/**
- * Resolve `hint`/`filename` to a language and wait for its grammar to be
- * loaded and registered (a no-op resolved promise when neither names a
- * supported language). Exported for tests; the runtime highlighting path
- * does not use it.
- */
+/** Resolve `hint`/`filename` to a language and wait for its grammar to be */
 export function preloadLanguage(
   hint?: string | null,
   filename?: string | null,
@@ -316,7 +285,6 @@ export function preloadLanguage(
   return key ? ensureLanguage(key) : Promise.resolve();
 }
 
-/** Seed a handful of common grammars in the background for `highlightAuto`. */
 function seedAutoDetect(): void {
   if (autoDetectSeeded) {
     return;
@@ -328,33 +296,18 @@ function seedAutoDetect(): void {
 }
 
 export interface HighlightOptions {
-  /** Fenced-code-block hint or explicit language name (e.g. `ts`, `python`). */
   language?: string | null;
-  /** File name/path, used to guess a language when `language` is absent. */
   filename?: string | null;
-  /** Allow `highlightAuto` for a short, hint-less snippet. Default `true`. */
   autoDetect?: boolean;
 }
 
 export interface HighlightResult {
-  /** Token-highlighted, HTML-escaped markup (no wrapping `<pre>`/`<code>`). */
   html: string;
-  /** Resolved hljs language id, or `null` when nothing was highlighted. */
   language: string | null;
 }
 
-/**
- * Highlight `code` per `options`. Always returns *some* safe HTML (escaped
- * plain text at minimum) - callers never need a separate escape step.
- *
- * Language resolution order: explicit `language` hint, then `filename`
- * extension, then (for a short snippet with neither) a best-effort
- * `highlightAuto` guess. A large file (> 300 kB) is never highlighted, only
- * escaped, to keep big Explorer files fast.
- */
+/** Highlight `code` per `options`. Always returns *some* safe HTML (escaped */
 export function highlightCode(code: string, options: HighlightOptions = {}): HighlightResult {
-  // Read the version signal unconditionally so a `computed()` around this
-  // call is invalidated when any grammar it might need finishes loading.
   highlightLanguagesVersion();
 
   if (code.length > MAX_HIGHLIGHT_CHARS) {
@@ -385,7 +338,6 @@ export function highlightCode(code: string, options: HighlightOptions = {}): Hig
           return { html: guess.value ?? escapeHtml(code), language: guess.language };
         }
       } catch {
-        // fall through to plain text
       }
     }
   }
@@ -393,14 +345,7 @@ export function highlightCode(code: string, options: HighlightOptions = {}): Hig
   return { html: escapeHtml(code), language: null };
 }
 
-/**
- * `highlightCode`, wrapped in `<div class="code-block"><pre><code class="hljs
- * language-...">…</code></pre><span class="code-copy">` - the copy affordance
- * sits next to the block. A `<span>` (not a `<button>`, and no `data-*`):
- * Angular's sanitizer strips both from `[innerHTML]`, while `class`, `role`,
- * `tabindex`, `title` and `aria-label` survive. The label is a fixed glyph;
- * the click handler (text-part) swaps it for a "copied" state.
- */
+/** `highlightCode`, wrapped in `<div class="code-block"><pre><code class="hljs */
 export function highlightBlockHtml(code: string, options: HighlightOptions = {}): string {
   const { html, language } = highlightCode(code, options);
   const cls = language ? `hljs language-${language}` : 'hljs';

@@ -8,7 +8,6 @@ import { I18nService } from '../../i18n/i18n.service';
 import { ProjectSessionsStore } from '../shell/project-sessions.store';
 import { ShellStore } from '../shell/shell.store';
 
-/** Key used to track a group's collapsed state - `null` names collapse under this. */
 const UNGROUPED_KEY = '__ungrouped__';
 
 @Component({
@@ -34,9 +33,7 @@ export class ProjectSwitcher {
   readonly busy = signal(false);
   readonly activeProject = computed(() => this.projects.findByPath(this.activePath()));
 
-  /** Group names (or `UNGROUPED_KEY`) collapsed for the current modal session only. */
   private readonly collapsedGroups = signal<ReadonlySet<string>>(new Set());
-  /** Id of the project row whose "move to group" input is currently shown. */
   readonly editingGroupId = signal<string | null>(null);
   readonly groupDraft = signal('');
 
@@ -96,7 +93,6 @@ export class ProjectSwitcher {
     await this.projects.togglePinned(entry.id);
   }
 
-  /** Stable key for a group bucket, usable as a template `track` expression and a `Set` member. */
   groupKey(name: string | null): string {
     return name ?? UNGROUPED_KEY;
   }
@@ -116,7 +112,6 @@ export class ProjectSwitcher {
     this.collapsedGroups.set(next);
   }
 
-  /** Open the inline "move to group" input for `entry`, prefilled with its current group. */
   startMoveGroup(entry: ProjectEntry): void {
     this.groupDraft.set(entry.group ?? '');
     this.editingGroupId.set(entry.id);
@@ -126,7 +121,6 @@ export class ProjectSwitcher {
     this.editingGroupId.set(null);
   }
 
-  /** Confirmed on Enter/blur - round-trips through the engine and re-renders under the new group. */
   async confirmMoveGroup(entry: ProjectEntry): Promise<void> {
     if (this.editingGroupId() !== entry.id) return;
     const group = this.groupDraft();

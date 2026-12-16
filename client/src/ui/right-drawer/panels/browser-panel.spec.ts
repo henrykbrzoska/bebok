@@ -1,8 +1,3 @@
-/**
- * WP-BROWSER (F6-19): the Browser panel projects the newest
- * `browser_screenshot` image and `browser_*` URL out of the session
- * transcript and offers an outbound "Open in my browser" link.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -168,7 +163,6 @@ describe('BrowserPanel (F6-19)', () => {
         {
           provide: EngineClient,
           useValue: {
-            // No engine token in the spec: links pass through unchanged.
             withEngineToken: (url: string) => url,
             engineUrlWithToken: () => '',
           },
@@ -267,8 +261,6 @@ describe('BrowserPanel (F6-19)', () => {
     expect(link!.getAttribute('href')).toContain('?engine=');
     expect(link!.getAttribute('href')).toContain(encodeURIComponent('http://127.0.0.1:8787/?token=T'));
   });
-
-  // --- WP-BROWSER2 (F7-6): "Open in window" ---------------------------------
 
   it('offers "Open in window" as soon as a session is open, even without browser activity', async () => {
     session.meta.set(META);

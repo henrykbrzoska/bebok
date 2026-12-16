@@ -1,20 +1,3 @@
-/**
- * Find bar (Ctrl+F): the Angular rendering of the view-agnostic find state.
- *
- * `FindStore` (`core/find.store.ts`) owns open/query/toggles/matches;
- * `find-matches.ts` turns the query into ranges over plain text;
- * `find-highlight.ts` paints those ranges into the DOM. This component wires
- * the three together: it scans the owner view's `text` for matches, reports
- * the count back through `setMatches`, and paints the hits inside
- * `container` (unwrapping on every refresh/close so Angular's DOM is
- * restored).
- *
- * The owner view renders `<app-find-bar>` while `FindStore.open()` is true
- * and passes its searchable text plus the element showing it (e.g. the
- * explorer's highlighted `<code>` block). Match navigation (`next`/`prev`)
- * only moves `activeIndex`; this component scrolls the painted active hit
- * into view.
- */
 
 import { Component, OnDestroy, OnInit, computed, effect, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -29,7 +12,6 @@ import {
 } from './find-highlight';
 import { DEFAULT_MATCH_CAP, FindRange, buildFindRegex, findAll } from './find-matches';
 
-/** How many hits are painted into the DOM (counting still uses the full cap). */
 const PAINT_CAP = 200;
 
 @Component({
@@ -176,20 +158,14 @@ export class FindBarComponent implements OnInit, OnDestroy {
   private readonly i18n = inject(I18nService);
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /** Scope the bar was opened for (see `FindStore.openFind`). */
   readonly scope = input('explorer');
-  /** Plain text of the owner view that the query is matched against. */
   readonly text = input('');
-  /** Element showing `text`; matches are painted inside it. */
   readonly container = input<HTMLElement | null>(null);
 
-  /** True while the query is not a valid regular expression. */
   readonly regexError = signal(false);
-  /** Bumped after every paint so the active-hit effect re-runs. */
   private readonly paintVersion = signal(0);
   private paintRun = 0;
 
-  /** `3/17`, `3/500+`, an empty-state hint or an invalid-pattern warning. */
   readonly counterText = computed(() => {
     if (this.regexError()) {
       return this.t('find.invalidRegex');
@@ -205,7 +181,6 @@ export class FindBarComponent implements OnInit, OnDestroy {
   });
 
   constructor() {
-    // Re-scan whenever the query, the toggles or the owner text change.
     effect(() => {
       this.store.query();
       this.store.options();
@@ -213,7 +188,6 @@ export class FindBarComponent implements OnInit, OnDestroy {
       this.container();
       this.refresh();
     });
-    // Re-apply the active hit after every paint and on navigation.
     effect(() => {
       this.store.activeIndex();
       this.paintVersion();
@@ -263,8 +237,6 @@ export class FindBarComponent implements OnInit, OnDestroy {
     this.regexError.set(false);
     const { ranges, limited } = findAll(this.text(), built.regex, DEFAULT_MATCH_CAP);
     this.store.setMatches(ranges.length, limited);
-    // The owner view may not have rendered the new text yet; paint on the
-    // next macrotask and drop the run if a newer refresh superseded it.
     window.setTimeout(() => {
       if (run !== this.paintRun) {
         return;
@@ -277,11 +249,6 @@ export class FindBarComponent implements OnInit, OnDestroy {
     }, 0);
   }
 
-  /**
-   * Paint ranges into the container's text nodes. Nodes are collected first
-   * (splitting one node never shifts a later one) and each node's local
-   * slices are wrapped back-to-front so earlier offsets stay valid.
-   */
   private paintRanges(root: HTMLElement, ranges: readonly FindRange[]): void {
     const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const nodes: Text[] = [];
@@ -328,7 +295,6 @@ export class FindBarComponent implements OnInit, OnDestroy {
       try {
         active.scrollIntoView({ block: 'nearest' });
       } catch {
-        // Detached node or headless DOM: the highlight itself is enough.
       }
     }
   }

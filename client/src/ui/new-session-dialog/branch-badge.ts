@@ -1,9 +1,3 @@
-/**
- * Tiny `⎇ branch` badge for sessions that run in a Bebok git worktree
- * (WP-GIT / F6-16). Rendered next to the meta line in the sidebar and on the
- * Start screen's session cards; the branch name comes from the engine
- * (`SessionMeta.worktree_branch`), never from splitting the path client-side.
- */
 
 import { ChangeDetectionStrategy, Component, inject, input } from '@angular/core';
 

@@ -1,20 +1,3 @@
-/**
- * "New session" dialog (WP-GIT / F6-16): the first creation UI in the app.
- *
- * Same overlay family as `command-palette` / `project-switcher`. Offers the
- * agent preset, the model (finally surfacing the `model` parameter
- * `POST /session` always accepted) and "Run in a git worktree", which reveals
- * a branch-name input (default `bebok/session-<6 random base36 chars>` - there
- * is no prompt text at creation time to derive a slug from) and a base-branch
- * input prefilled with the project's current branch from
- * `GET /projects/{id}/git`.
- *
- * The worktree option needs the directory to be a *registered* project (the
- * git endpoints are id-addressed) and a git repository; otherwise the
- * checkbox is disabled with an explanatory hint. Models come from
- * `GET /config` the same way every other switcher builds its list
- * (usable providers only, non-blank model names).
- */
 
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -66,7 +49,6 @@ export class NewSessionDialog {
   readonly open = computed(() => this.request() !== null);
   readonly directory = computed(() => this.request()?.directory ?? null);
 
-  /** Agent presets of the selected project (shared store, already loaded by the sidebar). */
   readonly agents = this.project.agents;
   readonly agentFilter = signal('');
   readonly filteredAgents = computed(() => {
@@ -80,7 +62,6 @@ export class NewSessionDialog {
     );
   });
   readonly selectedAgent = signal('code');
-  /** `provider/model` strings; `''` means "agent default". */
   readonly models = signal<string[]>([]);
   readonly selectedModel = signal('');
 
@@ -88,7 +69,6 @@ export class NewSessionDialog {
   readonly branch = signal('');
   readonly base = signal('');
 
-  /** Registry entry for the directory (null when the directory was typed, not registered). */
   readonly projectEntry = computed(() => this.projects.findByPath(this.directory()));
   readonly git = signal<ProjectGitInfo | null>(null);
   readonly gitLoading = signal(false);
@@ -106,7 +86,6 @@ export class NewSessionDialog {
     return this.t('newSession.worktreeHint');
   });
   readonly branchValid = computed(() => !this.useWorktree() || isValidBranch(this.branch().trim()));
-  /** Allow empty directory for global mode (hub agent). */
   readonly canCreate = computed(() => {
     const dir = this.directory();
     const isGlobalMode = dir === '' && this.selectedAgent() === 'hub';
@@ -116,7 +95,6 @@ export class NewSessionDialog {
   readonly creating = signal(false);
   readonly error = signal<string | null>(null);
 
-  /** Bumped per open so a slow probe from a previous open cannot land in a newer one. */
   private loadSeq = 0;
 
   constructor() {
@@ -144,7 +122,6 @@ export class NewSessionDialog {
     this.store.close();
   }
 
-  /** The worktree spec the Create button would send, or null when the option is off. */
   worktreeSpec(): WorktreeSpec | null {
     if (!this.useWorktree()) {
       return null;
@@ -183,7 +160,6 @@ export class NewSessionDialog {
     }
   }
 
-  /** Reset the form for a fresh open and load models + git state for the directory. */
   private async prepare(directory: string, agent?: string): Promise<void> {
     const seq = ++this.loadSeq;
     this.error.set(null);
@@ -197,7 +173,6 @@ export class NewSessionDialog {
     this.git.set(null);
 
     const entry = this.projectEntry();
-    // Skip worktree and git for global mode (empty directory).
     const isGlobalMode = directory === '' && this.selectedAgent() === 'hub';
     this.gitLoading.set(!isGlobalMode && entry !== null);
     const [models, git] = await Promise.all([
@@ -215,9 +190,7 @@ export class NewSessionDialog {
     }
   }
 
-  /** Same derivation as every other model switcher: usable providers only. */
   private async loadModels(directory: string): Promise<string[]> {
-    // Skip loading models for global mode (empty directory).
     if (directory === '') {
       return [];
     }

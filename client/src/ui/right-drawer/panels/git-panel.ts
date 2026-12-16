@@ -1,32 +1,3 @@
-/**
- * Right-drawer "Git" panel.
- *
- * Phase 1 (read-only) shows the repository state of the project the open
- * session lives in:
- * - `GET /projects/{id}/git/status`   -> branch, ahead/behind, per-file rows
- *   grouped into Staged / Unstaged / Untracked;
- * - `GET /projects/{id}/git/branches` -> local branches with tracking info;
- * - `GET /projects/{id}/git/log`      -> recent commits, newest first, with a
- *   hand-rolled lane graph (`computeLanes` + `laneSegments`, no deps);
- * - `GET /projects/{id}/git/show`     -> the unified diff of a clicked commit,
- *   rendered by the shared `<app-diff-view>`.
- *
- * Phase 4b adds the write side: stage/unstage (per file and all), commit
- * (message + amend), reset, stash, branch create/rename/delete/checkout,
- * cherry-pick (pick/abort/continue), conflicts, remotes + fetch/pull/push,
- * `git config` read/write, clone, and the forge (`gh` / `glab`) form. Every
- * destructive operation needs an explicit confirm checkbox before the request
- * sends `confirm: true` - the engine rejects it otherwise.
- *
- * Refreshing: every mutating engine route publishes `git.changed`, which this
- * panel listens to; tool writes during a turn are picked up from the session
- * transcript (debounced).
- *
- * The project is resolved from the session directory through
- * `ProjectsStore.findByPath`; a session running in a Bebok worktree
- * (`<project>/.bebok/worktrees/<branch>`) is mapped back to its owning
- * project, so the panel shows the same repository from either side.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -64,10 +35,8 @@ import { DiffViewComponent } from '../../diff-view/diff-view';
 /** How many commits one page of the log requests. */
 export const GIT_LOG_PAGE = 50;
 
-/** Files smaller than this are refreshed after a turn settles (no fs watch). */
 const REFRESH_DEBOUNCE_MS = 400;
 
-/** Session worktree marker: segments owned by the engine, never by the user. */
 const WORKTREES_MARK = '/.bebok/worktrees/';
 
 /** Horizontal distance between two graph lanes (px). */
@@ -83,11 +52,7 @@ export interface GitFileGroup {
   rows: GitStatus['files'];
 }
 
-/**
- * Split the engine's per-file rows into the three display groups, keeping the
- * engine order. A file can appear in more than one group (partially staged):
- * `staged`/`unstaged` are independent porcelain flags, `untracked` is `??`.
- */
+/** Split the engine's per-file rows into the three display groups, keeping the */
 export function groupGitFiles(files: readonly GitFileStatus[]): GitFileGroup[] {
   return (
     [
@@ -98,38 +63,16 @@ export function groupGitFiles(files: readonly GitFileStatus[]): GitFileGroup[] {
   ).filter((group) => group.rows.length > 0);
 }
 
-/**
- * One row of the branch graph.
- *
- * `before` is the lane occupancy *above* the row (lane -> hash expected there),
- * `after` the occupancy below it, so a rail can be drawn from the two halves
- * without looking at neighbouring rows.
- */
+/** One row of the branch graph. */
 export interface GitLaneRow {
-  /** Lane the commit's node sits in. */
   lane: number;
-  /** Lanes carried into this row from above. */
   before: (string | null)[];
-  /** Lanes carried out of this row. */
   after: (string | null)[];
-  /** Lanes this commit's parents continue in. */
   parentLanes: number[];
-  /** Number of lane columns this row needs. */
   width: number;
 }
 
-/**
- * Assign swim lanes to a `git log` listing (newest commit first).
- *
- * `parents[i]` is commit *i*'s parent-hash list and `hashes[i]` its own hash.
- * The walk keeps one slot per open lane: a commit takes the lane already
- * waiting for it (or the first free one when it is a branch tip), its first
- * parent inherits that lane, and every additional merge parent opens or reuses
- * another lane. Freed lanes are trimmed from the right so the graph never
- * grows without bound, while `width` keeps the column count of a row stable.
- *
- * Pure and dependency-free: the panel renders the result as inline SVG.
- */
+/** Assign swim lanes to a `git log` listing (newest commit first). */
 export function computeLanes(
   parents: readonly (readonly string[])[],
   hashes: readonly string[] = [],
@@ -142,8 +85,6 @@ export function computeLanes(
     const ps = parents[i] ?? [];
     const before = lanes.slice();
 
-    // Where does this commit sit? Either a lane is already waiting for it, or
-    // it is a new tip and takes the first free column.
     let lane = hash ? lanes.indexOf(hash) : -1;
     if (lane < 0) {
       lane = lanes.indexOf(null);
@@ -153,9 +94,6 @@ export function computeLanes(
       }
     }
 
-    // The first parent continues in this lane unless another lane already
-    // waits for it (then this row's column is freed and the rail it joins is
-    // used instead).
     const first = ps.length > 0 ? ps[0] : null;
     const parentLanes: number[] = [];
     if (first === null) {
@@ -171,7 +109,6 @@ export function computeLanes(
       }
     }
 
-    // Additional merge parents open (or reuse) their own lane.
     for (const parent of ps.slice(1)) {
       let pl = lanes.indexOf(parent);
       if (pl < 0) {
@@ -210,11 +147,7 @@ export interface GitLaneSegment {
   lane: number;
 }
 
-/**
- * Turn one [`GitLaneRow`] into SVG path data. Vertical rails run the full row
- * height when they continue below and half height when they start or end here;
- * merge parents get a cubic curve from the node down to their lane.
- */
+/** Turn one [`GitLaneRow`] into SVG path data. Vertical rails run the full row */
 export function laneSegments(
   row: GitLaneRow,
   laneW: number = GIT_LANE_W,
@@ -227,8 +160,6 @@ export function laneSegments(
 
   for (let lane = 0; lane < width; lane++) {
     if (lane === row.lane) {
-      // Incoming rail above the node; the half below is drawn with the
-      // parents so a merge can fan out.
       if ((row.before[lane] ?? null) !== null) {
         segments.push({ lane, d: `M${cx(lane)} 0 V${mid}` });
       }
@@ -261,7 +192,6 @@ export function laneSegments(
   return segments;
 }
 
-/** One rendered log row: the commit, its lane data and the SVG to draw. */
 interface GitGraphRow {
   entry: GitLogEntry;
   row: GitLaneRow;
@@ -1714,10 +1644,8 @@ export class GitPanel {
 
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /** Horizontal distance between graph lanes (exposed for the template). */
   readonly laneWidth = GIT_LANE_W;
 
-  /** Project the open session belongs to (worktree sessions map back to their root). */
   readonly projectId = computed(() => this.matchProjectId(this.session.directory()));
 
   readonly status = signal<GitStatus | null>(null);
@@ -1725,18 +1653,13 @@ export class GitPanel {
   readonly log = signal<GitLogEntry[]>([]);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
-  /** Transient success message (last commit hash, clone result, …). */
   readonly note = signal<string | null>(null);
-  /** Which mutation is in flight (`null` = idle); disables the write buttons. */
   readonly busy = signal<string | null>(null);
 
-  /** Commit currently shown in the diff overlay (null = closed). */
   readonly shown = signal<GitShow | null>(null);
 
-  /** Files grouped for display: staged, unstaged, untracked (engine order kept). */
   readonly groups = computed<GitFileGroup[]>(() => groupGitFiles(this.status()?.files ?? []));
 
-  /** Log rows with lane data and SVG segments, newest first. */
   readonly graphRows = computed<GitGraphRow[]>(() => {
     const entries = this.log();
     const rows = computeLanes(
@@ -1756,8 +1679,6 @@ export class GitPanel {
       };
     });
   });
-
-  // -- write state ---------------------------------------------------------
 
   readonly commitMessage = signal('');
   readonly commitAmend = signal(false);
@@ -1784,7 +1705,6 @@ export class GitPanel {
   readonly configValue = signal('');
   readonly configScope = signal<GitConfigScope>('local');
   readonly configConfirm = signal(false);
-  /** Last value read with `git config <key>`; `null` = not set. */
   readonly configRead = signal<string | null>(null);
 
   readonly cloneSource = signal('');
@@ -1803,13 +1723,10 @@ export class GitPanel {
   readonly renameTo = signal('');
   readonly deleteConfirm = signal(false);
 
-  /** True when at least one forge CLI exists on the engine host. */
   readonly forgeAvailable = computed(() => {
     const tools = this.tools();
     return !!tools && (tools.gh || tools.glab);
   });
-
-  // -- guards --------------------------------------------------------------
 
   readonly canStageAll = computed(
     () => this.busy() === null && this.groups().some((g) => g.key !== 'staged'),
@@ -1828,7 +1745,6 @@ export class GitPanel {
     if (message.length === 0) {
       return false;
     }
-    // An amend reuses the previous commit's tree, so it needs no staged rows.
     return this.commitAmend() || (this.status()?.files ?? []).some((f) => f.staged);
   });
 
@@ -1866,7 +1782,6 @@ export class GitPanel {
     if (!this.canConfigGet()) {
       return false;
     }
-    // A global write changes the user's whole machine: always confirmed here.
     return this.configScope() !== 'global' || this.configConfirm();
   });
 
@@ -1893,7 +1808,6 @@ export class GitPanel {
   constructor() {
     effect(() => {
       const id = this.projectId();
-      // Re-read when the project changes and whenever a turn starts/settles.
       this.session.running();
       if (!id) {
         this.loadedFor = null;
@@ -1933,56 +1847,44 @@ export class GitPanel {
     }
   }
 
-  // -- small template helpers ---------------------------------------------
-
-  /** Directory part of a path including the trailing `/` ('' for a root file). */
   dirOf(path: string): string {
     const i = path.lastIndexOf('/');
     return i < 0 ? '' : path.slice(0, i + 1);
   }
 
-  /** Basename of a path. */
   nameOf(path: string): string {
     return path.slice(path.lastIndexOf('/') + 1);
   }
 
-  /** Row tooltip: the path, plus the rename source when the engine reported one. */
   fileTitle(file: GitFileStatus): string {
     return file.renamed_from ? `${file.renamed_from} → ${file.path}` : file.path;
   }
 
-  /** First 7 characters of a commit hash (full hash stays in the row). */
   shortHash(hash: string): string {
     return hash.slice(0, 7);
   }
 
-  /** `event.target.value` for an input/textarea (templates stay cast-free). */
   valueOf(event: Event): string {
     return (event.target as HTMLInputElement | HTMLTextAreaElement | null)?.value ?? '';
   }
 
-  /** `event.target.checked` for a checkbox. */
   checkedOf(event: Event): boolean {
     return (event.target as HTMLInputElement | null)?.checked ?? false;
   }
 
-  /** Narrow a `<select>` value to a reset mode. */
   resetModeOf(event: Event): GitResetMode {
     const value = this.valueOf(event);
     return value === 'soft' || value === 'hard' ? value : 'mixed';
   }
 
-  /** Narrow a `<select>` value to a config scope. */
   configScopeOf(event: Event): GitConfigScope {
     return this.valueOf(event) === 'global' ? 'global' : 'local';
   }
 
-  /** Narrow a `<select>` value to a forge tool. */
   forgeToolOf(event: Event): 'gh' | 'glab' {
     return this.valueOf(event) === 'glab' ? 'glab' : 'gh';
   }
 
-  /** Delete needs an explicit confirm only for the forced variant. */
   canDeleteBranch(name: string): boolean {
     return this.busy() === null && (this.deleteConfirm() || this.branchIsMerged(name));
   }
@@ -1996,8 +1898,6 @@ export class GitPanel {
     this.renameFrom.set(name);
     this.renameTo.set(name);
   }
-
-  // -- mutations -----------------------------------------------------------
 
   async stageFile(file: GitFileStatus): Promise<void> {
     await this.mutate('stage', (id) => this.engine.gitStage(id, [file.path]));
@@ -2233,9 +2133,6 @@ export class GitPanel {
     }
   }
 
-  // -- commit diff overlay -------------------------------------------------
-
-  /** Fetch the commit and open its diff overlay. */
   async openCommit(entry: GitLogEntry): Promise<void> {
     const id = this.projectId();
     if (!id) {
@@ -2252,13 +2149,6 @@ export class GitPanel {
     this.shown.set(null);
   }
 
-  // -- internals -----------------------------------------------------------
-
-  /**
-   * Run one mutation with the shared busy/error/refresh cycle. The action's
-   * resolved value is returned so callers can surface a hash or a path; a
-   * failure yields `null` and shows the engine message inline.
-   */
   private async mutate<T>(
     label: string,
     action: (id: string) => Promise<T>,
@@ -2281,18 +2171,10 @@ export class GitPanel {
     }
   }
 
-  /** A branch the log already shows merged into HEAD can be deleted unforced. */
   private branchIsMerged(name: string): boolean {
     return (this.branches().find((b) => b.name === name)?.behind ?? 0) === 0;
   }
 
-  /**
-   * Refresh triggers, in order of preference:
-   * - `git.changed`: published by every mutating engine route (including the
-   *   ones an agent's tool calls trigger), so a refresh is immediate;
-   * - `message.part.updated` / `message.updated` while a turn runs: tool
-   *   writes land mid-turn, so re-read after transcript updates (debounced).
-   */
   private handleEvent(ev: EngineEvent): void {
     const id = this.projectId();
     if (!id) {
@@ -2362,7 +2244,6 @@ export class GitPanel {
     }
   }
 
-  /** Registered project for a session directory (worktree dirs map to their root). */
   private matchProjectId(directory: string | null): string | null {
     if (!directory) {
       return null;

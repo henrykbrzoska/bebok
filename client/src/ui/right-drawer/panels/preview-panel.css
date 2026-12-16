@@ -4,8 +4,6 @@
   min-height: 0;
 }
 
-/* --- F9-15: header line (file name + toolbar) ---------------------------- */
-
 .head {
   display: flex;
   align-items: center;
@@ -129,8 +127,6 @@
   opacity: 0.35;
 }
 
-/* --- F9-15: "Open file…" picker ----------------------------------------- */
-
 .picker {
   position: relative;
   display: flex;
@@ -212,8 +208,6 @@
   color: var(--text-faint);
 }
 
-/* --- F9-15: notices (pinned/blocked, modified on disk) ------------------ */
-
 .notice {
   display: flex;
   align-items: center;
@@ -258,8 +252,6 @@
   color: var(--text-faint);
   padding: 1px 5px;
 }
-
-/* --- states ---------------------------------------------------------------- */
 
 .empty,
 .error {
@@ -316,8 +308,6 @@
   border-radius: var(--radius-control-sm);
 }
 
-/* "Go to line": the targeted line of the raw view (a `a.rs:23` link). It
-   spans the full width so it reads as a line marker, not a text selection. */
 .raw .line-hit {
   display: inline-block;
   min-width: 100%;

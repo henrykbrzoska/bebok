@@ -1,12 +1,3 @@
-/**
- * Non-modal "new version available" bar (bottom-right, above the toasts).
- *
- * Desktop shell: "Install & restart" drives `UpdateStore.install()` with a
- * progress bar, then "Restart now" once the bundle is in place (Windows
- * restarts on its own - the installer exits the app). Browser mode and dev
- * builds only get a "Download" link to the release page. "Later" hides the
- * bar for this version; the About chip keeps its badge.
- */
 
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 

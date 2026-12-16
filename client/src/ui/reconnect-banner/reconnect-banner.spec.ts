@@ -1,9 +1,3 @@
-/**
- * E2E follow-up: after an engine restart the client's token is stale and
- * every request answers 401. The banner must appear as soon as
- * `EngineClient.unauthorized` flips, stay until a reconnect succeeds, and
- * hand the pasted `BEBOK_READY` address to `EngineClient.reconnect()`.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';

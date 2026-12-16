@@ -10,13 +10,6 @@ type LineKind = 'add' | 'del' | 'hunk' | 'meta' | 'ctx';
 interface DiffLine {
   cls: LineKind;
   text: string;
-  /**
-   * F7-4: safe-to-bind HTML for this line. For `add`/`del`/`ctx` this is the
-   * leading `+`/`-`/` ` marker plus syntax-highlighted code (tokens colored,
-   * the add/remove *background* stays on `.line.add`/`.line.del` from `cls`
-   * so highlighting never fights the diff coloring). `hunk`/`meta` lines are
-   * just escaped, unhighlighted text.
-   */
   html: string;
 }
 
@@ -29,31 +22,12 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-/** One row of the split view: left = old side, right = new side. */
 interface SplitRow {
   left: DiffLine | null;
   right: DiffLine | null;
-  /** Full-width row (hunk headers, `diff --git`/`+++`/`---` metadata). */
   full: DiffLine | null;
 }
 
-/**
- * Diff block (F2-7).
- *
- * Renders tool output that looks like a unified diff with the handoff's
- * add/remove tokens, behind a unified/split toggle. Any other text is shown
- * verbatim in a monospace block. Diff detection stays conservative: only
- * output containing `@@` hunks or `diff --git` headers is interpreted.
- *
- * F9-11: the non-diff, "plain" fallback block (`plainHtml` below) also
- * linkifies any bare `http(s)://` URL the tool output mentions (a web-search
- * result, a listing, a log line, ...) - linkify only, no markdown, via the
- * shared `core/linkify.ts`. The URL is protected (swapped for an inert
- * placeholder - see `protectUrls`) *before* syntax highlighting runs, not
- * linkified after, so a C-style grammar's `//`-comment rule can never split
- * a URL's scheme from its `//` across a span boundary. The actual diff lines
- * are left untouched: they are tokenized as code, not read as prose.
- */
 @Component({
   selector: 'app-diff-view',
   template: `
@@ -239,12 +213,10 @@ export class DiffViewComponent {
   readonly t = this.i18n.t.bind(this.i18n);
 
   readonly text = input<string>('');
-  /** Optional file path shown in the diff header. */
   readonly fileLabel = input<string>('');
 
   readonly mode = this.store.mode;
 
-  /** Line classification only (no highlighting yet - see `segments`). */
   private readonly rawLines = computed<Pick<DiffLine, 'cls' | 'text'>[] | null>(() => {
     const text = this.text();
     const lines = text.split('\n');
@@ -271,12 +243,6 @@ export class DiffViewComponent {
     });
   });
 
-  /**
-   * F7-4: one language for the whole block, so every line tokenizes
-   * consistently. Preference: the `[fileLabel]` input (set by the caller when
-   * it knows the real path - `tool-part.ts`, `diff-overlay.ts`), falling back
-   * to the path named on the diff's own `+++ b/…`/`diff --git a/… b/…` line.
-   */
   private readonly language = computed<string | null>(() => {
     const label = this.fileLabel();
     if (label) {
@@ -304,11 +270,6 @@ export class DiffViewComponent {
     return null;
   });
 
-  /**
-   * Diff lines to render. `add`/`del`/`ctx` keep their leading `+`/`-`/` `
-   * marker and get the rest of the line syntax-highlighted; `hunk`/`meta`
-   * lines are just escaped (they are diff punctuation, not code).
-   */
   readonly segments = computed<DiffLine[] | null>(() => {
     const lines = this.rawLines();
     if (!lines) {
@@ -342,21 +303,12 @@ export class DiffViewComponent {
     () => this.segments()?.filter((l) => l.cls === 'del').length ?? 0,
   );
 
-  /** Same highlighting for the non-diff plain-text fallback below, plus
-   *  F9-11 bare-URL linkification. URLs are protected before highlighting
-   *  and restored as real links after (see `protectUrls`'s header comment
-   *  for why - highlighting is what could otherwise split a URL apart). */
   readonly plainHtml = computed(() => {
     const guarded = protectUrls(this.text());
     const { html } = this.codeHighlight.highlight(guarded.text, { filename: this.fileLabel() || null });
     return guarded.restore(html);
   });
 
-  /**
-   * Side-by-side rows: each run of deletions is zipped with the run of
-   * additions that follows it, context lines appear on both sides, and hunk
-   * headers / file metadata span the full width.
-   */
   readonly splitRows = computed<SplitRow[]>(() => {
     const lines = this.segments();
     if (!lines) {

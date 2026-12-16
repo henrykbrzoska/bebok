@@ -1,6 +1,3 @@
-/* Searchable model picker: the host blends into the caller's layout
-   (toolbar field, dialog grid cell, settings card) while the trigger button
-   takes the caller's own control class via `buttonClass`. */
 
 :host {
   display: flex;

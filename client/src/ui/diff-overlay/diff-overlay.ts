@@ -1,16 +1,3 @@
-/**
- * Diff overlay (WP-CHANGES / F6-9).
- *
- * Full-screen dim backdrop + large centered card showing the engine-tracked
- * diff of one file (`GET /session/{id}/changes/diff?path=`), rendered by the
- * shared `<app-diff-view>` (unified/split toggle lives there). Escape or a
- * backdrop click closes it - the same overlay pattern as the command palette.
- *
- * Two actions: "Open in Explorer" (select the file in `ExplorerSelectionStore`
- * and navigate to `/explorer`, exactly like the drawer's mini explorer) and
- * "Revert file" (confirm, `POST .../changes/revert`, then `reverted` fires so
- * the owning panel refreshes its list).
- */
 
 import {
   ChangeDetectionStrategy,
@@ -47,21 +34,12 @@ export class DiffOverlay {
 
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /** Session whose change is shown. */
   readonly sessionId = input.required<string>();
-  /** Project-relative path of the tracked file. */
   readonly path = input.required<string>();
-  /**
-   * F9-6: the (descendant) session whose tracker holds the change; forwarded
-   * as `?session=` / body `session`. Omitted, the engine searches main then
-   * children.
-   */
   readonly session = input<string | undefined>(undefined);
-  /** Absolute project root (for "Open in Explorer"). */
   readonly directory = input<string | null>(null);
 
   readonly closed = output<void>();
-  /** Fires after a successful revert (the panel re-lists). */
   readonly reverted = output<string>();
 
   readonly diff = signal<string | null>(null);

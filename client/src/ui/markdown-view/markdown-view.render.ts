@@ -1,30 +1,3 @@
-/**
- * Markdown-to-HTML renderer for the shared `app-markdown-view` component
- * (F6-10). Adapted from `core/markdown.ts`'s approach (escape-then-markup, so
- * the output is always safe to bind with `[innerHTML]` - the source is never
- * treated as pre-formed HTML) rather than `explorer-markdown.ts`'s row model,
- * because the Preview panel needs GFM-style pipe tables and real `<a>` links
- * with click interception, which are awkward to express as a discriminated
- * row union rendered through plain template bindings. See the "Deviations"
- * note in the work-package report for the full rationale.
- *
- * Supported: headings (h1-h6), fenced code blocks, blockquotes, bullet/
- * numbered lists, pipe tables (`| a | b |` + a `| --- | --- |` divider - the
- * common case, not full GFM), inline `code`/`**bold**`/`*italic*`, and links.
- * A link with no URI scheme (a relative path) is marked `class="relative-link"`
- * (Angular's `[innerHTML]` sanitizer keeps `class` but strips `data-*`)
- * so the host component can intercept the click and resolve it against the
- * document's own path instead of letting the browser navigate away.
- *
- * Also supported: a standalone image line `![alt](src)` (F8-4, for the "What
- * is Bebok?" page's illustrations) - rendered as its own `<img>` block, never
- * intercepted as a relative link (images are static assets, not documents).
- *
- * F9-11: a bare `http(s)://` URL mentioned in plain prose (not already part
- * of `[label](url)` syntax or a backtick span) is linkified too, via the
- * shared `core/linkify.ts` (also used by the chat markdown renderer,
- * `core/markdown.ts`, and the tool-output rendering helper, `diff-view.ts`).
- */
 
 import { highlightBlockHtml } from '../code-highlight/code-highlight';
 import { linkifyOutsideTags, renderSchemeLink } from '../../core/linkify';
@@ -39,7 +12,6 @@ type Block =
   | { kind: 'image'; alt: string; src: string }
   | { kind: 'paragraph'; text: string };
 
-/** A line that is *only* `![alt](src)` - block-level, not inline. */
 const IMAGE_LINE = /^!\[([^\]]*)\]\(([^)\s]+)\)\s*$/;
 
 type Align = 'left' | 'center' | 'right' | null;
@@ -53,7 +25,6 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-/** Split a pipe-table row into trimmed cells, honoring `\|` as a literal pipe. */
 function splitTableRow(line: string): string[] {
   let trimmed = line.trim();
   if (trimmed.startsWith('|')) {
@@ -105,7 +76,6 @@ function isTableRow(line: string): boolean {
   return line.includes('|') && line.trim().length > 0;
 }
 
-/** Parse markdown source into a flat block list. */
 function parseBlocks(source: string): Block[] {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
   const blocks: Block[] = [];
@@ -128,7 +98,7 @@ function parseBlocks(source: string): Block[] {
         code.push(lines[i]);
         i += 1;
       }
-      i += 1; // closing fence
+      i += 1;
       blocks.push({ kind: 'code', lang, code: code.join('\n') });
       continue;
     }
@@ -151,7 +121,6 @@ function parseBlocks(source: string): Block[] {
       continue;
     }
 
-    // Pipe table: a row followed by a valid `---`/`:--:` divider row.
     if (isTableRow(line) && i + 1 < lines.length) {
       const align = parseAlignRow(lines[i + 1]);
       if (align) {
@@ -202,7 +171,6 @@ function parseBlocks(source: string): Block[] {
       continue;
     }
 
-    // Paragraph: consume contiguous non-blank, non-special lines.
     const para: string[] = [line];
     i += 1;
     while (i < lines.length && lines[i].trim() !== '' && !/^(#{1,6})\s+/.test(lines[i])) {
@@ -227,7 +195,6 @@ function parseBlocks(source: string): Block[] {
   return blocks;
 }
 
-/** Inline formatting on already-escaped text: code, bold, italic, links. */
 function renderInline(escaped: string): string {
   let html = escaped.replace(/`([^`\n]+)`/g, (_, code: string) => `<code>${code}</code>`);
   html = html.replace(/\*\*([^*\n]+)\*\*/g, (_, s: string) => `<strong>${s}</strong>`);
@@ -235,9 +202,6 @@ function renderInline(escaped: string): string {
   html = html.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (_, label: string, href: string) =>
     renderSchemeLink(label, href, 'relative-link', hasUriScheme(href)),
   );
-  // F9-11: a bare http(s) URL mentioned in prose becomes a clickable link
-  // too - skipping `<a>`/`<code>` spans, so it never touches a URL already
-  // linked above or a still-plain-code backtick span.
   return linkifyOutsideTags(html);
 }
 
@@ -260,8 +224,6 @@ export function renderMarkdownView(source: string): string {
         case 'heading':
           return `<h${block.level}>${renderInline(escapeHtml(block.text))}</h${block.level}>`;
         case 'code':
-          // F7-4: syntax highlighting via `ui/code-highlight` (safe on its
-          // own terms - see that module's header).
           return highlightBlockHtml(block.code, { language: block.lang || null });
         case 'quote':
           return `<blockquote>${block.lines.map((l) => `<p>${renderInline(escapeHtml(l))}</p>`).join('')}</blockquote>`;

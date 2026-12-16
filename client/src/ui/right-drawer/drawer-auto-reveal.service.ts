@@ -1,23 +1,3 @@
-/**
- * F9-2: agent-driven drawer reveals.
- *
- * Two things the *engine* does should surface a drawer panel without the user
- * hunting for it:
- *
- * - a sub-agent spawns (`task.started` on the open session) -> the Agents
- *   panel is turned on, expanded and scrolled into view;
- * - a `browser_*` tool call starts (a `message.part.updated` carrying a new
- *   running browser tool part) -> the Browser panel likewise.
- *
- * Both are deliberately gentle: they never re-open a drawer the user closed
- * (`openDrawer: false` - the panel state is armed for the next time the
- * drawer shows), they only react to the session currently open in chat, and
- * each task id / tool call id triggers at most once, so a long browser session
- * does not keep yanking the drawer back to the Browser panel on every call.
- *
- * Preview-from-a-link (F9-3) is a *user* action and goes through
- * `ExplorerSelectionStore.openInPreview` instead, which does open the drawer.
- */
 
 import { DestroyRef, Injectable, inject } from '@angular/core';
 
@@ -26,7 +6,6 @@ import { EventsStore } from '../../core/events.store';
 import { UiPrefsStore } from '../../core/ui-prefs.store';
 import { ShellStore } from '../shell/shell.store';
 
-/** Bounded memory of ids already revealed (oldest dropped first). */
 const MAX_SEEN = 500;
 
 @Injectable({ providedIn: 'root' })
@@ -39,7 +18,6 @@ export class DrawerAutoReveal {
   private readonly seen = new Set<string>();
   private started = false;
 
-  /** Idempotent: `AppShell` calls this once when it mounts. */
   start(): void {
     if (this.started) {
       return;
@@ -49,7 +27,6 @@ export class DrawerAutoReveal {
     this.destroyRef.onDestroy(unsubscribe);
   }
 
-  /** Exposed for the spec; production traffic arrives via `EventsStore`. */
   handle(ev: EngineEvent): void {
     if (!this.shell.isChat() || ev.sessionID !== this.shell.currentSessionId()) {
       return;
