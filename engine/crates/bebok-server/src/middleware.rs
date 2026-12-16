@@ -1,7 +1,3 @@
-//! Access-log middleware (Interceptor): records every HTTP request +
-//! response status in the debug log (skips long-lived streams and the debug
-//! endpoints themselves).
-
 use axum::extract::State;
 use axum::middleware::Next;
 use axum::response::Response;

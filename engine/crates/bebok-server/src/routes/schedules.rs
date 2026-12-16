@@ -1,5 +1,3 @@
-//! `/schedules` routes: CRUD + run-now for scheduled tasks.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -63,7 +61,6 @@ pub async fn create_schedule(
     Json(body): Json<CreateBody>,
 ) -> Result<(StatusCode, Json<ScheduledTask>), ApiError> {
     let now = Utc::now();
-    // Build a temporary task just for compute_next (needs the time fields).
     let temp = ScheduledTask {
         id: String::new(),
         name: String::new(),
@@ -116,7 +113,6 @@ pub async fn patch_schedule(
     }
     if let Some(enabled) = body.enabled {
         task.enabled = enabled;
-        // Re-enabling must not fire a run that came due while the task was off.
         if enabled {
             scheduler::refresh_next_if_past(&mut task, Utc::now());
         }
@@ -146,26 +142,13 @@ pub async fn run_schedule(Path(id): Path<String>) -> Result<Json<ScheduledTask>,
     Ok(Json(task))
 }
 
-// ---------------------------------------------------------------------------
-// Background tick loop
-// ---------------------------------------------------------------------------
-
 /// Spawn the scheduler loop. Call once from `server.rs`.
-///
-/// Every 30 s loads all persisted tasks, picks the enabled ones whose
-/// `next_run_at ≤ now`, and for each (skipping those already in-flight)
-/// spawns a background turn: `create_session` → `prompt_turn`. On
-/// completion the task status is written back to disk as `done` or
-/// `failed`, `next_run_at` is advanced, and a `schedule.ran` SSE event
-/// is published so the frontend can react.
 pub fn spawn_scheduler(state: AppState) {
-    // Task IDs currently being executed — prevents double-fire when the
-    // same task is still running across a tick boundary.
     let running: Arc<Mutex<HashMap<String, ()>>> = Arc::new(Mutex::new(HashMap::new()));
 
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
-        interval.tick().await; // skip the immediate first tick
+        interval.tick().await;
         loop {
             interval.tick().await;
             let tasks = scheduler::load_all();
@@ -187,7 +170,6 @@ pub fn spawn_scheduler(state: AppState) {
                     continue;
                 }
 
-                // Mark as running in both the in-flight set and on disk.
                 guard.insert(task.id.clone(), ());
                 let mut updated = task.clone();
                 updated.last_run_at = Some(now.to_rfc3339());
@@ -232,7 +214,6 @@ pub fn spawn_scheduler(state: AppState) {
                         status = "failed".to_string();
                     }
 
-                    // Persist final status (last_status + next_run_at already set above).
                     let mut final_task = updated.clone();
                     final_task.last_status = status.clone();
                     let _ = scheduler::save(&final_task);
@@ -247,7 +228,6 @@ pub fn spawn_scheduler(state: AppState) {
                             })),
                     );
 
-                    // Release the in-flight slot.
                     running_map.lock().await.remove(&task_id);
                 });
             }
@@ -255,8 +235,6 @@ pub fn spawn_scheduler(state: AppState) {
     });
 }
 
-/// Create a session and issue the prompt — the simplest possible execution
-/// path for a scheduled task.
 async fn execute_task(state: &AppState, task: &ScheduledTask) -> Result<(), ApiError> {
     let agent = task.agent.as_deref().unwrap_or("code");
 

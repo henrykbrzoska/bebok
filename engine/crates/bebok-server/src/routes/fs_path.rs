@@ -1,9 +1,3 @@
-//! Pure helpers behind `POST /fs/resolve` and `POST /fs/reveal`: turn a path
-//! mentioned in free text (a model answer, a stack trace, a git diff header)
-//! into a real project file, and hand a project path to the OS file manager.
-//!
-//! Everything here is HTTP-free so it can be unit-tested on a temp tree.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -15,24 +9,17 @@ use serde::Serialize;
 pub const MAX_RESOLVE_PATHS: usize = 200;
 /// Max ranked candidates returned for an `ambiguous` result.
 pub const MAX_CANDIDATES: usize = 20;
-/// Max files walked when building the suffix-match list.
 const MAX_LISTED_FILES: usize = 200_000;
-/// How long a project's file list is reused before it is rescanned.
 const FILE_LIST_TTL: Duration = Duration::from_secs(30);
 
 /// Outcome of resolving one mentioned path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ResolveStatus {
-    /// `root/<path>` is a file.
     Exact,
-    /// Exactly one project file ends with the mentioned path.
     Suffix,
-    /// Several project files end with it; see `candidates`.
     Ambiguous,
-    /// `root/<path>` is a directory.
     Dir,
-    /// Nothing in the project matches (or the path points outside it).
     None,
 }
 
@@ -41,32 +28,18 @@ pub enum ResolveStatus {
 pub struct Resolved {
     pub input: String,
     pub status: ResolveStatus,
-    /// Project-relative, always `/`-separated; `null` for `none`.
     pub path: Option<String>,
-    /// From a trailing `:N` / `:N:M` in the input.
     pub line: Option<usize>,
-    /// Ranked matches for `ambiguous` (first = `path`), empty otherwise.
     pub candidates: Vec<String>,
 }
 
 /// A mentioned path after normalisation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedInput {
-    /// Project-relative `/`-separated path (`"."` = the root itself);
-    /// `None` when empty, outside the project or containing `..`.
     pub rel: Option<String>,
     pub line: Option<usize>,
 }
 
-/// Strip a trailing line reference, returning the rest and the line number.
-/// Understood (mirrors the client's `core/line-ref.ts`):
-///
-/// - `path:12`, `path:12:5` (rustc, gcc, tsc, go, eslint, Java traces),
-/// - `path#L12`, `#L12C5`, `#L12-L20` (GitHub / GitLab URLs),
-/// - `path(12)`, `path(12,5)` (MSVC, C#),
-/// - `path line 12`, `path, line 12`, `path on line 12` (Python, PHP, prose).
-///
-/// `foo:bar` and `C:` stay untouched.
 fn split_line_suffix(s: &str) -> (&str, Option<usize>) {
     if let Some(found) = split_fragment_line(s)
         .or_else(|| split_paren_line(s))
@@ -83,7 +56,6 @@ fn leading_number(s: &str) -> Option<(usize, &str)> {
     (n > 0).then_some((n, &s[end..]))
 }
 
-/// `path#L12`, `path#L12C5`, `path#L12-L20`.
 fn split_fragment_line(s: &str) -> Option<(&str, Option<usize>)> {
     let i = s.rfind("#L").or_else(|| s.rfind("#l"))?;
     let (line, rest) = leading_number(&s[i + 2..])?;
@@ -93,7 +65,6 @@ fn split_fragment_line(s: &str) -> Option<(&str, Option<usize>)> {
     (i > 0 && tail_ok).then_some((&s[..i], Some(line)))
 }
 
-/// `path(12)`, `path(12,5)`, `path (12:5)`.
 fn split_paren_line(s: &str) -> Option<(&str, Option<usize>)> {
     let inner = s.strip_suffix(')')?;
     let open = inner.rfind('(')?;
@@ -105,9 +76,7 @@ fn split_paren_line(s: &str) -> Option<(&str, Option<usize>)> {
     (!head.is_empty() && tail_ok).then_some((head, Some(line)))
 }
 
-/// `path line 12`, `path, line 12`, `path on line 12`, `path (line 12)`.
 fn split_word_line(s: &str) -> Option<(&str, Option<usize>)> {
-    // ASCII lowercasing keeps byte offsets, so indices map back onto `s`.
     let lower = s.to_ascii_lowercase();
     let i = lower.rfind("line")?;
     if i == 0 || !matches!(s.as_bytes()[i - 1], b' ' | b'\t' | b',' | b'(') {
@@ -132,7 +101,6 @@ fn split_word_line(s: &str) -> Option<(&str, Option<usize>)> {
     (!head.is_empty()).then_some((head, Some(line)))
 }
 
-/// `path:12`, `path:12:5`.
 fn split_colon_line(s: &str) -> (&str, Option<usize>) {
     fn numeric_tail(s: &str) -> Option<(&str, usize)> {
         let (head, tail) = s.rsplit_once(':')?;
@@ -143,7 +111,6 @@ fn split_colon_line(s: &str) -> (&str, Option<usize>) {
     }
     match numeric_tail(s) {
         Some((head, n)) => match numeric_tail(head) {
-            // `path:line:col` -> the first number is the line.
             Some((head2, line)) => (head2, Some(line)),
             None => (head, Some(n)),
         },
@@ -151,14 +118,11 @@ fn split_colon_line(s: &str) -> (&str, Option<usize>) {
     }
 }
 
-/// `true` for `/x`, `//server/x` and `C:/x` (after `\` -> `/`).
 fn is_absolute_like(s: &str) -> bool {
     let b = s.as_bytes();
     s.starts_with('/') || (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
 }
 
-/// Make an absolute `/`-separated path relative to `root`, on a segment
-/// boundary. `None` when it lies outside the project.
 fn strip_root(abs: &str, root: &Path) -> Option<String> {
     let root_s = root.to_string_lossy().replace('\\', "/");
     let root_s = root_s.trim_end_matches('/');
@@ -182,8 +146,6 @@ fn strip_root(abs: &str, root: &Path) -> Option<String> {
 
 /// Normalise one mentioned path: trim, drop surrounding quotes/backticks,
 /// split off `:line[:col]`, `\` -> `/`, drop leading `./`, make absolute
-/// paths under `root` relative. Paths outside `root`, with a `..` segment or
-/// empty after all that yield `rel: None`.
 pub fn normalize_input(input: &str, root: &Path) -> NormalizedInput {
     let s = input
         .trim()
@@ -206,7 +168,6 @@ pub fn normalize_input(input: &str, root: &Path) -> NormalizedInput {
             }
         }
         if segs.is_empty() {
-            // `"."`/`"./"` mean the root; a blank input means nothing.
             return if r.trim().is_empty() {
                 None
             } else {
@@ -218,7 +179,6 @@ pub fn normalize_input(input: &str, root: &Path) -> NormalizedInput {
     NormalizedInput { rel, line }
 }
 
-/// Number of trailing path segments `candidate` shares with `rel`.
 fn shared_suffix_segments(candidate: &str, rel: &str) -> usize {
     candidate
         .rsplit('/')
@@ -257,7 +217,6 @@ pub fn abs_path(root: &Path, rel: &str) -> PathBuf {
         .fold(root.to_path_buf(), |p, s| p.join(s))
 }
 
-/// Exact lookup of `rel` under `root` (guarded by the explorer path check).
 fn exact_status(root: &Path, rel: &str) -> Option<ResolveStatus> {
     bebok_core::explorer::validate_rel(root, rel).ok()?;
     let meta = std::fs::metadata(abs_path(root, rel)).ok()?;
@@ -270,7 +229,6 @@ fn exact_status(root: &Path, rel: &str) -> Option<ResolveStatus> {
     }
 }
 
-/// Exact, then suffix match for one normalised relative path.
 fn resolve_rel(
     root: &Path,
     rel: &str,
@@ -315,7 +273,6 @@ pub fn resolve_one(
         return none(line);
     };
     let found = resolve_rel(root, &rel, files).or_else(|| {
-        // `a/src/x.rs` / `b/src/x.rs` from a git diff header.
         let stripped = rel.strip_prefix("a/").or_else(|| rel.strip_prefix("b/"))?;
         resolve_rel(root, stripped, files)
     });
@@ -344,7 +301,6 @@ fn file_cache() -> &'static FileCache {
 
 /// Project file list (gitignore-aware), cached per root for ~30 s so chat
 /// messages full of paths do not rescan the tree each time. Blocking I/O:
-/// call from `spawn_blocking`.
 pub fn cached_files(root: &Path) -> Arc<Vec<String>> {
     if let Ok(cache) = file_cache().lock()
         && let Some((at, files)) = cache.get(root)
@@ -361,9 +317,6 @@ pub fn cached_files(root: &Path) -> Arc<Vec<String>> {
     files
 }
 
-/// Spawn `program [pre_args] <abs>` without a shell, detached from our
-/// stdio. The child is reaped on a background thread so it never lingers as
-/// a zombie; the caller does not wait for it.
 fn spawn_detached(program: &str, pre_args: &[&str], abs: &Path) -> std::io::Result<()> {
     use std::process::{Command, Stdio};
     let mut child = Command::new(program)
@@ -438,7 +391,6 @@ mod tests {
         let n = normalize_input("foo:bar", root);
         assert_eq!(n.rel.as_deref(), Some("foo:bar"));
         assert_eq!(n.line, None);
-        // Other line syntaxes (compilers, stack traces, prose).
         for (input, rel, line) in [
             ("src/a.rs#L23", "src/a.rs", 23),
             ("src/a.rs#L23C5", "src/a.rs", 23),
@@ -455,7 +407,6 @@ mod tests {
             assert_eq!(n.rel.as_deref(), Some(rel), "{input}");
             assert_eq!(n.line, Some(line), "{input}");
         }
-        // Not a line reference: `line` as part of a name, no number.
         let n = normalize_input("src/pipeline.rs", root);
         assert_eq!(n.rel.as_deref(), Some("src/pipeline.rs"));
         assert_eq!(n.line, None);
@@ -490,7 +441,6 @@ mod tests {
             Some("app/design/frontend/base/default/template/sf/kawy/listing.phtml")
         );
 
-        // Segment boundary only: `ain.rs` must not hit `main.rs`.
         assert_eq!(resolve(&root, "ain.rs").status, ResolveStatus::None);
 
         let r = resolve(&root, "src/mod.rs:42");
@@ -522,7 +472,6 @@ mod tests {
         assert_eq!(r.status, ResolveStatus::Exact);
         assert_eq!(r.path.as_deref(), Some("engine/src/main.rs"));
 
-        // Leading `a/` from a git diff header.
         let r = resolve(&root, "a/engine/src/main.rs");
         assert_eq!(r.status, ResolveStatus::Exact);
         assert_eq!(r.path.as_deref(), Some("engine/src/main.rs"));

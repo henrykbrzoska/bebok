@@ -1,13 +1,3 @@
-//! Code map routes: `GET /code-map` + `POST /code-map/regenerate`.
-//!
-//! `GET` answers "what does the engine currently inject?" for debugging /
-//! UI: the cached (or lazily generated) map plus the rendered prompt
-//! section. `POST /code-map/regenerate` forces a fresh scan and rewrites
-//! `<project>/.bebok/code-map.json` (atomic tmp+rename).
-//!
-//! Both are gated on `code_map.enabled`: a disabled project keeps the
-//! "completely off" contract — no generation, no cache file, no I/O.
-
 use std::path::Path;
 
 use axum::Json;
@@ -21,7 +11,6 @@ use crate::error::err_response;
 use crate::routes::common::DirectoryQuery;
 use crate::state::AppState;
 
-/// Payload for both endpoints: `{ enabled, map, section }`.
 fn code_map_payload(
     root: &Path,
     cfg: &ResolvedConfig,
@@ -50,7 +39,6 @@ fn code_map_payload(
     }
 }
 
-/// Scan the project, write the cache (best effort) and return the map.
 fn generate_and_write(
     root: &Path,
     cfg: &ResolvedConfig,
@@ -138,10 +126,8 @@ mod tests {
             ..Default::default()
         };
 
-        // First GET generates…
         let json = code_map_payload(&root, &cfg, false);
         assert_eq!(json.0["enabled"], serde_json::json!(true));
-        // …and writes the cache; a later GET reuses it (same entries).
         let cached = code_map_gen::read_cache(&code_map_gen::cache_path(&root)).unwrap();
         assert_eq!(cached.entries.len(), 1);
         assert_eq!(cached.entries[0].path, "keep/");

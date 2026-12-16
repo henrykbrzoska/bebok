@@ -1,14 +1,3 @@
-//! Plugin declaration routes (TOR B — silnik): `GET /plugins` lists declared
-//! plugins from `<project>/.bebok/plugins/*.json` plus the registered
-//! in-process host names; `POST /plugins/{name}/install` creates the
-//! declaration + slot dir (for any name listed in the plugin registry);
-//! `POST /plugins/{name}/toggle` flips the `enabled` switch. Thin handlers:
-//! all logic lives in `bebok_core::{plugin_decl, InstanceStore}`.
-//!
-//! `bebok-index` is built into the engine now: installing, updating or
-//! toggling it is a 400, and its old `status` / `search` / `rebuild` routes
-//! forward to `/code-index/*` for one release (deprecated).
-
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
@@ -19,10 +8,8 @@ use crate::routes::code_index;
 use crate::routes::common::DirectoryQuery;
 use crate::state::AppState;
 
-/// Former plugin name that now maps onto the built-in `/code-index/*` routes.
 const LEGACY_INDEX_PLUGIN: &str = "bebok-index";
 
-/// 400 for management routes hit with a plugin that is now built in.
 fn builtin_plugin_error(name: &str) -> axum::response::Response {
     ApiError::bad_request(format!(
         "'{name}' is built into the engine and no longer installed as a plugin \
@@ -31,7 +18,6 @@ fn builtin_plugin_error(name: &str) -> axum::response::Response {
     .into_response()
 }
 
-/// Log the use of a deprecated `/plugins/bebok-index/*` route.
 fn warn_legacy_route(action: &str) {
     tracing::warn!(
         "deprecated route /plugins/{LEGACY_INDEX_PLUGIN}/{action}: use /code-index/{action} instead"
@@ -57,30 +43,25 @@ fn warn_legacy_route(action: &str) {
 async fn ensure_plugin_registered(root: &std::path::Path, name: &str) {
     let host = bebok_core::PluginHost::global();
 
-    // Read the declaration file FIRST — a disabled or missing declaration
-    // must block registration even when the plugin is already present on
     // the host (cross-project safety).
     let decl_path = bebok_core::plugin_decl::decl_path(root, name);
     let decl = match bebok_core::plugin_decl::read_decl(&decl_path) {
         Ok(d) => d,
-        Err(_) => return, // no declaration → caller returns 404
+        Err(_) => return,
     };
     if !decl.enabled {
-        return; // disabled → caller returns 404
+        return;
     }
 
-    // Fast path: already registered.
     if host.names().await.iter().any(|n| n == name) {
         return;
     }
 
-    // Check that the slot directory exists.
     let slot_dir = bebok_core::plugin_decl::install_dir(root, name);
     if !slot_dir.is_dir() {
         return;
     }
 
-    // Load the dynamic plugin from the slot dir.
     match bebok_core::load_dynamic_plugin(&slot_dir) {
         Ok(dyn_plugin) => {
             tracing::info!(
@@ -106,9 +87,6 @@ pub struct PluginToggleBody {
 
 /// `GET /plugins?directory=` -> declared plugins from
 /// `<project>/.bebok/plugins/*.json` (`{ name, repo, url, enabled,
-/// installed }`) plus the registered in-process host plugin names and the
-/// exposed hook points (the previous `GET /plugins` introspection shape is
-/// kept under the `host` key).
 pub async fn list_plugins(
     State(state): State<AppState>,
     Query(q): Query<DirectoryQuery>,
@@ -130,9 +108,6 @@ pub async fn list_plugins(
 
 /// `GET /plugins/registry` -> the installable-plugin catalogue from the
 /// central registry (fetched + cached; empty when offline without a cache):
-/// `{ plugins: [{name, repo, url, description}], cached: bool }`
-/// (`cached` is true when served from the fresh on-disk cache, false when
-/// fetched from the network, read from a stale cache, or empty).
 pub async fn plugin_registry(
     State(state): State<AppState>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
@@ -146,11 +121,6 @@ pub async fn plugin_registry(
 
 /// `POST /plugins/{name}/install?directory=` -> clone the plugin repo
 /// (latest tag) into the slot dir `<root>/.bebok/plugins/<name>/`, validate
-/// its `bebok-plugin.json` manifest and create the declaration file.
-/// The name must be listed in the plugin registry; anything else is a 400
-/// (no arbitrary URLs, only public repos). Any registry-listed plugin is
-/// accepted — the registry is just a catalogue. A built-in former plugin
-/// (`bebok-index`) is a 400. Idempotent: keeps an existing declaration.
 pub async fn install_plugin(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -171,9 +141,6 @@ pub async fn install_plugin(
 
 /// `POST /plugins/{name}/update?directory=` -> remove the existing slot and
 /// re-install from the registry entry. Idempotent. Fails with 409 when the
-/// plugin's subprocess is running (responds to `status`), 404 when
-/// no declaration exists, and 503 when the slot exists but the binary is
-/// missing.
 pub async fn update_plugin(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -188,7 +155,6 @@ pub async fn update_plugin(
         .await
         .map_err(|e| err_response(&e))?;
 
-    // 404: no declaration.
     let decl_path = bebok_core::plugin_decl::decl_path(&instance.root, &name);
     if !decl_path.is_file() {
         return Err(
@@ -196,11 +162,8 @@ pub async fn update_plugin(
         );
     }
 
-    // 409: plugin subprocess is running.
     let host = bebok_core::PluginHost::global();
     if host.names().await.iter().any(|n| n == &name) {
-        // Try to invoke "status" to see if the plugin is alive; if it
-        // responds, it's running — reject update.
         if host
             .invoke(&name, "status", &serde_json::json!({}))
             .await
@@ -213,18 +176,10 @@ pub async fn update_plugin(
         }
     }
 
-    // 503: slot is a dir but no binary resolves for this platform.
-    // Shared logic with the plugin listing (`plugin_decl::slot_state`):
-    // a missing slot manifest, a manifest without an entrypoint, or a
-    // missing slot binary all mean `binary == "missing"` (per the
-    // documented `DeclaredPlugin.binary` contract).
     let slot = bebok_core::plugin_decl::install_dir(&instance.root, &name);
     if slot.is_dir() {
         let (_, binary) = bebok_core::plugin_decl::slot_state(&instance.root, &name, true);
         if binary == "missing" {
-            // Machine-readable code embedded in the text body (ApiError
-            // serializes as text): the client maps `binary_missing`
-            // onto `settings.pluginBinaryMissing`.
             let body = serde_json::json!({
                 "error": "binary_missing",
                 "message": format!(
@@ -235,7 +190,6 @@ pub async fn update_plugin(
         }
     }
 
-    // Unregister the plugin from the host before re-installing.
     host.unregister(&name).await;
 
     let plugin = state
@@ -244,7 +198,6 @@ pub async fn update_plugin(
         .await
         .map_err(|e| ApiError::from_core(&e).into_response())?;
 
-    // Re-register after install.
     ensure_plugin_registered(&instance.root, &name).await;
 
     Ok(Json(serde_json::json!({ "plugin": plugin })))
@@ -252,8 +205,6 @@ pub async fn update_plugin(
 
 /// `POST /plugins/{name}/toggle?directory=` -> flip the `enabled` switch of
 /// a declared plugin (body `{ enabled: bool }`; missing = flip the current
-/// value). Unknown names are a 400. Disabling a plugin also unregisters it
-/// from the global [`PluginHost`] so that backend tools stop immediately.
 pub async fn toggle_plugin(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -286,14 +237,8 @@ pub async fn toggle_plugin(
         .set_plugin_enabled(&instance, &name, enabled)
         .map_err(|e| ApiError::from_core(&e).into_response())?;
 
-    // When disabling, immediately unregister from the global host so that
-    // backend tools (code_index_*, plugin invoke, etc.) stop working for
-    // this plugin without waiting for a restart.
-    // NOTE: the global host is keyed by name only (see the per-project
     // TODO on `ensure_plugin_registered`) — another project may still be
-    // using this plugin, but we unregister anyway to fail closed locally.
     // TODO: keep per-(root, name) registrations so toggle OFF only affects
-    // this project.
     if !enabled {
         tracing::warn!(
             "unregistering plugin '{name}' globally on toggle OFF for {}",
@@ -301,8 +246,6 @@ pub async fn toggle_plugin(
         );
         bebok_core::PluginHost::global().unregister(&name).await;
     } else {
-        // Toggle ON: the plugin may have been unregistered by a previous
-        // toggle OFF — register it back (no-op when already registered).
         ensure_plugin_registered(&instance.root, &name).await;
     }
 
@@ -311,10 +254,6 @@ pub async fn toggle_plugin(
 
 /// `GET /plugins/{name}/status?directory=` — query the status of a dynamic
 /// plugin subprocess. The plugin receives `{"directory": <project dir>}` as
-/// the input. Returns `{"ok":true,...}` from the plugin's `status` action,
-/// or 404 when no plugin with that name is registered or the plugin is
-/// disabled for this project. `bebok-index` forwards to
-/// `GET /code-index/status` (deprecated, kept for one release).
 pub async fn plugin_status(
     State(state): State<AppState>,
     Path(name): Path<String>,
@@ -331,7 +270,6 @@ pub async fn plugin_status(
         .map_err(|e| err_response(&e))?;
 
     // Cross-project safety: a disabled declaration in THIS project blocks
-    // access even if the plugin is registered globally (for another project).
     if bebok_core::plugin_decl::is_disabled(&instance.root, &name) {
         return Err(
             ApiError::not_found(format!("no plugin registered with name '{name}'")).into_response(),
@@ -340,8 +278,6 @@ pub async fn plugin_status(
 
     ensure_plugin_registered(&instance.root, &name).await;
     let host = bebok_core::PluginHost::global();
-    // Normalised project root (the instance root), not the raw
-    // `?directory=` query value (which may be relative / unnormalised).
     let input = serde_json::json!({ "directory": instance.root.to_string_lossy() });
     match host.invoke(&name, "status", &input).await {
         Some(resp) => Ok(Json(resp)),
@@ -353,21 +289,6 @@ pub async fn plugin_status(
 
 /// `POST /plugins/{name}/{action}?directory=` — invoke an action on a
 /// dynamic plugin subprocess. The request body is forwarded as the action
-/// input; when the body is a JSON object without a `directory` field, the
-/// request's project directory is added (an explicitly provided `directory`
-/// is never overwritten). Returns the plugin's JSON response, or 404 when
-/// no plugin with that name is registered or the plugin is disabled for
-/// this project.
-///
-/// NOTE: `install`, `update`, `toggle` and `status` are reserved action
-/// names (they are dedicated routes) — invoking them through this route
-/// returns a 400. Axum matches `/plugins/{name}/update` against the
-/// dedicated `update_plugin` route first, so this guard only fires for
-/// names where the dedicated routes don't match (defence in depth), but it
-/// must stay so the generic `{action}` route never shadows them.
-///
-/// `bebok-index` `search` / `rebuild` forward to `POST /code-index/*`
-/// (deprecated, kept for one release); its other actions are a 404.
 pub async fn plugin_invoke(
     State(state): State<AppState>,
     Path((name, action)): Path<(String, String)>,
@@ -405,7 +326,6 @@ pub async fn plugin_invoke(
         .map_err(|e| err_response(&e))?;
 
     // Cross-project safety: a disabled declaration in THIS project blocks
-    // access even if the plugin is registered globally (for another project).
     if bebok_core::plugin_decl::is_disabled(&instance.root, &name) {
         return Err(ApiError::not_found(format!(
             "no plugin registered with name '{name}' (or action '{action}' not handled)"
@@ -415,8 +335,6 @@ pub async fn plugin_invoke(
 
     ensure_plugin_registered(&instance.root, &name).await;
     let host = bebok_core::PluginHost::global();
-    // Ensure the plugin can locate the project: default `directory` to the
-    // request's project dir unless the caller supplied one explicitly.
     let input = match body.as_object() {
         Some(obj) if !obj.contains_key("directory") => {
             let mut obj = obj.clone();
@@ -468,11 +386,6 @@ mod tests {
         }
     }
 
-    /// Write a portable echo-stub plugin script into `slot_dir` and return
-    /// the manifest entrypoint command for it. Unix uses `sh` + awk (both
-    /// guaranteed present); Windows uses `powershell` (ships with the OS —
-    /// neither `sh` nor `awk` exists on a stock Windows runner). The `.ps1`
-    /// path is quoted: `%TEMP%` often contains spaces.
     #[cfg(windows)]
     fn write_stub(slot_dir: &std::path::Path, plugin: &str) -> String {
         let stub = slot_dir.join("stub.ps1");
@@ -523,10 +436,8 @@ done
         format!("sh {} --plugin-server", stub.display())
     }
 
-    /// Third-party plugin used by the install/toggle tests.
     const SAMPLE: &str = "sample-plugin";
 
-    /// Write a fresh registry cache listing `name` (no network involved).
     fn seed_registry(base: &std::path::Path, name: &str) {
         let file = bebok_core::PluginRegistryFile {
             plugins: vec![bebok_core::RegistryPlugin {
@@ -548,9 +459,6 @@ done
         (parts.status, String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// `bebok-index` is built in: install / update / toggle are 400 (even
-    /// with a stale catalogue listing it), and the old status route forwards
-    /// to `/code-index/status`.
     #[tokio::test]
     async fn builtin_index_plugin_is_rejected_and_status_forwards() {
         let base = temp_base("builtin");
@@ -601,8 +509,6 @@ done
         .await
         .unwrap();
         assert_eq!(s["ok"], true);
-        // CI's Windows TEMP may use an 8.3 path (RUNNER~1) while the store
-        // canonicalizes the root (runneradmin): compare canonical forms.
         assert_eq!(
             std::fs::canonicalize(s["directory"].as_str().unwrap()).unwrap(),
             std::fs::canonicalize(&dir).unwrap()
@@ -619,7 +525,6 @@ done
         let dir = project.to_str().unwrap().to_string();
         let state = state_for(&base);
 
-        // Empty at first; host introspection shape is kept.
         let listed = list_plugins(State(state.clone()), Query(query(&dir)))
             .await
             .unwrap();
@@ -627,12 +532,6 @@ done
         assert!(listed.get("plugins").is_some());
         assert!(listed.get("hooks").is_some());
 
-        // Install a registry-listed plugin: declaration + slot dir appear.
-        // Offline hermetic: a fresh registry cache lists the plugin (no
-        // registry fetch) and a pre-seeded slot dir with a minimal fixture
-        // manifest makes `install_plugin` skip the asset download / git
-        // clone, so only the declaration bookkeeping is exercised. The real
-        // download path is covered by `bebok-core`'s `plugin_download` tests.
         seed_registry(&base, SAMPLE);
         let slot_dir = project.join(".bebok").join("plugins").join(SAMPLE);
         std::fs::create_dir_all(&slot_dir).unwrap();
@@ -641,9 +540,6 @@ done
             format!(r#"{{"name":"{SAMPLE}","version":"0.0.0-test","min_engine_version":"0.0.0"}}"#),
         )
         .unwrap();
-        // NOTE: on failure, dump the error response body (status +
-        // text) so CI logs show the real install error instead of just
-        // the opaque `Response` debug.
         let installed = match install_plugin(
             State(state.clone()),
             Path(SAMPLE.to_string()),
@@ -680,7 +576,6 @@ done
         );
         assert!(slot_dir.is_dir());
 
-        // Listed now with installed = true.
         let listed = list_plugins(State(state.clone()), Query(query(&dir)))
             .await
             .unwrap();
@@ -689,7 +584,6 @@ done
         assert_eq!(declared[0]["name"], SAMPLE);
         assert_eq!(declared[0]["installed"], true);
 
-        // Toggle off (explicit) then on (flip).
         let off = toggle_plugin(
             State(state.clone()),
             Path(SAMPLE.to_string()),
@@ -711,7 +605,6 @@ done
         .unwrap();
         assert_eq!(on["plugin"]["enabled"], true);
 
-        // Install is idempotent: keeps the enabled switch.
         let _ = toggle_plugin(
             State(state.clone()),
             Path(SAMPLE.to_string()),
@@ -773,9 +666,6 @@ done
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Unregistered plugin name -> 404 on both status and invoke routes.
-    /// Reserved action names (`install`/`update`/`toggle`/`status`) through
-    /// the generic `{action}` route -> 400 (they have dedicated routes).
     #[tokio::test]
     async fn plugin_invoke_rejects_reserved_actions() {
         let base = temp_base("reserved");
@@ -804,25 +694,21 @@ done
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// DynamicPlugin roundtrip via PluginHost::invoke with a stub process.
     #[tokio::test]
     async fn dynamic_plugin_invoke_roundtrip() {
         let base = temp_base("dynamic");
         let project = base.join("project");
         std::fs::create_dir_all(&project).unwrap();
 
-        // Create a stub plugin binary.
         let slot_dir = project.join(".bebok").join("plugins").join("dyn-test");
         std::fs::create_dir_all(&slot_dir).unwrap();
         let entrypoint = write_stub(&slot_dir, "dyn-test");
 
-        // Create and register a DynamicPlugin.
         let dyn_plugin =
             bebok_core::DynamicPlugin::new("dyn-test", slot_dir.clone(), Some(entrypoint));
         let host = bebok_core::PluginHost::global();
         host.register(std::sync::Arc::new(dyn_plugin)).await;
 
-        // Invoke "status" via the host.
         let resp = host
             .invoke("dyn-test", "status", &serde_json::json!({}))
             .await
@@ -831,7 +717,6 @@ done
         assert_eq!(resp["action"], "status");
         assert_eq!(resp["plugin"], "dyn-test");
 
-        // Invoke "search".
         let resp = host
             .invoke(
                 "dyn-test",
@@ -842,15 +727,10 @@ done
             .expect("expected response from dynamic plugin");
         assert_eq!(resp["action"], "search");
 
-        // Cleanup.
         host.unregister("dyn-test").await;
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Lazy registration: `ensure_plugin_registered` picks up a declared,
-    /// enabled, installed plugin from disk and registers it on the host so
-    /// that subsequent `plugin_status` / `plugin_invoke` calls succeed
-    /// instead of returning 404.
     #[tokio::test]
     async fn lazy_registration_ensures_plugin_available() {
         let base = temp_base("lazy");
@@ -860,7 +740,6 @@ done
         let state = state_for(&base);
         let plugin_name = "lazy-test";
 
-        // 1. Create declaration (enabled = true).
         let decl = bebok_core::PluginDecl {
             name: plugin_name.to_string(),
             repo: "test/repo".to_string(),
@@ -877,7 +756,6 @@ done
         )
         .unwrap();
 
-        // 2. Create slot dir with manifest + stub binary.
         let slot_dir = plugins_dir.join(plugin_name);
         std::fs::create_dir_all(&slot_dir).unwrap();
         let entrypoint = write_stub(&slot_dir, plugin_name);
@@ -891,14 +769,12 @@ done
         )
         .unwrap();
 
-        // 3. Verify plugin is NOT registered yet.
         let host = bebok_core::PluginHost::global();
         assert!(
             !host.names().await.iter().any(|n| n == plugin_name),
             "plugin must not be registered before lazy ensure"
         );
 
-        // 4. Call ensure_plugin_registered — it should discover and register.
         let root = project.clone();
         let name = plugin_name.to_string();
         ensure_plugin_registered(&root, &name).await;
@@ -907,7 +783,6 @@ done
             "plugin should now be registered after lazy ensure"
         );
 
-        // 5. plugin_status via the handler should return ok (not 404).
         let resp = plugin_status(
             State(state.clone()),
             Path(plugin_name.to_string()),
@@ -918,7 +793,6 @@ done
         assert_eq!(resp.0["ok"], true);
         assert_eq!(resp.0["plugin"], "lazy-test");
 
-        // 6. plugin_invoke via the handler should also succeed.
         let resp = plugin_invoke(
             State(state.clone()),
             Path((plugin_name.to_string(), "search".to_string())),
@@ -930,12 +804,10 @@ done
         assert_eq!(resp.0["ok"], true);
         assert_eq!(resp.0["action"], "search");
 
-        // Cleanup.
         host.unregister(plugin_name).await;
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Lazy registration does NOT register a disabled plugin (still 404).
     #[tokio::test]
     async fn lazy_registration_skips_disabled_plugin() {
         let base = temp_base("lazy-disabled");
@@ -945,7 +817,6 @@ done
         let state = state_for(&base);
         let plugin_name = "lazy-disabled";
 
-        // Declaration with enabled = false.
         let decl = bebok_core::PluginDecl {
             name: plugin_name.to_string(),
             repo: "test/repo".to_string(),
@@ -962,7 +833,6 @@ done
         )
         .unwrap();
 
-        // Slot dir exists but enabled = false — must stay 404.
         let slot_dir = plugins_dir.join(plugin_name);
         std::fs::create_dir_all(&slot_dir).unwrap();
         let manifest = serde_json::json!({"name": plugin_name});
@@ -982,7 +852,6 @@ done
             "disabled plugin must not be registered"
         );
 
-        // Handler still returns 404.
         let err = plugin_status(
             State(state.clone()),
             Path(plugin_name.to_string()),
@@ -996,7 +865,6 @@ done
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Toggle-off unregisters a previously registered plugin from the host.
     #[tokio::test]
     async fn toggle_off_unregisters_plugin_from_host() {
         let base = temp_base("toggle-unreg");
@@ -1006,7 +874,6 @@ done
         let state = state_for(&base);
         let plugin_name = "toggle-unreg";
 
-        // 1. Create declaration (enabled = true).
         let decl = bebok_core::PluginDecl {
             name: plugin_name.to_string(),
             repo: "test/repo".to_string(),
@@ -1023,8 +890,6 @@ done
         )
         .unwrap();
 
-        // 2. Manually register a stub plugin on the host (DynamicPlugin
-        // construction is lazy — no process is spawned until first invoke).
         let slot_dir = plugins_dir.join(plugin_name);
         std::fs::create_dir_all(&slot_dir).unwrap();
         let dyn_plugin = bebok_core::DynamicPlugin::new(plugin_name, slot_dir, None);
@@ -1035,7 +900,6 @@ done
             "stub must be registered before toggle"
         );
 
-        // 3. Toggle off via the handler.
         let resp = toggle_plugin(
             State(state.clone()),
             Path(plugin_name.to_string()),
@@ -1048,7 +912,6 @@ done
         .unwrap();
         assert_eq!(resp["plugin"]["enabled"], false);
 
-        // 4. Plugin must no longer be on the host.
         assert!(
             !host.names().await.iter().any(|n| n == plugin_name),
             "toggle-off must unregister the plugin from the host"
@@ -1057,8 +920,6 @@ done
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Disabled plugin returns 404 on status/invoke even when registered on
-    /// the host for a different project (cross-project isolation).
     #[tokio::test]
     async fn disabled_plugin_status_invoke_404_cross_project() {
         let base = temp_base("cross-project");
@@ -1068,7 +929,6 @@ done
         let state = state_for(&base);
         let plugin_name = "cross-proj";
 
-        // 1. Declaration with enabled = false.
         let decl = bebok_core::PluginDecl {
             name: plugin_name.to_string(),
             repo: "test/repo".to_string(),
@@ -1085,9 +945,6 @@ done
         )
         .unwrap();
 
-        // 2. Force-register the plugin on the global host (simulates
-        //    another project having enabled it). DynamicPlugin construction
-        //    is lazy — no process is spawned until first invoke.
         let slot_dir = plugins_dir.join(plugin_name);
         std::fs::create_dir_all(&slot_dir).unwrap();
         let dyn_plugin = bebok_core::DynamicPlugin::new(plugin_name, slot_dir, None);
@@ -1095,7 +952,6 @@ done
         host.register(Arc::new(dyn_plugin)).await;
         assert!(host.names().await.iter().any(|n| n == plugin_name));
 
-        // 3. status must 404 for THIS project (disabled).
         let err = plugin_status(
             State(state.clone()),
             Path(plugin_name.to_string()),
@@ -1106,7 +962,6 @@ done
         let (parts, _) = err.into_parts();
         assert_eq!(parts.status, axum::http::StatusCode::NOT_FOUND);
 
-        // 4. invoke must also 404 for THIS project.
         let err = plugin_invoke(
             State(state.clone()),
             Path((plugin_name.to_string(), "search".to_string())),
@@ -1118,7 +973,6 @@ done
         let (parts, _) = err.into_parts();
         assert_eq!(parts.status, axum::http::StatusCode::NOT_FOUND);
 
-        // Cleanup.
         host.unregister(plugin_name).await;
         let _ = std::fs::remove_dir_all(&base);
     }

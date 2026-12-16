@@ -1,17 +1,3 @@
-//! Loopback listener for the GitHub Copilot OAuth redirect.
-//!
-//! `POST /providers/copilot/authorize` starts this listener on demand when the
-//! configured redirect URI points at this machine on a free port. It serves
-//! ONLY `GET /providers/copilot/callback` and has no auth layer: a browser
-//! redirect cannot carry the capability token, so the protection is the
-//! unguessable, single-use OAuth `state` plus a loopback-peer check. The
-//! listener shuts down when the login's TTL expires.
-//!
-//! When the bind fails (the engine already owns that port, the redirect URI is
-//! not a loopback `http://` URL, or its path is not the callback path) the
-//! login falls back to paste mode and the redirect lands on the main listener,
-//! which serves the same route.
-
 use std::net::SocketAddr;
 use std::time::Duration;
 
@@ -31,9 +17,6 @@ pub fn build_callback_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// The socket a loopback redirect URI asks us to bind, or `None` when the URI
-/// cannot be served by a dedicated listener (non-loopback host, other path,
-/// missing or zero port, not `http://`).
 pub(crate) fn loopback_bind_addr(redirect_uri: &str) -> Option<SocketAddr> {
     let rest = redirect_uri.strip_prefix("http://")?;
     let slash = rest.find('/')?;
@@ -49,13 +32,10 @@ pub(crate) fn loopback_bind_addr(redirect_uri: &str) -> Option<SocketAddr> {
     Some(SocketAddr::from(([127, 0, 0, 1], port)))
 }
 
-/// Peer check shared with the CLI hook: only loopback peers may call back.
 pub(crate) fn is_loopback_peer(addr: &SocketAddr) -> bool {
     addr.ip().is_loopback()
 }
 
-/// Binds `addr` and serves the callback router until `ttl` elapses. Returns
-/// `false` (and binds nothing) when the port is not available.
 pub(crate) async fn spawn_callback_listener(
     state: AppState,
     addr: SocketAddr,

@@ -1,15 +1,3 @@
-//! `GET /stats?directory=&from=&to=` (F7-5): usage statistics over every
-//! persisted session.
-//!
-//! The expensive part (walking `<data>/instances/*/sessions/*` and reading
-//! every message file) runs at most once between session events: the digest
-//! corpus is kept in a process-wide cache that a bus subscriber marks dirty
-//! on `session.*` / `message.part.updated`. Filters (project, time range) are
-//! applied to the cached digests per request, so switching 7d/30d/all or
-//! all/current in the client never rescans the disk.
-//!
-//! Token-protected like every other route (`crate::auth::require_token`).
-
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, OnceLock};
@@ -28,7 +16,6 @@ use crate::state::AppState;
 
 /// `GET /stats` query. All fields optional: no `directory` = every project,
 /// no bounds = all time. `from` / `to` accept epoch milliseconds,
-/// `YYYY-MM-DD` or RFC 3339.
 #[derive(Deserialize)]
 pub struct StatsQuery {
     pub directory: Option<String>,
@@ -36,9 +23,6 @@ pub struct StatsQuery {
     pub to: Option<String>,
 }
 
-/// Process-wide digest cache (one engine = one data directory in practice;
-/// the entry remembers which directory it was scanned from so a test store
-/// rooted elsewhere never reads a stale corpus).
 struct StatsCache {
     dirty: AtomicBool,
     corpus: tokio::sync::Mutex<Option<(PathBuf, Arc<Vec<SessionDigest>>)>>,
@@ -52,8 +36,6 @@ static CACHE: LazyLock<StatsCache> = LazyLock::new(|| StatsCache {
 });
 
 impl StatsCache {
-    /// Spawn the invalidation subscriber once. Lazy (first request) rather
-    /// than in `server.rs` so the feature stays a single route registration.
     fn ensure_watching(&self, bus: EventBus) {
         self.watcher.get_or_init(|| {
             let mut rx = bus.subscribe();
@@ -66,7 +48,6 @@ impl StatsCache {
                             }
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            // Missed events may include a session change.
                             CACHE.dirty.store(true, Ordering::Release);
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
@@ -76,10 +57,7 @@ impl StatsCache {
         });
     }
 
-    /// Current digest corpus for `data_dir`, rescanning when dirty.
     async fn corpus(&self, data_dir: PathBuf) -> Arc<Vec<SessionDigest>> {
-        // The lock serialises scans: a second request arriving mid-scan
-        // waits and then reuses the fresh corpus instead of scanning again.
         let mut guard = self.corpus.lock().await;
         let dirty = self.dirty.swap(false, Ordering::AcqRel);
         if !dirty
@@ -98,7 +76,6 @@ impl StatsCache {
     }
 }
 
-/// Which bus events can change the aggregates.
 fn invalidates(kind: &str) -> bool {
     kind.starts_with("session.") || kind == "message.part.updated" || kind.starts_with("task.")
 }
@@ -169,14 +146,11 @@ mod tests {
         };
         let first = cache.corpus(root.clone()).await;
         assert!(first.is_empty());
-        // Same dir, not dirty: identical Arc.
         let second = cache.corpus(root.clone()).await;
         assert!(Arc::ptr_eq(&first, &second));
-        // Dirty: a fresh scan (new Arc).
         cache.dirty.store(true, Ordering::Release);
         let third = cache.corpus(root.clone()).await;
         assert!(!Arc::ptr_eq(&first, &third));
-        // Another data dir: fresh scan even when clean.
         let other = root.join("other");
         let fourth = cache.corpus(other).await;
         assert!(!Arc::ptr_eq(&third, &fourth));

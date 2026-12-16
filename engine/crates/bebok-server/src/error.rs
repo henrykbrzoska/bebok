@@ -1,15 +1,3 @@
-//! `ApiError` — the single error type for all handlers (`IntoResponse`).
-//!
-//! Replaces `err_response` / `pty_err_response` / manual
-//! `(StatusCode, String)` tuples. Status-code contract is unchanged:
-//! - `202` prompt accepted (returned directly, not an error)
-//! - `409` session busy (`CoreError::SessionBusy`)
-//! - `404` unknown session / ask id / pty / provider
-//! - `400` bad request bodies / truncate preconditions / provider misconfig / fs errors / compact preconditions
-//! - `403` invalid PTY ticket / protected file
-//! - `502` provider `list_models` failure
-//! - `500` everything else (pty spawn, config write, …)
-
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use bebok_core::error::CoreError;
@@ -62,7 +50,6 @@ impl ApiError {
         Self::Unauthorized(msg.into())
     }
 
-    /// Map a borrowed `CoreError` to the historical status code + text body.
     pub fn from_core(e: &CoreError) -> Self {
         match e {
             CoreError::SessionNotFound(_) => Self::NotFound(e.to_string()),

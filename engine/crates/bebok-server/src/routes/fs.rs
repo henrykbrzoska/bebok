@@ -1,8 +1,3 @@
-//! Explorer routes: `GET /fs/tree`, `GET/PUT/POST /fs/file`, `POST /fs/dir`,
-//! `DELETE /fs/path`, `POST /fs/rename`, `GET /fs/definition`, `GET /fs/search`,
-//! `POST /fs/complete`, `GET/PUT /fs/workspace`, `POST /fs/resolve`,
-//! `POST /fs/reveal`, `GET /fs/extract`.
-
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::IntoResponse;
@@ -17,13 +12,10 @@ pub struct FsQuery {
     pub directory: String,
     #[serde(default)]
     pub path: Option<String>,
-    /// When `true` (or `1`), read the file as raw bytes, base64-encode the
-    /// content and return `binary: true` + `media_type` in the response.
     #[serde(default)]
     pub binary: bool,
 }
 
-/// Map a file extension to a MIME media type for binary responses.
 fn media_type_from_path(rel: &str) -> &'static str {
     let ext = std::path::Path::new(rel)
         .extension()
@@ -71,17 +63,11 @@ pub async fn fs_tree(
     bebok_core::explorer::validate_rel(&instance.root, rel)
         .map_err(|e| ApiError::bad_request(e).into_response())?;
     let entries = bebok_core::explorer::list_children(&instance.root, rel);
-    // Explorer is open: warm the completion / Go to Symbol index in the
-    // background so the first popup does not wait for a project parse.
     instance.symbols.refresh_in_background(&instance.root);
     Ok(Json(serde_json::json!({ "path": rel, "entries": entries })))
 }
 
 /// `GET /fs/file?directory=&path=` -> file content (for the viewer/diffs).
-/// When `?binary=true` (or `?binary=1`), the file is read as raw bytes,
-/// base64-encoded, and returned with `media_type` metadata.  When the text
-/// read fails with a UTF-8 error (binary file accessed without the flag),
-/// the handler automatically falls back to binary mode.
 pub async fn fs_file(
     State(state): State<AppState>,
     Query(q): Query<FsQuery>,
@@ -99,16 +85,12 @@ pub async fn fs_file(
     } else {
         match bebok_core::explorer::read_file_text(&instance.root, rel) {
             Ok(text) => Ok(Json(serde_json::json!({ "path": rel, "content": text }))),
-            // Non-UTF8 text read failure (e.g. binary file accessed without
-            // the binary flag): silently fall back to binary mode so images
-            // and other assets always load regardless of the client path.
             Err(e) if is_likely_binary_error(&e) => read_binary(&instance.root, rel),
             Err(e) => Err(ApiError::bad_request(e.to_string()).into_response()),
         }
     }
 }
 
-/// Read a file as raw bytes, base64-encode it, and return with media type.
 fn read_binary(
     root: &std::path::Path,
     rel: &str,
@@ -126,8 +108,6 @@ fn read_binary(
     })))
 }
 
-/// Heuristic: a text-read error that looks like a UTF-8 / binary mismatch
-/// is worth auto-falling back to binary mode.
 fn is_likely_binary_error(err: &str) -> bool {
     let lower = err.to_ascii_lowercase();
     lower.contains("utf-8") || lower.contains("utf8") || lower.contains("invalid")
@@ -138,20 +118,16 @@ fn is_likely_binary_error(err: &str) -> bool {
 pub struct FsExtractQuery {
     pub directory: String,
     pub path: String,
-    /// Optional unit window (`3`, `3-7`, `3-`, `-7`); empty = whole document.
     #[serde(default)]
     pub pages: Option<String>,
 }
 
-/// Plain-text error response with a status `ApiError` has no variant for
-/// (413 / 415 / 422); same trailing-newline body convention.
 fn status_text(status: axum::http::StatusCode, msg: impl Into<String>) -> axum::response::Response {
     let mut body = msg.into();
     body.push('\n');
     (status, body).into_response()
 }
 
-/// Map a document-extraction failure to its HTTP status.
 fn doc_error_response(e: bebok_tools::doc_extract::DocError) -> axum::response::Response {
     use axum::http::StatusCode;
     use bebok_tools::doc_extract::DocError;
@@ -167,9 +143,6 @@ fn doc_error_response(e: bebok_tools::doc_extract::DocError) -> axum::response::
 
 /// `GET /fs/extract?directory=&path=&pages=` -> plain text extracted from a
 /// document (PDF, DOCX, XLSX, PPTX, ODT, RTF, EPUB) for the Explorer preview.
-/// The kind is sniffed from the payload, never from the extension.
-/// Status: 413 file / content too large, 415 not a supported document,
-/// 400 bad path or `pages`, 422 encrypted / corrupt / unsupported content.
 pub async fn fs_extract(
     State(state): State<AppState>,
     Query(q): Query<FsExtractQuery>,
@@ -405,9 +378,6 @@ mod tests {
             .replace('\\', "%5C")
             .replace(':', "%3A")
             .replace('/', "%2F");
-        // The API router carries the capability-token layer (F0-5), so the raw
-        // request must present the engine token - otherwise this would assert
-        // the traversal guard while really only observing a 401.
         let auth = crate::auth::token();
         let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
         let request = format!(
@@ -428,8 +398,6 @@ mod tests {
 #[derive(Deserialize)]
 pub struct FsDefinitionQuery {
     pub directory: String,
-    /// File the Ctrl/Cmd+click happened in (picks the language family and
-    /// is searched first).
     #[serde(default)]
     pub path: Option<String>,
     pub symbol: String,
@@ -471,14 +439,11 @@ pub struct FsDefinitionBody {
     pub path: String,
     pub symbol: String,
     pub text: String,
-    /// UTF-8 byte offset of the caret in `text`.
     pub offset: usize,
 }
 
 /// `POST /fs/definition` -> like `GET`, but scope-aware: locals, imports and
 /// same-file definitions come from the buffer, so unsaved edits count and a
-/// `const` inside a function resolves. Sets `on_declaration` when the caret
-/// is on the declaration itself.
 pub async fn fs_definition_buffer(
     State(state): State<AppState>,
     Query(q): Query<FsCompleteQuery>,
@@ -493,14 +458,12 @@ pub async fn fs_definition_buffer(
         .map_err(|e| ApiError::bad_request(e).into_response())?;
     let root = instance.root.clone();
     let symbol = body.symbol.trim_start_matches('$').to_string();
-    let priority =
-        // Only a ranking hint: never let the index plugin's warm-up stall a click.
-        tokio::time::timeout(
-            std::time::Duration::from_millis(400),
-            bebok_core::agent::code_index_tools::index_ranked_paths(&root, &symbol, 200),
-        )
-        .await
-        .unwrap_or_default();
+    let priority = tokio::time::timeout(
+        std::time::Duration::from_millis(400),
+        bebok_core::agent::code_index_tools::index_ranked_paths(&root, &symbol, 200),
+    )
+    .await
+    .unwrap_or_default();
     let resp = tokio::task::spawn_blocking(move || {
         let ctx = bebok_core::agent::goto_definition::DefinitionContext {
             text: Some(&body.text),
@@ -532,11 +495,8 @@ pub struct FsSearchQuery {
     pub word: bool,
     #[serde(default)]
     pub regex: bool,
-    /// File-name globs, `*.rs, !*.min.js`.
     #[serde(default)]
     pub mask: String,
-    /// Newline-separated project-relative dirs / files to search in (the
-    /// Explorer tree selection); empty = the whole project.
     #[serde(default)]
     pub scope: String,
     #[serde(default)]
@@ -545,9 +505,6 @@ pub struct FsSearchQuery {
 
 /// `GET /fs/search` -> `{ text: {results, files_matched, files_searched,
 /// truncated}, symbols: [...], indexed: bool }`. Text hits come from a
-/// gitignore-aware scan whose file order follows the built-in code index
-/// ranking when the index is enabled and ready; symbols are tree-sitter definitions whose
-/// name contains the query (only for identifier-like, non-regex queries).
 pub async fn fs_search(
     State(state): State<AppState>,
     Query(q): Query<FsSearchQuery>,
@@ -640,7 +597,6 @@ pub struct FsSymbolsQuery {
 
 /// `GET /fs/symbols` -> `{ symbols: [...] }`: definitions whose name holds
 /// `q` as a case-insensitive subsequence, served from the per-instance
-/// symbol cache (no full re-parse per keystroke, unlike `/fs/search`).
 pub async fn fs_symbols(
     State(state): State<AppState>,
     Query(q): Query<FsSymbolsQuery>,
@@ -654,8 +610,6 @@ pub async fn fs_symbols(
     let index = instance.symbols.clone();
     let limit = q.limit.unwrap_or(300).clamp(1, 2000);
     let symbols = tokio::task::spawn_blocking(move || {
-        // Go to Symbol has nothing to show without the index: build it once
-        // in place, afterwards refresh in the background only.
         if index.is_built() {
             index.refresh_in_background(&root);
         } else {
@@ -730,7 +684,6 @@ pub async fn fs_workspace_get(
 }
 
 /// `PUT /fs/workspace?directory=` -> replace the whole workspace document.
-/// Body is stored as JSON TEXT in `explorer_state`.
 pub async fn fs_workspace_put(
     State(state): State<AppState>,
     Query(q): Query<FsWorkspaceQuery>,
@@ -763,10 +716,6 @@ pub struct FsResolveBody {
 }
 
 /// `POST /fs/resolve` -> `{ results: [{ input, status, path, line, candidates }] }`:
-/// maps paths mentioned in text (`src/x.rs:12`, a suffix such as
-/// `template/sf/list.phtml`, `a/…` from a diff) onto real project files.
-/// `status` is `exact | suffix | ambiguous | dir | none`; suffix matches use a
-/// gitignore-aware file list cached per project for ~30 s. Max 200 paths.
 pub async fn fs_resolve(
     State(state): State<AppState>,
     Query(q): Query<FsResolveQuery>,
@@ -811,7 +760,6 @@ pub struct FsRevealBody {
 
 /// `POST /fs/reveal?directory=` -> opens `path` in the OS file manager
 /// (`explorer.exe` / `open` / `xdg-open`, falling back to `gio open`) and
-/// returns `{ ok: true, path: <absolute> }` without waiting for it.
 pub async fn fs_reveal(
     State(state): State<AppState>,
     Query(q): Query<FsResolveQuery>,

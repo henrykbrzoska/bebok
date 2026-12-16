@@ -1,16 +1,3 @@
-//! Projects registry routes (F5-1): `GET/POST /projects`,
-//! `PATCH/DELETE /projects/{id}`, `POST /projects/{id}/open`.
-//!
-//! The registry itself lives in `bebok_core::config::projects` (the
-//! `"projects"` key of the `global` config scope in `bebok.db`). These
-//! handlers are thin:
-//! extract -> registry -> JSON, mapping `ProjectsError` onto the project's
-//! usual status codes (400 invalid input, 404 unknown id, 500 write failure).
-//!
-//! All of them inherit the capability-token layer applied around the whole
-//! router in `routes::build_api_router`, so no per-handler auth check is
-//! needed.
-
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
@@ -53,7 +40,6 @@ pub async fn add_project(
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
     let (entry, _created) =
         projects::add_at(&state.store.config_db_path(), &body.path, body.name).map_err(map_err)?;
-    // 200 in both cases: a duplicate add is idempotent, not an error.
     Ok(Json(serde_json::to_value(entry).unwrap_or_default()))
 }
 
@@ -92,8 +78,6 @@ mod tests {
 
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// Same raw-socket pattern as `routes::fs`'s HTTP test: build the real
-    /// router (capability-token layer included) and talk to it over a socket.
     async fn serve() -> (
         std::net::SocketAddr,
         tokio::task::JoinHandle<()>,

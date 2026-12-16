@@ -1,6 +1,3 @@
-//! Session routes (Facade leaves; thin `extract -> service -> json`).
-//! Covers `/session*` incl. prompt/abort/task-abort/permission/export/compact/truncate.
-
 use std::time::Duration;
 
 use axum::Json;
@@ -22,16 +19,10 @@ pub struct CreateSession {
     pub directory: String,
     pub agent: Option<String>,
     pub model: Option<String>,
-    /// `continueLast: true` -> return the most recent session for the directory.
     #[serde(rename = "continueLast", default)]
     pub continue_last: Option<bool>,
-    /// `forkOf: { sessionID, messageIndex }` -> fork that session.
     #[serde(rename = "forkOf", default)]
     pub fork_of: Option<ForkSpec>,
-    /// WP-GIT / F6-15: `worktree: { branch, base? }` -> create the session in
-    /// a fresh `git worktree` of `directory` at
-    /// `<directory>/.bebok/worktrees/<branch>` (additive; absent = unchanged
-    /// behaviour). Ignored for `forkOf`/`continueLast`.
     #[serde(default)]
     pub worktree: Option<WorktreeSpec>,
 }
@@ -39,11 +30,7 @@ pub struct CreateSession {
 /// Worktree request for `POST /session`.
 #[derive(Deserialize)]
 pub struct WorktreeSpec {
-    /// Branch to check out (created from `base` when it does not exist yet).
-    /// Doubles as the path below `.bebok/worktrees`, so it must be a safe
-    /// relative path (validated in `bebok_core::git`).
     pub branch: String,
-    /// Start point for a new branch; default: the current `HEAD`.
     #[serde(default)]
     pub base: Option<String>,
 }
@@ -59,17 +46,12 @@ pub struct ForkSpec {
 #[derive(Deserialize)]
 pub struct PromptBody {
     pub message: String,
-    /// Optional agent override for this turn (lets the user switch agents
-    /// mid-chat; persists to the session when provided).
     #[serde(default)]
     pub agent: Option<String>,
-    /// Optional model override for this turn (switch model mid-chat).
     #[serde(default)]
     pub model: Option<String>,
-    /// Optional image attachments (raw base64, no `data:` URL prefix required).
     #[serde(default)]
     pub images: Vec<ImageInput>,
-    /// Optional UTF-8 text-file attachments (raw base64, no `data:` prefix).
     #[serde(default)]
     pub files: Vec<bebok_core::agent::AgentFileInput>,
 }
@@ -91,9 +73,7 @@ pub struct ListQuery {
 /// `POST /session/{id}/permission/{requestID}` body.
 #[derive(Deserialize)]
 pub struct PermissionBody {
-    /// `allow` or `deny`.
     pub decision: String,
-    /// Persist an `ask -> allow` project rule (only meaningful for `allow`).
     #[serde(default)]
     pub always: bool,
 }
@@ -102,14 +82,10 @@ pub struct PermissionBody {
 #[derive(Deserialize)]
 pub struct CompactBody {
     pub budget: Option<usize>,
-    /// Explicit cutoff (number of leading messages to summarize). When set it
-    /// is used as-is instead of recomputing from `budget`, so the compaction
-    /// that runs is exactly the one the user previewed. Must be `1..=n-2`.
     #[serde(default)]
     pub cutoff: Option<usize>,
 }
 
-/// Excerpt length (chars) of one message in a compaction preview.
 const PREVIEW_EXCERPT_CHARS: usize = 160;
 
 /// One message row of a compaction preview.
@@ -122,11 +98,6 @@ pub struct PlannedMessage {
 }
 
 /// What a compaction would do, computed without touching the session.
-///
-/// `before` is the chars/4 estimate of the whole transcript; the route
-/// replaces it with the live gauge when one exists so preview and result agree.
-/// `after` estimates the forked transcript (summary + kept tail) before the
-/// route appends its marker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CompactionPlan {
     pub cutoff: usize,
@@ -138,11 +109,6 @@ pub struct CompactionPlan {
 }
 
 /// Plan a compaction over `messages`.
-///
-/// With `explicit_cutoff` the cutoff is validated (`1..=n-2`, so at least two
-/// messages stay) and used verbatim; otherwise it is chosen by
-/// [`compact_cutoff`] from `budget`. Errors match the compact route: a session
-/// under four messages is too short, and a zero cutoff means nothing to do.
 pub fn plan_compaction(
     messages: &[Message],
     budget: usize,
@@ -211,7 +177,6 @@ pub fn plan_compaction(
 
 /// `POST /session/{id}/compact/preview` -> what `compact` would do, as a
 /// [`CompactionPlan`]. Nothing is persisted; pass the accepted `cutoff` back
-/// to `POST /session/{id}/compact` to run exactly this plan.
 pub async fn preview_compaction(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -245,7 +210,6 @@ pub async fn create_session(
     State(state): State<AppState>,
     Json(body): Json<CreateSession>,
 ) -> Result<Json<serde_json::Value>, axum::response::Response> {
-    // Fork: materialize an independent session copying messages up to the fork point.
     if let Some(fork) = body.fork_of {
         let session = state
             .store
@@ -258,7 +222,6 @@ pub async fn create_session(
         })));
     }
 
-    // Continue: resume the most recent session for the directory.
     if body.continue_last.unwrap_or(false)
         && let Some(last) = state
             .store
@@ -270,10 +233,7 @@ pub async fn create_session(
             serde_json::json!({ "sessionID": last.id().to_string() }),
         ));
     }
-    // No prior session -> fall through and create one.
 
-    // Worktree-backed session (F6-15): the store shells out to `git worktree
-    // add` and binds the session to the worktree path.
     if let Some(spec) = body.worktree {
         let base = spec
             .base
@@ -302,9 +262,6 @@ pub async fn create_session(
     }
 
     let directory = if body.directory.trim().is_empty() {
-        // Hub mode: an empty directory resolves to the `__global__` instance
-        // in InstanceStore::get_or_create_instance (sandboxed at
-        // `data_dir/global/`).
         ""
     } else {
         body.directory.as_str()
@@ -332,7 +289,6 @@ pub async fn list_sessions(
         return Err(ApiError::bad_request("missing ?directory= parameter").into_response());
     };
     let sessions = state.store.list_sessions(&directory).await;
-    // Default model for sessions that never ran a turn and carry no override.
     let instance = state.store.get_or_create_instance(&directory).await.ok();
     let default_model = instance
         .as_ref()
@@ -354,8 +310,6 @@ pub async fn list_sessions(
 
 /// Add the live `context_window` (tokens) for the model that produced the
 /// session's last turn (`context_model`), else the session's model override,
-/// else the directory default. Resolved from the catalog on every response so
-/// it is never persisted and a catalog update needs no migration.
 pub fn attach_context_window(
     value: &mut serde_json::Value,
     session: &bebok_core::session::Session,
@@ -371,8 +325,6 @@ pub fn attach_context_window(
 
 /// F9-9: add `effective_model` / `effective_provider` — the model id the
 /// session runs on when nothing overrides it per prompt (session override,
-/// else the agent preset's model, else `models.<agent>` / the default), so
-/// the client never shows "(default)" where a real id is known.
 pub fn attach_effective_model(
     value: &mut serde_json::Value,
     session: &bebok_core::session::Session,
@@ -390,8 +342,6 @@ pub fn attach_effective_model(
 
 /// WP-GIT: add `worktree_branch` (the branch name, or `null`) when the
 /// session's directory is a Bebok worktree (`<root>/.bebok/worktrees/<branch>`).
-/// Derived from the directory at response time - nothing is persisted, and
-/// the client never has to split paths itself.
 pub fn attach_worktree(value: &mut serde_json::Value, session: &bebok_core::session::Session) {
     let branch = bebok_core::git::worktree_info(std::path::Path::new(&session.directory))
         .map(|info| info.branch);
@@ -451,7 +401,6 @@ pub async fn pending_permissions(
 }
 
 /// `POST /session/{id}/prompt` -> append user message, start the turn (202).
-/// A second prompt during a running turn -> `409 Conflict`.
 pub async fn prompt(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -487,9 +436,6 @@ pub async fn abort(
                 })),
             );
             token.cancel();
-            // The token is a request to stop, not proof that the turn has
-            // released its slot. Wait briefly so force-send does not race the
-            // old turn and immediately receive a spurious 409.
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
             while session.is_running() && tokio::time::Instant::now() < deadline {
                 tokio::time::sleep(Duration::from_millis(25)).await;
@@ -518,11 +464,6 @@ pub async fn abort(
 }
 
 /// `POST /session/{id}/task/{taskID}/abort` -> cancel a specific child task.
-///
-/// Cancels the child's abort token (stopping the child turn) *and* the
-/// parent's abort token (stopping the orchestrator turn). tokio's
-/// `CancellationToken` only propagates parent→child, so the parent
-/// cancellation must be done explicitly here.
 pub async fn abort_task(
     State(state): State<AppState>,
     Path((id, task_id)): Path<(Uuid, String)>,
@@ -533,22 +474,13 @@ pub async fn abort_task(
         .await
         .map_err(|e| err_response(&e))?;
 
-    // Cancel the child token first — this triggers the child's run_turn to
-    // break out and return, which causes the task tool to emit task.ended
-    // with status=aborted.
     let cancelled = session.abort_child_task(&task_id).await;
 
-    // Also cancel the parent turn so the orchestrator stops. tokio's
-    // CancellationToken only propagates parent→child (not child→parent),
-    // so we must explicitly cancel the parent token here. This cascades to
-    // all remaining children via the token tree and breaks the parent's
-    // turn loop, persisting "[Turn aborted by user]".
     if cancelled && let Some(parent_token) = session.abort_token().await {
         parent_token.cancel();
     }
 
     if cancelled {
-        // Emit a descriptive event so the client knows which task was aborted.
         state.store.bus().publish(
             bebok_core::event::Event::new("task.aborted", session.directory(), &id.to_string())
                 .with_properties(serde_json::json!({
@@ -571,9 +503,6 @@ pub async fn abort_task(
 }
 
 /// `POST /session/{id}/permission/{requestID}` -> resolve an `ask`.
-///
-/// Body: `{ "decision": "allow"|"deny", "always": bool }`. The first client to
-/// resolve a request wins; later attempts for the same id get `404`.
 pub async fn permission_decision(
     State(state): State<AppState>,
     Path((id, request_id)): Path<(Uuid, String)>,
@@ -596,8 +525,6 @@ pub async fn permission_decision(
         .await
         .map_err(|e| err_response(&e))?;
 
-    // F9-5: the rule an `always` answer writes (`tool(*)` for a default ask),
-    // read before the request is consumed so sibling asks can be settled.
     let suggested_rule = session
         .pending_permission_request(&request_id)
         .await
@@ -619,10 +546,6 @@ pub async fn permission_decision(
 
     match outcome {
         ResolveOutcome::Resolved => {
-            // An always-allow rule covers every session of the directory at
-            // once (shared permission engine); asks already waiting in
-            // sibling sub-agent sessions for the same tool are answered here
-            // so nobody is prompted for a rule that now exists.
             let mut also_resolved = 0;
             if body.always
                 && allow
@@ -664,7 +587,6 @@ pub async fn export_session(
 
 /// `POST /session/{id}/compact` -> an internal fork: a new session whose
 /// transcript is `[summary of messages 0..N]` + the tail. The original session
-/// is untouched on disk ("show full history" still available via `export`).
 pub async fn compact_session(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -684,9 +606,6 @@ pub async fn compact_session(
 
     let summary = bebok_core::context::compact_summary(&messages, cutoff);
     let source_meta = source.meta_snapshot().await;
-    // "From" is the live gauge when a turn has run (provider-counted), else
-    // the chars/4 estimate of the whole transcript; "to" is always estimated
-    // because the fork has not been sent to a provider yet.
     let before = source_meta.context_used.unwrap_or(plan.before);
     let fork = state
         .store
@@ -695,16 +614,10 @@ pub async fn compact_session(
         .map_err(|e| err_response(&e))?;
     let after = bebok_core::context::estimate_transcript(&fork.messages_snapshot().await);
 
-    // Visible marker at the end of the forked transcript (F6-4). Appended by
-    // the route rather than inside `InstanceStore::compact_session` so the
-    // fork mechanics stay untouched; it is a user-role text like the summary
-    // itself, so providers see it as a plain note.
     let marker = compaction_marker(before, after, cutoff);
     fork.append_user_message(&marker)
         .await
         .map_err(|e| err_response(&e))?;
-    // Seed the fork's gauge with the estimate so the meter reflects the
-    // reduction immediately; the first real turn overwrites it.
     let model = source_meta
         .context_model
         .clone()
@@ -730,7 +643,6 @@ pub fn compaction_marker(before: u64, after: u64, cutoff: usize) -> String {
 
 /// `POST /session/{id}/truncate` -> rollback in place: erase every message from
 /// `keep` onwards so the transcript ends right before the point being rewound.
-/// Unlike compact/fork this mutates the *same* session (no new session is made).
 pub async fn truncate_session(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -758,9 +670,6 @@ pub async fn delete_session(
         .delete_session(id)
         .await
         .map_err(|e| err_response(&e))?;
-    // WP-GIT: tell the client when the directory was a Bebok worktree so it
-    // can *offer* removal. The worktree itself is never touched here - that
-    // only happens through `POST /projects/{id}/git/worktree/remove`.
     let worktree = bebok_core::git::worktree_info(std::path::Path::new(&meta.directory));
     Ok(Json(serde_json::json!({
         "sessionID": id.to_string(),
@@ -775,7 +684,6 @@ pub async fn delete_session(
 
 /// Choose a compaction cutoff: the number of leading messages to summarize such
 /// that the remaining tail fits comfortably within half the budget (leaving
-/// room for the model's reply), always keeping the latest exchange.
 pub fn compact_cutoff(messages: &[bebok_core::session::Message], budget: usize) -> usize {
     let n = messages.len();
     let mut keep = 2;
@@ -810,45 +718,36 @@ mod tests {
         assert!(value["worktree_branch"].is_null());
     }
 
-    /// F9-9: "(default)" resolves to a real model id: the session override,
-    /// else the agent preset's model, else `models.<agent>`, else the config
-    /// default; the provider is the id's prefix.
     #[tokio::test]
     async fn attach_effective_model_resolves_default_to_a_real_id() {
         let base = std::env::temp_dir().join(format!("bebok-effmodel-{}", uuid::Uuid::new_v4()));
         let project = base.join("project");
         std::fs::create_dir_all(&project).unwrap();
         let store = bebok_core::InstanceStore::with_data_dir(base.join("data"));
-        // The store owns its config database, so this test is isolated from the
-        // developer's real `bebok.db` by construction — no global layer can
-        // leak a `models.code` into the assertions below.
         bebok_core::config::store::write_delta_at(
             &store.config_db_path(),
             bebok_core::config::GLOBAL_SCOPE,
             &serde_json::json!({
                 "model": "openai/gpt-5.6-luna",
-                "models": { "ask": "zai/glm-5.3-flash" }
+                "models": { "ask": "openrouter/z-ai/glm-5.3-flash" }
             }),
         )
         .unwrap();
         let dir = project.to_string_lossy().to_string();
         let instance = store.get_or_create_instance(&dir).await.unwrap();
 
-        // No override anywhere: the config default.
         let plain = bebok_core::session::Session::new(dir.clone(), "code");
         let mut value = serde_json::json!({});
         attach_effective_model(&mut value, &plain, &instance);
         assert_eq!(value["effective_model"], "openai/gpt-5.6-luna");
         assert_eq!(value["effective_provider"], "openai");
 
-        // Per-agent config model.
         let ask = bebok_core::session::Session::new(dir.clone(), "ask");
         let mut value = serde_json::json!({});
         attach_effective_model(&mut value, &ask, &instance);
-        assert_eq!(value["effective_model"], "zai/glm-5.3-flash");
-        assert_eq!(value["effective_provider"], "zai");
+        assert_eq!(value["effective_model"], "openrouter/z-ai/glm-5.3-flash");
+        assert_eq!(value["effective_provider"], "openrouter");
 
-        // Session override wins.
         let mut picked = bebok_core::session::Session::new(dir.clone(), "ask");
         picked.model = Some("anthropic/claude-sonnet-5".into());
         let mut value = serde_json::json!({});
@@ -856,7 +755,6 @@ mod tests {
         assert_eq!(value["effective_model"], "anthropic/claude-sonnet-5");
         assert_eq!(value["effective_provider"], "anthropic");
 
-        // Listed sessions carry the fields too.
         let session = store.create_session(&dir, "code", None).await.unwrap();
         let listed = store.list_sessions(&dir).await;
         assert_eq!(listed[0].id, session.id());
@@ -868,14 +766,10 @@ mod tests {
 
     #[test]
     fn compact_cutoff_keeps_the_latest_exchange_and_fits_half_budget() {
-        // Six ~100-token messages (400 chars each) and a budget of 400 tokens:
-        // the tail may hold 200 tokens -> the last 2 messages stay, 4 go.
         let messages: Vec<Message> = (0..6)
             .map(|i| Message::user(format!("{i}").repeat(400)))
             .collect();
         assert_eq!(compact_cutoff(&messages, 400), 4);
-        // A generous budget keeps everything except the very first message
-        // (the loop always leaves at least one message to summarize).
         assert_eq!(compact_cutoff(&messages, 100_000), 1);
     }
 
@@ -901,8 +795,6 @@ mod tests {
             plan.before,
             bebok_core::context::estimate_transcript(&messages)
         );
-        // `after` is the summary message plus the kept tail, exactly as the
-        // fork will hold them (the marker is appended later and not counted).
         let summary = bebok_core::context::compact_summary(&messages, 4);
         let expected_after = bebok_core::context::estimate_transcript(&[Message::summary(summary)])
             + bebok_core::context::estimate_transcript(&messages[4..]);
@@ -918,14 +810,11 @@ mod tests {
     #[test]
     fn explicit_cutoff_takes_precedence_over_budget() {
         let messages = six_messages();
-        // A generous budget would compact just 1 message...
         assert_eq!(plan_compaction(&messages, 100_000, None).unwrap().cutoff, 1);
-        // ...but an accepted preview's cutoff is what runs.
         assert_eq!(
             plan_compaction(&messages, 100_000, Some(3)).unwrap().cutoff,
             3
         );
-        // And a tiny budget does not override an explicit cutoff either.
         let plan = plan_compaction(&messages, 0, Some(2)).unwrap();
         assert_eq!(plan.cutoff, 2);
         assert_eq!(plan.kept, 4);

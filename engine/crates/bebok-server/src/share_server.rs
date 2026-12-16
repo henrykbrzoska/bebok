@@ -1,32 +1,3 @@
-//! Guest router (PR1 host cz.2): a separate listener that serves shared
-//! sessions to guests over the ngrok tunnel.
-//!
-//! - `GET /j/{invite}` — landing page ([`LANDING_HTML`], `assets/join.html`)
-//! - `GET /s/api/invite/{invite}` — invite metadata (no token)
-//! - `POST /s/api/join` `{ invite, nick }` — redeem an invite; with
-//!   `require_approval` it waits up to [`JOIN_DECISION_TIMEOUT`] for the host
-//! - `POST /s/api/leave` — the guest drops itself (frees its `max_guests` slot)
-//! - `GET /s/api/session` — session metadata (guest-authenticated)
-//! - `GET /s/api/messages` — transcript (guest-authenticated)
-//! - `GET /s/api/event` — session-filtered SSE (guest-authenticated)
-//! - `POST /s/api/turn/begin` — claim the host session's turn slot -> `{ lease_id }`
-//! - `POST /s/api/turn/{lease}/message` `{ text }` — the guest's prompt (user message)
-//! - `POST /s/api/turn/{lease}/parts` `{ text }` — streamed chunk of the working reply
-//! - `POST /s/api/turn/{lease}/end` `{ text? }` — finish the reply, release the turn
-//! - `POST /s/api/turn/{lease}/abort` — drop the reply, release the turn
-//! - `POST /s/api/mcp` `{ lease, name, arguments }` — guest tool call (GuestGate)
-//!
-//! Guest auth: `Authorization: Bearer <guest token>` issued by `/s/api/join`.
-//! The router deliberately has NO engine capability-token layer — guests are
-//! outside the trust boundary. Only the routes above exist, so `/pty`, `/fs`
-//! and every other engine route answer 404 here.
-//!
-//! A turn lease is the guest's claim on the host session's single turn slot
-//! (`SessionState::try_begin_turn`). The guest's own LLM produces the reply;
-//! the host stores the transcript. Every lease has a watcher task that
-//! releases the slot when the lease is cancelled (revoke, role downgrade,
-//! idle timeout) — exactly one path wins [`release_lease`].
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -51,14 +22,12 @@ use bebok_core::store::SessionState;
 use crate::error::ApiError;
 use crate::state::AppState;
 
-/// Landing page with the `bebok://join` button and the `bebok-join:` code.
 const LANDING_HTML: &str = include_str!("../assets/join.html");
 
 /// How long a `require_approval` join waits for the host's decision.
 pub const JOIN_DECISION_TIMEOUT: Duration = Duration::from_secs(120);
 /// A lease with no guest activity for this long is cancelled (guest vanished).
 pub const LEASE_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
-/// How often a lease watcher checks for idleness.
 const LEASE_WATCH_TICK: Duration = Duration::from_secs(30);
 
 /// Tools a guest may call when `share.guest_tools` is empty (the default).
@@ -76,8 +45,6 @@ pub const DEFAULT_GUEST_TOOLS: &[&str] = &[
     "append_file",
 ];
 
-/// Argument keys whose values are file content, not paths: skipped by the
-/// forbidden-path scan so writing a `.env` mention into a file is allowed.
 const CONTENT_KEYS: &[&str] = &[
     "content",
     "text",
@@ -149,7 +116,6 @@ fn guest_invite(state: &AppState, guest: &Guest) -> Result<Invite, Response> {
         .ok_or_else(|| ApiError::not_found("invite not found").into_response())
 }
 
-/// The authenticated guest, their invite and the host session they share.
 pub(crate) struct GuestCtx {
     pub(crate) guest: Guest,
     pub(crate) invite: Invite,
@@ -175,7 +141,6 @@ pub(crate) async fn guest_ctx(state: &AppState, headers: &HeaderMap) -> Result<G
     })
 }
 
-/// Map a registry error to its HTTP answer.
 fn share_error(e: ShareError) -> Response {
     match e {
         ShareError::InviteNotFound => ApiError::not_found(e.to_string()).into_response(),
@@ -206,14 +171,10 @@ pub fn build_share_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-// ---- pure rules (unit-tested) -------------------------------------------
-
 /// Why a guest tool call was refused before it reached the host's gate.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GuestDenial {
-    /// The tool is not in `share.guest_tools`.
     NotInAllowlist,
-    /// An argument names a protected path (`.bebok`, `.git`, `.env*`, secret).
     ForbiddenPath(String),
 }
 
@@ -258,7 +219,6 @@ pub fn forbidden_path_in(args: &Value) -> Option<String> {
 
 /// GuestGate, the static part: the name must be on the allowlist (checked
 /// before anything is called), and no argument may name a protected path.
-/// The host's permission rules and change tracking run afterwards.
 pub fn check_guest_tool(allowed: &[String], name: &str, args: &Value) -> Result<(), GuestDenial> {
     if !allowed.iter().any(|t| t == name) {
         return Err(GuestDenial::NotInAllowlist);
@@ -276,7 +236,6 @@ pub fn event_for_session(ev: &Event, session_id: &str) -> bool {
 
 /// What a guest's SSE stream carries: the shared session's events, plus file
 /// lock changes of the same project (locks are per directory, so a lock taken
-/// in another session of the project matters too).
 pub fn guest_sees(ev: &Event, session_id: &str, directory: &str) -> bool {
     event_for_session(ev, session_id)
         || (ev.kind == "share.lock.changed" && same_directory(&ev.directory, directory))
@@ -295,11 +254,6 @@ pub(crate) fn guest_party(guest: &Guest) -> Party {
     Party::guest(&guest.id, &guest.nick)
 }
 
-// ---- lease bookkeeping ---------------------------------------------------
-
-/// Release a lease: remove it from the registry, cancel its token and free
-/// the host session's turn slot. Exactly one caller wins (the registry
-/// removal); the others get `false` and do nothing.
 fn release_lease(
     registry: &ShareRegistry,
     session: &SessionState,
@@ -334,8 +288,6 @@ fn release_lease(
     true
 }
 
-/// Watch one lease: when its token is cancelled (revoke, downgrade, abort,
-/// end, idle timeout) release the turn. Idle leases are cancelled here too.
 fn spawn_lease_watch(
     registry: Arc<ShareRegistry>,
     session: Arc<SessionState>,
@@ -355,7 +307,6 @@ fn spawn_lease_watch(
     });
 }
 
-/// The lease `lease_id` if it belongs to this guest and this session.
 fn lease_of(ctx: &GuestCtx, state: &AppState, lease_id: &str) -> Result<Lease, Response> {
     let registry = &manager(state)?.registry;
     registry
@@ -364,8 +315,6 @@ fn lease_of(ctx: &GuestCtx, state: &AppState, lease_id: &str) -> Result<Lease, R
         .ok_or_else(|| ApiError::conflict("no active turn lease with this id").into_response())
 }
 
-/// The working assistant message of a lease, created on first use. The
-/// message is written by the guest's LLM, so it carries the guest's author.
 async fn ensure_assistant(
     ctx: &GuestCtx,
     state: &AppState,
@@ -388,17 +337,12 @@ async fn emit_message(state: &AppState, ctx: &GuestCtx, kind: &str, idx: usize) 
     bebok_core::agent::observe::emit_part(&state.store.bus(), &ctx.session, kind, idx).await;
 }
 
-// ---- landing, invite, join ----------------------------------------------
-
 /// `GET /j/{invite}` — landing page.
 pub async fn landing(Path(invite): Path<String>) -> Html<String> {
-    // The id lands in HTML and a JS string literal: keep only id characters
-    // so a crafted path cannot inject markup or script.
     let invite = sanitize_invite_id(&invite);
     Html(LANDING_HTML.replace("{{INVITE}}", &invite))
 }
 
-/// Invite ids are UUIDs; anything else is reduced to `[A-Za-z0-9-]` (max 64).
 fn sanitize_invite_id(raw: &str) -> String {
     raw.chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
@@ -427,7 +371,6 @@ pub async fn invite_info(
 
 /// `POST /s/api/join` — redeem an invite, get a guest token. With
 /// `require_approval` the request waits for the host (`share.join.asked`);
-/// reject, timeout or revoke answers 403.
 pub async fn join(
     State(state): State<AppState>,
     Json(body): Json<JoinBody>,
@@ -453,7 +396,6 @@ pub async fn join(
         let outcome = match tokio::time::timeout(JOIN_DECISION_TIMEOUT, rx).await {
             Ok(Ok(true)) => "approved",
             Ok(Ok(false)) => "rejected",
-            // The sender was dropped: the invite was revoked while waiting.
             Ok(Err(_)) => "cancelled",
             Err(_) => {
                 manager.registry.cancel_join(&req.id);
@@ -461,8 +403,6 @@ pub async fn join(
             }
         };
         if outcome != "approved" {
-            // A host decision already published `share.join.resolved` from
-            // the decide route; timeout and cancel are published here.
             if outcome == "timeout" || outcome == "cancelled" {
                 bus.publish(Event::share_join_resolved(
                     &invite.directory,
@@ -509,8 +449,6 @@ pub async fn join(
 
 /// `POST /s/api/leave` — the guest leaves: it is removed from the registry
 /// (its leases are cancelled and its `max_guests` slot is freed) and the host
-/// gets `share.guest.left`. Without this a guest who left stayed admitted
-/// until the invite expired and was counted again on revoke.
 pub async fn guest_leave(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -526,7 +464,6 @@ pub async fn guest_leave(
     Ok(Json(serde_json::json!({ "ok": removed })))
 }
 
-/// The session sharing cz. 2 master switch for the project `directory`.
 async fn collab_on(state: &AppState, directory: &str) -> bool {
     match state.store.get_or_create_instance(directory).await {
         Ok(instance) => instance.collab_enabled(),
@@ -536,7 +473,6 @@ async fn collab_on(state: &AppState, directory: &str) -> bool {
 
 /// A guest is gone (left, dropped, revoked): tell the session
 /// (`share.guest.left`); with collaboration on (`collab`) also free its
-/// locks and publish `share.presence`.
 pub fn announce_guest_left(bus: &EventBus, invite: &Invite, guest: &Guest, collab: bool) {
     if collab {
         bebok_core::share::collab::release_party_locks(
@@ -562,8 +498,6 @@ pub fn announce_guest_left(bus: &EventBus, invite: &Invite, guest: &Guest, colla
     }
 }
 
-// ---- read-only guest views ----------------------------------------------
-
 /// `GET /s/api/session` — session metadata for a guest.
 pub async fn guest_session(
     State(state): State<AppState>,
@@ -571,7 +505,6 @@ pub async fn guest_session(
 ) -> Result<Json<serde_json::Value>, Response> {
     let ctx = guest_ctx(&state, &headers).await?;
     let meta = ctx.session.meta_snapshot().await;
-    // Collaboration off: only `{enabled: false}`, nothing about the feature.
     let share = ctx.session.share_config();
     let policy = if bebok_core::share::collab::enabled(&share) {
         serde_json::to_value(&share.guest_policy).unwrap_or_default()
@@ -582,10 +515,6 @@ pub async fn guest_session(
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    // A collaborator sharing this machine (or a mount of it) runs its CLI
-    // agent in the host's tree, so it needs the full path; viewers only see
-    // the folder name. Collaborators also get the tool allowlist in force,
-    // so their agent knows which host tools it may call.
     let directory = (ctx.guest.role == Role::Collaborator).then(|| ctx.session.directory());
     let guest_tools =
         (ctx.guest.role == Role::Collaborator).then(|| effective_guest_tools(&share.guest_tools));
@@ -645,9 +574,6 @@ pub async fn guest_event(
     Ok(Sse::new(stream).keep_alive(KeepAlive::default()))
 }
 
-// ---- turn leases ----------------------------------------------------------
-
-/// Viewers cannot run a turn or any guest tool.
 fn require_collaborator(guest: &Guest) -> Result<(), Response> {
     if guest.role == Role::Collaborator {
         Ok(())
@@ -657,7 +583,6 @@ fn require_collaborator(guest: &Guest) -> Result<(), Response> {
 }
 
 /// `POST /s/api/turn/begin` — claim the host session's turn slot.
-/// Busy session -> 409. Viewer -> 403.
 pub async fn turn_begin(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -671,7 +596,6 @@ pub async fn turn_begin(
     let lease = manager
         .registry
         .insert_lease(&ctx.invite.session_id, &ctx.guest);
-    // A revoke may have raced with the claim; undo it if so.
     if manager.registry.find_guest(&ctx.guest.id).is_none() {
         release_lease(
             &manager.registry,
@@ -758,8 +682,6 @@ pub async fn turn_parts(
     ))
 }
 
-/// Shared end/abort tail: append an optional last chunk, persist the reply,
-/// then release the lease and the turn slot.
 async fn finish_turn(
     state: &AppState,
     ctx: &GuestCtx,
@@ -819,14 +741,7 @@ pub async fn turn_abort(
     finish_turn(&state, &ctx, &lease_id, "", "aborted").await
 }
 
-// ---- GuestGate: guest tool calls -------------------------------------------
-
 /// `POST /s/api/mcp` — run one tool for the guest inside their lease.
-///
-/// Order: allowlist and forbidden paths (403) before anything is called ->
-/// tool must exist (404) -> viewers may not write (403) -> lease (409) ->
-/// host permission rules with YOLO ignored, asking the host with the guest's
-/// nickname as the label -> change tracking with the guest as author -> run.
 pub async fn guest_mcp(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -835,10 +750,6 @@ pub async fn guest_mcp(
     let ctx = guest_ctx(&state, &headers).await?;
     let share_cfg = ctx.session.share_config();
     let collab = bebok_core::share::collab::enabled(&share_cfg);
-    // Collaboration tools (locks, negotiation, chat note) are not file tools:
-    // they run on the guest's behalf in `bebok-core`, inside its lease. With
-    // collaboration off they fall through to the allowlist and are refused
-    // like any unknown tool.
     if collab && bebok_core::share::collab::is_share_tool(&body.name) {
         if !bebok_core::share::collab::tool_is_read_only(&body.name) {
             require_collaborator(&ctx.guest)?;
@@ -903,7 +814,6 @@ pub async fn guest_mcp(
         }
     }
 
-    // File locks + stale-read check: the same gate the host's turns pass.
     let party = guest_party(&ctx.guest);
     if collab
         && let Err(refusal) = bebok_core::share::collab::before_tool(
@@ -930,7 +840,6 @@ pub async fn guest_mcp(
             ctx.session.disk_dir(),
         );
         let path = path.to_string();
-        // `guest:<nick>`, the same label `share_negotiate` writes.
         let author = party.change_author();
         let snapshot = tokio::task::spawn_blocking(move || {
             tracker.snapshot_before_write_by(&path, author.as_deref())
@@ -1053,7 +962,6 @@ mod tests {
         assert!(
             check_guest_tool(&defaults(), "read_file", &json!({"path": ".github/ci.yml"})).is_ok()
         );
-        // Content is data, not a path: a note about .env inside a written file is fine.
         let args = json!({ "path": "notes.md", "content": "copy the .env template" });
         assert!(check_guest_tool(&defaults(), "write_file", &args).is_ok());
     }

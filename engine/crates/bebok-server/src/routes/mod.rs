@@ -1,8 +1,4 @@
 //! Routes facade: owns the route table (single place) and re-exports.
-//!
-//! Handlers stay thin (`extract -> service -> json`); all orchestration lives
-//! in `services/*`. Future endpoints (Task 5 sidebar/topbar, Task 6 custom
-//! CSS, …) register in `build_api_router` without changing this shape.
 
 use axum::Router;
 use axum::routing::{delete, get, patch, post, put};
@@ -64,7 +60,6 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/permission", get(session::pending_permissions))
         .route("/session/{id}/prompt", post(session::prompt))
         .route("/session/{id}/abort", post(session::abort))
-        // `ask_user`: questions a turn is blocked on, and the user's answers.
         .route("/session/{id}/question", get(question::list_questions))
         .route(
             "/session/{id}/question/{requestID}",
@@ -75,10 +70,8 @@ pub fn build_api_router() -> Router<AppState> {
             post(session::abort_task),
         )
         .route("/session/{id}/agents", get(agents::list_agents))
-        // Fleet availability indicator + revive (Agents panel).
         .route("/session/{id}/fleet", get(fleet::fleet_status))
         .route("/session/{id}/fleet/revive", post(fleet::revive_fleet))
-        // Fleet generation via LLM (min 3 members per agent type).
         .route("/fleet/generate", post(agents::generate_fleet))
         .route("/session/{id}/export", get(session::export_session))
         .route("/session/{id}/compact", post(session::compact_session))
@@ -89,16 +82,13 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/session/{id}/changes", get(changes::list_changes))
         .route("/session/{id}/changes/diff", get(changes::change_diff))
         .route("/session/{id}/changes/revert", post(changes::revert_change))
-        // F9-14: background processes started by `bash { background: true }`.
         .route("/session/{id}/processes", get(processes::list_processes))
         .route("/processes/{id}/log", get(processes::process_log))
         .route("/processes/{id}/kill", post(processes::kill_process))
-        // Persistent SSH sessions (`ssh` tool): status + password prompt.
         .route("/ssh", get(ssh::list_ssh))
         .route("/ssh/prompt/{requestID}", post(ssh::answer_prompt))
         .route("/ssh/{id}/close", post(ssh::close_ssh))
         .route("/session/{id}/truncate", post(session::truncate_session))
-        // OpenRouter Batch API (async bulk jobs; never take the turn lock).
         .route("/session/{id}/batch", post(batch::submit_batch))
         .route("/session/{id}/batches", get(batch::list_batches))
         .route("/batch/{id}", get(batch::get_batch))
@@ -107,21 +97,17 @@ pub fn build_api_router() -> Router<AppState> {
             "/session/{id}/permission/{requestID}",
             post(session::permission_decision),
         )
-        // WP-BROWSER2 (F7-6): browser viewer window API.
         .route("/session/{id}/browser", get(browser::browser_state))
         .route("/session/{id}/browser/frame", get(browser::browser_frame))
         .route(
             "/session/{id}/browser/{action}",
             post(browser::browser_action),
         )
-        // Remote browser extension (phase 1.1 registration, phase 2 pull queue).
         .route("/browser/register", post(browser_remote::register))
         .route("/browser/heartbeat", post(browser_remote::heartbeat))
         .route("/browser/remote/status", get(browser_remote::status))
         .route("/browser/remote/pending", get(browser_remote::pending))
         .route("/browser/remote/result", post(browser_remote::result))
-        // NOTE: /browser/remote/{action} must come after specific routes;
-        // GET status vs POST action — method and path specificity matter.
         .route("/browser/remote/{action}", post(browser_remote::remote))
         .route("/agent", get(meta::list_agents))
         .route("/mcp", get(mcp::list_mcp).post(mcp::add_mcp))
@@ -132,10 +118,6 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/docker", get(meta::check_docker_endpoint))
         .route("/models", get(meta::list_models))
         .route("/providers/catalog", get(providers::provider_catalog))
-        // GitHub Copilot web-OAuth login (token stored as providers[copilot].api_key).
-        // `callback` is the browser redirect target: exempt from the token in
-        // auth.rs (GET + this path only) and also served by the dedicated
-        // loopback listener in copilot_server.rs.
         .route(
             "/providers/copilot/authorize",
             post(providers::copilot_authorize),
@@ -162,17 +144,10 @@ pub fn build_api_router() -> Router<AppState> {
         )
         .route("/providers/copilot/logout", post(providers::copilot_logout))
         .route("/providers/copilot/status", get(providers::copilot_status))
-        // CLI agents (Claude Code and friends) as providers: the Settings card
-        // reads install state from the engine (only it can spawn a probe) and
-        // the "Test" button bypasses the listing cache.
         .route("/cli/backends", get(cli::list_cli_backends))
         .route("/cli/backends/{id}/probe", post(cli::probe_cli_backend))
         .route("/cli/backends/{id}/deploy", post(cli::deploy_cli_backend))
-        // Read-only preview of the managed profile a CLI provider would write.
         .route("/cli/profile/{provider}", get(cli::get_cli_profile))
-        // CLI hook bridge (`bebok-server cli-hook <event>`): authenticated by
-        // the per-turn token in `Authorization`, not the engine capability
-        // token (see `auth::is_exempt` and `bebok_core::cli_turn_token`).
         .route("/cli-hook/{session}/{event}", post(cli_hook::hook))
         .route("/fs/browse", get(fs_browse::fs_browse))
         .route("/fs/tree", get(fs::fs_tree))
@@ -249,7 +224,6 @@ pub fn build_api_router() -> Router<AppState> {
             post(git::git_cherry_pick_continue),
         )
         .route("/projects/{id}/git/conflicts", get(git::git_conflicts))
-        // Phase 3: remotes, network sync, config, clone, forge CLIs.
         .route("/projects/{id}/git/remotes", get(git::git_remotes))
         .route(
             "/projects/{id}/git/remotes/set-url",
@@ -270,17 +244,13 @@ pub fn build_api_router() -> Router<AppState> {
             post(git::remove_worktree),
         )
         .route("/version", get(meta::version))
-        // Pre-computed code map (opt-in via `code_map.enabled`): current map
-        // for debugging/UI + forced regeneration of `.bebok/code-map.json`.
         .route("/code-map", get(code_map::get_code_map))
         .route("/code-map/regenerate", post(code_map::regenerate_code_map))
-        // Module dependency graph (opt-in via `code_graph.enabled`).
         .route("/code-graph", get(code_graph::get_code_graph))
         .route(
             "/code-graph/regenerate",
             post(code_graph::regenerate_code_graph),
         )
-        // Built-in full-text code index (on by default: `code_index.enabled`).
         .route("/code-index/status", get(code_index::status))
         .route("/code-index/search", post(code_index::search))
         .route("/code-index/rebuild", post(code_index::rebuild))
@@ -290,17 +260,12 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/plugins/{name}/update", post(plugins::update_plugin))
         .route("/plugins/{name}/toggle", post(plugins::toggle_plugin))
         .route("/plugins/{name}/status", get(plugins::plugin_status))
-        // NOTE: `/plugins/{name}/{action}` is generic, but `install`,
-        // `update`, `toggle` and `status` have dedicated routes above which
-        // Axum matches first; `plugin_invoke` additionally rejects those
-        // reserved action names with a 400 (defence in depth).
         .route("/plugins/{name}/{action}", post(plugins::plugin_invoke))
         // WP-CHAT4 (F7-7): explicit per-tool safety categories.
         .route(
             "/tools/safety",
             get(tools::get_tool_safety).put(tools::put_tool_safety),
         )
-        // Per-tool enable/disable + custom descriptions (`tool_config`).
         .route("/tools/list", get(tools::get_tool_list))
         .route("/tools/config", put(tools::put_tool_config))
         .route("/stats", get(stats::get_stats))
@@ -313,7 +278,6 @@ pub fn build_api_router() -> Router<AppState> {
             patch(schedules::patch_schedule).delete(schedules::delete_schedule),
         )
         .route("/schedules/{id}/run", post(schedules::run_schedule))
-        // Xdebug (DBGp) debugger: listener, breakpoints, session control.
         .route("/xdebug/status", get(xdebug::status))
         .route("/xdebug/listen", post(xdebug::listen))
         .route("/xdebug/run", post(xdebug::run))
@@ -338,7 +302,6 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/xdebug/session/{id}/property", get(xdebug::property))
         .route("/xdebug/session/{id}/eval", post(xdebug::eval))
         .route("/xdebug/session/{id}/{action}", post(xdebug::action))
-        // Session sharing (PR1): host routes (capability-token gated like the rest).
         .route(
             "/session/{id}/share",
             post(share::create_share).get(share::share_status),
@@ -351,7 +314,6 @@ pub fn build_api_router() -> Router<AppState> {
             delete(share::drop_guest).patch(share::patch_guest),
         )
         .route("/share/probe", get(share::probe))
-        // Session sharing cz. 2 (404 unless share.guest_policy.enabled).
         .route(
             "/session/{id}/locks",
             get(share_collab::list_locks)
@@ -367,7 +329,6 @@ pub fn build_api_router() -> Router<AppState> {
             "/session/{id}/share/conflicts",
             get(share_collab::conflicts),
         )
-        // Guest side: this engine joins a session shared by another Bebok.
         .route("/share/remote", get(share_remote::list))
         .route("/share/remote/join", post(share_remote::join))
         .route(
@@ -389,8 +350,6 @@ pub fn build_api_router() -> Router<AppState> {
             get(debug::debug_log).delete(debug::debug_clear),
         );
 
-    // Terminal (PTY) is unavailable on Android (portable-pty/termios does not
-    // compile there); everything else is identical.
     #[cfg(not(target_os = "android"))]
     {
         router = router
@@ -399,13 +358,7 @@ pub fn build_api_router() -> Router<AppState> {
             .route("/pty/{id}/connect", get(pty::pty_connect));
     }
 
-    // Silence unused-mut on Android where no PTY routes are appended.
     let _ = &mut router;
 
-    // Capability token (F0-5): ONE layer around the whole API instead of a
-    // per-handler check, applied last so it also covers the PTY routes above.
-    // `/pty/{id}/connect` opts out inside the middleware (ticket-authenticated
-    // WebSocket upgrade). Wrapped by CORS in `server.rs`, so preflight is
-    // answered before it reaches this layer.
     router.layer(axum::middleware::from_fn(crate::auth::require_token))
 }

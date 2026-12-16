@@ -1,12 +1,3 @@
-//! OpenRouter Batch API (option B): `POST /session/{id}/batch`,
-//! `GET /session/{id}/batches`, `GET /batch/{id}`, `POST /batch/{id}/cancel`.
-//!
-//! A batch is an asynchronous bulk job that runs *alongside* the interactive
-//! session turn — it never takes the session turn lock, so `prompt` keeps
-//! answering 409/200 exactly as before. Progress surfaces on the engine
-//! [`EventBus`] as `batch.submitted` / `batch.progress` / `batch.completed` /
-//! `batch.failed` (see `bebok_core::event::Event` constructors).
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,7 +14,6 @@ use bebok_llm::{LlmError, ProviderSpec};
 use crate::error::ApiError;
 use crate::state::AppState;
 
-/// Poll interval while a provider-side job is not yet terminal.
 const POLL_INTERVAL: Duration = Duration::from_secs(30);
 
 /// `?directory=` — every batch endpoint is scoped to an instance directory.
@@ -55,10 +45,6 @@ pub struct SubmitBatchRequest {
 }
 
 /// `POST /session/{id}/batch` -> `{ batchID }`.
-///
-/// Validates the model carries the `:batch` suffix, stores the record, spawns
-/// the background driver (submit inline requests -> poll -> inline results)
-/// and returns immediately. The interactive turn lock is never touched.
 pub async fn submit_batch(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
@@ -69,8 +55,6 @@ pub async fn submit_batch(
         .clone()
         .filter(|d| !d.trim().is_empty())
         .ok_or_else(|| ApiError::bad_request("missing directory").into_response())?;
-    // Shared submission path (also used by the `:batch` chat fallback in
-    // `services::turn`): validate, store, emit `batch.submitted`, spawn.
     let batch_id =
         crate::services::batch::submit_batch_job(&state, &directory, id, &body.model, body.items)
             .await
@@ -131,12 +115,6 @@ pub async fn cancel_batch(
     Ok(Json(serde_json::json!({ "cancelled": true })))
 }
 
-/// Look up the provider spec from the instance's resolved config (built-ins
-/// merged with global/project `providers`, so `openai`, `openrouter`, … work
-/// even with no explicit config entry).
-///
-/// Shared with `services::batch::submit_batch_job` (the `:batch` chat
-/// fallback); route handlers map the `ApiError` into a response.
 pub(crate) async fn provider_spec(
     state: &AppState,
     directory: &str,
@@ -153,12 +131,6 @@ pub(crate) async fn provider_spec(
         .ok_or_else(|| ApiError::bad_request(format!("unknown provider '{provider}'")))
 }
 
-/// Background driver: submit inline requests -> poll until terminal (or the
-/// record is cancelled) -> read inline results -> fill items -> terminal events.
-///
-/// Each item becomes one entry of the `requests` array:
-/// `{"custom_id": "<index>", "body": {"messages": [...]}}` — the model is
-/// declared once, at batch level, as an OpenRouter slug.
 pub(crate) fn spawn_batch_driver(state: AppState, batch_id: String, spec: ProviderSpec) {
     tokio::spawn(async move {
         let store: Arc<BatchStore> = state.batches.clone();
@@ -187,11 +159,8 @@ async fn drive_batch(state: &AppState, batch_id: &str, spec: &ProviderSpec) -> R
         .get(batch_id)
         .await
         .ok_or_else(|| "batch record vanished".to_string())?;
-    // Strip the :batch suffix for the upstream model slug sent at batch level.
-    // The full vendor/model path is preserved (e.g. "openai/gpt-6.1-sol-pro").
     let upstream = upstream_model(&record.model);
 
-    // 1. Submit every item inline — OpenRouter persists the JSONL itself.
     store
         .update(batch_id, |rec| rec.state = BatchState::Uploading)
         .await;
@@ -206,7 +175,6 @@ async fn drive_batch(state: &AppState, batch_id: &str, spec: &ProviderSpec) -> R
         })
         .collect();
 
-    // 2. Submit the job.
     let job = bebok_llm::submit_batch(spec, &upstream, requests)
         .await
         .map_err(|e| format!("batch submit failed: {e}"))?;
@@ -218,10 +186,6 @@ async fn drive_batch(state: &AppState, batch_id: &str, spec: &ProviderSpec) -> R
         })
         .await;
 
-    // 3. Poll until the provider job is terminal or we are cancelled.
-    // OpenRouter may answer 404 ("not found") for a few polls right after
-    // the submit, before the job materializes — tolerate those briefly
-    // instead of failing the whole batch on the first poll.
     const MAX_POLL_NOT_FOUND: u32 = 5;
     let total = record.items.len();
     let mut not_found_streak: u32 = 0;
@@ -272,11 +236,6 @@ async fn drive_batch(state: &AppState, batch_id: &str, spec: &ProviderSpec) -> R
 
 /// Map a completed job's inline `results[]` back onto batch items by
 /// `custom_id` (the item index as a string).
-///
-/// Returns `(ok, failed)`. A result counts as `ok` when its response has
-/// `status_code == 200` and carries assistant content; anything else
-/// (provider `error`, non-200 status, missing content or a `custom_id`
-/// with no matching item) marks the item `Failed` with a diagnostic.
 pub fn apply_results(
     items: &mut [BatchItem],
     results: &[bebok_llm::BatchResult],
@@ -328,11 +287,6 @@ pub fn apply_results(
     (ok, failed)
 }
 
-/// Map a completed job's inline `results[]` back onto its items by
-/// `custom_id` and publish the terminal event.
-///
-/// Pure logic lives in [`apply_results`]; this wrapper only touches the
-/// store and the event bus.
 async fn finish_batch(
     state: &AppState,
     batch_id: &str,
@@ -362,35 +316,17 @@ async fn finish_batch(
     }
 }
 
-/// Strip the `:batch` / `:BATCH` suffix from a model identifier, preserving
-/// the full upstream model id (including any vendor prefix the provider needs).
-///
-/// Batch jobs always route through the OpenRouter provider spec, so the
-/// full model path must be preserved for OpenRouter to resolve the upstream:
-///
-/// - `openai/gpt-6.1-sol-pro:batch`       -> `openai/gpt-6.1-sol-pro`
-/// - `openrouter/deepseek/deepseek-chat:batch` -> `deepseek/deepseek-chat`
-/// - `openrouter/openai/gpt-6.1-sol-pro:batch` -> `openai/gpt-6.1-sol-pro`
-/// - `plain-model:batch`                    -> `plain-model`
 fn upstream_model(model: &str) -> String {
     let without_suffix = model
         .strip_suffix(":batch")
         .or_else(|| model.strip_suffix(":BATCH"))
         .unwrap_or(model);
-    // A leading `openrouter/` names the Bebok provider, not the upstream
-    // vendor — OpenRouter itself expects `vendor/model`.
     without_suffix
         .strip_prefix("openrouter/")
         .unwrap_or(without_suffix)
         .to_string()
 }
 
-/// Resolve the provider name for batch routing.
-///
-/// The batch client speaks the native OpenRouter batch protocol
-/// (`POST /batches` with inline `requests`), so batch jobs are always
-/// routed through the `openrouter` provider spec regardless of the model's
-/// Bebok provider prefix.
 pub(crate) fn batch_provider(_model: &str) -> String {
     "openrouter".to_string()
 }
@@ -401,26 +337,20 @@ mod tests {
 
     #[test]
     fn upstream_strips_suffix_preserves_path() {
-        // Bare vendor/model with :batch
         assert_eq!(
             upstream_model("openrouter/deepseek/deepseek-chat:batch"),
             "deepseek/deepseek-chat"
         );
-        // Direct vendor model routed through openrouter
         assert_eq!(
             upstream_model("openai/gpt-6.1-sol-pro:batch"),
             "openai/gpt-6.1-sol-pro"
         );
-        // Nested openrouter prefix (e.g. openrouter/openai/...)
         assert_eq!(
             upstream_model("openrouter/openai/gpt-6.1-sol-pro:batch"),
             "openai/gpt-6.1-sol-pro"
         );
-        // No :batch suffix — pass through unchanged
         assert_eq!(upstream_model("openrouter/gpt-4o"), "gpt-4o");
-        // Plain model with :batch
         assert_eq!(upstream_model("plain-model:batch"), "plain-model");
-        // Case-insensitive suffix
         assert_eq!(
             upstream_model("openrouter/deepseek/deepseek-chat:BATCH"),
             "deepseek/deepseek-chat"
@@ -467,7 +397,6 @@ mod tests {
         assert_eq!(items[0].result.as_deref(), Some("hello"));
         assert_eq!(items[2].status, BatchItemStatus::Done);
         assert_eq!(items[2].result.as_deref(), Some("world"));
-        // Item 1 has no matching custom_id.
         assert_eq!(items[1].status, BatchItemStatus::Failed);
         assert_eq!(items[1].error.as_deref(), Some("missing from batch output"));
     }

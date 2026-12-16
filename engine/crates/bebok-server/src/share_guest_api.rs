@@ -1,21 +1,3 @@
-//! Guest collaboration endpoints (session sharing cz. 2), merged into the
-//! guest router of [`crate::share_server`]:
-//!
-//! - `GET /s/api/presence` — host, guests, who runs the turn, the locks
-//! - `GET /s/api/locks`, `POST /s/api/locks` `{path, reason?}`,
-//!   `DELETE /s/api/locks?path=` — file locks (`guest_can_lock`)
-//! - `GET /s/api/chat?after=`, `POST /s/api/chat` `{text, to_model?}`
-//! - `GET /s/api/questions` — conflicts addressed to this guest;
-//!   `POST /s/api/question/{rid}/answer` `{answers}`
-//! - `GET /s/api/changes`, `GET /s/api/changes/diff?path=` (`expose_changes`)
-//! - `GET /s/api/files?path=`, `GET /s/api/file?path=` (`expose_files`)
-//!
-//! Every handler checks the master switch first
-//! (`share.guest_policy.enabled`): when it is off, each route answers 404,
-//! exactly like a route that does not exist. Paths a guest names are checked
-//! against `collab::is_forbidden_path`; everything returned is scrubbed with
-//! `scrub_secrets_strict`.
-
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, Query, State};
@@ -54,15 +36,10 @@ pub fn routes() -> Router<AppState> {
         .route("/s/api/file", get(file))
 }
 
-// ---- shared helpers (also used by the host routes) -----------------------
-
-/// 404 that looks like a missing route (collaboration off / view not exposed).
 pub(crate) fn off() -> Response {
     ApiError::not_found("not found").into_response()
 }
 
-/// Map a collaboration tool answer to HTTP: `ok: true` -> 200, a lock held by
-/// someone else -> 409, anything else -> 400. The body is the answer itself.
 pub(crate) fn tool_answer(value: Value) -> Response {
     let status = if value["ok"] == true {
         StatusCode::OK
@@ -74,7 +51,6 @@ pub(crate) fn tool_answer(value: Value) -> Response {
     (status, Json(value)).into_response()
 }
 
-/// The guest plus the live `share` config, or 404 with collaboration off.
 async fn collab_ctx(
     state: &AppState,
     headers: &HeaderMap,
@@ -95,7 +71,6 @@ fn require_collaborator(ctx: &GuestCtx) -> Result<(), Response> {
     }
 }
 
-/// A guest-supplied relative path, normalised; protected paths -> 403.
 fn guest_path(raw: &str) -> Result<String, Response> {
     let raw = raw.trim();
     if raw.is_empty() || raw == "." {
@@ -127,7 +102,6 @@ pub struct LockBody {
     pub path: String,
     #[serde(default)]
     pub reason: String,
-    /// Host only: drop someone else's lock.
     #[serde(default)]
     pub force: bool,
 }
@@ -136,7 +110,6 @@ pub struct LockBody {
 pub struct ChatBody {
     #[serde(default)]
     pub text: String,
-    /// Defaults to `guest_policy.chat.to_model_default`.
     #[serde(default)]
     pub to_model: Option<bool>,
 }
@@ -145,8 +118,6 @@ pub struct ChatBody {
 pub struct AnswerBody {
     pub answers: Value,
 }
-
-// ---- presence / locks -----------------------------------------------------
 
 /// `GET /s/api/presence`.
 pub async fn presence(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -210,8 +181,6 @@ pub async fn drop_lock(
     ))
 }
 
-// ---- chat -------------------------------------------------------------------
-
 /// `GET /s/api/chat?after=` -> `{ messages }`.
 pub async fn chat_list(
     State(state): State<AppState>,
@@ -255,8 +224,6 @@ pub async fn chat_post(
     ))
 }
 
-// ---- conflicts ------------------------------------------------------------------
-
 /// `GET /s/api/questions` -> `{ questions }`: open conflicts this guest may answer.
 pub async fn questions(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let (ctx, _) = match collab_ctx(&state, &headers).await {
@@ -292,7 +259,6 @@ pub async fn answer(
     }
 }
 
-/// Scrub every string inside a JSON value (question previews carry file text).
 fn scrub_value(v: &Value) -> Value {
     match v {
         Value::String(s) => Value::String(scrub_secrets_strict(s)),
@@ -305,8 +271,6 @@ fn scrub_value(v: &Value) -> Value {
         other => other.clone(),
     }
 }
-
-// ---- changes / files ------------------------------------------------------------
 
 fn tracker(ctx: &GuestCtx) -> Tracker {
     Tracker::new(ctx.session.directory(), ctx.session.disk_dir())
@@ -610,8 +574,6 @@ mod tests {
         ("GET", "/s/api/file?path=src/main.rs"),
     ];
 
-    /// The guest-side engine proxies `/share/remote/{id}/collab/*` to a real
-    /// host listener, passing its status through.
     #[tokio::test]
     async fn remote_collab_proxy_reaches_the_host() {
         let f = fixture().await;
@@ -650,7 +612,6 @@ mod tests {
             )
             .await;
         assert_eq!(status, StatusCode::OK);
-        // Not a collaboration path: refused locally.
         let (status, _) = f
             .host(
                 "POST",
@@ -659,7 +620,6 @@ mod tests {
             )
             .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
-        // `collab` refreshes on GET /share/remote/{id}.
         let (_, one) = f.host("GET", &format!("/share/remote/{id}"), None).await;
         assert_eq!(one["collab"], true, "{one}");
         let _ = f.host("DELETE", &format!("/share/remote/{id}"), None).await;
@@ -682,7 +642,6 @@ mod tests {
             let (status, _) = f.host("GET", &uri, None).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
         }
-        // Still authenticated: no token is 401, not a leak of the 404.
         let (status, _) = f.call(false, "", "GET", "/s/api/presence", None).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
@@ -693,7 +652,6 @@ mod tests {
         f.switch(true).await;
         for (method, uri) in GUEST_ROUTES {
             let (status, body) = f.guest(method, uri, None).await;
-            // An untracked file has no diff: 400, but the route exists.
             let want = if uri.contains("/diff") {
                 StatusCode::BAD_REQUEST
             } else {
@@ -703,11 +661,9 @@ mod tests {
         }
         let sid = f.session_id.clone();
 
-        // Presence lists both guests.
         let (_, p) = f.guest("GET", "/s/api/presence", None).await;
         assert_eq!(p["guests"].as_array().unwrap().len(), 2, "{p}");
 
-        // Guest lock -> host sees it, host's own lock attempt conflicts.
         let (status, body) = f
             .guest(
                 "POST",
@@ -726,7 +682,6 @@ mod tests {
             )
             .await;
         assert_eq!(status, StatusCode::CONFLICT);
-        // Without force the host cannot drop it; with force it can.
         let (status, _) = f
             .host(
                 "DELETE",
@@ -744,7 +699,6 @@ mod tests {
             .await;
         assert_eq!(status, StatusCode::OK);
 
-        // A viewer cannot lock.
         let (status, _) = f
             .call(
                 false,
@@ -756,7 +710,6 @@ mod tests {
             .await;
         assert_eq!(status, StatusCode::FORBIDDEN);
 
-        // Chat both ways, secrets scrubbed.
         let (status, _) = f
             .guest(
                 "POST",
@@ -787,7 +740,6 @@ mod tests {
             .await;
         assert_eq!(newer["messages"].as_array().unwrap().len(), 1);
 
-        // Files: .env hidden from listings and refused when named.
         let (_, listing) = f.guest("GET", "/s/api/files?path=.", None).await;
         assert!(!listing.to_string().contains(".env"), "{listing}");
         assert!(listing.to_string().contains("src"), "{listing}");
@@ -798,7 +750,6 @@ mod tests {
         let (_, file) = f.guest("GET", "/s/api/file?path=src/main.rs", None).await;
         assert_eq!(file["content"], "fn main() {}\n");
 
-        // Switching off again: back to 404.
         f.switch(false).await;
         let (status, _) = f.guest("GET", "/s/api/locks", None).await;
         assert_eq!(status, StatusCode::NOT_FOUND);

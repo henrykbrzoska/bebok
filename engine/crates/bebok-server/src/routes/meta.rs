@@ -1,9 +1,3 @@
-//! Meta routes: version, agents, plugins, docker probe, provider models.
-//!
-//! Future extension point for Task 5 (sidebar/topbar): new introspection
-//! endpoints register here without touching the route table shape in
-//! `routes/mod.rs`. Plugin declarations live in `routes::plugins`.
-
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::response::IntoResponse;
@@ -40,7 +34,6 @@ pub async fn list_agents(
 
 /// `GET /version` -> the engine's own version (workspace version, identical
 /// to the desktop shell's in a consistent release). The GUI shows it next to
-/// its own version so a half-applied update is visible instead of silent.
 pub async fn version() -> Json<serde_json::Value> {
     Json(serde_json::json!({ "version": env!("CARGO_PKG_VERSION") }))
 }
@@ -62,8 +55,6 @@ pub async fn check_docker_endpoint(
 
 /// `GET /models?directory=&provider=` -> list a provider's available models and
 /// persist them into the **global** config scope of `bebok.db` (providers are
-/// global-only, shared by every project), so `GET /config` and the GUI's model
-/// selects see them. This is the GUI's "check available models" button.
 pub async fn list_models(
     State(state): State<AppState>,
     Query(q): Query<ModelsQuery>,
@@ -78,8 +69,6 @@ pub async fn list_models(
         ApiError::not_found(format!("unknown provider '{}'", q.provider)).into_response()
     })?;
 
-    // A CLI provider has no `/models` endpoint: ask the CLI itself (Copilot
-    // lists what the account may use today), falling back to the entry.
     let models = if spec.kind == bebok_llm::ProviderKind::Cli {
         bebok_cli_agents::list_cli_models(&spec)
             .await
@@ -94,8 +83,6 @@ pub async fn list_models(
         })?
     };
 
-    // Persist the fetched models into the global providers list, then reload
-    // every instance (they all inherit it) so `GET /config` reflects them.
     config::save_provider_models_global_at(
         instance.config_db_path(),
         &q.provider,

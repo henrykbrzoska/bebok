@@ -1,23 +1,3 @@
-//! Guest side of session sharing: this engine joins a session shared by
-//! ANOTHER Bebok (over its ngrok tunnel) and answers in it with the guest's
-//! own model.
-//!
-//! - `POST   /share/remote/join` `{ link, nick }` — redeem a join link
-//!   (`https://<tunnel>/j/<id>#<token>`, optionally prefixed `bebok-join:`)
-//! - `GET    /share/remote` — joined sessions
-//! - `GET    /share/remote/{id}` — one joined session (+ remote metadata)
-//! - `GET    /share/remote/{id}/messages` — remote transcript (proxied)
-//! - `GET    /share/remote/{id}/event` — remote SSE (proxied byte-for-byte)
-//! - `POST   /share/remote/{id}/prompt` `{ text, model?, directory? }` — post
-//!   the prompt and stream a reply from the local model into the remote
-//!   session; the model may call the host's guest tools via `/s/api/mcp`
-//! - `DELETE /share/remote/{id}` — forget the session (the host still lists
-//!   the guest until it revokes the invite)
-//!
-//! The engine is a proxy here so the Angular client never talks to the
-//! foreign tunnel directly (no CORS on the host's guest router, and the guest
-//! token stays inside the engine). Joined sessions live in memory only.
-
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -36,44 +16,31 @@ use crate::error::ApiError;
 use crate::share_server::DEFAULT_GUEST_TOOLS;
 use crate::state::AppState;
 
-/// How many model <-> tool round trips one guest reply may take.
 const MAX_TOOL_ROUNDS: usize = 16;
-/// Flush streamed text to the host at least this often.
 const PART_FLUSH: Duration = Duration::from_millis(300);
-/// A host permission popup may hold a guest tool call this long.
 const TOOL_CALL_TIMEOUT: Duration = Duration::from_secs(330);
 
 /// One session this engine joined as a guest.
 #[derive(Debug, Clone, Serialize)]
 pub struct RemoteShare {
     pub id: String,
-    /// Tunnel base, e.g. `https://abcd.ngrok-free.app`.
     pub base: String,
     pub invite_id: String,
     pub nick: String,
     pub role: String,
     pub session_id: String,
-    /// The host has session sharing cz. 2 on (`policy.enabled` of
-    /// `/s/api/session`); the client shows the collaboration UI only then.
     #[serde(default)]
     pub collab: bool,
-    /// The host session's project directory (sent to collaborators only).
-    /// When it exists on this machine too, a CLI agent answers from inside it.
     #[serde(default)]
     pub host_directory: Option<String>,
-    /// The host's tool allowlist in force for this guest (from `/s/api/session`).
-    /// Collaborators get it so their agent knows which host tools it may call.
     #[serde(default)]
     pub host_tools: Vec<String>,
-    /// Local session (in `host_directory`) that owns the CLI hook token and
-    /// change tracking of guest CLI replies; created on the first such reply.
     #[serde(skip)]
     local_session: Option<uuid::Uuid>,
     #[serde(skip)]
     token: String,
 }
 
-/// The host's directory from `/s/api/session`, when non-empty.
 fn host_directory_of(session: &Value) -> Option<String> {
     session["directory"]
         .as_str()
@@ -82,7 +49,6 @@ fn host_directory_of(session: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The host's tool allowlist from `/s/api/session` (collaborators only).
 fn host_tools_of(session: &Value) -> Vec<String> {
     session["guest_tools"]
         .as_array()
@@ -99,7 +65,6 @@ fn host_tools_of(session: &Value) -> Vec<String> {
 }
 
 /// Host guest-API paths (under `/s/api/`) the collaboration proxy forwards.
-/// Anything else answers 404 without touching the host.
 pub fn collab_path_allowed(path: &str) -> bool {
     const EXACT: &[&str] = &[
         "presence",
@@ -114,7 +79,6 @@ pub fn collab_path_allowed(path: &str) -> bool {
     if EXACT.contains(&path) {
         return true;
     }
-    // `question/{rid}/answer`, one plain id segment.
     let mut parts = path.split('/');
     matches!(
         (parts.next(), parts.next(), parts.next(), parts.next()),
@@ -182,8 +146,6 @@ fn http() -> reqwest::Client {
         .unwrap_or_default()
 }
 
-/// Read a remote JSON answer; a non-2xx status becomes the same status here
-/// (with the host's message), a transport error becomes 502.
 async fn remote_json(resp: Result<reqwest::Response, reqwest::Error>) -> Result<Value, Response> {
     let resp = resp.map_err(|e| {
         ApiError::bad_gateway(format!("shared session unreachable: {e}")).into_response()
@@ -230,7 +192,6 @@ pub async fn join(Json(body): Json<JoinBody>) -> Result<Json<Value>, Response> {
     let link = parse_join_link(&body.link).map_err(|e| ApiError::bad_request(e).into_response())?;
     let nick = body.nick.trim();
     let nick = if nick.is_empty() { "guest" } else { nick };
-    // `require_approval` makes the host hold this request up to 120 s.
     let answer = remote_json(
         http()
             .post(format!("{}/s/api/join", link.base))
@@ -277,7 +238,6 @@ pub async fn join(Json(body): Json<JoinBody>) -> Result<Json<Value>, Response> {
     Ok(Json(json!(share)))
 }
 
-/// Register a joined session without a real join (tests only).
 #[cfg(test)]
 pub(crate) fn insert_for_test(base: &str, token: &str, session_id: &str) -> String {
     let share = RemoteShare {
@@ -314,7 +274,6 @@ pub async fn list() -> Json<Value> {
 
 /// `GET /share/remote/{id}` — refreshes `collab` from the host (the host may
 /// have switched collaboration on or off since the join) and adds the
-/// host's session metadata as `remote` when reachable.
 pub async fn get_one(Path(id): Path<String>) -> Result<Json<Value>, Response> {
     let mut share = find(&id)?;
     let remote = remote_json(
@@ -348,9 +307,6 @@ pub async fn get_one(Path(id): Path<String>) -> Result<Json<Value>, Response> {
 
 /// `GET|POST|DELETE /share/remote/{id}/collab/{*path}` — forward one
 /// collaboration call (locks, chat, presence, conflicts, changes, files) to
-/// the host's `/s/api/{path}` with the guest token, query and JSON body
-/// unchanged. The host's status code is passed through (404 = collaboration
-/// off there); only [`collab_path_allowed`] paths are forwarded.
 pub async fn collab_proxy(
     Path((id, path)): Path<(String, String)>,
     method: axum::http::Method,
@@ -393,7 +349,6 @@ pub async fn collab_proxy(
 
 /// `DELETE /share/remote/{id}` — leave a joined session: tell the host
 /// (`POST /s/api/leave`, best effort — an unreachable host or an already
-/// revoked guest must not keep the entry alive) and forget it locally.
 pub async fn leave(Path(id): Path<String>) -> Json<Value> {
     let share = registry()
         .lock()
@@ -464,17 +419,14 @@ pub async fn event(Path(id): Path<String>) -> Result<Response, Response> {
 pub struct PromptBody {
     #[serde(default)]
     pub text: String,
-    /// `provider/model`; empty = the local default model.
     #[serde(default)]
     pub model: String,
-    /// Local project whose config (providers, default model) answers.
     #[serde(default)]
     pub directory: String,
 }
 
 /// `POST /share/remote/{id}/prompt` — claim the host's turn, post the prompt,
 /// then stream the local model's reply into the host session in the
-/// background. Answers once the prompt is posted (busy host -> 409).
 pub async fn prompt(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -488,8 +440,6 @@ pub async fn prompt(
     if share.role != "collaborator" {
         return Err(ApiError::forbidden("viewers cannot send prompts").into_response());
     }
-    // Resolve the local model before touching the host, so a misconfigured
-    // provider does not leave a dangling prompt over there.
     let directory = if body.directory.trim().is_empty() {
         std::env::current_dir()
             .map(|d| d.to_string_lossy().into_owned())
@@ -516,11 +466,6 @@ pub async fn prompt(
             .map(|spec| spec.kind),
         Some(ProviderKind::Cli)
     );
-    // An agentic CLI works on a real tree. The host's project is the one being
-    // discussed, so when its directory exists here too (same machine or a
-    // shared mount) the CLI runs there; otherwise it falls back to the local
-    // project. Its tool calls go through this engine's hooks, owned by a local
-    // session in that directory (permission gate + change tracking).
     let mut hook_guard = HookTokenGuard(None);
     let mut in_host_tree = false;
     let provider = if is_cli {
@@ -554,9 +499,6 @@ pub async fn prompt(
         )
     }
     .map_err(|e| crate::error::err_response(&e))?;
-    // HTTP providers get the host's guest tools; an agentic CLI brings its own
-    // (local!) tools, so it gets none and answers from the transcript only.
-    // Both learn the host's allowlist from the system prompt (see `run`).
     let tools: Vec<bebok_llm::ToolDef> = if provider.transport() == bebok_llm::Transport::Http {
         DEFAULT_GUEST_TOOLS
             .iter()
@@ -605,7 +547,6 @@ pub async fn prompt(
     let max_tokens = cfg.max_tokens;
     let lease_bg = lease.clone();
     tokio::spawn(async move {
-        // Revokes the CLI hook token once the reply is over.
         let _hook_guard = hook_guard;
         let turn = GuestTurn {
             client,
@@ -620,8 +561,6 @@ pub async fn prompt(
     Ok(Json(json!({ "ok": true, "lease_id": lease })))
 }
 
-/// Revokes a CLI hook token when dropped (end of the guest reply, or an early
-/// error before the reply started).
 struct HookTokenGuard(Option<String>);
 
 impl Drop for HookTokenGuard {
@@ -632,8 +571,6 @@ impl Drop for HookTokenGuard {
     }
 }
 
-/// The local session that owns guest CLI replies in `dir`: reused while it
-/// still exists and sits in the same directory, created otherwise.
 async fn local_cli_session(
     state: &AppState,
     share: &RemoteShare,
@@ -666,14 +603,11 @@ async fn local_cli_session(
     Ok(session)
 }
 
-/// One reply being produced locally and streamed into the host session.
 struct GuestTurn {
     client: reqwest::Client,
     share: RemoteShare,
     lease: String,
-    /// A CLI agent answers from inside the host's project directory.
     in_host_tree: bool,
-    /// The host's tool allowlist, told to the agent so it knows what it may call.
     host_tools: Vec<String>,
 }
 
@@ -699,8 +633,6 @@ impl GuestTurn {
         }
     }
 
-    /// The host transcript as model messages (text only; the guest's prompt
-    /// is already its last user message).
     async fn history(&self) -> Result<Vec<bebok_llm::ChatMessage>, String> {
         let v = self
             .client
@@ -760,9 +692,6 @@ impl GuestTurn {
         max_tokens: u32,
     ) -> Result<(), String> {
         let mut messages = self.history().await?;
-        // The host's tool allowlist, so the agent knows which host tools it
-        // may call (HTTP providers get them as real tools; a CLI agent calls
-        // them through its own local tools or asks the host in prose).
         let host_tools = if self.host_tools.is_empty() {
             String::new()
         } else {
@@ -848,8 +777,6 @@ impl GuestTurn {
         Err(format!("stopped after {MAX_TOOL_ROUNDS} tool rounds"))
     }
 
-    /// Close the reply on the host; an error is written into the reply so
-    /// everybody in the session sees why it stopped.
     async fn finish(&self, outcome: Result<(), String>) {
         let tail = match &outcome {
             Ok(()) => String::new(),

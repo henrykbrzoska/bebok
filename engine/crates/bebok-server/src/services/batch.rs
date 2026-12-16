@@ -1,14 +1,3 @@
-//! Shared batch-job submission service.
-//!
-//! Used by both `POST /session/{id}/batch` (the Batch panel) and the
-//! `:batch` branch of `POST /session/{id}/prompt` (chat fallback, Option A):
-//! validate the model, resolve the OpenRouter provider spec, store the
-//! [`BatchRecord`], publish `batch.submitted` and spawn the background
-//! driver (submit inline requests -> poll -> inline results).
-//!
-//! A batch job never takes the session turn lock, so the interactive
-//! session stays responsive while the job runs for minutes/hours.
-
 use uuid::Uuid;
 
 use bebok_core::batch::{BatchItem, BatchItemStatus, BatchRecord, BatchState};
@@ -36,13 +25,8 @@ pub async fn submit_batch_job(
     if items.is_empty() {
         return Err(ApiError::bad_request("batch needs at least one item"));
     }
-    // Batch jobs always route through the openrouter provider spec
-    // because the batch client speaks OpenRouter protocol (POST /batches)
-    // regardless of the model's Bebok provider prefix.
     let provider = batch_provider(model);
 
-    // Resolve the provider spec now (fail fast on missing key / unknown
-    // provider) so the background task starts from a known-good spec.
     let spec = provider_spec(state, directory, &provider).await?;
 
     let record = BatchRecord {

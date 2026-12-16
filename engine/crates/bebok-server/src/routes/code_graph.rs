@@ -1,13 +1,3 @@
-//! Code graph routes: `GET /code-graph` + `POST /code-graph/regenerate`.
-//!
-//! `GET` returns the cached `<project>/.bebok/code_graph.json` (or builds it
-//! on the fly when missing); `POST /code-graph/regenerate` forces a fresh
-//! scan via [`bebok_core::code_graph::build_graph`] + `save_graph`.
-//!
-//! Both are gated on `code_graph.enabled`: a disabled project keeps the
-//! "completely off" contract — no scan, no cache file, no I/O beyond the
-//! config check.
-
 use axum::Json;
 use axum::extract::{Query, State};
 
@@ -19,7 +9,6 @@ use crate::error::err_response;
 use crate::routes::common::DirectoryQuery;
 use crate::state::AppState;
 
-/// Shared payload builder: `{ enabled, graph }`.
 fn code_graph_payload(
     root: &std::path::Path,
     cfg: &ResolvedConfig,

@@ -1,25 +1,3 @@
-//! Directory picker backend (F5-2): `GET /fs/browse`.
-//!
-//! # Threat model (read before changing this file)
-//!
-//! Unlike `/fs/tree` and `/fs/file` — which are rooted inside one project's
-//! instance directory and validate every path against that root — `/fs/browse`
-//! is **intentionally host-wide**. That is its entire purpose: the user must be
-//! able to navigate to a directory *before* a project exists at that path, so
-//! there is no root to be confined to yet.
-//!
-//! This is safe only under the current trust model:
-//! - the whole HTTP API sits behind the capability-token middleware
-//!   (`crate::auth::require_token`, applied around the router in
-//!   `routes::build_api_router`), and
-//! - the engine is meant to run loopback-only or over a trusted LAN — the same
-//!   boundary every other endpoint already relies on.
-//!
-//! What it discloses to a token holder: directory **names and paths**, never
-//! file contents, never file names, never recursion. If Bebok ever grows
-//! official untrusted-network remote access, this endpoint is the first thing
-//! to revisit (e.g. confine it to a configured set of allowed roots).
-
 use axum::Json;
 use axum::extract::Query;
 use axum::response::IntoResponse;
@@ -30,7 +8,6 @@ use crate::error::ApiError;
 /// `GET /fs/browse?path=&show_hidden=` query.
 #[derive(Deserialize)]
 pub struct BrowseQuery {
-    /// Absolute directory to list. Empty/absent lists the host's roots.
     #[serde(default)]
     pub path: Option<String>,
     #[serde(default)]
@@ -40,13 +17,9 @@ pub struct BrowseQuery {
 /// One row of the picker: always a directory.
 #[derive(Debug, Clone, Serialize)]
 pub struct BrowseEntry {
-    /// Display name (a folder name, or a friendly label such as `C:\` / `Home`).
     pub name: String,
-    /// Absolute, normalised filesystem path.
     pub path: String,
     pub hidden: bool,
-    /// Whether the engine could list this directory's own children (lets the
-    /// client grey the row out instead of failing after the click).
     pub readable: bool,
 }
 
@@ -71,8 +44,6 @@ pub async fn fs_browse(
         return Err(ApiError::bad_request("not a directory").into_response());
     }
     let read = std::fs::read_dir(path).map_err(|e| {
-        // The directory itself is unreadable (typically permission denied);
-        // individual unreadable children are simply omitted below.
         if e.kind() == std::io::ErrorKind::PermissionDenied {
             ApiError::forbidden(format!("cannot list directory: {e}")).into_response()
         } else {
@@ -82,7 +53,6 @@ pub async fn fs_browse(
 
     let mut entries: Vec<BrowseEntry> = Vec::new();
     for item in read.flatten() {
-        // Children we cannot stat are omitted, not an error for the request.
         let Ok(meta) = item.metadata() else { continue };
         if !meta.is_dir() {
             continue;
@@ -108,9 +78,6 @@ pub async fn fs_browse(
     })))
 }
 
-/// Hidden-file convention, per OS: the `FILE_ATTRIBUTE_HIDDEN` bit on Windows,
-/// a leading dot on Unix. Both branches are cfg-gated; neither is "the"
-/// behaviour (Bebok ships on Windows and Linux).
 #[allow(unused_variables)]
 fn is_hidden(name: &str, meta: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
@@ -125,8 +92,6 @@ fn is_hidden(name: &str, meta: &std::fs::Metadata) -> bool {
     }
 }
 
-/// Top-level roots for the picker, per OS: existing drive letters plus the home
-/// directory on Windows; `/` plus the home directory on Unix.
 fn roots() -> Vec<BrowseEntry> {
     let mut entries: Vec<BrowseEntry> = Vec::new();
 
@@ -225,7 +190,6 @@ mod tests {
             .map(|e| e["name"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(names, vec!["alpha", "Beta"]);
-        // Normalised paths: no Windows verbatim prefix ever reaches the client.
         for entry in value["entries"].as_array().unwrap() {
             assert!(!entry["path"].as_str().unwrap().starts_with(r"\\?\"));
         }
@@ -255,9 +219,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(base);
     }
 
-    /// Windows convention: the `FILE_ATTRIBUTE_HIDDEN` bit, independent of the
-    /// name (dotfiles are additionally honoured because cross-platform repos
-    /// are full of them).
     #[cfg(windows)]
     #[test]
     fn windows_hidden_detection_uses_the_attribute_bit() {
@@ -268,7 +229,6 @@ mod tests {
         assert!(!is_hidden("plain", &meta), "no hidden bit, no dot");
         assert!(is_hidden(".dotted", &meta), "dotfiles count as hidden too");
 
-        // Set the real attribute bit via `attrib` and re-stat.
         let hidden = base.join("attr");
         std::fs::create_dir_all(&hidden).unwrap();
         let ok = std::process::Command::new("attrib")

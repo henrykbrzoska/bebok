@@ -1,31 +1,3 @@
-//! Provider routes: the static catalog and the GitHub Copilot web-OAuth login.
-//!
-//! `GET /providers/catalog` serves the machine-readable descriptor of every
-//! built-in provider (`ProviderUiSpec`): what it is called, which protocol and
-//! credential style it uses, which environment variable holds its key, its
-//! default base URL and its provider-specific extra fields. The Settings ->
-//! Providers screen renders its form from this instead of hard-coding one flat
-//! `kind/endpoint/api_key` row per provider — in particular it can hide the
-//! API-key field entirely when `auth` is `none` (Ollama).
-//!
-//! The catalog is static (no directory/session context, no credentials): it
-//! describes the *shape* of a provider's configuration, never its values.
-//!
-//! Copilot login (`/providers/copilot/*`) is the GitHub web OAuth flow:
-//! 1. `POST /authorize` builds the GitHub authorize URL from the global
-//!    `oauth_client_id` / `oauth_redirect_uri` and remembers a single-use CSRF
-//!    `state`. When the redirect is a free loopback port the engine listens on
-//!    it itself (`copilot_server.rs`); otherwise the user pastes the redirect URL.
-//! 2. GitHub redirects to `GET /callback?code=&state=` (or `POST /exchange` with
-//!    the pasted URL/code). Either path claims the login once, exchanges the
-//!    code with the global `oauth_client_secret` and stores the `gho_…` token as
-//!    `providers[copilot].api_key` in the global scope.
-//! 3. Clients poll `GET /login/{id}` until `done` or `failed`.
-//!
-//! Tokens, codes, secrets and the full client id never appear in a response,
-//! a log line or the login state; clients only see a login id and the GitHub
-//! login name.
-
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::Path;
@@ -50,12 +22,7 @@ const CLIENT_ID_EXTRA: &str = "oauth_client_id";
 const CLIENT_SECRET_EXTRA: &str = "oauth_client_secret";
 const REDIRECT_URI_EXTRA: &str = "oauth_redirect_uri";
 const CALLBACK_PATH: &str = "/providers/copilot/callback";
-/// Fallback used only before the engine knows its own address (unit tests).
 const DEFAULT_REDIRECT_URI: &str = "http://127.0.0.1:8787/providers/copilot/callback";
-/// The engine's own base URL (`http://host:port`), set once in `serve()` after
-/// the listener is bound. The desktop sidecar runs with `--port 0`, so the
-/// port is random per launch and a hardcoded `8787` would name a port we are
-/// not listening on — the callback URL must follow the real bind address.
 static ENGINE_BASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// Records the engine's own base URL for building the default callback URL.
@@ -63,33 +30,24 @@ pub fn set_engine_base_url(url: impl Into<String>) {
     let _ = ENGINE_BASE.set(url.into().trim_end_matches('/').to_string());
 }
 
-/// The engine's own origin, e.g. `http://127.0.0.1:38737`.
 fn engine_base() -> Option<&'static str> {
     ENGINE_BASE.get().map(String::as_str)
 }
 
-/// True when `redirect_uri` points at this engine's own listener, which serves
-/// the callback route already — the port cannot be bound again, but the
-/// redirect still lands here.
 fn redirect_is_engine_own(redirect_uri: &str) -> bool {
     match engine_base() {
         Some(base) => redirect_uri == format!("{base}{CALLBACK_PATH}"),
         None => false,
     }
 }
-/// Lifetime of a started login (also the loopback listener's lifetime).
 const LOGIN_TTL_SECS: u64 = 600;
 const CANCELLED: &str = "the login was cancelled";
 
 /// `GET /providers/catalog` -> `{ "providers": [ProviderUiSpec, ...] }`.
-///
-/// Each entry: `{id, label, kind, auth, envVar, baseUrlDefault, extraFields[]}`.
 pub async fn provider_catalog() -> Json<serde_json::Value> {
     let providers = bebok_llm::provider_catalog();
     Json(serde_json::json!({ "providers": providers }))
 }
-
-// ── GitHub Copilot web-OAuth login ──────────────────────────────────────
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -112,7 +70,6 @@ pub async fn copilot_authorize(
     };
     let db = state.store.config_db_path();
     let client_id = copilot_client_id(&db)?;
-    // Presence check only: the secret is read again at exchange time.
     copilot_client_secret(&db)?;
     let redirect_uri = body
         .redirect_uri
@@ -126,7 +83,6 @@ pub async fn copilot_authorize(
     let authorize_url = bebok_llm::authorize_url(&client_id, &redirect_uri, &oauth_state);
     {
         let mut logins = state.copilot_logins.lock().await;
-        // Only finished logins are dropped; logins in flight are left alone.
         logins.retain(|_, s| {
             matches!(
                 s,
@@ -150,9 +106,6 @@ pub async fn copilot_authorize(
         Some(addr) if copilot_server::spawn_callback_listener(state.clone(), addr, ttl).await => {
             "loopback"
         }
-        // The redirect names this engine's own port: the bind above fails by
-        // design, but the main listener already serves the callback route, so
-        // the browser still lands here. Poll instead of asking for a paste.
         Some(_) if redirect_is_engine_own(&redirect_uri) => "loopback",
         _ => "paste",
     };
@@ -170,12 +123,10 @@ pub async fn copilot_authorize(
 #[serde(rename_all = "camelCase")]
 pub struct ExchangeBody {
     login_id: String,
-    /// A bare authorisation code, or the full redirect URL the browser ended on.
     code: String,
 }
 
 /// `POST /providers/copilot/exchange` `{loginId, code}` -> `{ok: true, login}`.
-/// 400 for an unknown, expired or already-used login; 502 when GitHub rejects.
 pub async fn copilot_exchange(
     State(state): State<AppState>,
     Json(body): Json<ExchangeBody>,
@@ -218,8 +169,6 @@ pub struct CallbackQuery {
 }
 
 /// `GET /providers/copilot/callback?code=&state=` — the browser redirect target.
-/// Answers with a small HTML page. Served by the loopback listener and by the
-/// main listener; exempt from the capability token for this method and path.
 pub async fn copilot_callback(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -307,7 +256,6 @@ pub async fn copilot_callback(
 }
 
 /// `GET /providers/copilot/login/{id}` -> `{status: pending|done|failed, …}`.
-/// `done` carries the GitHub `login`, `failed` carries an `error` message.
 pub async fn copilot_login_status(
     State(state): State<AppState>,
     AxPath(id): AxPath<String>,
@@ -331,8 +279,6 @@ pub async fn copilot_login_status(
 pub async fn copilot_logout(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let db = state.store.config_db_path();
     {
-        // Held across the write so a login finishing concurrently cannot store
-        // a token after the logout.
         let mut logins = state.copilot_logins.lock().await;
         write_copilot_key(&db, None).map_err(ApiError::Internal)?;
         logins.clear();
@@ -346,7 +292,6 @@ pub async fn copilot_logout(State(state): State<AppState>) -> Result<Json<Value>
 
 /// `GET /providers/copilot/status` -> `{configured, login}`. `configured` says
 /// whether a token is stored; `login` is the account of the most recent login
-/// finished by this engine process (it is not persisted across restarts).
 pub async fn copilot_status(State(state): State<AppState>) -> Json<Value> {
     let db = state.store.config_db_path();
     let login = state
@@ -361,24 +306,14 @@ pub async fn copilot_status(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
         "configured": copilot_has_key(&db),
         "login": login,
-        // The exact URL to register on GitHub, so the form can show it
-        // verbatim before a login is started.
         "redirectUri": copilot_redirect_uri(&db),
     }))
 }
-
-// ── GitHub Copilot device flow ──────────────────────────────────────────
-//
-// Same account linking as the web flow, but for machines without a browser
-// redirect: GitHub shows a `user_code` the user types at `verification_uri`,
-// while a background task polls until approval. No secret is required; the
-// protocol lives in `bebok_llm` (`device_start` / `device_poll_once`).
 
 use bebok_llm::{DEFAULT_DEVICE_CLIENT_ID, DevicePoll, device_poll_once, device_start};
 
 /// `POST /providers/copilot/device/start` -> `{loginId, userCode,
 /// verificationUri, verificationUriComplete, expiresIn, interval, mode:
-/// "device"}`. No secret required.
 pub async fn copilot_device_start(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
     let db = state.store.config_db_path();
     let client_id = copilot_device_client_id(&db);
@@ -436,8 +371,6 @@ pub struct DeviceCancelBody {
 }
 
 /// `POST /providers/copilot/device/cancel` `{loginId}` -> `{ok: true}`.
-/// Removes a pending device login; the poll loop notices the missing entry
-/// and stops. 404 for an unknown or already-settled login.
 pub async fn copilot_device_cancel(
     State(state): State<AppState>,
     Json(body): Json<DeviceCancelBody>,
@@ -452,16 +385,10 @@ pub async fn copilot_device_cancel(
     }
 }
 
-/// Device-flow client id: user-configured `oauth_client_id` if set, else the
-/// public fallback (no secret needed for device flow).
 fn copilot_device_client_id(db: &Path) -> String {
     copilot_extra(db, CLIENT_ID_EXTRA).unwrap_or_else(|| DEFAULT_DEVICE_CLIENT_ID.to_string())
 }
 
-/// Background poll loop for one device login. Honours `interval_secs` (+5s on
-/// `slow_down`), stops when the entry is gone (cancel/logout/expiry), claims
-/// the login once (`AwaitingDevice` -> `Exchanging`) and finishes through the
-/// shared [`finish_login`] helper so token storage is identical to web flow.
 async fn device_poll_loop(
     state: AppState,
     login_id: String,
@@ -471,7 +398,6 @@ async fn device_poll_loop(
 ) {
     loop {
         tokio::time::sleep(Duration::from_secs(interval_secs.max(1))).await;
-        // Bail when the login was cancelled, expired or settled elsewhere.
         let active = matches!(
             state.copilot_logins.lock().await.get(&login_id),
             Some(CopilotLoginState::AwaitingDevice { .. })
@@ -520,8 +446,6 @@ async fn device_poll_loop(
                 return;
             }
             Err(error) => {
-                // Transient network/parse failure: keep polling; the TTL expiry
-                // still bounds the loop. Log at debug for diagnostics.
                 eprintln!("copilot device poll: {error}");
             }
         }
@@ -538,7 +462,6 @@ async fn set_device_interval(state: &AppState, id: &str, interval_secs: u64) {
     }
 }
 
-/// Why a login cannot be claimed. Messages are safe to show to clients.
 #[derive(Debug, PartialEq, Eq)]
 enum ClaimError {
     Unknown,
@@ -556,14 +479,10 @@ impl ClaimError {
     }
 }
 
-/// What a successful claim hands to the token exchange.
 struct Claimed {
     redirect_uri: String,
 }
 
-/// Single-use claim: moves an `AwaitingCode` login to `Exchanging`, so a second
-/// callback or exchange with the same id is refused. An expired login is
-/// dropped. A presented `state` that does not match leaves the login intact.
 fn claim_in(
     logins: &mut HashMap<String, CopilotLoginState>,
     login_id: &str,
@@ -589,7 +508,6 @@ fn claim_in(
     Ok(Claimed { redirect_uri })
 }
 
-/// Browser-callback variant of [`claim_in`]: finds the login by its CSRF state.
 fn claim_by_state(
     logins: &mut HashMap<String, CopilotLoginState>,
     oauth_state: &str,
@@ -609,8 +527,6 @@ fn claim_by_state(
     Ok((login_id, claimed))
 }
 
-/// Accepts a bare authorisation code or a pasted redirect URL. Returns the code
-/// and, for a URL, the echoed `state`. Errors never echo the pasted input.
 fn parse_pasted_code(input: &str) -> Result<(String, Option<String>), String> {
     let input = input.trim();
     if input.is_empty() {
@@ -644,8 +560,6 @@ fn parse_pasted_code(input: &str) -> Result<(String, Option<String>), String> {
     Ok((code, state.filter(|s| !s.is_empty())))
 }
 
-/// Exchanges the code and stores the token. Records `Failed` on error and
-/// returns the GitHub login on success.
 async fn complete_login(
     state: &AppState,
     login_id: &str,
@@ -665,9 +579,6 @@ async fn complete_login(
     finish_login(state, login_id, &token).await
 }
 
-/// Stores the token and marks the login `done`. The lock is held across the
-/// config write, so a concurrent logout either wins (the login entry is gone,
-/// no token saved) or runs after (the saved token is removed).
 async fn finish_login(state: &AppState, login_id: &str, token: &str) -> Result<String, String> {
     let login = match fetch_login(token).await {
         Ok(login) => login,
@@ -680,7 +591,6 @@ async fn finish_login(state: &AppState, login_id: &str, token: &str) -> Result<S
     {
         let mut logins = state.copilot_logins.lock().await;
         if !matches!(logins.get(login_id), Some(CopilotLoginState::Exchanging)) {
-            // A logout ran while the token was in flight: drop it.
             return Err(CANCELLED.to_string());
         }
         if let Err(error) = write_copilot_key(&db, Some(token)) {
@@ -700,7 +610,6 @@ async fn finish_login(state: &AppState, login_id: &str, token: &str) -> Result<S
     Ok(login)
 }
 
-/// `GET https://api.github.com/user` -> the account's `login`.
 async fn fetch_login(token: &str) -> Result<String, String> {
     let resp = reqwest::Client::new()
         .get("https://api.github.com/user")
@@ -726,8 +635,6 @@ async fn fetch_login(token: &str) -> Result<String, String> {
         .ok_or_else(|| "GitHub user lookup: missing login".to_string())
 }
 
-/// Removes an unfinished login once its TTL has passed. Logins in `Exchanging`
-/// are left alone; the exchange in flight settles them.
 async fn expire_login_later(state: AppState, login_id: String, after: Duration) {
     tokio::time::sleep(after).await;
     let mut logins = state.copilot_logins.lock().await;
@@ -740,8 +647,6 @@ async fn expire_login_later(state: AppState, login_id: String, after: Duration) 
     }
 }
 
-/// Small self-contained HTML answer for the browser. Every interpolated value
-/// is escaped, so GitHub-supplied text cannot inject markup.
 fn callback_page(status: StatusCode, message: &str) -> Response {
     let body = format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>Bebok</title>\n</head>\n<body>\n<p>{}</p>\n</body>\n</html>\n",
@@ -758,7 +663,6 @@ fn html_escape(raw: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-/// 32 random bytes as hex (two v4 UUIDs), used as the CSRF `state`.
 fn new_oauth_state() -> String {
     format!(
         "{}{}",
@@ -790,7 +694,6 @@ fn publish_config_changed(state: &AppState) {
         .publish(Event::new("config.changed", "", ""));
 }
 
-/// The `copilot` entry of the global `providers` list, if any.
 fn copilot_entry(db: &Path) -> Option<Value> {
     config::store::read_scope_at(db, config::GLOBAL_SCOPE)?
         .get("providers")?
@@ -800,7 +703,6 @@ fn copilot_entry(db: &Path) -> Option<Value> {
         .cloned()
 }
 
-/// A non-empty string under `providers[copilot].extra.<key>`, if set.
 fn copilot_extra(db: &Path, key: &str) -> Option<String> {
     copilot_entry(db).and_then(|e| {
         e["extra"][key]
@@ -811,7 +713,6 @@ fn copilot_extra(db: &Path, key: &str) -> Option<String> {
     })
 }
 
-/// The GitHub OAuth App client id (user-configured).
 fn copilot_client_id(db: &Path) -> Result<String, ApiError> {
     copilot_extra(db, CLIENT_ID_EXTRA).ok_or_else(|| {
         ApiError::bad_request(
@@ -820,7 +721,6 @@ fn copilot_client_id(db: &Path) -> Result<String, ApiError> {
     })
 }
 
-/// The GitHub OAuth App client secret (user-configured, global scope only).
 fn copilot_client_secret(db: &Path) -> Result<String, ApiError> {
     copilot_extra(db, CLIENT_SECRET_EXTRA).ok_or_else(|| {
         ApiError::bad_request(
@@ -829,12 +729,10 @@ fn copilot_client_secret(db: &Path) -> Result<String, ApiError> {
     })
 }
 
-/// Client id and secret together.
 fn copilot_credentials(db: &Path) -> Result<(String, String), ApiError> {
     Ok((copilot_client_id(db)?, copilot_client_secret(db)?))
 }
 
-/// The configured redirect URI, else this engine's own callback URL.
 fn copilot_redirect_uri(db: &Path) -> String {
     copilot_extra(db, REDIRECT_URI_EXTRA).unwrap_or_else(|| match engine_base() {
         Some(base) => format!("{base}{CALLBACK_PATH}"),
@@ -848,9 +746,6 @@ fn copilot_has_key(db: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Sets (`Some`) or removes (`None`) `api_key` on the copilot entry, keeping
-/// every other provider and every other field of that entry. The whole
-/// `providers` array is rewritten, since the config writer replaces top-level keys.
 fn write_copilot_key(db: &Path, token: Option<&str>) -> Result<(), String> {
     let existing = config::store::read_scope_at(db, config::GLOBAL_SCOPE).unwrap_or_default();
     let mut providers: Vec<Value> = existing
@@ -894,7 +789,6 @@ fn now_secs() -> u64 {
 mod tests {
     use super::*;
 
-    /// The payload must never leak credentials: it is a form descriptor.
     #[tokio::test]
     async fn catalog_endpoint_carries_no_secrets() {
         let Json(body) = provider_catalog().await;
@@ -1001,8 +895,6 @@ mod tests {
         assert!(escaped.contains("&lt;script&gt;"));
     }
 
-    /// The token-store and logout round trip must keep other providers and the
-    /// copilot entry's own fields (the client id) intact.
     #[test]
     fn token_store_and_logout_keep_other_config() {
         let base =
