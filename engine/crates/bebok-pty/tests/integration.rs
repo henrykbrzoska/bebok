@@ -1,10 +1,3 @@
-//! Integration test #1 (MILESTONE-5 acceptance #3).
-//!
-//! - spawn `cmd /c echo hello` (Windows) / `sh -c "echo hello"` (Unix),
-//! - assert the output bytes arrive,
-//! - resize to 80x24,
-//! - spawn a long-running process, kill it, and assert the process is dead.
-
 use std::time::Duration;
 
 use bebok_pty::{CommandSpec, PtyManager, SpawnOptions};
@@ -25,8 +18,6 @@ fn echo_command() -> CommandSpec {
     }
 }
 
-/// `echo hello` after a short delay, so a client can connect before the output
-/// is produced (exercises the live fan-out, not just the scrollback).
 #[cfg(windows)]
 fn streamed_echo_command() -> CommandSpec {
     CommandSpec {
@@ -62,8 +53,6 @@ fn sleep_command() -> CommandSpec {
     }
 }
 
-/// Drain the client's live channel until `needle` appears, the child exits, or
-/// the timeout elapses. Returns the accumulated bytes.
 async fn read_until(client: &mut bebok_pty::PtyClient, needle: &str, timeout: Duration) -> Vec<u8> {
     let mut output = Vec::new();
     let deadline = tokio::time::sleep(timeout);
@@ -73,7 +62,7 @@ async fn read_until(client: &mut bebok_pty::PtyClient, needle: &str, timeout: Du
             _ = &mut deadline => break,
             chunk = client.recv() => match chunk {
                 Some(bytes) => output.extend_from_slice(&bytes),
-                None => break, // child exited (pty closed)
+                None => break,
             },
         }
         if String::from_utf8_lossy(&output).contains(needle) {
@@ -87,9 +76,6 @@ async fn read_until(client: &mut bebok_pty::PtyClient, needle: &str, timeout: Du
 async fn echo_resize_and_kill_process_tree() {
     let manager = PtyManager::new();
 
-    // 1. Spawn `echo hello` and assert the bytes are delivered. The command is
-    //    delayed so the client is connected before the output is produced, which
-    //    exercises the live fan-out (acceptance: "assert broadcast bytes").
     let session = manager
         .spawn(SpawnOptions {
             command: Some(streamed_echo_command()),
@@ -105,10 +91,8 @@ async fn echo_resize_and_kill_process_tree() {
         "expected 'hello' in pty output, got: {text:?}"
     );
 
-    // 2. Resize to 80x24 (must not error).
     session.resize(24, 80).expect("resize to 80x24");
 
-    // 3. Spawn a long-running process, kill it, assert it is dead.
     let sleeper = manager
         .spawn(SpawnOptions {
             command: Some(sleep_command()),
@@ -119,7 +103,6 @@ async fn echo_resize_and_kill_process_tree() {
     let _pid = sleeper.process_id().expect("sleeper has a pid");
     sleeper.kill().expect("kill sleeper");
 
-    // The reader detects EOF, reaps the child and marks the session exited.
     let mut exited = false;
     for _ in 0..100 {
         if sleeper.is_exited() {
@@ -130,7 +113,6 @@ async fn echo_resize_and_kill_process_tree() {
     }
     assert!(exited, "sleeper session must report exited after kill");
 
-    // On Unix we can also verify the OS process itself is gone.
     #[cfg(not(windows))]
     {
         let proc_path = std::path::PathBuf::from(format!("/proc/{_pid}"));
@@ -151,8 +133,6 @@ async fn reattach_replays_scrollback() {
         })
         .expect("spawn echo pty");
 
-    // Wait for the command to finish so its output has been drained into the
-    // scrollback (the engine-side history that survives a client disconnect).
     for _ in 0..200 {
         if session.is_exited() {
             break;
@@ -161,7 +141,6 @@ async fn reattach_replays_scrollback() {
     }
     assert!(session.is_exited(), "echo session should have exited");
 
-    // A reconnecting client gets the history from the scrollback snapshot.
     let second = session.connect();
     let replay = String::from_utf8_lossy(&second.scrollback);
     assert!(

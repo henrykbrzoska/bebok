@@ -1,15 +1,4 @@
-//! Default shell selection and environment scrubbing for spawned PTYs.
-//!
-//! The child shell must not inherit server auth material (`BEBOK_PASSWORD`,
-//! provider API keys, ...). We scrub secrets from the inherited environment and
-//! keep everything else so `PATH`/`HOME`/`TERM` behave normally.
-
 /// The default interactive shell for the current OS.
-///
-/// Windows uses PowerShell by default (ConPTY is the only supported backend
-/// there), but honours `BEBOK_SHELL`. On Unix we prefer `BEBOK_SHELL`
-/// (explicit override used by the Android/iOS embedding to point at a bundled
-/// shell), then `$SHELL`, then `/bin/bash`, then `/bin/sh`.
 pub fn default_shell() -> String {
     #[cfg(windows)]
     {
@@ -43,7 +32,6 @@ pub fn scrubbed_env() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Heuristic: a variable name that looks like a credential is scrubbed.
 fn is_secret(key: &str) -> bool {
     let up = key.to_ascii_uppercase();
     up.contains("PASSWORD")
@@ -60,7 +48,7 @@ mod tests {
 
     #[test]
     fn secrets_are_scrubbed() {
-        assert!(is_secret("ZAI_API_KEY"));
+        assert!(is_secret("OPENROUTER_API_KEY"));
         assert!(is_secret("OPENAI_API_KEY"));
         assert!(is_secret("BEBOK_PASSWORD"));
         assert!(is_secret("GITHUB_TOKEN"));

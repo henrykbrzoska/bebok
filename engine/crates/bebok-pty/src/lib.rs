@@ -1,16 +1,4 @@
 //! PTY manager crate (Milestone 5).
-//!
-//! Spawns per-session PTYs via [`portable_pty`] (the engine owns the terminal,
-//! so it survives GUI restarts), buffers a ring-buffer scrollback, supports
-//! live output fan-out and resize, and issues single-use connect tickets for
-//! the WebSocket surface (browsers cannot set custom headers on WS upgrade).
-//!
-//! Concurrency model (a slow client must never block the PTY):
-//! - A dedicated reader thread drains the master end, appends to the scrollback
-//!   and fans bytes out to per-client bounded channels with `try_send` (never
-//!   blocks; a lagging consumer is dropped with a gap).
-//! - A dedicated writer thread writes client input into the master end.
-//! - `resize` and `kill` go through the master/child handles behind mutexes.
 
 mod scrollback;
 mod session;

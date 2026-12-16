@@ -1,9 +1,3 @@
-//! A single PTY session: spawn state, scrollback, live fan-out, resize, kill.
-//!
-//! See the crate docs for the concurrency model. The important property: the
-//! reader thread only ever uses non-blocking `try_send`, so a slow client can
-//! never stall the PTY (it is dropped and a gap is implied until reattach).
-
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -23,13 +17,9 @@ use crate::scrollback::Scrollback;
 #[cfg(windows)]
 use crate::win::JobObject;
 
-/// Bound on the per-client live-output channel (messages).
 const CLIENT_BUFFER: usize = 256;
-/// Bytes the reader emits per fan-out item.
 const READ_CHUNK: usize = 8192;
 
-/// Scrollback + connected clients, guarded by a single lock so that client
-/// registration and the scrollback snapshot are atomic (no replay gap).
 struct PtyInner {
     scrollback: Scrollback,
     clients: HashMap<u64, mpsc::Sender<Bytes>>,
@@ -43,10 +33,8 @@ pub struct PtySession {
     pub title: Option<String>,
     input_tx: mpsc::Sender<Vec<u8>>,
     inner: Mutex<PtyInner>,
-    /// Master end kept alive for `resize` (its reader/writer were cloned out).
     master: Mutex<Box<dyn MasterPty + Send>>,
     child: Mutex<Option<Box<dyn Child + Send + Sync>>>,
-    /// Job Object the child is assigned to (Windows tree-kill).
     #[cfg(windows)]
     job: Mutex<Option<JobObject>>,
     exited: AtomicBool,
@@ -69,7 +57,6 @@ impl PtySession {
         *self.exit_code.lock().unwrap()
     }
 
-    /// Child process id (diagnostics / tests).
     pub fn process_id(&self) -> Option<u32> {
         self.child
             .lock()
@@ -78,14 +65,10 @@ impl PtySession {
             .and_then(|c| c.process_id())
     }
 
-    /// Subscribe to the exit signal (`None` while running, then the exit code).
     pub fn exit_rx(&self) -> watch::Receiver<Option<i32>> {
         self.exit_tx.subscribe()
     }
 
-    /// Register a live-output consumer. Returns a handle that replays the
-    /// scrollback first (captured atomically with registration) and then
-    /// streams live bytes. Dropping the handle unregisters it.
     pub fn connect(self: &Arc<Self>) -> PtyClient {
         let (tx, rx) = mpsc::channel(CLIENT_BUFFER);
         let id = self.next_client_id.fetch_add(1, Ordering::Relaxed);
@@ -106,7 +89,6 @@ impl PtySession {
         self.inner.lock().unwrap().clients.remove(&id);
     }
 
-    /// Send raw bytes to the child (client input).
     pub async fn send_input(&self, data: Vec<u8>) -> Result<(), PtyError> {
         if data.is_empty() {
             return Ok(());
@@ -117,7 +99,6 @@ impl PtySession {
             .map_err(|_| PtyError::Other("pty input channel closed".to_string()))
     }
 
-    /// Resize the terminal (SIGWINCH on Unix, ConPTY repaint on Windows).
     pub fn resize(&self, rows: u16, cols: u16) -> Result<(), PtyError> {
         let master = self.master.lock().unwrap();
         master.resize(PtySize {
@@ -129,17 +110,7 @@ impl PtySession {
         Ok(())
     }
 
-    /// Kill the whole process tree (best effort). The child handle is kept so
-    /// the reader thread can reap it (and record the exit code) once the master
-    /// end reaches EOF.
-    ///
-    /// - Windows: the Job Object (primary, kills the whole tree) then the
-    ///   `taskkill /T` fallback.
-    /// - Unix: `kill(-pgid, SIGKILL)` (the child is a session leader).
     pub fn kill(&self) -> Result<(), PtyError> {
-        // Windows: terminate the Job Object first - this kills every process in
-        // the tree regardless of depth, which `taskkill` / direct `kill` cannot
-        // guarantee from a ConPTY session.
         #[cfg(windows)]
         if let Some(job) = self.job.lock().unwrap().take() {
             crate::win::terminate(job);
@@ -155,14 +126,11 @@ impl PtySession {
         Ok(())
     }
 
-    /// Called by the reader thread once the master end hits EOF (child exit).
     fn mark_exited(&self) {
         if self.exit_claimed.swap(true, Ordering::AcqRel) {
             return;
         }
         let code = {
-            // Take the child out so we don't hold the lock during the blocking
-            // `wait()` (which reaps the process and yields its exit code).
             let mut child = self.child.lock().unwrap().take();
             match child.as_mut() {
                 Some(child) => match child.wait() {
@@ -175,7 +143,6 @@ impl PtySession {
         self.exited.store(true, Ordering::Release);
         *self.exit_code.lock().unwrap() = code;
         let _ = self.exit_tx.send(code.map(|c| c as i32));
-        // Wake/drop any live consumers: their receivers close.
         self.inner.lock().unwrap().clients.clear();
     }
 }
@@ -184,14 +151,11 @@ impl PtySession {
 pub struct PtyClient {
     session: Arc<PtySession>,
     id: u64,
-    /// Live output from the moment of registration.
     pub rx: mpsc::Receiver<Bytes>,
-    /// Scrollback snapshot (already played out of band by the caller).
     pub scrollback: Vec<u8>,
 }
 
 impl PtyClient {
-    /// Wait for the next live output chunk (or `None` when the PTY exits).
     pub async fn recv(&mut self) -> Option<Bytes> {
         self.rx.recv().await
     }
@@ -215,7 +179,6 @@ impl Drop for PtyClient {
     }
 }
 
-/// Spawn the reader and writer threads for a freshly opened PTY pair.
 pub(crate) fn spawn_threads(
     session: Arc<PtySession>,
     reader: Box<dyn Read + Send>,
@@ -235,9 +198,6 @@ pub(crate) fn spawn_threads(
             .spawn(move || writer_loop(writer, input_rx))
             .expect("spawn pty writer thread");
     }
-    // ConPTY may leave the master read blocked even after the child exits.
-    // Observe the process separately so exit status and reconnect state do
-    // not depend on receiving EOF from the pseudo-console.
     #[cfg(windows)]
     {
         let session = Arc::clone(&session);
@@ -253,8 +213,6 @@ pub(crate) fn spawn_threads(
                         }
                     };
                     if finished {
-                        // Give the reader time to drain the final ConPTY bytes
-                        // into scrollback before closing live consumers.
                         std::thread::sleep(Duration::from_millis(250));
                         session.mark_exited();
                         return;
@@ -270,7 +228,7 @@ fn reader_loop(mut reader: Box<dyn Read + Send>, session: Arc<PtySession>) {
     let mut buf = vec![0u8; READ_CHUNK];
     loop {
         let n = match reader.read(&mut buf) {
-            Ok(0) => break, // EOF: the child (and its descendants) closed the pty
+            Ok(0) => break,
             Ok(n) => n,
             Err(_) => break,
         };
@@ -280,7 +238,6 @@ fn reader_loop(mut reader: Box<dyn Read + Send>, session: Arc<PtySession>) {
             let mut inner = session.inner.lock().unwrap();
             inner.scrollback.append(&chunk);
             for (id, tx) in inner.clients.iter() {
-                // Never block: a lagging consumer is dropped (drop-with-gap).
                 if tx.try_send(chunk.clone()).is_err() {
                     dropped.push(*id);
                 }
@@ -303,14 +260,6 @@ fn writer_loop(mut writer: Box<dyn Write + Send>, mut rx: mpsc::Receiver<Vec<u8>
     }
 }
 
-/// Kill an entire process tree.
-///
-/// - Unix: the PTY child is a session leader (portable-pty runs `setsid`), so
-///   its process-group id equals its pid; `kill(-pgid, SIGKILL)` terminates the
-///   whole group.
-/// - Windows: `taskkill /T /F` walks the child tree. This is the fallback when
-///   the Job Object could not be assigned; the primary tree-kill is the Job
-///   Object terminated in [`PtySession::kill`].
 fn kill_process_tree(pid: u32) {
     if pid <= 1 {
         return;
@@ -328,7 +277,6 @@ fn kill_process_tree(pid: u32) {
     }
 }
 
-/// Build the session and spin up its I/O threads.
 pub(crate) fn spawn(
     id: String,
     cwd: Option<String>,
@@ -341,8 +289,6 @@ pub(crate) fn spawn(
     let reader = master.try_clone_reader().expect("clone pty reader");
     let writer = master.take_writer().expect("take pty writer");
 
-    // Windows: assign the child to a Job Object (KILL_ON_JOB_CLOSE) as soon as
-    // possible so a later `kill()` terminates the whole process tree.
     #[cfg(windows)]
     let job = child.as_raw_handle().and_then(crate::win::assign_process);
 
