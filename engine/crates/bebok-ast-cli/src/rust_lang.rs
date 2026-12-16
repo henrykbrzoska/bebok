@@ -65,7 +65,6 @@ impl LanguageHandler for RustLang {
             let attrs = extract_attributes(node, source_bytes);
             let snippet = extract_snippet(content, node.start_position().row, 3);
 
-            // Apply filters.
             if !filters.matches_name(&name) {
                 continue;
             }
@@ -95,7 +94,6 @@ impl LanguageHandler for RustLang {
                     }
                 }
                 "test" if !attrs.contains("#[test]") => {
-                    // For test kind, only include items with #[test] attribute.
                     continue;
                 }
                 _ => {}
@@ -126,7 +124,6 @@ fn rust_query_for_kind(kind: &str) -> &str {
         "mod" => "(mod_item) @item",
         "use" => "(use_declaration) @item",
         "test" => {
-            // Match any item that has a #[test] attribute.
             "[
                 (function_item) @item
                 (macro_definition) @item
@@ -137,15 +134,12 @@ fn rust_query_for_kind(kind: &str) -> &str {
 }
 
 fn extract_name(node: tree_sitter::Node, source: &[u8]) -> String {
-    // Try common name fields.
     if let Some(child) = node.child_by_field_name("name") {
         return child.utf8_text(source).unwrap_or("").to_string();
     }
-    // For use_declaration, extract the full text up to a reasonable length.
     if node.kind() == "use_declaration" {
         return "use ...".to_string();
     }
-    // For impl, extract the full impl header.
     if node.kind() == "impl_item" {
         return "impl ...".to_string();
     }
@@ -154,14 +148,12 @@ fn extract_name(node: tree_sitter::Node, source: &[u8]) -> String {
 
 fn extract_impl_trait(node: tree_sitter::Node, source: &[u8]) -> String {
     let text = node.utf8_text(source).unwrap_or("");
-    // Extract trait name from "impl Trait for Type" or "impl Trait".
     let lower = text.to_lowercase();
     if let Some(idx) = lower.find("impl ") {
         let rest = &text[idx + 5..];
         if let Some(end) = rest.find(" for ") {
             return rest[..end].trim().to_string();
         }
-        // "impl Trait" without "for" — take until '{' or whitespace boundary.
         if let Some(end) = rest.find('{') {
             return rest[..end].trim().to_string();
         }
@@ -178,9 +170,6 @@ fn extract_return_type(node: tree_sitter::Node, source: &[u8]) -> String {
 }
 
 fn extract_attributes(node: tree_sitter::Node, source: &[u8]) -> String {
-    // In the Rust grammar an attribute (`#[derive(...)]`, `#[test]`, …) is a
-    // preceding sibling of the item it decorates, not a child node — walk
-    // backwards over a contiguous attribute block.
     let mut parts: Vec<&str> = Vec::new();
     let mut prev = node.prev_named_sibling();
     while let Some(sib) = prev {

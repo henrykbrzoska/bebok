@@ -27,7 +27,6 @@ impl LanguageHandler for TsLang {
     }
 
     fn query(&self, content: &str, kind: &str, filters: &Filters) -> Vec<MatchResult> {
-        // Determine if this is TSX or plain TS.
         let is_tsx = content.contains("jsx") || kind == "impl";
         let lang = if is_tsx {
             &self.tsx_language
@@ -67,12 +66,10 @@ impl LanguageHandler for TsLang {
             let name = extract_ts_name(node, source_bytes);
             let snippet = extract_ts_snippet(content, node.start_position().row, 3);
 
-            // Apply name filter.
             if !filters.matches_name(&name) {
                 continue;
             }
 
-            // For test kind, only include items whose name starts with "test" or "it" or "describe".
             if kind == "test" {
                 let lower = name.to_lowercase();
                 if !lower.starts_with("test")
@@ -84,9 +81,6 @@ impl LanguageHandler for TsLang {
                     continue;
                 }
             }
-
-            // For struct kind in TS, match class/interface declarations.
-            // For impl kind in TS, match class with extends/implements.
 
             results.push(MatchResult {
                 line,
@@ -138,7 +132,6 @@ fn extract_ts_name(node: tree_sitter::Node, source: &[u8]) -> String {
         return child.utf8_text(source).unwrap_or("").to_string();
     }
 
-    // For call_expression (test), extract the function name.
     if node.kind() == "call_expression"
         && let Some(fn_node) = node.child_by_field_name("function")
     {

@@ -93,7 +93,6 @@ fn main() {
     let filters = query::Filters::from_value(&req.filters);
     let limit = req.limit;
 
-    // Collect files matching the kind filter.
     let exts = filters.exts_for_kind(&req.kind);
     let files = walk::collect_files(&root, &exts, 500);
 

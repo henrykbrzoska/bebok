@@ -35,13 +35,10 @@ impl Filters {
         }
     }
 
-    /// Returns the file extensions relevant for a given kind.
     pub fn exts_for_kind(&self, kind: &str) -> Vec<String> {
-        // If an explicit ext filter is set, use it.
         if let Some(ref ext) = self.ext {
             return vec![ext.clone()];
         }
-        // Otherwise: Rust kinds only need .rs; TS kinds only .ts/.tsx.
         match kind {
             "const" | "static" | "mod" | "use" | "trait" => vec!["rs".to_string()],
             "impl" | "struct" | "fn" | "enum" | "type_alias" | "test" => {

@@ -1,6 +1,5 @@
 use serde_json::{Value, json};
 
-/// Helper to invoke the CLI binary with a JSON request and return the parsed response.
 fn run_cli(request: Value) -> Value {
     let fixture_dir = std::env::current_dir()
         .unwrap()
@@ -14,10 +13,8 @@ fn run_cli(request: Value) -> Value {
         "limit": request.get("limit").cloned().unwrap_or(json!(20)),
     });
 
-    // cargo sets CARGO_BIN_EXE_<name> for integration tests of this package.
     let bin = std::path::PathBuf::from(env!("CARGO_BIN_EXE_bebok-ast"));
 
-    // The CLI reads one JSON request from stdin (stdio plugin contract).
     use std::io::Write;
     let mut child = std::process::Command::new(&bin)
         .stdin(std::process::Stdio::piped())
@@ -42,10 +39,6 @@ fn run_cli(request: Value) -> Value {
     serde_json::from_str(&stdout).unwrap()
 }
 
-/// Every item kind the legacy `bebok-ast` binary answers for, against the
-/// `tests/fixtures` tree, in one pass over the stdio contract. One case per
-/// kind is the point - the query logic itself lives in `bebok-core`'s
-/// embedded `ast_search`, which the `code_ast` tool uses instead.
 #[test]
 fn every_kind_is_answered() {
     for (kind, expect_name) in [
@@ -71,14 +64,11 @@ fn every_kind_is_answered() {
             );
         }
     }
-    // The fixture tree has no enums: an empty answer is still `ok`.
     let resp = run_cli(json!({ "kind": "enum", "limit": 10 }));
     assert!(resp["ok"].as_bool().unwrap());
     assert!(resp["results"].as_array().unwrap().is_empty());
 }
 
-/// The filters the request carries: `trait`, `derive`, `return_type`, `ext`
-/// and `name_regex` (the last one matching nothing).
 #[test]
 fn filters_narrow_the_results() {
     for (kind, filters) in [
@@ -94,14 +84,12 @@ fn filters_narrow_the_results() {
         );
     }
 
-    // `ext` restricts the walk to one language.
     let resp = run_cli(json!({ "kind": "fn", "filters": { "ext": "rs" }, "limit": 100 }));
     for r in resp["results"].as_array().unwrap() {
         let path = r["path"].as_str().unwrap();
         assert!(path.ends_with(".rs"), "got: {path}");
     }
 
-    // A regex that matches nothing is an empty answer, not an error.
     let resp = run_cli(json!({
         "kind": "trait",
         "filters": { "name_regex": "^NonexistentStruct$//" },
