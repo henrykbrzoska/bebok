@@ -1,28 +1,4 @@
 //! Bebok desktop shell (Tauri 2) - M3.
-//!
-//! Responsibilities:
-//! 1. Spawn the engine binary as a sidecar (`bebok-server --port 0`, random
-//!    port).
-//! 2. Wait for the engine's `BEBOK_READY http://host:port` handshake on its
-//!    stdout and expose `{ baseUrl }` to the webview through the `engine_info`
-//!    command.
-//! 3. Kill the sidecar when the app exits.
-//! 4. WP-BROWSER2 (F7-6): open the browser viewer as a second webview window
-//!    (`open_browser_viewer`), placed right of the main window.
-//! 5. Auto-update (`update_check` / `update_install` / `relaunch_after_update`):
-//!    `tauri-plugin-updater` against the GitHub Releases `latest.json`, driven
-//!    from Rust rather than the JS plugin API so the sidecar can be killed in
-//!    `on_before_exit` - the plugin's default hook skips `RunEvent::Exit`, and
-//!    the Windows installer cannot overwrite a locked `bebok-server.exe`.
-//! 6. `bebok://` deep links (`tauri-plugin-deep-link`, desktop only): URLs the
-//!    OS hands over - at cold start, or forwarded from a second launch by
-//!    `tauri-plugin-single-instance` - are queued in [`DeepLinks`] and
-//!    announced with `deep-link://pending`; the webview drains the queue with
-//!    `deep_link_take`, so a link that arrives before Angular listens is kept.
-//!
-//! The directory picker and every REST/SSE call happen in the Angular client;
-//! the shell only owns process plumbing. State lives in the engine, so
-//! sessions survive GUI restarts.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -32,16 +8,12 @@ use tauri::{Emitter, Manager};
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
-/// Connection info handed to the webview (same shape the client's
-/// `transport.strategy.ts` expects from `engine_info`).
 #[derive(Debug, Clone, Serialize)]
 struct EngineConnectionInfo {
     #[serde(rename = "baseUrl")]
     base_url: String,
 }
 
-/// Static facts about this desktop build, handed to the webview through
-/// `desktop_info` (the client gates the update check on `debug`).
 #[derive(Debug, Clone, Serialize)]
 struct DesktopInfo {
     version: String,
@@ -50,7 +22,6 @@ struct DesktopInfo {
     arch: &'static str,
 }
 
-/// A release newer than the running shell, as reported by `update_check`.
 #[derive(Debug, Clone, Serialize)]
 struct UpdateInfo {
     version: String,
@@ -60,23 +31,19 @@ struct UpdateInfo {
     date: Option<String>,
 }
 
-/// Download progress event payload (`update://progress`).
 #[derive(Debug, Clone, Serialize)]
 struct UpdateProgress {
     downloaded: u64,
     total: Option<u64>,
 }
 
-/// The update found by the last `update_check`, consumed by `update_install`.
 #[cfg(desktop)]
 #[derive(Default)]
 struct PendingUpdate(Mutex<Option<tauri_plugin_updater::Update>>);
 
 #[derive(Default)]
 struct EngineState {
-    /// Set once the engine printed `BEBOK_READY <url>`.
     ready: Mutex<Option<EngineConnectionInfo>>,
-    /// The spawned sidecar, killed on exit.
     child: Mutex<Option<CommandChild>>,
 }
 
@@ -92,17 +59,13 @@ impl EngineState {
     }
 }
 
-/// `bebok://` URLs not yet picked up by the webview.
 #[derive(Default)]
 struct DeepLinks(Mutex<Vec<String>>);
 
-/// Scheme registered for deep links (see `plugins.deep-link` in tauri.conf.json).
 const DEEP_LINK_SCHEME: &str = "bebok";
 
-/// Event telling the webview that `deep_link_take` has something.
 const DEEP_LINK_EVENT: &str = "deep-link://pending";
 
-/// Keep only our own scheme; queue the rest and tell the webview.
 #[cfg(desktop)]
 fn queue_deep_links<I: IntoIterator<Item = String>>(app: &tauri::AppHandle, urls: I) {
     let accepted: Vec<String> = urls.into_iter().filter(|u| is_bebok_link(u)).collect();
@@ -117,20 +80,16 @@ fn queue_deep_links<I: IntoIterator<Item = String>>(app: &tauri::AppHandle, urls
     }
 }
 
-/// `bebok:...` (case-insensitive scheme).
 fn is_bebok_link(url: &str) -> bool {
     url.split_once(':')
         .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(DEEP_LINK_SCHEME))
 }
 
-/// Webview command: hand over (and forget) the queued `bebok://` URLs.
 #[tauri::command]
 fn deep_link_take(links: tauri::State<'_, DeepLinks>) -> Vec<String> {
     std::mem::take(&mut *links.0.lock().unwrap())
 }
 
-/// Webview command: block (up to a few seconds) until the sidecar engine has
-/// announced its random port, then return the URL.
 #[tauri::command]
 async fn engine_info(
     state: tauri::State<'_, Arc<EngineState>>,
@@ -147,7 +106,6 @@ async fn engine_info(
     }
 }
 
-/// Webview command: version + build flavour of the shell itself.
 #[tauri::command]
 fn desktop_info(app: tauri::AppHandle) -> DesktopInfo {
     DesktopInfo {
@@ -158,17 +116,12 @@ fn desktop_info(app: tauri::AppHandle) -> DesktopInfo {
     }
 }
 
-/// Webview command: restart the shell after an update was installed. The
-/// sidecar is killed first so the new GUI never talks to the old engine.
 #[tauri::command]
 fn relaunch_after_update(app: tauri::AppHandle, state: tauri::State<'_, Arc<EngineState>>) {
     state.kill_child();
     app.restart();
 }
 
-/// Webview command: ask the release feed whether a newer version exists.
-/// `None` means up to date; errors are network/feed problems (offline, no
-/// `latest.json` for this platform, bad signature format).
 #[cfg(desktop)]
 #[tauri::command]
 async fn update_check(
@@ -198,10 +151,6 @@ async fn update_check(
     Ok(info)
 }
 
-/// Webview command: download and install the update found by `update_check`,
-/// emitting `update://progress` on the calling window. On Windows the process
-/// exits inside this call (the installer takes over); elsewhere it returns and
-/// the client calls `relaunch_after_update`.
 #[cfg(desktop)]
 #[tauri::command]
 async fn update_install(
@@ -230,9 +179,6 @@ async fn update_install(
         .map_err(|err| err.to_string())
 }
 
-/// Window label for a session's browser viewer (one window per session).
-/// Session ids are UUIDs; anything else is sanitised so the label stays a
-/// valid Tauri window label (`[a-zA-Z0-9\-/:_]`).
 fn viewer_label(session_id: &str) -> String {
     let safe: String = session_id
         .chars()
@@ -247,8 +193,6 @@ fn viewer_label(session_id: &str) -> String {
     format!("browser-viewer-{safe}")
 }
 
-/// App-relative URL of the viewer route (query = session id, percent-encoded
-/// conservatively: only unreserved characters pass through).
 fn viewer_url(session_id: &str) -> String {
     let mut encoded = String::new();
     for b in session_id.bytes() {
@@ -262,13 +206,9 @@ fn viewer_url(session_id: &str) -> String {
     format!("browser-view?session={encoded}")
 }
 
-/// Viewer window size (logical px): a 1280x800 page plus toolbar/status.
 const VIEWER_SIZE: (f64, f64) = (1360.0, 980.0);
-/// Gap between the main window and the viewer (logical px).
 const VIEWER_GAP: f64 = 8.0;
 
-/// Top-left corner (logical px) for the viewer: right of the main window,
-/// same top edge. `None` when the main window geometry is unavailable.
 fn position_right_of(
     outer_position: Option<(i32, i32)>,
     outer_size: Option<(u32, u32)>,
@@ -284,8 +224,6 @@ fn position_right_of(
     Some(((x as f64 + w as f64) / scale + VIEWER_GAP, y as f64 / scale))
 }
 
-/// Webview command: open (or focus) the browser viewer window for a session.
-/// Synchronous on purpose: window creation must happen on the main thread.
 #[tauri::command]
 fn open_browser_viewer(app: tauri::AppHandle, session_id: String) -> Result<(), String> {
     if session_id.trim().is_empty() {
@@ -358,9 +296,6 @@ pub fn run() {
 
     let builder = tauri::Builder::default();
 
-    // Must be the first plugin: a second launch (e.g. the OS opening a
-    // `bebok://` link) exits early and forwards its URL to this instance's
-    // deep-link handler instead of spawning a second engine.
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
         if let Some(main) = app.get_webview_window("main") {
@@ -387,8 +322,6 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
-                // Installers register the scheme; this covers dev runs and
-                // AppImage on Linux and the per-user registry on Windows.
                 #[cfg(any(windows, target_os = "linux"))]
                 if let Err(err) = app.deep_link().register_all() {
                     tracing_log_to_stderr(&format!("deep link: cannot register bebok:// ({err})"));
@@ -412,9 +345,6 @@ pub fn run() {
                     }
                 };
 
-                // `BEBOK_PORT` pins the sidecar to a fixed port (variant 5:
-                // pinned BEBOK_TOKEN + fixed port => the Companion extension
-                // can reconnect after every restart); otherwise random (`0`).
                 let mut port_arg = "0".to_string();
                 if let Ok(pinned) = std::env::var("BEBOK_PORT") {
                     let pinned = pinned.trim().to_string();
@@ -443,9 +373,6 @@ pub fn run() {
 
                 engine_state.child.lock().unwrap().replace(child);
 
-                // Read stdout lines until BEBOK_READY (the plugin delivers
-                // one Stdout event per line), then keep the stream drained so
-                // the child never blocks on a full pipe.
                 while let Some(event) = rx.recv().await {
                     match event {
                         CommandEvent::Stdout(line) => {
@@ -459,7 +386,6 @@ pub fn run() {
                             }
                         }
                         CommandEvent::Stderr(line) => {
-                            // Engine logs (info/warn) are useful in dev only.
                             tracing_log_to_stderr(&String::from_utf8_lossy(&line));
                         }
                         CommandEvent::Error(err) => {
@@ -493,8 +419,6 @@ pub fn run() {
         });
 }
 
-/// Tiny helper so the shell keeps printing engine logs to stderr without
-/// pulling tracing into the desktop crate.
 fn tracing_log_to_stderr(line: &str) {
     eprintln!("{line}");
 }
@@ -545,14 +469,12 @@ mod tests {
             position_right_of(Some((100, 50)), Some((1280, 860)), 1.0),
             Some((1388.0, 50.0))
         );
-        // HiDPI: physical -> logical.
         assert_eq!(
             position_right_of(Some((200, 100)), Some((2560, 1720)), 2.0),
             Some((1388.0, 50.0))
         );
         assert_eq!(position_right_of(None, Some((1, 1)), 1.0), None);
         assert_eq!(position_right_of(Some((0, 0)), None, 1.0), None);
-        // A bogus scale factor never divides by zero.
         assert_eq!(
             position_right_of(Some((0, 0)), Some((100, 100)), 0.0),
             Some((108.0, 0.0))
