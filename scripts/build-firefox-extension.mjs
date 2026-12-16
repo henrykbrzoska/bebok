@@ -1,26 +1,4 @@
 #!/usr/bin/env node
-/**
- * Build the Firefox flavour of the Bebok Companion extension.
- *
- * `client/chrome-extension/` is the single source of truth: the four scripts
- * are browser-agnostic (`chrome.*` with callbacks works in Firefox; Firefox
- * returns promises when the callback is omitted), so the only real difference
- * is the manifest. Chrome needs `background.service_worker` (MV3), Firefox
- * needs `background.scripts` (an event page) plus a `browser_specific_settings`
- * gecko id — a directory can hold exactly one `manifest.json`, so Firefox gets
- * a generated copy under `dist/firefox-extension/`.
- *
- * Usage:
- *   node scripts/build-firefox-extension.mjs             # -> dist/firefox-extension
- *   node scripts/build-firefox-extension.mjs --out DIR   # custom output dir
- *   node scripts/build-firefox-extension.mjs --zip       # also write a .zip (web-ext)
- *
- * Loading it: `about:debugging#/runtime/this-firefox` -> "Load Temporary
- * Add-on…" -> pick `dist/firefox-extension/manifest.json`. Temporary add-ons
- * vanish on browser restart; for a permanent install use
- * `npx web-ext sign --source-dir dist/firefox-extension` (needs AMO keys) or
- * `npx web-ext run --source-dir dist/firefox-extension` for a live session.
- */
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,7 +7,6 @@ import { spawnSync } from 'node:child_process';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = path.join(ROOT, 'client', 'chrome-extension');
 
-/** Files/dirs shared verbatim between the Chrome and Firefox builds. */
 const SHARED = [
   'background.js',
   'content.js',
@@ -73,7 +50,6 @@ async function main() {
 
   const chromeManifest = await readJson(path.join(SRC, 'manifest.json'));
   const firefoxManifest = await readJson(path.join(SRC, 'manifest.firefox.json'));
-  // One version for both builds: the Chrome manifest stays authoritative.
   firefoxManifest.version = chromeManifest.version;
 
   await rm(args.out, { recursive: true, force: true });
@@ -106,7 +82,6 @@ async function main() {
 
   if (args.zip) {
     const zipFile = path.join(ROOT, 'dist', `${name}.zip`);
-    // `zip` is present on Linux/macOS; Windows users can use Compress-Archive.
     const res = spawnSync('zip', ['-qr', zipFile, '.'], {
       cwd: args.out,
       stdio: 'inherit',

@@ -1,26 +1,4 @@
 #!/usr/bin/env node
-// check-windows.mjs — compile and lint the engine for Windows on Linux.
-//
-// Why this exists: `#[cfg(windows)]` code is not compiled by a normal Linux
-// build, so `cargo clippy` on Linux cannot see that a Windows-only item is
-// dead, or that a Windows-only import became unnecessary. Those failures used
-// to surface only on the windows-latest CI job, minutes after a push — and
-// every red run costs Actions minutes.
-//
-// This runs the real compiler for the Windows target, so the answer is exact
-// rather than a heuristic over `#[cfg]` attributes:
-//
-//   cargo clippy --workspace --all-targets --target x86_64-pc-windows-gnu -D warnings
-//
-// `ring` (via rustls/reqwest) ships C code, so a C compiler for the target is
-// required; zig provides one without a toolchain install or root access. The
-// script generates the small `cc`/`c++` shims that translate the Rust target
-// triple into the one zig's driver accepts.
-//
-// Requirements: zig on PATH (or BEBOK_ZIG=/path/to/zig) and the rustup target
-// `x86_64-pc-windows-gnu` (added automatically when rustup is available).
-//
-//   node scripts/check-windows.mjs [--check|--clippy]   (default: --clippy)
 
 import { mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -39,10 +17,6 @@ function fail(message, hint) {
   if (hint) console.error(`  ${hint}`);
   process.exit(1);
 }
-
-// ---------------------------------------------------------------------------
-// zig
-// ---------------------------------------------------------------------------
 
 function findZig() {
   const explicit = process.env.BEBOK_ZIG;
@@ -63,24 +37,12 @@ if (!zig) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// rustup target
-// ---------------------------------------------------------------------------
-
 const installed = spawnSync('rustup', ['target', 'list', '--installed'], { encoding: 'utf8' });
 if (!installed.error && !(installed.stdout || '').includes(TARGET)) {
   console.log(`· installing rustup target ${TARGET}`);
   const add = spawnSync('rustup', ['target', 'add', TARGET], { stdio: 'inherit' });
   if (add.status !== 0) fail(`could not add the ${TARGET} target`);
 }
-
-// ---------------------------------------------------------------------------
-// cc / c++ shims
-// ---------------------------------------------------------------------------
-//
-// cc-rs passes `--target=x86_64-pc-windows-gnu`, which zig's driver rejects; it
-// wants `x86_64-windows-gnu`. The shims rewrite just that argument and leave
-// everything else untouched (quoted, so paths with spaces survive).
 
 const shimDir = mkdtempSync(join(tmpdir(), 'bebok-zigcc-'));
 
@@ -113,10 +75,6 @@ const env = {
   [`AR_${TARGET}`]: `${zig} ar`,
 };
 
-// sccache wraps rustc only — the CC_*/CXX_* shims above stay unwrapped
-// (sccache must never wrap the zig shim, which rewrites --target=).
-// Auto-detect: explicit RUSTC_WRAPPER wins; otherwise use sccache from PATH
-// unless BEBOK_SCCACHE=0, so machines without sccache behave identically.
 if (!process.env.RUSTC_WRAPPER && process.env.BEBOK_SCCACHE !== '0') {
   const probe = spawnSync('sccache', ['--version'], { encoding: 'utf8' });
   if (!probe.error && probe.status === 0) {
@@ -124,10 +82,6 @@ if (!process.env.RUSTC_WRAPPER && process.env.BEBOK_SCCACHE !== '0') {
     console.log('· sccache detected (RUSTC_WRAPPER=sccache)');
   }
 }
-
-// ---------------------------------------------------------------------------
-// run
-// ---------------------------------------------------------------------------
 
 const args =
   mode === 'check'

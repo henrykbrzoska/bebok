@@ -1,20 +1,4 @@
 #!/usr/bin/env node
-// bebok.mjs - cross-platform build/run orchestration for the Bebok repo (F9-17).
-//
-//   npm run doctor                       toolchain + platform dependency check
-//   npm run full-build-dev [-- flags]    engine (dev) + `ng serve`, token wired automatically
-//   npm run full-build-app [-- flags]    engine (release) + sidecar + Tauri bundles for this OS
-//   npm run engine         [-- flags]    build + run the engine only
-//   npm run client         [-- flags]    `ng serve` only
-//   npm run engine:sweep   [-- --dry-run] trim engine/target to the size cap (cargo-sweep)
-//   npm run engine:clean                 cargo clean - wipe engine/target
-//
-// Plain Node >= 20 (22 recommended), no dependencies: child processes are
-// spawned with `shell: false` and platform-aware entry points (`node.exe`
-// + the JS entry of npm / ng / tauri instead of the `.cmd` shims, `cargo`
-// / `rustc` as real executables). Works on Windows, Linux and macOS.
-//
-// Run `node scripts/bebok.mjs --help` for the flag reference.
 
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -25,10 +9,6 @@ import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-
-// ---------------------------------------------------------------------------
-// Paths / platform
-// ---------------------------------------------------------------------------
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const ENGINE_DIR = path.join(ROOT, 'engine');
@@ -45,15 +25,7 @@ const DEFAULT_CLIENT_PORT = 4200;
 const READY_TIMEOUT_MS = 90_000;
 const CLIENT_TIMEOUT_MS = 240_000;
 
-// engine/target size cap for the automatic post-build trim (cargo-sweep
-// --maxsize). A fresh build lands well under this; garbage (old dependency
-// generations, superseded binaries) pushes the dir over it and then the
-// oldest units are dropped first - cargo just rebuilds what is missing.
 const SWEEP_MAXSIZE = process.env.BEBOK_SWEEP_MAXSIZE || '12GB';
-
-// ---------------------------------------------------------------------------
-// Output helpers (colour only on a TTY, honours NO_COLOR)
-// ---------------------------------------------------------------------------
 
 const useColor = process.stdout.isTTY && !process.env.NO_COLOR && process.env.TERM !== 'dumb';
 const paint = (code) => (s) => (useColor ? `\u001b[${code}m${s}\u001b[0m` : s);
@@ -87,11 +59,6 @@ function fail(msg, code = 1) {
   process.exit(code);
 }
 
-// ---------------------------------------------------------------------------
-// Executable resolution (no shell, no .cmd shims)
-// ---------------------------------------------------------------------------
-
-/** JS entry of the npm that runs us (or the one next to node). */
 function npmCli() {
   const nodeDir = path.dirname(process.execPath);
   const candidates = [
@@ -106,7 +73,6 @@ const NG_JS = path.join(CLIENT_DIR, 'node_modules', '@angular', 'cli', 'bin', 'n
 const TAURI_JS = path.join(CLIENT_DIR, 'node_modules', '@tauri-apps', 'cli', 'tauri.js');
 const COPY_SIDECAR_JS = path.join(CLIENT_DIR, 'scripts', 'copy-sidecar.mjs');
 
-/** `cargo` / `rustc` are real executables; `where`/`which` them via PATH. */
 function findOnPath(name) {
   const exts = isWin ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';') : [''];
   for (const dir of (process.env.PATH || '').split(path.delimiter)) {
@@ -127,11 +93,6 @@ function cargoBin(name) {
   return findOnPath(name) ?? name;
 }
 
-// sccache (compiler cache) is opt-in and env-driven: nothing is hardcoded in
-// engine/.cargo/config.toml, so machines without sccache build normally.
-// Auto-detect: an explicit RUSTC_WRAPPER wins; otherwise use sccache from
-// PATH unless BEBOK_SCCACHE=0. Install: `cargo binstall sccache`
-// (or a mozilla/sccache release binary).
 function sccacheBin() {
   return cargoBin('sccache');
 }
@@ -151,18 +112,9 @@ async function sccacheStats() {
   await runOptional(TAGS.cargo, bin, ['--show-stats']);
 }
 
-// ---------------------------------------------------------------------------
-// Process helpers
-// ---------------------------------------------------------------------------
-
 const children = new Set();
 let shuttingDown = false;
 
-/**
- * Spawn `cmd args` with merged, prefixed output. POSIX children get their own
- * process group (`detached`) so the whole tree can be signalled at once;
- * Windows trees are killed with `taskkill /T`.
- */
 function spawnTagged(tag, cmd, args, { cwd = ROOT, env = {}, onStdoutLine } = {}) {
   const child = spawn(cmd, args, {
     cwd,
@@ -187,7 +139,6 @@ function spawnTagged(tag, cmd, args, { cwd = ROOT, env = {}, onStdoutLine } = {}
   return child;
 }
 
-/** Run to completion, fail the script on a non-zero exit. */
 function runStep(tag, cmd, args, opts = {}) {
   const shown = [path.basename(cmd), ...args].join(' ');
   log(`${c.dim('$')} ${shown}${opts.cwd ? c.dim(`  (in ${path.relative(ROOT, opts.cwd) || '.'})`) : ''}`);
@@ -202,10 +153,6 @@ function runStep(tag, cmd, args, opts = {}) {
   });
 }
 
-/**
- * Like runStep, but never fails the script: resolves with the exit code
- * (-1 on spawn error) so callers can treat a failure as optional.
- */
 function runOptional(tag, cmd, args, opts = {}) {
   const shown = [path.basename(cmd), ...args].join(' ');
   log(`${c.dim('$')} ${shown}${opts.cwd ? c.dim(`  (in ${path.relative(ROOT, opts.cwd) || '.'})`) : ''}`);
@@ -234,14 +181,12 @@ function killTree(child) {
     try {
       child.kill('SIGTERM');
     } catch {
-      /* already gone */
     }
   }
   setTimeout(() => {
     try {
       process.kill(-child.pid, 'SIGKILL');
     } catch {
-      /* already gone */
     }
   }, 3000).unref();
 }
@@ -252,9 +197,6 @@ function shutdown(code = 0, why = '') {
   if (why) log(why);
   process.exitCode = code;
   for (const child of [...children]) killTree(child);
-  // Give taskkill / SIGTERM a moment to propagate before we exit (ref'd on
-  // purpose: once the children are gone the loop would otherwise drain and
-  // exit before this fires - exitCode above covers that path too).
   setTimeout(() => process.exit(code), isWin ? 800 : 400);
 }
 
@@ -262,7 +204,6 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK']) {
   try {
     process.on(sig, () => shutdown(130, `${sig} received - stopping children`));
   } catch {
-    /* signal unsupported on this platform */
   }
 }
 process.on('exit', () => {
@@ -273,7 +214,6 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-/** Resolve once `url` answers any HTTP status (the dev server is up). */
 async function waitForHttp(url, timeoutMs, label) {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
@@ -299,7 +239,6 @@ function openBrowser(url) {
   let cmd;
   let args;
   if (isWin) {
-    // No shell: `start` would need cmd.exe quoting; rundll32 takes the URL verbatim.
     cmd = 'rundll32';
     args = ['url.dll,FileProtocolHandler', url];
   } else if (isMac) {
@@ -317,10 +256,6 @@ function openBrowser(url) {
     warn(`could not open a browser (${err.message}); open ${url} yourself`);
   }
 }
-
-// ---------------------------------------------------------------------------
-// Toolchain probes
-// ---------------------------------------------------------------------------
 
 function probe(cmd, args, { cwd } = {}) {
   try {
@@ -360,17 +295,11 @@ async function ensureClientDeps() {
 async function runNpm(args, { cwd = CLIENT_DIR, tag = TAGS.npm } = {}) {
   const cli = npmCli();
   if (cli) return runStep(tag, process.execPath, [cli, ...args], { cwd });
-  // Last resort: npm's own shim. On Windows that is npm.cmd, which Node refuses
-  // to spawn without a shell (CVE-2024-27980), so this one call uses one.
   if (isWin) {
     return runStep(tag, 'cmd.exe', ['/d', '/s', '/c', `npm ${args.join(' ')}`], { cwd });
   }
   return runStep(tag, 'npm', args, { cwd });
 }
-
-// ---------------------------------------------------------------------------
-// Commands
-// ---------------------------------------------------------------------------
 
 function engineBinary(profile, triple) {
   const dir = triple
@@ -379,14 +308,6 @@ function engineBinary(profile, triple) {
   return path.join(dir, `bebok-server${EXE}`);
 }
 
-/**
- * Trim engine/target and src-tauri/target down to SWEEP_MAXSIZE with
- * cargo-sweep (cap applies per directory). The sweep is unit-granular
- * (a removed unit takes its .fingerprint entry with it), so cargo simply
- * rebuilds whatever was dropped - never a broken build.
- * Best-effort: returns false (instead of failing) when cargo-sweep is
- * missing or the sweep itself fails, unless `required` is set.
- */
 async function sweepEngine({ dryRun = false, required = false } = {}) {
   const bin = cargoBin('cargo-sweep');
   const found = path.isAbsolute(bin) ? existsSync(bin) : !!findOnPath(bin);
@@ -416,10 +337,6 @@ async function buildEngine({ release = false, triple = null } = {}) {
   await runStep(TAGS.cargo, cargoBin('cargo'), args, { cwd: ENGINE_DIR, env });
   const bin = engineBinary(release ? 'release' : 'debug', triple);
   if (!existsSync(bin)) fail(`engine binary not found after build: ${bin}`);
-  // Best-effort cleanup: drop artifact generations older than the size cap
-  // so engine/target stops growing across builds (never fails the build).
-  // Independent layer from sccache (compiler objects in SCCACHE_DIR) —
-  // the sweep never touches the sccache cache.
   await sweepEngine();
   if (env.RUSTC_WRAPPER) await sccacheStats();
   return bin;
@@ -427,8 +344,6 @@ async function buildEngine({ release = false, triple = null } = {}) {
 
 function engineEnv(flags, clientPort) {
   const env = {
-    // The engine only allows localhost:4200 by default; a custom client port
-    // (and 127.0.0.1) must be whitelisted or the browser blocks every call.
     BEBOK_CORS: [
       process.env.BEBOK_CORS,
       `http://localhost:${clientPort}`,
@@ -439,10 +354,6 @@ function engineEnv(flags, clientPort) {
   };
   if (flags['no-auth']) env.BEBOK_NO_AUTH = '1';
   if (flags.diagnostic) env.BEBOK_DIAGNOSTIC = '1';
-  // Variant 5 (pinned BEBOK_TOKEN): pass a stable token/port through to the
-  // engine so the Companion extension can reconnect after every restart.
-  // The engine pins its capability token from BEBOK_TOKEN (see auth.rs) and
-  // listens on BEBOK_PORT when valid; both are opt-in, defaults unchanged.
   for (const k of ['BEBOK_TOKEN', 'BEBOK_PORT']) {
     if (process.env[k]) env[k] = process.env[k];
   }
@@ -451,7 +362,6 @@ function engineEnv(flags, clientPort) {
   return env;
 }
 
-/** Start the engine and resolve with its `BEBOK_READY` URL (token included). */
 function startEngine(bin, port, env) {
   return new Promise((resolve) => {
     let ready = false;
@@ -505,11 +415,6 @@ async function cmdFullBuildDev(flags) {
   await ensureClientDeps();
 
   if (flags.tauri) {
-    // Desktop dev: the Tauri shell spawns `binaries/bebok-server-<triple>` as
-    // its own sidecar (random port, token passed via the `engine_info`
-    // command), so no separate engine process is started here. `tauri dev`
-    // runs `npm run start` itself (beforeDevCommand) against the fixed
-    // devUrl http://localhost:4200 - --client-port/--port do not apply.
     if (flags['client-port'] || flags.port) {
       warn('--tauri ignores --port/--client-port (tauri.conf.json devUrl is fixed to :4200)');
     }
@@ -534,9 +439,6 @@ async function cmdFullBuildDev(flags) {
   startNgServe(clientPort);
   await waitForHttp(`http://localhost:${clientPort}/`, CLIENT_TIMEOUT_MS, 'ng serve');
 
-  // The client adopts `?engine=` on first load (transport.strategy.ts): it
-  // stores the engine URL + token exactly like a manual Connect and strips
-  // the parameter from the address bar. No paste needed.
   const url = bootstrapUrl(clientPort, engineUrl);
   log('');
   log(`${c.green('ready')}  open ${c.bold(url)}`);
@@ -629,7 +531,6 @@ async function cmdFullBuildApp(flags) {
     });
   } else {
     await runStep(TAGS.npm, process.execPath, [COPY_SIDECAR_JS, '--target', triple], { cwd: CLIENT_DIR });
-    // `tauri build` runs the production `ng build` itself (beforeBuildCommand).
     await runStep(
       TAGS.tauri,
       process.execPath,
@@ -638,7 +539,6 @@ async function cmdFullBuildApp(flags) {
     );
   }
 
-  // ---- report ---------------------------------------------------------------
   const artifacts = [engineBin];
   if (!flags['skip-tauri']) {
     const rel = path.join(TAURI_DIR, 'target', triple, 'release');
@@ -736,10 +636,6 @@ async function cmdDoctor() {
   process.exitCode = missing ? 1 : 0;
 }
 
-// ---------------------------------------------------------------------------
-// CLI
-// ---------------------------------------------------------------------------
-
 const USAGE = `usage: node scripts/bebok.mjs <command> [flags]
 
 commands
@@ -802,7 +698,6 @@ async function main() {
   }
   const { values: flags, positionals } = parsed;
   const command = positionals[0];
-  // `dev.cmd tauri` compatibility: a bare "tauri" positional means --tauri.
   if (positionals.includes('tauri')) flags.tauri = true;
 
   if (flags.help || !command) {

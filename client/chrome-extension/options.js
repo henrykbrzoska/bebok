@@ -1,6 +1,3 @@
-/**
- * Bebok Chrome extension - options page.
- */
 'use strict';
 
 const TEST_MESSAGE = 'bebok.testConnection';
@@ -29,11 +26,9 @@ const dom = {
   status: el('status'),
   remoteEnabled: el('remoteEnabled'),
   remoteStatus: el('remoteStatus'),
-  // Phase 1: discovery
   discoveryStatus: el('discoveryStatus'),
   rescan: el('rescan'),
   lastPort: el('lastPort'),
-  // Phase 1: server control
   bebokToken: el('bebokToken'),
   genToken: el('genToken'),
   fixedPort: el('fixedPort'),
@@ -221,8 +216,6 @@ async function runSearch() {
   }
 }
 
-// ── Remote piloting ──────────────────────────────────────────────────────
-
 const STORAGE_KEY_REMOTE_ENABLED = 'remoteEnabled';
 
 function updateRemoteStatusFallback(values) {
@@ -359,8 +352,6 @@ function updateRemoteStatus() {
   refreshRemoteStatus();
 }
 
-// ── Engine discovery (Phase 1) ────────────────────────────────────────────
-
 async function queryDiscoveryStatus() {
   const directory = dom.directory.value.trim();
   return new Promise((resolve) => {
@@ -402,8 +393,6 @@ async function runRescan() {
   }
 }
 
-// ── Server control (Phase 1) ──────────────────────────────────────────────
-
 function generateToken() {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
   let token = '';
@@ -439,23 +428,18 @@ function copyStartCommand() {
   });
 }
 
-// ── Bootstrap ────────────────────────────────────────────────────────────
-
 document.addEventListener('DOMContentLoaded', () => {
   dom.test.addEventListener('click', runTest);
   dom.search.addEventListener('click', runSearch);
   dom.save.addEventListener('click', save);
   dom.remoteEnabled.addEventListener('change', onRemoteToggle);
   
-  // Phase 1: discovery
   dom.rescan.addEventListener('click', runRescan);
   
-  // Phase 1: server control
   dom.genToken.addEventListener('click', generateToken);
   dom.fixedPort.addEventListener('change', getFixedPort);
   dom.copyStartCmd.addEventListener('click', copyStartCommand);
   
-  // Initialize start command
   updateStartCmd();
   
   load();

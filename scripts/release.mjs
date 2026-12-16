@@ -1,24 +1,4 @@
 #!/usr/bin/env node
-// release.mjs — guided release for Bebok (Linux / macOS / Windows, Node >= 20, zero deps).
-//
-//   npm run release:check                          am I ready to release? (read-only)
-//   npm run release -- [X.Y.Z] [--yes] [--no-pr]   start a release   (node scripts/release.mjs …)
-//   npm run release:status -- [X.Y.Z]              where is the release right now?
-//
-// The whole process is: this script opens a release PR; merging it and
-// pushing the version tag runs the one release build, which publishes the
-// release and installed apps update themselves. Nothing here talks to
-// GitHub Releases directly - the workflow owns that (see AGENTS.md).
-//
-// What "start" does, asking before every step unless --yes:
-//   1. runs the readiness check (git, gh, clean tree, main in sync, CI green,
-//      changelog has entries, signing secret present, no release PR open)
-//   2. picks the version: argument, or the semver suggested by the commits since the
-//      last tag (feat! / BREAKING CHANGE -> major, feat -> minor, anything else -> patch)
-//   3. turns "## Unreleased" in CHANGELOG.md into "## X.Y.Z — YYYY-MM-DD"; when the
-//      section is missing or empty it drafts one from those commits for you to edit
-//   4. runs `npm run version:bump -- X.Y.Z` (seven manifests/lockfiles)
-//   5. commits on release/X.Y.Z, pushes, opens the PR (`--no-pr` prints the command instead)
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -51,10 +31,6 @@ function fail(m) {
   process.exit(1);
 }
 
-// ---------------------------------------------------------------------------
-// process helpers
-// ---------------------------------------------------------------------------
-
 function run(cmd, args, { cwd = ROOT, check = true, quiet = false } = {}) {
   const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', windowsHide: true });
   if (r.error) {
@@ -70,7 +46,6 @@ function run(cmd, args, { cwd = ROOT, check = true, quiet = false } = {}) {
 
 const git = (...args) => run('git', args).stdout;
 const gitTry = (...args) => run('git', args, { check: false, quiet: true });
-// gh is a real executable on every OS; npm is npm.cmd on Windows and needs a shell.
 const gh = (...args) => run(isWin ? 'gh.exe' : 'gh', args);
 const ghTry = (...args) => run(isWin ? 'gh.exe' : 'gh', args, { check: false, quiet: true });
 function npm(args, cwd) {
@@ -90,10 +65,6 @@ async function confirm(question) {
   const answer = (await ask(`${question} (y/N)`, 'n')).toLowerCase();
   return answer === 'y' || answer === 'yes';
 }
-
-// ---------------------------------------------------------------------------
-// repo facts
-// ---------------------------------------------------------------------------
 
 const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]{1,5})?$/;
 
@@ -131,13 +102,8 @@ function unreleasedSection(markdown) {
   return m ? { heading: m[0].split('\n')[0], body: m[1].trim(), full: m[0] } : null;
 }
 
-// ---------------------------------------------------------------------------
-// commits -> semver + changelog draft (Conventional Commits, loosely)
-// ---------------------------------------------------------------------------
-
 const CONVENTIONAL_RE = /^(?<type>[a-z]+)(?:\((?<scope>[^)]*)\))?(?<bang>!)?:\s*(?<subject>.+)$/;
 
-/** Commits on `ref` since `tag` (all of them when there is no tag), merges skipped. */
 function commitsSince(tag, ref) {
   const range = tag ? `${tag}..${ref}` : ref;
   const raw = gitTry('log', '--no-merges', '--format=%H%x1f%s%x1f%b%x1e', range).stdout;
@@ -170,7 +136,6 @@ function classify(commits) {
 function suggestVersion(current, commits) {
   const { part, groups } = classify(commits);
   const counts = `${groups.breaking.length} breaking, ${groups.feat.length} feat, ${groups.fix.length} fix, ${groups.other.length} other`;
-  // A hand-made tag may already sit on the computed version (1.6.1 was): skip past it.
   let version = bump(current, part);
   while (tagExists(version)) version = bump(version, 'patch');
   return { version, part, counts };
@@ -191,16 +156,11 @@ function isoDate() {
   return new Date().toISOString().slice(0, 10);
 }
 
-// ---------------------------------------------------------------------------
-// readiness check (read-only)
-// ---------------------------------------------------------------------------
-
 function lastTag() {
   const tags = gitTry('tag', '--list', '--sort=-v:refname').stdout.split('\n').filter((t) => VERSION_RE.test(t.replace(/^v/, '')));
   return tags[0] ?? null;
 }
 
-/** Every item: { ok, label, detail?, fatal? }. `fatal: false` items are warnings. */
 function readiness() {
   const items = [];
   const add = (ok, label, detail = '', fatal = true) => items.push({ ok, label, detail, fatal });
@@ -274,14 +234,9 @@ function check() {
   process.exitCode = ready ? 0 : 1;
 }
 
-// ---------------------------------------------------------------------------
-// start
-// ---------------------------------------------------------------------------
-
 async function start() {
   log(c.bold('\nBebok release\n'));
 
-  // 1. readiness
   if (!printReadiness(readiness())) fail('not ready');
   const base = defaultBranch();
   const current = git('rev-parse', '--abbrev-ref', 'HEAD');
@@ -297,7 +252,6 @@ async function start() {
   const warnings = readiness().filter((i) => !i.ok && !i.fatal);
   if (warnings.length && !(await confirm('Continue despite the warnings above?'))) fail('aborted');
 
-  // 2. version
   const currentVersion = manifestVersion();
   const commits = commitsSince(lastTag(), 'HEAD');
   const suggestion = suggestVersion(currentVersion, commits);
@@ -317,7 +271,6 @@ async function start() {
   if (gitTry('rev-parse', '--verify', '--quiet', `origin/${branch}`).status === 0) fail(`branch ${branch} already exists on origin - continue there or delete it`);
   ok(`releasing ${c.bold(version)} (from ${currentVersion}) on ${branch}`);
 
-  // 3. changelog
   let changelog = readFileSync(CHANGELOG, 'utf8');
   let section = unreleasedSection(changelog);
   if (!section || !section.body) {
@@ -340,11 +293,9 @@ async function start() {
   writeFileSync(CHANGELOG, changelog.replace(section.heading, `## ${version} — ${isoDate()}`));
   ok('CHANGELOG.md updated');
 
-  // 4. bump
   npm(['run', 'version:bump', '--', version], CLIENT);
   ok('version bumped in all manifests');
 
-  // 5. branch, commit, push, PR
   git('checkout', '-b', branch);
   git('add', '-A');
   git('commit', '-q', '-m', `chore: release ${version}`);
@@ -382,10 +333,6 @@ ${c.bold('Next')}
   4. Verify:   npm run release:status -- ${version}
 `);
 }
-
-// ---------------------------------------------------------------------------
-// status
-// ---------------------------------------------------------------------------
 
 function status() {
   const version = (words[1] ?? manifestVersion()).replace(/^v/, '');
@@ -431,8 +378,6 @@ function status() {
   }
   log('');
 }
-
-// ---------------------------------------------------------------------------
 
 try {
   if (words[0] === 'status') status();
