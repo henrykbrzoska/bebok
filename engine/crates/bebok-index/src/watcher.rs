@@ -1,5 +1,3 @@
-//! Filesystem watcher that nudges the code index on changes.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -46,20 +44,6 @@ pub fn spawn_watcher(
 }
 
 /// Lightweight FS watcher wiring for the per-instance code index.
-///
-/// Unlike [`spawn_watcher`] (which runs a full `scan_project` synchronously
-/// in the notify callback on every event), this only signals: on a relevant
-/// create/modify/modify-name/remove event whose paths are not all excluded
-/// (`DEFAULT_EXCLUDES` + `user_excludes`), it calls `on_change` — the caller
-/// (typically `Instance::notify_code_index_changed`) debounces into the
-/// orchestrator's background rescan.
-///
-/// The callback runs on the `notify` worker thread, so it must be cheap and
-/// non-blocking (no scans, no locks that a build might hold). The returned
-/// watcher must be kept alive for as long as events should flow; dropping it
-/// stops the watch (graceful shutdown = drop). Construction failure is a
-/// plain `notify::Error` for the caller to log — it must never fail instance
-/// creation or a turn.
 pub fn spawn_index_watcher(
     root: PathBuf,
     user_excludes: Vec<String>,
@@ -75,9 +59,6 @@ pub fn spawn_index_watcher(
             ) {
                 return;
             }
-            // Relative, slash-normalised path of the first non-excluded path in
-            // the event (`None` = all excluded or unresolvable => skip). Rename
-            // events carry both sides; either side matching is enough to rescan.
             let rel = ev
                 .paths
                 .iter()
@@ -98,8 +79,6 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    /// The watcher signals a new file with its relative path and stays
-    /// quiet for excluded dirs (no scan runs in the callback).
     #[test]
     fn index_watcher_signals_on_write_and_ignores_excludes() {
         let base = std::env::temp_dir().join(format!("bebok-idxwatch-{}", uuid::Uuid::new_v4()));
@@ -116,7 +95,6 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .expect("watcher must signal a new file");
         assert!(got.contains("src_main.rs"), "got {got}");
-        // Drain duplicates of the same save burst before the quiet assertion.
         while rx.recv_timeout(Duration::from_millis(300)).is_ok() {}
 
         std::fs::write(root.join("target").join("a"), "x").unwrap();

@@ -1,12 +1,3 @@
-//! Default code-index backend wiring (tantivy).
-//!
-//! [`tantivy_factory`] is what gets installed in the single active slot of
-//! [`crate::backend_registry::BackendRegistry`]; the store never calls
-//! the orchestrator directly. The built backend implements the stable
-//! DTO-based [`crate::backend::CodeIndexBackend`] contract and hands
-//! the orchestrator's [`CodeIndexStatusDto`] to listeners verbatim — there is
-//! exactly one status callback type in the crate (`index::StatusCallback`).
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -32,10 +23,6 @@ pub fn tantivy_factory() -> BackendFactory {
 }
 
 /// Spawn the default (tantivy) backend for one instance directory.
-///
-/// `on_status` is the single DTO-based callback type
-/// ([`crate::StatusCallback`]); it is forwarded straight into the
-/// orchestrator, which already speaks [`CodeIndexStatusDto`].
 pub fn spawn_default_backend(
     root: PathBuf,
     index_dir: PathBuf,
@@ -111,8 +98,6 @@ mod tests {
     use super::*;
     use crate::backend_registry::{BackendRegistry, BackendRequest};
 
-    /// The registry slot is what the store goes through: `set_active` with
-    /// this factory yields the tantivy backend.
     #[tokio::test]
     async fn registry_spawns_the_tantivy_backend() {
         let base = std::env::temp_dir().join(format!("bebok-factreg-{}", uuid::Uuid::new_v4()));

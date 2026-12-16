@@ -1,5 +1,3 @@
-//! File metadata schema for the per-instance code index.
-
 use serde::{Deserialize, Serialize};
 
 /// Metadata snapshot of one indexed file.
