@@ -124,10 +124,6 @@ jobs:
             target: x86_64-pc-windows-msvc
             platform: windows-x64
             bundles: msi,nsis
-          - os: macos-15
-            target: aarch64-apple-darwin
-            platform: macos-arm64
-            bundles: app,dmg
           - os: macos-15-intel
             target: x86_64-apple-darwin
             platform: macos-x64
@@ -507,7 +503,6 @@ jobs:
             echo "| Windows x64 installer | \`bebok_${VERSION}_x64-setup.exe\` (NSIS) / \`bebok_${VERSION}_x64_en-US.msi\` |"
             echo "| Windows x64 portable | \`bebok-${VERSION}-windows-x64-portable.zip\` |"
             echo "| Linux x64 | \`bebok_${VERSION}_amd64.deb\` / \`bebok_${VERSION}_amd64.AppImage\` / \`bebok-${VERSION}-linux-x64-portable.tar.gz\` |"
-            echo "| macOS Apple silicon | \`bebok_${VERSION}_aarch64.dmg\` / \`bebok_${VERSION}_aarch64.app.tar.gz\` |"
             echo "| macOS Intel | \`bebok_${VERSION}_x64.dmg\` / \`bebok_${VERSION}_x64.app.tar.gz\` |"
             echo "| Headless engine (browser mode) | \`bebok-server-${VERSION}-<platform>[.exe]\` |"
             echo

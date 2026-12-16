@@ -25,7 +25,6 @@ updater feed, dry runs and the local equivalent of one matrix leg.
 |---|---|---|---|
 | `build (linux-x64)` | `ubuntu-22.04` | `x86_64-unknown-linux-gnu` | `bebok_X.Y.Z_amd64.deb`, `bebok_X.Y.Z_amd64.AppImage`, `bebok-X.Y.Z-linux-x64-portable.tar.gz` |
 | `build (windows-x64)` | `windows-latest` | `x86_64-pc-windows-msvc` | `bebok_X.Y.Z_x64_en-US.msi`, `bebok_X.Y.Z_x64-setup.exe` (NSIS), `bebok-X.Y.Z-windows-x64-portable.zip` |
-| `build (macos-arm64)` | `macos-15` | `aarch64-apple-darwin` | `bebok_X.Y.Z_aarch64.dmg`, `bebok_X.Y.Z_aarch64.app.tar.gz` |
 | `build (macos-x64)` | `macos-15-intel` | `x86_64-apple-darwin` | `bebok_X.Y.Z_x64.dmg`, `bebok_X.Y.Z_x64.app.tar.gz` |
 
 Every leg also uploads the headless engine as
@@ -73,7 +72,7 @@ newer tag via the GitHub API and link to the release page.
 
 - `latest.json` is composed by `scripts/latest-json.mjs` in the `release`
   job from the collected artifacts: `windows-x86_64[-nsis|-msi]`,
-  `linux-x86_64[-appimage|-deb]`, `darwin-aarch64`, `darwin-x86_64`, each with
+  `linux-x86_64[-appimage|-deb]`, `darwin-x86_64`, each with
   its `.sig`. Any missing bundle or signature fails the job - a release
   without a usable manifest must not become *Latest*.
 - Installed apps verify every download against the public key in
@@ -93,7 +92,7 @@ newer tag via the GitHub API and link to the release page.
   manifest or announces a version the binaries do not carry, and every
   installed app keeps re-offering it.
 - Pre-releases (`X.Y.Z-1`) are never *Latest* on GitHub, so they are the
-  way to test the whole update path end to end on all four platforms before
+  way to test the whole update path end to end on all three platforms before
   a real release.
 
 ## Test run without tagging (`workflow_dispatch`)
