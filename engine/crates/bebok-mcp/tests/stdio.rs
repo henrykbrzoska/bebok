@@ -1,5 +1,3 @@
-//! Integration test: McpManager against a real stdio MCP server (a small
-//! embedded Python script speaking newline-delimited JSON-RPC).
 #![cfg(unix)]
 
 use bebok_mcp::{McpManager, McpServerSpec, McpTransport};
@@ -55,11 +53,6 @@ if __name__ == "__main__":
     main()
 "#;
 
-/// Interpreter that can actually run code — `python3 --version` is not enough:
-/// an interpreter with a stale `PYTHONHOME` (AppImage mount, orphaned venv)
-/// prints its version but dies at startup with
-/// `ModuleNotFoundError: No module named 'encodings'`, killing the fixture
-/// server before `tools/list`.
 const PYTHON_RUNS_CODE: &str =
     "import encodings, json, sys; sys.exit(0 if sys.version_info[0] == 3 else 1)";
 
@@ -94,7 +87,6 @@ async fn connects_lists_calls_and_toggles_off() {
 
     let manager = McpManager::new();
 
-    // Connect.
     let tools = manager
         .sync(
             &[stdio_spec(python, script.to_str().unwrap(), true)],
@@ -110,7 +102,6 @@ async fn connects_lists_calls_and_toggles_off() {
     assert!(names.contains(&"mcp__test__echo".to_string()));
     assert!(names.contains(&"mcp__test__mutate".to_string()));
 
-    // Call the echo tool through the Tool trait.
     let echo = tools
         .iter()
         .find(|t| t.name() == "mcp__test__echo")
@@ -126,7 +117,6 @@ async fn connects_lists_calls_and_toggles_off() {
         .await;
     assert!(out.text.contains("echo: hello"), "got: {}", out.text);
 
-    // The mutate tool is not annotated read-only -> default mutating (Ask).
     let mutate = tools
         .iter()
         .find(|t| t.name() == "mcp__test__mutate")
@@ -134,7 +124,6 @@ async fn connects_lists_calls_and_toggles_off() {
         .clone();
     assert!(!mutate.is_read_only());
 
-    // Toggle off -> tools disappear and status reflects disconnected.
     let tools_off = manager
         .sync(
             &[stdio_spec(python, script.to_str().unwrap(), false)],

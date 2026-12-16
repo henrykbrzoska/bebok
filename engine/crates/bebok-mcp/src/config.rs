@@ -49,7 +49,6 @@ pub struct McpServerSpec {
 }
 
 impl McpServerSpec {
-    /// Parse the whole `mcp` config section into server specs.
     pub fn parse_all(value: &Value) -> Vec<McpServerSpec> {
         let mut out = Vec::new();
         let Some(map) = value.as_object() else {
@@ -63,7 +62,6 @@ impl McpServerSpec {
         out
     }
 
-    /// Parse a single server entry. Unknown transports are skipped.
     pub fn parse_one(name: &str, spec: &Value) -> Option<McpServerSpec> {
         let obj = spec.as_object()?;
         let enabled = obj.get("enabled").and_then(Value::as_bool).unwrap_or(false);

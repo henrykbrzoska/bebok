@@ -1,6 +1,3 @@
-//! `McpTool`: wraps one MCP server tool behind the `bebok_tools::Tool` trait
-//! so it joins the same registry and permission gate as built-in tools.
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -17,8 +14,6 @@ pub struct McpTool {
     description: String,
     input_schema: Value,
     read_only: bool,
-    /// Raw MCP annotations (F7-7): `readOnlyHint` / `destructiveHint` as
-    /// the server declared them (`None` when absent). Informational only.
     read_only_hint: Option<bool>,
     destructive_hint: Option<bool>,
     peer: Peer<RoleClient>,
@@ -46,8 +41,6 @@ impl McpTool {
         )
     }
 
-    /// Like [`McpTool::new`] but keeping the server's raw
-    /// `readOnlyHint`/`destructiveHint` annotations (F7-7).
     #[allow(clippy::too_many_arguments)]
     pub fn with_hints(
         server: &str,
@@ -130,7 +123,6 @@ impl Tool for McpTool {
     }
 }
 
-/// Flatten an MCP `CallToolResult` content list into plain text.
 fn content_text(content: &[ContentBlock]) -> String {
     let mut out = String::new();
     for block in content {
