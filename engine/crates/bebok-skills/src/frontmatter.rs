@@ -6,7 +6,7 @@
 //! ---
 //! name: my-agent
 //! description: does things
-//! model: zai/glm-4.6
+//! model: openrouter/z-ai/glm-4.6
 //! tools: ["read_file", "grep"]
 //! permissions:
 //!   - pattern: "bash(git *)"
@@ -24,13 +24,10 @@
 use serde_json::{Map, Value};
 
 /// Parse a markdown file into `(frontmatter, body)`.
-///
-/// Returns `(empty map, full text)` when the file has no `---` frontmatter.
 pub fn parse(text: &str) -> (Map<String, Value>, String) {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut lines = body.lines();
 
-    // First non-empty line must be exactly `---` for there to be frontmatter.
     let Some(first) = lines.next() else {
         return (Map::new(), text.to_string());
     };
@@ -50,7 +47,6 @@ pub fn parse(text: &str) -> (Map<String, Value>, String) {
     }
 
     if !closed {
-        // Unterminated frontmatter: treat the whole file as body.
         return (Map::new(), text.to_string());
     }
 
@@ -60,10 +56,8 @@ pub fn parse(text: &str) -> (Map<String, Value>, String) {
     (parse_block(&block), body)
 }
 
-/// Parse the lines between the `---` fences into a string map.
 fn parse_block(lines: &[String]) -> Map<String, Value> {
     let mut map = Map::new();
-    // Track a key that is accumulating a block list (`key:` with no value).
     let mut list_key: Option<String> = None;
 
     for raw in lines {
@@ -71,12 +65,10 @@ fn parse_block(lines: &[String]) -> Map<String, Value> {
         let trimmed = line.trim_start();
         let indented = line.starts_with(' ') || line.starts_with('\t');
 
-        // Skip blank lines and comments.
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
 
-        // A list item belongs to the currently open `key:`.
         if trimmed.starts_with("- ") || trimmed == "-" {
             if let Some(key) = list_key.as_ref() {
                 let item = trimmed[1..].trim();
@@ -104,7 +96,6 @@ fn parse_block(lines: &[String]) -> Map<String, Value> {
             continue;
         }
 
-        // An indented line inside a list-of-mappings extends the last item.
         if indented {
             if let Some(key) = list_key.as_ref()
                 && let Some((k, v)) = split_kv(trimmed)
@@ -116,7 +107,6 @@ fn parse_block(lines: &[String]) -> Map<String, Value> {
             continue;
         }
 
-        // Otherwise a `key: value` line closes any open list.
         list_key = None;
 
         let Some((key, value)) = split_kv(line) else {
@@ -126,7 +116,6 @@ fn parse_block(lines: &[String]) -> Map<String, Value> {
         let value = value.trim();
 
         if value.is_empty() {
-            // `key:` -> open a block list.
             map.insert(key.clone(), Value::Array(Vec::new()));
             list_key = Some(key);
         } else {
@@ -137,7 +126,6 @@ fn parse_block(lines: &[String]) -> Map<String, Value> {
     map
 }
 
-/// Split `key: value` on the first colon outside quotes.
 fn split_kv(line: &str) -> Option<(&str, &str)> {
     let mut in_quote = false;
     let mut escaped = false;
@@ -156,13 +144,11 @@ fn split_kv(line: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Parse a scalar/JSON value from a frontmatter value string.
 fn parse_scalar(s: &str) -> Value {
     let t = s.trim();
     if t.is_empty() {
         return Value::Null;
     }
-    // JSON-ish values: quoted strings, arrays, objects, bools, numbers.
     if (t.starts_with('"')
         || t.starts_with('[')
         || t.starts_with('{')
