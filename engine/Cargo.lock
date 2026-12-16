@@ -245,7 +245,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bebok-ast-cli"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "anyhow",
  "ignore",
@@ -262,7 +262,7 @@ dependencies = [
 
 [[package]]
 name = "bebok-cli-agents"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "async-trait",
  "bebok-llm",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "bebok-core"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -329,7 +329,7 @@ dependencies = [
 
 [[package]]
 name = "bebok-index"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "async-trait",
  "blake3",
@@ -347,7 +347,7 @@ dependencies = [
 
 [[package]]
 name = "bebok-llm"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "async-trait",
  "blake3",
@@ -363,7 +363,7 @@ dependencies = [
 
 [[package]]
 name = "bebok-mcp"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "async-trait",
  "bebok-tools",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "bebok-pty"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "bebok-server"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "bebok-skills"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "dirs",
  "serde",
@@ -437,7 +437,7 @@ dependencies = [
 
 [[package]]
 name = "bebok-tools"
-version = "1.19.0"
+version = "1.19.1"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
