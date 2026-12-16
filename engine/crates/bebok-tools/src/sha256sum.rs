@@ -6,9 +6,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// SHA-256 digest of a file or inline text.
-///
-/// Portable replacement for `sha256sum` via the `bash` tool. Streams files in
-/// chunks so large files do not need to be loaded whole.
 pub struct Sha256Sum;
 
 #[async_trait]

@@ -6,10 +6,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Locate an executable on `PATH`.
-///
-/// Portable replacement for `which` (Unix) / `where` (Windows) via the `bash`
-/// tool. Use it to check what is installed before running a build or test
-/// command.
 pub struct Which;
 
 #[async_trait]
@@ -45,8 +41,6 @@ impl Tool for Which {
         };
         let title = format!("which {command}");
 
-        // An explicit path (absolute or containing a separator) is checked
-        // directly rather than searched on PATH.
         if command.contains('/') || command.contains('\\') {
             let direct = ctx.root.join(command);
             if is_executable(&direct) {
@@ -72,7 +66,6 @@ impl Tool for Which {
     }
 }
 
-/// Directories from `PATH` (split with the platform separator by std).
 fn path_dirs() -> Vec<PathBuf> {
     let Some(path) = std::env::var_os("PATH") else {
         return Vec::new();
@@ -82,7 +75,6 @@ fn path_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
-/// Candidate file names for `name` in `dir` (Windows tries each `PATHEXT`).
 fn candidates(dir: &Path, name: &str) -> Vec<PathBuf> {
     #[cfg(windows)]
     {
@@ -104,7 +96,6 @@ fn candidates(dir: &Path, name: &str) -> Vec<PathBuf> {
     }
 }
 
-/// Whether `path` points at an executable file.
 fn is_executable(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;

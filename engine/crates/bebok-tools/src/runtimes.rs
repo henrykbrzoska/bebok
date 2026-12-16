@@ -1,11 +1,3 @@
-//! Language runtime executable paths (configurable in the settings GUI).
-//!
-//! Tools and the MCP bridge resolve interpreter/compiler executables through
-//! these paths instead of assuming hardcoded names. Defaults are the bare
-//! command names (resolved via `PATH`); users override them in the `runtimes`
-//! config section. At engine startup, if nothing is configured, the engine
-//! auto-detects the absolute paths and persists them to the global config.
-
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -39,8 +31,6 @@ impl Default for Runtimes {
 }
 
 impl Runtimes {
-    /// Merge a `runtimes` config section (`{ "python": "/usr/bin/python3", .. }`)
-    /// over the defaults.
     pub fn from_config(value: &Value) -> Self {
         let mut out = Self::default();
         let Some(obj) = value.as_object() else {
@@ -64,8 +54,6 @@ impl Runtimes {
         out
     }
 
-    /// Auto-detect the absolute path of each runtime by searching `PATH`.
-    /// Falls back to the bare command name when not found.
     pub fn detect() -> Self {
         let d = Self::default();
         Self {
@@ -96,7 +84,6 @@ impl Runtimes {
         }
     }
 
-    /// Resolve a runtime key (also accepts aliases) to its executable path.
     pub fn resolve(&self, name: &str) -> Option<&str> {
         match name {
             "python" => Some(&self.python),
@@ -110,7 +97,6 @@ impl Runtimes {
     }
 }
 
-/// Find the absolute path of `name` on `PATH` (returns `None` if not found).
 fn detect_path(name: &str) -> Option<PathBuf> {
     let paths = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&paths) {

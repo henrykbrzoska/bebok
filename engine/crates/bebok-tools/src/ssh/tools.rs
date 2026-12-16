@@ -1,14 +1,3 @@
-//! The `ssh` tool: one persistent remote session per host.
-//!
-//! Four actions, all on one tool so a single permission rule (`ssh(*)`)
-//! covers the whole feature:
-//!
-//! * `connect` — open the session (one `ssh` process, reused afterwards);
-//! * `run` — execute a command *in that same shell* (so `cd`, exports and
-//!   shell functions survive between calls);
-//! * `close` — end it;
-//! * `list` — what is open right now (read-only, no prompt).
-
 use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -142,9 +131,6 @@ impl Tool for SshTool {
         })
     }
 
-    /// `list` and `close` only touch state the agent itself created; running
-    /// commands on a server (and opening a connection) is a session-level
-    /// side effect and must be asked for.
     fn is_read_only_for(&self, args: &Value) -> bool {
         matches!(
             args.get("action").and_then(Value::as_str),
@@ -305,7 +291,6 @@ fn list(ctx: &ToolCtx, registry: &SshRegistry) -> ToolOutput {
         .with_structured(json!({ "sessions": infos }))
 }
 
-/// Resolve which session a `run`/`close` targets.
 fn resolve_session(
     ctx: &ToolCtx,
     registry: &SshRegistry,
@@ -316,8 +301,6 @@ fn resolve_session(
             .get(&id)
             .ok_or_else(|| format!("error: no open SSH session {id} (see action: \"list\")"));
     }
-    // Ergonomics: an agent that just connected should not have to remember an
-    // id it never printed. Unambiguous only.
     let directory = ctx.root.to_string_lossy().to_string();
     let live: Vec<_> = registry
         .for_directory(&directory)

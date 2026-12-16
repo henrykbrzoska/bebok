@@ -1,10 +1,3 @@
-//! PDF text extraction (engine: lopdf).
-//!
-//! One unit per page, in page order. lopdf is fed untrusted bytes, so loading
-//! and every per-page extraction run under `catch_unwind`: a panic in the
-//! parser becomes [`DocError::Corrupt`] (load) or a warning (one page), never a
-//! crashed request.
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use lopdf::{Document, Object};
@@ -23,9 +16,6 @@ pub(super) fn extract(bytes: &[u8]) -> DocResult<Extracted> {
         }
     };
 
-    // lopdf 0.48 already tries the empty user password while loading and, on
-    // success, decrypts every object and drops `/Encrypt` from the trailer. A
-    // document that still reports encryption therefore needs a real password.
     if doc.is_encrypted() || (doc.trailer.get(b"Encrypt").is_ok() && !doc.was_encrypted()) {
         return Err(DocError::Encrypted);
     }
@@ -57,7 +47,6 @@ pub(super) fn extract(bytes: &[u8]) -> DocResult<Extracted> {
     Ok(out)
 }
 
-/// `/Title` from the trailer's `/Info` dictionary, following references.
 fn title(doc: &Document) -> Option<String> {
     let info = resolve(doc, doc.trailer.get(b"Info").ok()?)?
         .as_dict()
@@ -75,7 +64,6 @@ fn resolve<'a>(doc: &'a Document, obj: &'a Object) -> Option<&'a Object> {
     }
 }
 
-/// Trim trailing whitespace per line and keep at most two consecutive blank lines.
 fn normalise(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut blanks = 0usize;
@@ -107,8 +95,6 @@ mod tests {
     use super::*;
     use lopdf::{EncryptionState, EncryptionVersion, Permissions, Stream, dictionary};
 
-    /// One page per entry of `contents` (raw content streams), Helvetica as /F1,
-    /// an `/Info` with `/Title`, and the trailer `/ID` that encryption requires.
     fn build_doc(contents: &[&str], title: Option<&str>) -> Document {
         let mut doc = Document::with_version("1.5");
         doc.trailer.set(

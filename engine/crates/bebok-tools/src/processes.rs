@@ -1,25 +1,3 @@
-//! Background process registry (F9-14).
-//!
-//! `bash { background: true }` spawns long-running commands (dev servers,
-//! watchers) *detached* from the tool call: own process group, stdin closed,
-//! stdout + stderr appended to `<root>/.bebok/run/<id>.log`. The registry is a
-//! process-wide singleton ([`ProcessRegistry::global`]) so the HTTP layer can
-//! list, tail and kill those processes independently of the turn that started
-//! them, and so every one of them dies with the engine.
-//!
-//! Per process two tasks run on the tokio runtime:
-//!
-//! * a **waiter** that awaits the child's exit and records
-//!   `status/exit_code/ended_at`, then publishes [`ProcessEvent::Exited`];
-//! * a **tail** that polls the log file every 400 ms, reads the bytes appended
-//!   since the last poll and publishes them as [`ProcessEvent::Output`] chunks
-//!   (at most [`MAX_CHUNK_BYTES`] each), stopping ~1 s after the exit.
-//!
-//! Killing is always tree-wide: `taskkill /T /F` on Windows, `SIGTERM` to the
-//! process group (then `SIGKILL` after [`TERM_GRACE`]) elsewhere.
-//! [`ProcessRegistry::kill_all_blocking`] is the runtime-free variant for a
-//! shutdown path that may run after the tokio runtime is gone.
-
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -30,18 +8,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
-/// Tail poll period.
 const TAIL_POLL: Duration = Duration::from_millis(400);
 /// Largest single `ProcessEvent::Output` chunk.
 pub const MAX_CHUNK_BYTES: usize = 16 * 1024;
-/// Extra tail polls after the exit was observed (~1 s at [`TAIL_POLL`]).
 const TAIL_POLLS_AFTER_EXIT: u32 = 3;
-/// How long a `SIGTERM`-ed process group gets before `SIGKILL` (Unix).
 #[cfg(not(windows))]
 const TERM_GRACE: Duration = Duration::from_secs(2);
-/// How long `kill` waits for the waiter to record the exit.
 const KILL_WAIT: Duration = Duration::from_secs(5);
-/// Broadcast capacity for [`ProcessEvent`]s.
 const EVENT_CAPACITY: usize = 1024;
 
 #[cfg(windows)]
@@ -53,24 +26,15 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// `/processes` endpoints, snake_case).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProcessInfo {
-    /// Registry id (uuid v4).
     pub id: String,
-    /// Session that started the process.
     pub session_id: String,
-    /// The shell command line as given to `bash`.
     pub command: String,
-    /// Working directory the command was started in (absolute).
     pub cwd: String,
     pub pid: u32,
-    /// Unix epoch milliseconds.
     pub started_at: i64,
-    /// `"running"` | `"exited"`.
     pub status: String,
-    /// Exit code once exited (`None` while running or when killed by a signal).
     pub exit_code: Option<i32>,
-    /// Unix epoch milliseconds once exited.
     pub ended_at: Option<i64>,
-    /// Absolute path of the stdout+stderr log file.
     pub log_path: String,
 }
 
@@ -86,7 +50,6 @@ pub struct ProcessOutput {
     pub id: String,
     pub session_id: String,
     pub chunk: String,
-    /// Unix epoch milliseconds when the chunk was read.
     pub at: i64,
 }
 
@@ -135,12 +98,10 @@ impl ProcessRegistry {
         }
     }
 
-    /// The singleton.
     pub fn global() -> &'static ProcessRegistry {
         REGISTRY.get_or_init(ProcessRegistry::new)
     }
 
-    /// Subscribe to output / exit events of every process.
     pub fn subscribe(&self) -> broadcast::Receiver<ProcessEvent> {
         self.events.subscribe()
     }
@@ -151,8 +112,6 @@ impl ProcessRegistry {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Spawn `command` through the platform shell, detached, logging to
-    /// `<root>/.bebok/run/<id>.log`. Returns immediately with the snapshot.
     pub async fn spawn_background(
         &self,
         session_id: &str,
@@ -176,8 +135,6 @@ impl ProcessRegistry {
         {
             use std::os::windows::process::CommandExt;
             if flag == "/C" {
-                // Same quirk as the foreground `bash` tool: cmd.exe does not
-                // follow the C runtime quoting rules, so pass the line raw.
                 cmd.as_std_mut().raw_arg(command);
             } else {
                 cmd.arg(command);
@@ -213,7 +170,6 @@ impl ProcessRegistry {
         };
         self.lock().insert(id.clone(), info.clone());
 
-        // Waiter: record the exit, publish `Exited`.
         {
             let id = id.clone();
             let session_id = session_id.to_string();
@@ -238,7 +194,6 @@ impl ProcessRegistry {
             });
         }
 
-        // Tail: poll the log file, publish new bytes.
         {
             let id = id.clone();
             let session_id = session_id.to_string();
@@ -249,7 +204,6 @@ impl ProcessRegistry {
         Ok(info)
     }
 
-    /// Processes started by one session (running and exited), oldest first.
     pub fn list(&self, session_id: &str) -> Vec<ProcessInfo> {
         let mut out: Vec<ProcessInfo> = self
             .lock()
@@ -261,7 +215,6 @@ impl ProcessRegistry {
         out
     }
 
-    /// Every process known to the registry, oldest first.
     pub fn list_all(&self) -> Vec<ProcessInfo> {
         let mut out: Vec<ProcessInfo> = self.lock().values().cloned().collect();
         out.sort_by_key(|p| p.started_at);
@@ -272,7 +225,6 @@ impl ProcessRegistry {
         self.lock().get(id).cloned()
     }
 
-    /// Find a *running* process by OS pid.
     pub fn find_by_pid(&self, pid: u32) -> Option<ProcessInfo> {
         self.lock()
             .values()
@@ -280,9 +232,6 @@ impl ProcessRegistry {
             .cloned()
     }
 
-    /// Kill the whole process tree of `id` and wait (bounded) for the waiter
-    /// to record the exit. Killing an already-exited process is a no-op that
-    /// returns its final snapshot.
     pub async fn kill(&self, id: &str) -> io::Result<ProcessInfo> {
         let info = self.get(id).ok_or_else(|| {
             io::Error::new(io::ErrorKind::NotFound, format!("unknown process {id}"))
@@ -291,7 +240,6 @@ impl ProcessRegistry {
             return Ok(info);
         }
         kill_tree(info.pid).await;
-        // Bounded wait for the waiter task.
         let deadline = tokio::time::Instant::now() + KILL_WAIT;
         loop {
             if let Some(current) = self.get(id)
@@ -307,7 +255,6 @@ impl ProcessRegistry {
         Ok(self.get(id).unwrap_or(info))
     }
 
-    /// Kill every running process of a session. Returns the killed snapshots.
     pub async fn kill_session(&self, session_id: &str) -> Vec<ProcessInfo> {
         let mut out = Vec::new();
         for p in self.list(session_id) {
@@ -320,7 +267,6 @@ impl ProcessRegistry {
         out
     }
 
-    /// Kill every running process (engine shutdown).
     pub async fn kill_all(&self) -> Vec<ProcessInfo> {
         let mut out = Vec::new();
         for p in self.list_all() {
@@ -333,9 +279,6 @@ impl ProcessRegistry {
         out
     }
 
-    /// Runtime-free `kill_all` for a shutdown path where tokio may already be
-    /// gone (`std::process::Command` only, no waiting on the waiter tasks).
-    /// Returns the number of processes signalled.
     pub fn kill_all_blocking(&self) -> usize {
         let running: Vec<ProcessInfo> = self
             .lock()
@@ -349,13 +292,11 @@ impl ProcessRegistry {
         running.len()
     }
 
-    /// Read the log of `id`: the whole file, or the last `tail_bytes` bytes.
     pub fn read_log(&self, id: &str, tail_bytes: Option<usize>) -> io::Result<String> {
         self.read_log_with_size(id, tail_bytes)
             .map(|(text, _)| text)
     }
 
-    /// [`ProcessRegistry::read_log`] plus the total log size in bytes.
     pub fn read_log_with_size(
         &self,
         id: &str,
@@ -368,7 +309,6 @@ impl ProcessRegistry {
     }
 }
 
-/// `<root>/.bebok/run` with a `.gitignore` that hides every log.
 fn ensure_run_dir(root: &Path) -> io::Result<PathBuf> {
     let dir = root.join(".bebok").join("run");
     std::fs::create_dir_all(&dir)?;
@@ -379,7 +319,6 @@ fn ensure_run_dir(root: &Path) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// Read a file wholly or its last `tail_bytes` bytes (lossy UTF-8).
 fn read_tail(path: &Path, tail_bytes: Option<usize>) -> io::Result<(String, u64)> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path)?;
@@ -397,22 +336,16 @@ fn read_tail(path: &Path, tail_bytes: Option<usize>) -> io::Result<(String, u64)
     Ok((String::from_utf8_lossy(&buf).to_string(), size))
 }
 
-/// Length of the longest prefix of `bytes` that does not end inside an
-/// incomplete UTF-8 sequence (so a chunk boundary never splits a character).
 fn utf8_boundary(bytes: &[u8]) -> usize {
     match std::str::from_utf8(bytes) {
         Ok(_) => bytes.len(),
         Err(e) => match e.error_len() {
-            // Invalid bytes in the middle: emit everything (lossy) rather
-            // than stall on garbage.
             Some(_) => bytes.len(),
-            // Incomplete sequence at the end: keep it for the next poll.
             None => e.valid_up_to(),
         },
     }
 }
 
-/// Poll the log file and publish new bytes until ~1 s after the exit.
 async fn tail_log(
     id: String,
     session_id: String,
@@ -426,11 +359,9 @@ async fn tail_log(
     loop {
         tokio::time::sleep(TAIL_POLL).await;
 
-        // Read everything appended since the last poll.
         if let Ok(mut file) = tokio::fs::File::open(&log_path).await {
             let size = file.metadata().await.map(|m| m.len()).unwrap_or(0);
             if size < offset {
-                // Truncated/rotated by someone else: start over.
                 offset = 0;
             }
             if size > offset && file.seek(std::io::SeekFrom::Start(offset)).await.is_ok() {
@@ -442,8 +373,6 @@ async fn tail_log(
             }
         }
 
-        // Publish in chunks of at most MAX_CHUNK_BYTES, never splitting a
-        // UTF-8 character.
         while !pending.is_empty() {
             let take = pending.len().min(MAX_CHUNK_BYTES);
             let take = utf8_boundary(&pending[..take]);
@@ -472,7 +401,6 @@ async fn tail_log(
     }
 }
 
-/// Kill the process tree rooted at `pid` (async).
 async fn kill_tree(pid: u32) {
     #[cfg(windows)]
     {
@@ -495,11 +423,6 @@ async fn kill_tree(pid: u32) {
     }
 }
 
-/// Signal the whole process group led by `pid` (the child was spawned with
-/// `process_group(0)`, so its pgid is its pid). A direct syscall rather than
-/// the `kill` binary: procps `kill -TERM -1234` parses `-1234` as a signal
-/// number and silently signals nothing, which is why background processes
-/// survived on Linux. Never signals pgid 0 or 1 (our own group / everything).
 #[cfg(not(windows))]
 fn signal_group(pid: u32, signal: libc::c_int) {
     if pid <= 1 {
@@ -516,13 +439,10 @@ fn pid_alive(pid: u32) -> bool {
     if pid <= 1 {
         return false;
     }
-    // Signal 0 succeeds while the process exists (zombies included; the
-    // waiter reaps ours, so a lingering zombie only costs one extra SIGKILL).
     // SAFETY: kill(2) with signal 0 delivers nothing.
     unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
 }
 
-/// Kill the process tree rooted at `pid` without a tokio runtime.
 fn kill_tree_blocking(pid: u32) {
     #[cfg(windows)]
     {
@@ -603,7 +523,6 @@ mod tests {
         assert_eq!(exited.exit_code, Some(0));
         assert!(exited.ended_at.is_some());
 
-        // The tail keeps polling ~1 s after the exit, so the echo shows up.
         let mut saw_output = false;
         let mut saw_exit = false;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -646,7 +565,6 @@ mod tests {
         let killed = registry.kill(&info.id).await.unwrap();
         assert_eq!(killed.status, "exited", "{killed:?}");
         assert!(killed.ended_at.is_some());
-        // Idempotent.
         let again = registry.kill(&info.id).await.unwrap();
         assert_eq!(again, killed);
         assert!(registry.find_by_pid(info.pid).is_none());
@@ -683,7 +601,6 @@ mod tests {
             .await
             .unwrap();
         wait_exited(&info.id).await;
-        // Write a known payload behind the process (it has exited).
         std::fs::write(&info.log_path, "0123456789abcdef").unwrap();
         let (text, size) = registry.read_log_with_size(&info.id, Some(6)).unwrap();
         assert_eq!(text, "abcdef");

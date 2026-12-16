@@ -1,9 +1,3 @@
-//! Gitignore-aware filesystem traversal, shared by the `list_dir` / `tree`
-//! tools and the HTTP `/fs/*` explorer endpoints.
-//!
-//! Uses the `ignore` crate so traversal honors `.gitignore` / `.ignore` (with
-//! or without a `.git` directory present) while still exposing dotfiles.
-
 use std::path::{Path, PathBuf};
 
 use crate::pathguard::resolve_in_root;
@@ -14,7 +8,6 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize)]
 pub struct FsEntry {
     pub name: String,
-    /// Path relative to the project root.
     pub path: String,
     pub is_dir: bool,
 }
@@ -33,9 +26,6 @@ pub fn explorer_walker(root: &Path) -> ignore::WalkBuilder {
 }
 
 /// Immediate children of `rel` (or the root when `rel` is empty/`.`).
-/// Returns entries relative to `root`.
-/// Entries under the engine's data directory (sibling of root) are
-/// filtered out to prevent leaking internal state in hub mode.
 pub fn list_children(root: &Path, rel: &str) -> Vec<FsEntry> {
     let Ok(base) = normalize_rel(root, rel) else {
         return Vec::new();
@@ -48,20 +38,13 @@ pub fn list_children(root: &Path, rel: &str) -> Vec<FsEntry> {
         let Ok(entry) = result else {
             continue;
         };
-        // Depth 0 is `base` itself.
         if entry.depth() == 0 {
             continue;
         }
         let path = entry.path();
-        // Filter out entries under the engine's data directory (e.g.
-        // `<data>/instances/`) to prevent leaking internal state in hub mode.
         if is_under_data_dir(path, root, data_dir) {
             continue;
         }
-        // Always `/`-separated: the walker appends the child with the OS
-        // separator to the `/`-separated `rel` the client sent, which on
-        // Windows produced `apps/frontend\\file.ts` (E2E R9). The client
-        // splits and joins explorer paths on `/`.
         let rel_path = path
             .strip_prefix(root)
             .unwrap_or(path)
@@ -79,7 +62,6 @@ pub fn list_children(root: &Path, rel: &str) -> Vec<FsEntry> {
 }
 
 /// A recursive tree (up to `max_depth` levels beyond the base) rendered as text.
-/// Entries under the engine's data directory are filtered out.
 pub fn tree_text(root: &Path, rel: &str, max_depth: usize) -> String {
     let base = match normalize_rel(root, rel) {
         Ok(base) => base,
@@ -98,7 +80,6 @@ pub fn tree_text(root: &Path, rel: &str, max_depth: usize) -> String {
         if entry.depth() == 0 {
             continue;
         }
-        // Filter entries under the engine's data directory.
         if is_under_data_dir(entry.path(), root, data_dir) {
             continue;
         }
@@ -113,7 +94,6 @@ pub fn tree_text(root: &Path, rel: &str, max_depth: usize) -> String {
     out
 }
 
-/// Resolve `rel` against `root`, guarding against escaping the root.
 fn normalize_rel(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let rel = rel.trim();
     if rel.is_empty() || rel == "." {
@@ -129,7 +109,6 @@ pub fn validate_rel(root: &Path, rel: &str) -> Result<(), String> {
 
 /// Return `true` when `path` is a descendant of `data_dir` (the engine's
 /// canonical data root) — i.e. the path should be hidden from tools to
-/// prevent leaking internal state. Used by explorer, glob, find, grep.
 pub fn is_under_data_dir(path: &Path, root: &Path, data_dir: &Path) -> bool {
     path.strip_prefix(data_dir).is_ok() && path.strip_prefix(root).is_err()
 }
@@ -139,7 +118,6 @@ pub const MAX_BINARY_READ_BYTES: usize = 10 * 1024 * 1024;
 
 /// Read a file's raw bytes for the `/fs/file?binary=true` endpoint, guarding
 /// against escaping the root. Returns `Ok(bytes)` for readable files up to
-/// [`MAX_BINARY_READ_BYTES`], an error string otherwise.
 pub fn read_file_bytes(root: &Path, rel: &str) -> Result<Vec<u8>, String> {
     let path = normalize_rel(root, rel)?;
     if !path.is_file() {
@@ -157,7 +135,6 @@ pub fn read_file_bytes(root: &Path, rel: &str) -> Result<Vec<u8>, String> {
 
 /// Read a file's contents for the `/fs/file` viewer endpoint, guarding against
 /// escaping the root. Returns `Ok(text)` for readable UTF-8 text, an error
-/// string otherwise.
 pub fn read_file_text(root: &Path, rel: &str) -> Result<String, String> {
     let path = normalize_rel(root, rel)?;
     if !path.is_file() {
@@ -193,7 +170,6 @@ pub fn create_file(root: &Path, rel: &str) -> Result<(), String> {
 }
 
 /// Create a directory (explorer "New folder"). Creates parents as needed.
-/// Refuses when the target already exists.
 pub fn create_dir(root: &Path, rel: &str) -> Result<(), String> {
     let path = normalize_rel(root, rel)?;
     if path.exists() {
@@ -226,7 +202,6 @@ pub fn delete_path(root: &Path, rel: &str, recursive: bool) -> Result<(), String
 
 /// Atomically rename / move a file or directory within the project root
 /// (explorer "Rename"). Both sides must stay inside the root; refuses when
-/// the destination already exists.
 pub fn rename_path(root: &Path, from: &str, to: &str) -> Result<(), String> {
     let src = normalize_rel(root, from)?;
     let dst = normalize_rel(root, to)?;
@@ -255,7 +230,6 @@ mod tests {
         let root = base.join("root");
         std::fs::create_dir_all(&root).unwrap();
 
-        // Write a binary file (non-UTF8 bytes).
         let bin_path = root.join("image.png");
         let data: Vec<u8> = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00];
         std::fs::write(&bin_path, &data).unwrap();
@@ -263,10 +237,8 @@ mod tests {
         let got = read_file_bytes(&root, "image.png").unwrap();
         assert_eq!(got, data);
 
-        // Not a file.
         assert!(read_file_bytes(&root, ".").is_err());
 
-        // Traversal.
         assert!(read_file_bytes(&root, "../secret.txt").is_err());
 
         std::fs::remove_dir_all(base).unwrap();
@@ -278,7 +250,6 @@ mod tests {
         let root = base.join("root");
         std::fs::create_dir_all(&root).unwrap();
 
-        // Create a file exceeding the cap.
         let big = root.join("big.bin");
         let payload = vec![0u8; MAX_BINARY_READ_BYTES + 1];
         std::fs::write(&big, &payload).unwrap();
@@ -319,18 +290,12 @@ mod tests {
     fn data_dir_entries_are_filtered_in_list_children() {
         let base =
             std::env::temp_dir().join(format!("bebok-explorer-data-dir-{}", uuid::Uuid::new_v4()));
-        // Simulate: data_dir = base, root = base/global
         let data_dir = base.clone();
         let root = base.join("global");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("project.txt"), "hello").unwrap();
-        // Internal engine directory (sibling of global under data_dir).
         std::fs::create_dir_all(base.join("instances").join("abc")).unwrap();
         std::fs::write(base.join("instances").join("abc").join("secret.json"), "{}").unwrap();
-        // Since root = base/global, walker starts under root and can't reach
-        // base/instances/ via relative traversal. But the is_under_data_dir
-        // filter is a defense-in-depth: entries whose canonical path falls
-        // under data_dir but not root are excluded.
         let entries = list_children(&root, "");
         for entry in &entries {
             let full = root.join(&entry.path);
@@ -340,7 +305,6 @@ mod tests {
                 entry.path
             );
         }
-        // The project file IS inside root — visible.
         assert!(entries.iter().any(|e| e.path == "project.txt"));
         std::fs::remove_dir_all(&base).unwrap();
     }
@@ -352,40 +316,31 @@ mod tests {
         let root = base.join("root");
         std::fs::create_dir_all(&root).unwrap();
 
-        // Create file + dir.
         create_file(&root, "src/main.ts").unwrap();
         assert!(root.join("src/main.ts").exists());
         create_dir(&root, "docs/api").unwrap();
         assert!(root.join("docs/api").is_dir());
 
-        // Refuse duplicates.
         assert!(create_file(&root, "src/main.ts").is_err());
         assert!(create_dir(&root, "docs/api").is_err());
 
-        // Rename.
         rename_path(&root, "src/main.ts", "src/app.ts").unwrap();
         assert!(!root.join("src/main.ts").exists());
         assert!(root.join("src/app.ts").exists());
-        // Rename onto an existing target is refused.
         create_file(&root, "src/other.ts").unwrap();
         assert!(rename_path(&root, "src/app.ts", "src/other.ts").is_err());
 
-        // Delete file.
         delete_path(&root, "src/other.ts", false).unwrap();
         assert!(!root.join("src/other.ts").exists());
 
-        // Non-empty dir without recursive is refused.
         assert!(delete_path(&root, "src", false).is_err());
         assert!(root.join("src/app.ts").exists());
-        // With recursive it goes.
         delete_path(&root, "src", true).unwrap();
         assert!(!root.join("src").exists());
 
-        // Root itself is never deletable/renamable.
         assert!(delete_path(&root, ".", true).is_err());
         assert!(rename_path(&root, ".", "other").is_err());
 
-        // Traversal is rejected everywhere.
         for rel in ["../evil.txt", r"..\evil.txt"] {
             assert!(create_file(&root, rel).is_err(), "{rel}");
             assert!(create_dir(&root, rel).is_err(), "{rel}");

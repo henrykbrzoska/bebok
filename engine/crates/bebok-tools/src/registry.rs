@@ -8,12 +8,8 @@ use crate::tool::Tool;
 /// `source` column of the tool-safety table).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSource {
-    /// A fixed built-in from `builtin_tools()`.
     Builtin,
-    /// Registered at runtime through `register_tool` (plugins, but also the
-    /// core's own `task`/`fleet` tools, which need a store back-reference).
     Dynamic,
-    /// Contributed by the MCP bridge (`mcp__<server>__<tool>`).
     Mcp,
 }
 
@@ -55,27 +51,11 @@ impl Tool for DescriptionOverride {
 }
 
 /// A per-instance registry of available tools, keyed by name.
-///
-/// Built-in tools are fixed; MCP tools are contributed by the MCP bridge and
-/// can change at runtime (servers toggled on/off); plugin tools are registered
-/// dynamically by plugins (this is the tool-level extension point of the
-/// plugin system). The mutable slices live behind a lock. The agent loop and
-/// permission engine look tools up by name only and never know which slice a
-/// tool came from (SPEC §3.7).
 pub struct ToolRegistry {
     builtin: Vec<Arc<dyn Tool>>,
-    /// Plugin-contributed tools (highest lookup precedence: a plugin can
-    /// shadow a built-in of the same name).
     dynamic: RwLock<HashMap<String, Arc<dyn Tool>>>,
     mcp: RwLock<HashMap<String, Arc<dyn Tool>>>,
-    /// Built-ins and every other tool switched off by config
-    /// (`ssh.enabled: false`, `tool_config.<name>.enabled: false`). Built-ins
-    /// stay in `builtin` so re-enabling needs no reconstruction, but every
-    /// lookup and `list()` skips a disabled name in *every* slice, so it never
-    /// reaches a provider request.
     disabled: RwLock<HashSet<String>>,
-    /// Config-supplied description overrides (`tool_config.<name>.description`).
-    /// Lookups wrap the tool so the LLM schema carries the custom text.
     descriptions: RwLock<HashMap<String, String>>,
 }
 
@@ -96,11 +76,6 @@ impl ToolRegistry {
         }
     }
 
-    /// Enable or disable a built-in tool by name (a no-op for names that are
-    /// not built in). A disabled built-in is invisible to [`get`](Self::get),
-    /// [`list`](Self::list) and [`names`](Self::names), so its schema is never
-    /// sent to the model. A dynamic tool of the same name still wins, which
-    /// keeps `register_tool` as the documented override path.
     pub fn set_builtin_enabled(&self, name: &str, enabled: bool) {
         if !self.builtin.iter().any(|t| t.name() == name) {
             return;
@@ -108,13 +83,6 @@ impl ToolRegistry {
         self.set_enabled(name, enabled);
     }
 
-    /// Enable or disable a tool of **any** slice (built-in, dynamic or MCP) by
-    /// name. A disabled name is skipped by every lookup ([`get`](Self::get),
-    /// [`list`](Self::list), [`names`](Self::names),
-    /// [`list_with_source`](Self::list_with_source),
-    /// [`source_of`](Self::source_of)), so a disabled tool's schema never
-    /// reaches a provider request. Unknown names may still be marked disabled
-    /// so a future registration is honoured.
     pub fn set_enabled(&self, name: &str, enabled: bool) {
         let mut disabled = self.disabled.write().unwrap();
         if enabled {
@@ -124,30 +92,22 @@ impl ToolRegistry {
         }
     }
 
-    /// Whether a tool of that name is currently switched off.
     pub fn is_disabled(&self, name: &str) -> bool {
         self.disabled.read().unwrap().contains(name)
     }
 
-    /// Whether a built-in of that name is currently switched off.
     pub fn builtin_disabled(&self, name: &str) -> bool {
         self.is_disabled(name)
     }
 
-    /// Clear the disabled set (every tool becomes visible again). Used when
-    /// re-deriving the whole `tool_config` + `ssh.enabled` state on reload.
     pub fn clear_disabled(&self) {
         self.disabled.write().unwrap().clear();
     }
 
-    /// Drop every configured description override.
     pub fn clear_description_overrides(&self) {
         self.descriptions.write().unwrap().clear();
     }
 
-    /// Set (or clear, with `None`) a config-supplied description override for a
-    /// tool. When set, every lookup wraps the tool so its schema carries the
-    /// custom text; execution and parameters are unaffected.
     pub fn set_description_override(&self, name: &str, description: Option<&str>) {
         let mut map = self.descriptions.write().unwrap();
         match description.map(str::trim).filter(|d| !d.is_empty()) {
@@ -160,12 +120,10 @@ impl ToolRegistry {
         }
     }
 
-    /// The description override in effect for a tool, if any.
     pub fn description_override(&self, name: &str) -> Option<String> {
         self.descriptions.read().unwrap().get(name).cloned()
     }
 
-    /// Wrap a tool with its description override, if one is configured.
     fn with_override(&self, tool: Arc<dyn Tool>) -> Arc<dyn Tool> {
         let name = tool.name();
         match self.descriptions.read().unwrap().get(name) {
@@ -191,12 +149,6 @@ impl ToolRegistry {
         mcp.map(|t| self.with_override(t))
     }
 
-    /// All registered tools (plugin first, then built-ins, then MCP).
-    ///
-    /// A dynamic tool shadowing a built-in of the same name is listed once,
-    /// as dynamic (same precedence as [`ToolRegistry::get`]). Without this
-    /// dedup the provider request would carry two tools under one name and
-    /// e.g. DeepSeek rejects it with 400 "Tool names must be unique".
     pub fn list(&self) -> Vec<Arc<dyn Tool>> {
         self.list_with_source()
             .into_iter()
@@ -208,11 +160,6 @@ impl ToolRegistry {
         self.list().iter().map(|t| t.name().to_string()).collect()
     }
 
-    /// Every registered tool with the slice it lives in (F7-7), in the same
-    /// order as [`ToolRegistry::list`]: plugin/dynamic first, then built-ins,
-    /// then MCP. A dynamic tool shadowing a built-in is listed once, as
-    /// dynamic. Disabled names are skipped in every slice and a configured
-    /// description override is applied.
     pub fn list_with_source(&self) -> Vec<(ToolSource, Arc<dyn Tool>)> {
         let dynamic = self.dynamic.read().unwrap();
         let disabled = self.disabled.read().unwrap();
@@ -242,9 +189,6 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// Like [`list_with_source`](Self::list_with_source) but includes tools
-    /// currently disabled by config (so the Settings "Tools" tab can list and
-    /// re-enable them). Description overrides are still applied.
     pub fn list_all_with_source(&self) -> Vec<(ToolSource, Arc<dyn Tool>)> {
         let dynamic = self.dynamic.read().unwrap();
         let mut out: Vec<(ToolSource, Arc<dyn Tool>)> = dynamic
@@ -270,7 +214,6 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// The tool's own (built-in) description, ignoring any config override.
     pub fn default_description(&self, name: &str) -> Option<String> {
         if let Some(t) = self.dynamic.read().unwrap().get(name) {
             return Some(t.description().to_string());
@@ -285,7 +228,6 @@ impl ToolRegistry {
             .map(|t| t.description().to_string())
     }
 
-    /// Where a tool by that name comes from (same precedence as `get`).
     pub fn source_of(&self, name: &str) -> Option<ToolSource> {
         if self.is_disabled(name) {
             return None;
@@ -302,20 +244,15 @@ impl ToolRegistry {
         None
     }
 
-    /// Register a plugin tool at runtime (overrides an existing tool of the
-    /// same name, including built-ins). Returns whether the name was taken.
     pub fn register_tool(&self, tool: Arc<dyn Tool>) -> bool {
         let mut map = self.dynamic.write().unwrap();
         map.insert(tool.name().to_string(), tool).is_none()
     }
 
-    /// Drop a plugin tool. Returns true when it was registered.
     pub fn unregister_tool(&self, name: &str) -> bool {
         self.dynamic.write().unwrap().remove(name).is_some()
     }
 
-    /// Replace the entire set of MCP-provided tools (recomputed by the MCP
-    /// bridge whenever servers connect/disconnect).
     pub fn set_mcp_tools(&self, tools: Vec<Arc<dyn Tool>>) {
         let mut map = HashMap::new();
         for t in tools {
@@ -324,7 +261,6 @@ impl ToolRegistry {
         *self.mcp.write().unwrap() = map;
     }
 
-    /// Drop every MCP tool (all servers toggled off).
     pub fn clear_mcp_tools(&self) {
         self.mcp.write().unwrap().clear();
     }
@@ -359,11 +295,6 @@ mod tests {
         }
     }
 
-    /// A dynamic tool shadowing a built-in must appear in `list()` exactly
-    /// once (as dynamic) — otherwise the provider request carries two tools
-    /// under one name and e.g. DeepSeek rejects it with 400
-    /// "Tool names must be unique" (regression test)
-    /// dynamically in `instance_store.rs` on top of the built-in).
     #[test]
     fn list_dedups_dynamic_shadow_of_builtin() {
         let reg = ToolRegistry::new(vec![Arc::new(StubTool("grep"))]);
@@ -377,10 +308,6 @@ mod tests {
         assert_eq!(reg.source_of("grep"), Some(ToolSource::Dynamic));
     }
 
-    /// `set_builtin_enabled("ssh", false)` must hide the built-in from every
-    /// lookup path (`get`, `list`, `names`, `source_of`) so its schema is
-    /// never sent to the model, and re-enabling must bring it back without
-    /// rebuilding the registry.
     #[test]
     fn disabling_a_builtin_hides_it_everywhere() {
         let reg = ToolRegistry::new(vec![Arc::new(StubTool("ssh")), Arc::new(StubTool("bash"))]);
@@ -398,7 +325,6 @@ mod tests {
             "list() leaks it"
         );
         assert_eq!(reg.source_of("ssh"), None);
-        // The other tools are untouched.
         assert!(reg.names().contains(&"bash".to_string()));
 
         reg.set_builtin_enabled("ssh", true);
@@ -410,9 +336,6 @@ mod tests {
         assert!(reg.names().contains(&"ssh".to_string()));
     }
 
-    /// `set_enabled` hides a tool in *every* slice (dynamic/MCP too), and a
-    /// description override changes the description the schema carries while
-    /// leaving the tool usable.
     #[test]
     fn set_enabled_covers_all_slices_and_description_override_applies() {
         let reg = ToolRegistry::new(vec![Arc::new(StubTool("bash"))]);
@@ -426,7 +349,6 @@ mod tests {
         assert!(!reg.names().contains(&"code_ast".to_string()));
         assert!(!reg.names().contains(&"mcp__srv__thing".to_string()));
         assert_eq!(reg.source_of("code_ast"), None);
-        // list_all still reports them (Settings can re-enable).
         let all: Vec<String> = reg
             .list_all_with_source()
             .into_iter()
@@ -443,7 +365,6 @@ mod tests {
         let bash = reg.get("bash").unwrap();
         assert_eq!(bash.description(), "custom bash text");
         assert_eq!(reg.default_description("bash").as_deref(), Some("stub"));
-        // Clearing restores the built-in description.
         reg.set_description_override("bash", None);
         assert_eq!(reg.get("bash").unwrap().description(), "stub");
     }

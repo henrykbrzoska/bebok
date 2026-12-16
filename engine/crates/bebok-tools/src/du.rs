@@ -6,10 +6,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Report disk usage of a file or directory.
-///
-/// Portable replacement for `du -sh` / `du -h --max-depth=1` via the `bash`
-/// tool: for a directory it returns the total plus a per-child breakdown,
-/// sorted largest first.
 pub struct Du;
 
 #[async_trait]
@@ -85,7 +81,6 @@ impl Tool for Du {
     }
 }
 
-/// Recursive size of a path in bytes (files only; directories add their entries).
 fn dir_size(path: &Path) -> u64 {
     let Ok(meta) = std::fs::symlink_metadata(path) else {
         return 0;
@@ -105,7 +100,6 @@ fn dir_size(path: &Path) -> u64 {
         .fold(0, u64::saturating_add)
 }
 
-/// Collect (path, size) rows up to `max_depth` levels below `dir`.
 fn collect_rows(
     dir: &Path,
     level: usize,
@@ -128,7 +122,6 @@ fn collect_rows(
     }
 }
 
-/// Render bytes as a roughly human-readable string (matches `du -h` shape).
 fn human(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "K", "M", "G", "T"];
     let mut value = bytes as f64;

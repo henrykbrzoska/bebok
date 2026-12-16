@@ -1,14 +1,3 @@
-//! `BrowserPage`: the operations every browser tool needs from a page,
-//! whether the page is a local Chromium tab ([`LocalPage`]) or a tab in the
-//! user's own browser driven through the Bebok Companion Chrome extension
-//! ([`RemotePage`], see [`super::remote`]).
-//!
-//! Phase 1 of the remote-browser plan
-//! (`docs/chrome-extension-remote-browser.md`): this trait plus the local
-//! implementation. `RemotePage` (phase 1.2) implements the same trait over
-//! HTTP; the driver keeps returning [`LocalPage`] until the local/remote
-//! routing lands (phase 3).
-
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -21,37 +10,24 @@ use serde_json::Value;
 use super::args::{ClickTarget, ImageFormat};
 use super::frames;
 
-/// JPEG quality for local screenshots (mirrors `tools::JPEG_QUALITY`).
 const JPEG_QUALITY: i64 = 85;
 
 /// One browser page, local or remote.
 #[async_trait]
 pub trait BrowserPage: Send + Sync {
-    /// Navigate to `url` and wait for the load event (best effort).
     async fn goto(&self, url: &str) -> Result<(), String>;
-    /// Wait for the next navigation's load event (best effort).
     async fn wait_for_navigation(&self) -> Result<(), String>;
-    /// Current URL (empty string when unreadable).
     async fn url(&self) -> String;
-    /// Current title (empty string when unreadable).
     async fn title(&self) -> String;
-    /// `(url, title)`, tolerant of transient failures.
     async fn state(&self) -> (String, String) {
         (self.url().await, self.title().await)
     }
-    /// Evaluate `js` and return its JSON value (`Value::Null` when the
-    /// expression yields nothing serialisable).
     async fn evaluate(&self, js: &str) -> Result<Value, String>;
-    /// Evaluate with promise-awaiting; `Err` when the script throws
-    /// (the `browser_eval` semantics; defaults to [`evaluate`](Self::evaluate)).
     async fn eval_checked(&self, js: &str) -> Result<Value, String> {
         self.evaluate(js).await
     }
-    /// Visible text of `selector` (or the whole body when `None`).
     async fn inner_text(&self, selector: Option<&str>) -> Result<String, String>;
-    /// Click a selector or viewport coordinates, then settle `wait_ms`.
     async fn click(&self, target: &ClickTarget, wait_ms: u64) -> Result<(), String>;
-    /// Focus `selector`, optionally clear, type, optionally submit.
     async fn type_text(
         &self,
         selector: &str,
@@ -59,13 +35,9 @@ pub trait BrowserPage: Send + Sync {
         clear: bool,
         submit: bool,
     ) -> Result<usize, String>;
-    /// Back / forward / reload.
     async fn history(&self, action: super::driver::HistoryAction) -> Result<(), String>;
-    /// Viewport screenshot as raw bytes (`png` or `jpeg`).
     async fn screenshot(&self, full_page: bool, format: ImageFormat) -> Result<Vec<u8>, String>;
-    /// `[innerWidth, innerHeight, devicePixelRatio]`, or `None` unreadable.
     async fn metrics(&self) -> Option<(f64, f64, f64)>;
-    /// `true` when the page renders in a visible OS window (DPR scaling).
     fn is_headed(&self) -> bool;
 }
 
@@ -81,7 +53,6 @@ impl LocalPage {
         Self { page, headed }
     }
 
-    /// The wrapped `chromiumoxide` page (frame streamer, console, history).
     pub fn inner(&self) -> &Page {
         &self.page
     }
@@ -94,7 +65,6 @@ impl LocalPage {
     }
 }
 
-/// Upper bound on waiting for the load event after navigation.
 const NAVIGATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[async_trait]
@@ -230,14 +200,8 @@ impl BrowserPage for LocalPage {
                 .format(CaptureScreenshotFormat::Jpeg)
                 .quality(JPEG_QUALITY),
         };
-        // Headed windows on HiDPI screens render at DPR > 1: scale the
-        // capture to CSS pixels so click coordinates read off the image
-        // are right (WP-BROWSER2).
         let metrics = frames::page_metrics(&self.page).await;
         if full_page && self.headed {
-            // chromiumoxide's full-page path installs a device-metrics
-            // override, which a visible window never recovers from
-            // cleanly; capture beyond the viewport instead (no override).
             let content = self
                 .page
                 .layout_metrics()

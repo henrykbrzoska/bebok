@@ -5,9 +5,6 @@ use crate::pathguard::resolve_in_root;
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Create a directory (and any missing parents).
-///
-/// Portable replacement for `mkdir -p` via the `bash` tool, so the same call
-/// works on Windows (`mkdir`/`md`), macOS and Linux.
 pub struct Mkdir;
 
 #[async_trait]

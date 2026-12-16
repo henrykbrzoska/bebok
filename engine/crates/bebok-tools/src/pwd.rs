@@ -4,11 +4,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Print the project root (working directory).
-///
-/// Portable alternative to `pwd` (POSIX) / `pwd` aka `Get-Location`
-/// (PowerShell): the `bash` tool runs a different shell per OS, so the model
-/// would have to guess the syntax. This tool returns `ctx.root` directly and
-/// behaves identically on Windows, macOS and Linux.
 pub struct Pwd;
 
 #[async_trait]

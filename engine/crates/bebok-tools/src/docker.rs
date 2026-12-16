@@ -1,9 +1,3 @@
-//! Docker availability check (settings: "is Docker accessible?").
-//!
-//! Runs `docker version --format '{{.Server.Version}}'` (resolving the
-//! executable through the configurable `runtimes.docker` path) with a timeout.
-//! Success means the CLI is installed AND the daemon is reachable.
-
 use serde::Serialize;
 use tokio::process::Command;
 use tokio::time::{Duration, timeout};

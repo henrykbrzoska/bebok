@@ -1,14 +1,3 @@
-//! DOCX / PPTX / XLSX extraction.
-//!
-//! DOCX and PPTX parts are read through the bounded [`Zip`] reader and walked
-//! with quick-xml. XLSX goes through calamine, which opens the archive itself,
-//! so the archive is pre-checked first (entry count, declared and actually
-//! inflated sizes) and calamine runs under `catch_unwind`: a panic becomes
-//! [`DocError::Corrupt`], never a crashed request.
-//!
-//! An OLE/CFB container (password-protected OOXML or a legacy binary file) is
-//! reported as [`DocError::Encrypted`] or [`DocError::Corrupt`].
-
 use std::collections::{BTreeMap, HashMap};
 use std::io::{Cursor, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -19,10 +8,7 @@ use quick_xml::{Reader, XmlVersion};
 
 use super::{DocError, DocKind, DocResult, Extracted, MAX_UNPACKED_BYTES, MAX_ZIP_ENTRIES, Zip};
 
-/// Rows kept per sheet; further rows are dropped with a warning.
 const MAX_SHEET_ROWS: usize = 20_000;
-/// Total rendered text kept per workbook (shared strings can repeat a long
-/// string in every cell, so output can outgrow the unpacked size).
 const MAX_WORKBOOK_TEXT: usize = MAX_UNPACKED_BYTES as usize;
 const CFB_MAGIC: &[u8] = &[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 
@@ -38,8 +24,6 @@ pub(super) fn extract(kind: DocKind, bytes: &[u8]) -> DocResult<Extracted> {
     }
 }
 
-/// Encrypted OOXML is an OLE container with an `EncryptedPackage` stream;
-/// calamine's open performs exactly that check before touching the ZIP.
 fn cfb_error(bytes: &[u8]) -> DocError {
     match catch_unwind(AssertUnwindSafe(|| Xlsx::new(Cursor::new(bytes)).err())) {
         Ok(Some(XlsxError::Password)) => DocError::Encrypted,
@@ -49,13 +33,10 @@ fn cfb_error(bytes: &[u8]) -> DocError {
     }
 }
 
-// ---------------------------------------------------------------- XML helpers
-
 fn xml_err(part: &str, e: impl std::fmt::Display) -> DocError {
     DocError::Corrupt(format!("{part}: {e}"))
 }
 
-/// Walk every event of `xml`, failing on malformed or truncated XML.
 fn walk<'a>(
     part: &str,
     xml: &'a str,
@@ -84,7 +65,6 @@ fn walk<'a>(
     }
 }
 
-/// Append the character data carried by `ev` (text, CDATA, entity reference).
 fn push_char_data(out: &mut String, ev: &Event<'_>) -> Result<(), quick_xml::Error> {
     match ev {
         Event::Text(t) => out.push_str(&t.xml10_content()),
@@ -101,7 +81,6 @@ fn push_ref(out: &mut String, r: &BytesRef<'_>) -> Result<(), quick_xml::Error> 
     } else if let Some(s) = quick_xml::escape::resolve_predefined_entity(r) {
         out.push_str(s);
     } else {
-        // OOXML has no DTD, so this cannot be resolved; keep it visible.
         out.push('&');
         out.push_str(r);
         out.push(';');
@@ -109,8 +88,6 @@ fn push_ref(out: &mut String, r: &BytesRef<'_>) -> Result<(), quick_xml::Error> 
     Ok(())
 }
 
-/// Value of the first attribute whose local name is `local`, optionally
-/// requiring a namespace prefix (`r:id` vs. plain `id`).
 fn attr(
     e: &BytesStart<'_>,
     local: &str,
@@ -127,14 +104,12 @@ fn attr(
     Ok(None)
 }
 
-/// Skips `mc:Fallback` subtrees: they duplicate the `mc:Choice` content.
 #[derive(Default)]
 struct Skipper {
     depth: usize,
 }
 
 impl Skipper {
-    /// Returns true when `ev` must be ignored.
     fn skip(&mut self, ev: &Event<'_>) -> bool {
         if self.depth > 0 {
             match ev {
@@ -154,7 +129,6 @@ impl Skipper {
     }
 }
 
-/// `dc:title` from `docProps/core.xml`. A malformed core part is not fatal.
 fn core_title(zip: &mut Zip<'_>) -> DocResult<Option<String>> {
     let Some(xml) = zip.read_string("docProps/core.xml")? else {
         return Ok(None);
@@ -181,7 +155,6 @@ fn core_title(zip: &mut Zip<'_>) -> DocResult<Option<String>> {
     Ok((walked.is_ok() && !title.is_empty()).then(|| title.to_string()))
 }
 
-/// Trim line ends and collapse runs of blank lines to one.
 fn normalise(lines: &[String]) -> String {
     let mut out = String::new();
     let mut blank = false;
@@ -200,8 +173,6 @@ fn normalise(lines: &[String]) -> String {
     }
     out.trim_matches('\n').to_string()
 }
-
-// ----------------------------------------------------------------------- DOCX
 
 fn docx(bytes: &[u8]) -> DocResult<Extracted> {
     let mut zip = Zip::open(bytes)?;
@@ -225,7 +196,6 @@ struct Table {
 #[derive(Default)]
 struct DocxWalk {
     lines: Vec<String>,
-    /// Open paragraphs (text boxes nest paragraphs inside a run).
     paras: Vec<String>,
     tables: Vec<Table>,
     runs: usize,
@@ -233,7 +203,6 @@ struct DocxWalk {
 }
 
 impl DocxWalk {
-    /// A finished paragraph goes to the innermost open table cell, else to the body.
     fn emit(&mut self, line: String) {
         match self.tables.last_mut() {
             Some(t) => t.cell.push(line.replace('\n', " ")),
@@ -304,7 +273,6 @@ impl DocxWalk {
                     if self.tables.is_empty() {
                         self.lines.extend(t.rows);
                     } else {
-                        // Nested table: one bracketed entry in the enclosing cell.
                         self.emit(format!("[{}]", t.rows.join("; ")));
                     }
                 }
@@ -336,8 +304,6 @@ fn docx_text(xml: &str) -> DocResult<String> {
     })?;
     Ok(normalise(&w.lines))
 }
-
-// ----------------------------------------------------------------------- PPTX
 
 fn pptx(bytes: &[u8]) -> DocResult<Extracted> {
     const PRES: &str = "ppt/presentation.xml";
@@ -385,7 +351,6 @@ fn pptx(bytes: &[u8]) -> DocResult<Extracted> {
     Ok(out)
 }
 
-/// `r:id` of every `p:sldId`, in presentation order.
 fn slide_rel_ids(xml: &str) -> DocResult<Vec<String>> {
     let mut ids = Vec::new();
     walk("ppt/presentation.xml", xml, |ev| {
@@ -400,7 +365,6 @@ fn slide_rel_ids(xml: &str) -> DocResult<Vec<String>> {
     Ok(ids)
 }
 
-/// Internal relationships of a `.rels` part: `Id` -> `Target`.
 fn relationships(part: &str, xml: &str) -> DocResult<HashMap<String, String>> {
     let mut map = HashMap::new();
     walk(part, xml, |ev| {
@@ -416,9 +380,6 @@ fn relationships(part: &str, xml: &str) -> DocResult<HashMap<String, String>> {
     Ok(map)
 }
 
-/// Resolve a relationship target against the source part's directory
-/// (`base`, e.g. "ppt"). A leading "/" is package-absolute; "." and ".."
-/// segments are normalised and cannot climb above the package root.
 fn resolve_part(base: &str, target: &str) -> String {
     let target = target.replace('\\', "/");
     let (mut parts, rest): (Vec<&str>, &str) = match target.strip_prefix('/') {
@@ -437,7 +398,6 @@ fn resolve_part(base: &str, target: &str) -> String {
     parts.join("/")
 }
 
-/// Text of one slide: every `a:p` is a line, text from `a:t`.
 fn slide_text(part: &str, xml: &str) -> DocResult<String> {
     let mut lines: Vec<String> = Vec::new();
     let mut paras: Vec<String> = Vec::new();
@@ -488,8 +448,6 @@ fn slide_text(part: &str, xml: &str) -> DocResult<String> {
     Ok(normalise(&lines))
 }
 
-// ----------------------------------------------------------------------- XLSX
-
 fn xlsx(bytes: &[u8]) -> DocResult<Extracted> {
     check_zip_budget(bytes, MAX_UNPACKED_BYTES)?;
     let title = core_title(&mut Zip::open(bytes)?)?;
@@ -513,9 +471,6 @@ fn too_large(budget: u64) -> DocError {
     ))
 }
 
-/// calamine opens the archive itself, so enforce the [`Zip`] limits up front:
-/// entry count, the sum of declared sizes, and the sum of actually inflated
-/// sizes (a lying header cannot get past `budget`). Nothing is buffered.
 fn check_zip_budget(bytes: &[u8], budget: u64) -> DocResult<()> {
     let corrupt = |e: &dyn std::fmt::Display| DocError::Corrupt(format!("zip: {e}"));
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| corrupt(&e))?;
@@ -537,7 +492,6 @@ fn check_zip_budget(bytes: &[u8], budget: u64) -> DocResult<()> {
     for i in 0..archive.len() {
         let f = match archive.by_index(i) {
             Ok(f) => f,
-            // Encrypted entry or exotic method: calamine fails on it if it needs it.
             Err(zip::result::ZipError::UnsupportedArchive(_)) => continue,
             Err(e) => return Err(corrupt(&e)),
         };
@@ -586,9 +540,6 @@ fn read_workbook(bytes: &[u8]) -> DocResult<Extracted> {
     Ok(out)
 }
 
-/// Rows as lines, cells joined by `\t` (column gaps kept, aligned to the
-/// sheet's leftmost used column), empty rows skipped, trailing empties dropped.
-/// Streams cells instead of building a dense range.
 fn read_sheet(
     wb: &mut Xlsx<Cursor<&[u8]>>,
     name: &str,
@@ -679,7 +630,6 @@ fn cell_text(v: &DataRef<'_>) -> String {
     }
 }
 
-/// Cell text on one line: tabs and newlines would break the row layout.
 fn clean_cell(s: &str) -> String {
     if s.trim().is_empty() {
         return String::new();
@@ -687,7 +637,6 @@ fn clean_cell(s: &str) -> String {
     s.replace("\r\n", " ").replace(['\n', '\r', '\t'], " ")
 }
 
-/// Integral floats without ".0" (`3`, not `3.0`).
 fn fmt_number(f: f64) -> String {
     if f.is_finite() && f.fract() == 0.0 && f.abs() < 1e15 {
         format!("{}", f as i64)
@@ -696,8 +645,6 @@ fn fmt_number(f: f64) -> String {
     }
 }
 
-/// ISO-like rendering without chrono: `2025-10-13`, `2025-10-13 12:00:00`,
-/// `12:00:00` (time-only serial < 1), durations as `[h]:mm:ss`.
 fn fmt_datetime(dt: &ExcelDateTime) -> String {
     let v = dt.as_f64();
     if !v.is_finite() {
@@ -749,7 +696,6 @@ mod tests {
         w.finish().unwrap().into_inner()
     }
 
-    /// Overwrite the uncompressed size of `name` in the central directory.
     fn patch_declared_size(bytes: &mut [u8], name: &str, size: u32) {
         let pos = bytes
             .windows(name.len())

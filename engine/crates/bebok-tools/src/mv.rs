@@ -4,9 +4,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Move or rename a file or directory.
-///
-/// Portable replacement for `mv` via the `bash` tool. Falls back to a
-/// copy + delete when a plain rename is not possible (e.g. across devices).
 pub struct Mv;
 
 #[async_trait]

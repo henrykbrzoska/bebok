@@ -44,8 +44,6 @@ pub enum ConsoleLevel {
 }
 
 impl ConsoleLevel {
-    /// Parse the tool's `level` filter: the *minimum* severity to return.
-    /// `all` (or absent) returns everything.
     pub fn parse_filter(raw: &str) -> Option<Option<Self>> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "" | "all" | "*" => Some(None),
@@ -92,9 +90,7 @@ impl ConsoleLevel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConsoleSource {
-    /// `console.*` call from page code.
     Console,
-    /// Uncaught exception / unhandled promise rejection.
     Exception,
     /// Browser-generated log entry (network, security, deprecation, ...).
     Browser,
@@ -106,18 +102,14 @@ pub struct ConsoleEntry {
     pub level: ConsoleLevel,
     pub source: ConsoleSource,
     pub text: String,
-    /// Script/resource URL when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// 1-based line when known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<i64>,
-    /// Page timestamp (ms since epoch) as reported by the browser.
     pub timestamp: f64,
 }
 
 impl ConsoleEntry {
-    /// One-line rendering for the tool output.
     pub fn render(&self) -> String {
         let mut s = format!("[{}]", self.level.as_str());
         if self.source == ConsoleSource::Exception {
@@ -143,9 +135,7 @@ impl ConsoleEntry {
 #[derive(Debug, Default)]
 pub struct ConsoleBuffer {
     entries: Vec<ConsoleEntry>,
-    /// Entries dropped because the buffer was full (since the last clear).
     dropped: usize,
-    /// Main-frame navigations observed (diagnostics).
     navigations: u64,
 }
 
@@ -162,14 +152,12 @@ impl ConsoleBuffer {
         self.entries.push(entry);
     }
 
-    /// Forget everything (a new document started).
     pub fn clear(&mut self) {
         self.entries.clear();
         self.dropped = 0;
         self.navigations += 1;
     }
 
-    /// Entries at or above `min` (all when `None`), oldest first.
     pub fn snapshot(&self, min: Option<ConsoleLevel>) -> Vec<ConsoleEntry> {
         self.entries
             .iter()
@@ -194,7 +182,6 @@ impl ConsoleBuffer {
         self.navigations
     }
 
-    /// Count per level (for the structured summary).
     pub fn counts(&self) -> serde_json::Value {
         let mut errors = 0;
         let mut warnings = 0;
@@ -212,8 +199,6 @@ impl ConsoleBuffer {
 
 pub type SharedConsole = Arc<Mutex<ConsoleBuffer>>;
 
-/// Render a console argument the way DevTools would (strings bare, objects
-/// via their description/preview, primitives as JSON).
 fn render_arg(obj: &RemoteObject) -> String {
     if let Some(v) = &obj.value {
         return match v {
@@ -233,7 +218,6 @@ fn render_arg(obj: &RemoteObject) -> String {
 }
 
 fn console_entry(ev: &EventConsoleApiCalled) -> Option<ConsoleEntry> {
-    // Grouping/timing/count calls carry no message worth reporting.
     if matches!(
         ev.r#type,
         ConsoleApiCalledType::Clear
@@ -317,12 +301,6 @@ pub async fn attach(page: &Page, buffer: SharedConsole) -> Result<JoinHandle<()>
         .map_err(|e| format!("navigation listener: {e}"))?;
     Ok(tokio::spawn(async move {
         loop {
-            // `biased` + navigation first: the four streams are separate
-            // channels, and an unbiased select picks a ready branch at
-            // random. A `data:`/fast page queues `frameNavigated` and its own
-            // console/exception events together; handling those entries
-            // first and the navigation after would clear them. CDP order puts
-            // the navigation first, so polling it first keeps that order.
             tokio::select! {
                 biased;
                 ev = navigations.next() => match ev {
@@ -414,7 +392,6 @@ mod tests {
         }
         assert_eq!(b.len(), MAX_ENTRIES);
         assert_eq!(b.dropped(), 7);
-        // Oldest were dropped, newest kept.
         assert_eq!(b.snapshot(None)[0].text, "7");
     }
 

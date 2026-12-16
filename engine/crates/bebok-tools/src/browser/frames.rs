@@ -1,16 +1,3 @@
-//! Live frame stream for the Bebok browser viewer (WP-BROWSER2 / F7-6).
-//!
-//! While a `browser_*` tool is running (and shortly after it finishes) the
-//! driver captures the page at most [`MAX_FPS`] times per second and hands
-//! every capture to the process-wide [`FrameSink`]. `bebok-core` installs a
-//! sink that publishes the frame as a `browser.frame` event on the global
-//! SSE bus; the client's `/browser-view` window renders it.
-//!
-//! Frames are only produced when somebody can see them: in `viewer` display
-//! mode always, otherwise only while a viewer window has asked for a frame
-//! (`GET /session/{id}/browser/frame`) within [`VIEWER_TTL`]. Headed mode
-//! therefore costs nothing unless the user opens the viewer window too.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -37,20 +24,14 @@ pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Frame {
     #[serde(rename = "sessionID")]
     pub session_id: String,
-    /// Instance directory the session belongs to (the SSE envelope needs it).
     pub directory: String,
     pub url: String,
     pub title: String,
     pub media_type: String,
-    /// Raw base64 (no `data:` prefix).
     pub data: String,
-    /// CSS-pixel size of the captured viewport; `0` when unknown (use the
-    /// image's own size).
     pub width: u32,
     pub height: u32,
-    /// Monotonic per-session counter so a client can drop stale frames.
     pub seq: u64,
-    /// Whether the browser runs with a visible OS window (headed mode).
     pub headed: bool,
 }
 
@@ -58,9 +39,6 @@ pub struct Frame {
 pub type FrameSink = Arc<dyn Fn(Frame) + Send + Sync>;
 
 /// Capture one JPEG frame of `page` plus its current url/title/size.
-///
-/// Returns `Err` on CDP failures (e.g. mid-navigation); the streamer skips
-/// that tick, an on-demand request reports it.
 pub async fn capture(page: &Page) -> Result<(Vec<u8>, String, String, u32, u32), String> {
     let metrics = page_metrics(page).await;
     let mut params = ScreenshotParams::builder()
@@ -99,7 +77,6 @@ pub async fn page_metrics(page: &Page) -> Option<(f64, f64, f64)> {
 
 /// Viewport size in CSS pixels (what the screenshot covers). `(0, 0)` when
 /// the metrics were unreadable: the capture was then taken unscaled, and a
-/// client must use the image's own dimensions instead of a guess.
 pub fn viewport_size(metrics: Option<(f64, f64, f64)>) -> (u32, u32) {
     match metrics {
         Some((w, h, _)) => (w.round() as u32, h.round() as u32),
@@ -109,8 +86,6 @@ pub fn viewport_size(metrics: Option<(f64, f64, f64)>) -> (u32, u32) {
 
 /// On a HiDPI screen a headed window renders at `devicePixelRatio` > 1, so a
 /// plain capture is bigger than the CSS viewport the click coordinates refer
-/// to. This clip scales the capture back to 1 image pixel per CSS pixel;
-/// `None` when no scaling is needed (headless, or DPR 1).
 pub fn css_pixel_clip(metrics: Option<(f64, f64, f64)>) -> Option<ClipViewport> {
     let (w, h, dpr) = metrics?;
     if (dpr - 1.0).abs() < 0.01 {
@@ -127,7 +102,6 @@ pub fn css_pixel_clip(metrics: Option<(f64, f64, f64)>) -> Option<ClipViewport> 
 
 /// Clip covering the whole document (`css_content_size`), scaled to CSS
 /// pixels like [`css_pixel_clip`]; used with `captureBeyondViewport` for
-/// full-page captures of a headed window.
 pub fn content_clip(width: f64, height: f64, metrics: Option<(f64, f64, f64)>) -> ClipViewport {
     let dpr = metrics.map(|(_, _, d)| d).unwrap_or(1.0);
     ClipViewport {

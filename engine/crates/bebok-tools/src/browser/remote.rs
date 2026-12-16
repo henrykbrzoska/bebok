@@ -1,20 +1,9 @@
-//! `RemotePage`: a tab in the user's own browser, driven through the
-//! Bebok Companion Chrome extension over HTTP (phase 1.2 of the
-//! remote-browser plan, `docs/chrome-extension-remote-browser.md`).
-//!
-//! Direction (MVP): the extension registers with the engine
-//! (`POST /browser/register`) and keeps a heartbeat; the engine forwards
-//! tool commands to the extension's local HTTP listener. This client speaks
-//! that listener's side: one method per [`super::page::BrowserPage`]
-//! operation, JSON in / JSON out, 30 s timeout, errors as `String`.
-
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::args::{ClickTarget, ImageFormat};
 use super::page::BrowserPage;
 
-/// Upper bound on one extension round-trip.
 const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// HTTP client for one registered extension.
@@ -26,7 +15,6 @@ pub struct RemoteClient {
 }
 
 impl RemoteClient {
-    /// `extension_port` is the port the extension reported at registration.
     pub fn new(extension_port: u16, session_id: &str) -> Result<Self, String> {
         let http = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
@@ -100,8 +88,6 @@ impl BrowserPage for RemotePage {
     }
 
     async fn wait_for_navigation(&self) -> Result<(), String> {
-        // The extension's `navigate` already waits for the load event; the
-        // local post-navigation settle happens in the tools.
         Ok(())
     }
 
@@ -202,13 +188,10 @@ impl BrowserPage for RemotePage {
     }
 
     async fn metrics(&self) -> Option<(f64, f64, f64)> {
-        // Remote screenshots arrive at CSS scale already; no DPR correction.
         None
     }
 
     fn is_headed(&self) -> bool {
-        // The user's own window is always "headed", but captures need no
-        // DPR clip handling here — the extension sends CSS-scale images.
         false
     }
 }

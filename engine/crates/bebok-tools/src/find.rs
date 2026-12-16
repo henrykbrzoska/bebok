@@ -7,9 +7,6 @@ use serde_json::{Value, json};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Recursive file search with glob, type and depth filters.
-///
-/// Portable replacement for `find` via the `bash` tool. Gitignore-aware (like
-/// `glob`/`grep`), so build output and VCS noise are skipped by default.
 pub struct Find;
 
 #[async_trait]
@@ -108,7 +105,6 @@ impl Tool for Find {
                 truncated = true;
                 break;
             }
-            // Skip the starting directory itself.
             if entry.path() == root {
                 continue;
             }
@@ -126,7 +122,6 @@ impl Tool for Find {
                 .to_string_lossy()
                 .replace('\\', "/");
 
-            // Filter out entries under the engine's data directory.
             if crate::explorer::is_under_data_dir(entry.path(), &ctx.root, &data_dir) {
                 continue;
             }

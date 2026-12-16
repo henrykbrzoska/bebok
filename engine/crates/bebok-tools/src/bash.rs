@@ -7,10 +7,6 @@ use crate::processes::{ProcessRegistry, relative_log_path};
 use crate::tool::{Tool, ToolCtx, ToolOutput};
 
 /// Run a shell command and capture its stdout/stderr.
-///
-/// With `background: true` (F9-14) the command is instead handed to the
-/// [`ProcessRegistry`]: spawned detached with its output appended to
-/// `.bebok/run/<id>.log`, and the call returns immediately.
 pub struct Bash;
 
 #[async_trait]
@@ -108,7 +104,6 @@ impl Tool for Bash {
             .unwrap_or(120_000)
             .clamp(1_000, 600_000);
 
-        // `sh -c` on Unix, `cmd /c` on Windows (there is no `sh` there).
         let (shell, flag) = shell_command();
 
         let mut child = Command::new(&shell);
@@ -116,9 +111,6 @@ impl Tool for Bash {
         #[cfg(windows)]
         {
             if flag == "/C" {
-                // cmd.exe does not follow the C runtime argument-quoting rules.
-                // Escaping an entire shell expression with `.arg()` changes
-                // quoted `set "NAME=value"` commands and paths with spaces.
                 use std::os::windows::process::CommandExt;
                 child.as_std_mut().raw_arg(command);
             } else {
@@ -154,8 +146,6 @@ impl Tool for Bash {
                     }
                     text.push_str(&String::from_utf8_lossy(&out.stderr));
                 }
-                // Surface a non-zero exit clearly so the model reacts to the
-                // failure (the full output is fed back into context either way).
                 if !out.status.success() {
                     let code = out.status.code().unwrap_or(-1);
                     text = format!("command failed (exit code {code}):\n{text}");
@@ -171,7 +161,6 @@ impl Tool for Bash {
 
 /// Readiness conditions for a background command (F9-8): the call blocks
 /// until the port answers and/or the log prints the text, the process
-/// exits, or the timeout elapses.
 #[derive(Debug, Clone, Default)]
 pub struct ReadySpec {
     pub port: Option<u16>,
@@ -188,13 +177,9 @@ impl ReadySpec {
 /// Outcome of waiting for [`ReadySpec`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadyOutcome {
-    /// Every requested condition holds.
     Ready,
-    /// The process ended before becoming ready (exit code, if known).
     Exited(Option<i32>),
-    /// The timeout elapsed; says which condition is still unmet.
     TimedOut(String),
-    /// The turn was aborted while waiting (the process keeps running).
     Aborted,
 }
 
@@ -249,7 +234,6 @@ pub async fn wait_ready(
     }
 }
 
-/// Last `max` bytes of a process log, for the tool text.
 fn log_tail(id: &str, max: usize) -> String {
     ProcessRegistry::global()
         .read_log(id, Some(max))
@@ -258,8 +242,6 @@ fn log_tail(id: &str, max: usize) -> String {
         .to_string()
 }
 
-/// `background: true`: hand the command to the [`ProcessRegistry`], wait for
-/// readiness when asked, and report how to follow / stop it.
 async fn spawn_background(ctx: &ToolCtx, command: &str, ready: ReadySpec) -> ToolOutput {
     let info = match ProcessRegistry::global()
         .spawn_background(&ctx.session_id, &ctx.root, command)
@@ -343,12 +325,6 @@ async fn spawn_background(ctx: &ToolCtx, command: &str, ready: ReadySpec) -> Too
     ToolOutput::new(text, title).with_structured(structured)
 }
 
-/// The shell + flag used to run a single command on this platform.
-///
-/// On Unix the shell is resolved from `BEBOK_SHELL` (explicit override, used
-/// by the Android/iOS embedding to point at a bundled shell binary), then
-/// `$SHELL`, then `sh`. On Windows `BEBOK_SHELL` overrides the default
-/// `cmd` shell.
 pub(crate) fn shell_command() -> (String, &'static str) {
     #[cfg(windows)]
     {
@@ -379,9 +355,6 @@ mod background_tests {
     use crate::tool::{Tool, tool_ctx};
     use tokio_util::sync::CancellationToken;
 
-    /// F9-8: `ready_text` blocks until the log prints the text; a process
-    /// that exits before a `ready_port` answers is reported as FAILED with
-    /// the log tail instead of a bare "started".
     #[tokio::test]
     async fn background_ready_text_and_early_exit() {
         let root = std::env::temp_dir().join(format!("bebok-bash-ready-{}", uuid::Uuid::new_v4()));
@@ -410,7 +383,6 @@ mod background_tests {
         assert!(output.text.contains("READY on 4317"), "{}", output.text);
         assert_eq!(output.structured.as_ref().unwrap()["ready"], "ready");
 
-        // A command that ends without ever opening the port -> FAILED + tail.
         let output = Bash
             .execute(
                 tool_ctx(
@@ -469,7 +441,6 @@ mod background_tests {
         let registry = ProcessRegistry::global();
         let info = registry.get(&id).expect("registered");
         assert_eq!(info.session_id, "bg-session");
-        // Let it finish, then clean up.
         for _ in 0..100 {
             if !registry.get(&id).unwrap().is_running() {
                 break;
