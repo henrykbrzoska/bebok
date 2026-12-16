@@ -2,7 +2,6 @@ import { Component, computed, input } from '@angular/core';
 
 import { FilePart, Part } from '../../../core/engine.dtos';
 
-/** Renders a text-file attachment without putting its full contents in the DOM. */
 @Component({
   selector: 'app-file-part',
   template: `<div class="msg-file"><span aria-hidden="true">📄</span><span class="name">{{ name() }}</span><span class="type">{{ type() }}</span></div>`,

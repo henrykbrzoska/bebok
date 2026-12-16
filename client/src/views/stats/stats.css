@@ -1,10 +1,3 @@
-/* Stats screen (F7-5).
- *
- * Same skeleton as the Debug log (44px header over a scrolling body), with
- * the redesign tokens: `--surface` cards on the `--bg` ground, uppercase
- * 10.5px labels, monospace for model ids and paths, `--accent` for the
- * primary series of the daily chart.
- */
 
 :host {
   display: flex;
@@ -20,8 +13,6 @@
   min-height: 0;
   background: var(--bg);
 }
-
-/* --- Header ------------------------------------------------------------- */
 
 .stats-head {
   height: 44px;
@@ -119,8 +110,6 @@
   border-radius: var(--radius-control-sm);
 }
 
-/* --- Body --------------------------------------------------------------- */
-
 .body {
   flex: 1 1 auto;
   min-height: 0;
@@ -152,8 +141,6 @@
   color: var(--text-muted);
   line-height: 1.5;
 }
-
-/* --- Tiles -------------------------------------------------------------- */
 
 .tiles {
   display: grid;
@@ -200,8 +187,6 @@
   text-overflow: ellipsis;
 }
 
-/* --- Cards -------------------------------------------------------------- */
-
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -209,9 +194,6 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  /* `.body` is a scrolling flex column: without this the first card (the
-     daily chart) is squeezed to its header once the page is taller than the
-     viewport (E2E B2). */
   flex-shrink: 0;
   overflow: hidden;
 }
@@ -252,8 +234,6 @@
 .card-wide {
   grid-column: 1 / -1;
 }
-
-/* --- Daily chart (pure CSS bars) ---------------------------------------- */
 
 .legend {
   margin-left: auto;

@@ -1,16 +1,3 @@
-/**
- * Join a session shared by ANOTHER Bebok.
- *
- * The user pastes the host's join link (`https://<tunnel>/j/<id>#<token>`,
- * or arrives via a `bebok://join/...` deep link) and a nickname; the engine
- * redeems it (`POST /share/remote/join`) and from then on proxies the host:
- * transcript (`/messages`), live SSE (`/event`) and - for collaborators -
- * prompts answered by the LOCAL model (`/prompt`). The client never talks to
- * the foreign tunnel itself, and the guest token stays inside the engine.
- *
- * Joined sessions live in engine memory only (`GET /share/remote`), so the
- * list survives a GUI reload but not an engine restart.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -43,7 +30,6 @@ export type RemoteLine =
 /** A transcript message reduced to what the view renders. */
 export interface RemoteRow {
   role: 'user' | 'assistant' | 'other';
-  /** Author label without translation (`null` = host / plain assistant). */
   guestNick: string | null;
   model: string | null;
   lines: RemoteLine[];
@@ -67,25 +53,21 @@ export class JoinShareView implements OnInit, OnDestroy {
 
   readonly t = this.i18n.t.bind(this.i18n);
 
-  // --- join form ---
   readonly link = signal('');
   readonly nick = signal('');
   readonly joining = signal(false);
   readonly joinError = signal<string | null>(null);
-  /** The pasted link has no `#token` part (cannot join). */
   readonly linkIncomplete = computed(() => {
     const l = this.link().trim();
     return l.length > 0 && !/#.+/.test(l);
   });
 
-  // --- joined sessions ---
   readonly joined = signal<RemoteShare[]>([]);
   readonly active = signal<RemoteShare | null>(null);
   readonly rows = signal<RemoteRow[]>([]);
   readonly loadError = signal<string | null>(null);
   readonly stream = signal<StreamState>('off');
 
-  // --- prompt ---
   readonly draft = signal('');
   readonly sending = signal(false);
   readonly sendError = signal<string | null>(null);
@@ -120,7 +102,6 @@ export class JoinShareView implements OnInit, OnDestroy {
     try {
       this.joined.set(await this.engine.listRemoteShares());
     } catch {
-      // Older engine without `/share/remote`: the form still works or errors.
       this.joined.set([]);
     }
     this.joinedStore.set(this.joined());
@@ -154,14 +135,12 @@ export class JoinShareView implements OnInit, OnDestroy {
   async open(share: RemoteShare): Promise<void> {
     this.stopStream();
     this.active.set(share);
-    // Whether the host has collaboration on may have changed since the join.
     try {
       const fresh = await this.engine.getRemoteShare(share.id);
       if (!this.destroyed && this.active()?.id === share.id) {
         this.active.set({ ...share, collab: fresh.collab === true });
       }
     } catch {
-      /* keep the joined snapshot */
     }
     this.rows.set([]);
     this.loadError.set(null);
@@ -173,7 +152,6 @@ export class JoinShareView implements OnInit, OnDestroy {
     }
   }
 
-  /** Back to the form/list; the session stays joined in the engine. */
   close(): void {
     this.stopStream();
     this.active.set(null);
@@ -188,7 +166,6 @@ export class JoinShareView implements OnInit, OnDestroy {
     try {
       await this.engine.leaveRemoteShare(share.id);
     } catch {
-      /* already gone */
     }
     await this.loadJoined();
   }
@@ -257,7 +234,6 @@ export class JoinShareView implements OnInit, OnDestroy {
     this.stream.set('ended');
   }
 
-  /** Proxied host SSE: every data block just triggers a transcript refresh. */
   private async runStream(share: RemoteShare): Promise<void> {
     const ctrl = new AbortController();
     this.streamAbort = ctrl;
@@ -375,14 +351,12 @@ function toolLine(p: Record<string, unknown>): RemoteLine {
   return { kind: 'tool', text: `${mark} ${label}`, error: state === 'error' };
 }
 
-/** `engine POST /x -> 400: message` -> `message`. */
 function cleanError(err: unknown): string {
   const msg = err instanceof Error ? err.message : String(err);
   const m = /-> \d{3}: ([\s\S]*)$/.exec(msg);
   return (m ? m[1] : msg).trim();
 }
 
-/** The host revoked/expired our access, or the engine forgot the session. */
 function isAccessGone(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return /-> (401|403|404)\b/.test(msg);

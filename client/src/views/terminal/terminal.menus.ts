@@ -1,11 +1,3 @@
-/**
- * Terminal context-menu providers (WP-CTXMENU).
- *
- * Targets: the xterm screen (`terminal.screen`), PTY tabs
- * (`terminal.tab`) and background-process rows (`terminal.process`).
- * xterm owns its own selection, so the screen provider reads it through
- * the payload the view supplies (`getSelection()` on the live instance).
- */
 
 import type { ContextMenuItem, ContextMenuProvider } from '../../ui/context-menu/context-menu.types';
 

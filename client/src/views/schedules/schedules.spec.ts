@@ -91,10 +91,10 @@ describe('SchedulesView', () => {
   });
 
   it('should reset form when closing add form', () => {
-    component.toggleForm(); // open
+    component.toggleForm();
     component.newName.set('Test');
     component.newPrompt.set('Test prompt');
-    component.toggleForm(); // close -> reset
+    component.toggleForm();
     expect(component.newName()).toBe('');
     expect(component.newPrompt()).toBe('');
   });

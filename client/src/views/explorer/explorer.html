@@ -15,7 +15,6 @@
   }
 
   <div class="explorer-body">
-    <!-- F2-16: 260px lazy, gitignore-aware tree (engine `GET /fs/tree`). -->
     <aside
       class="tree"
       [attr.aria-label]="t('explorer.title')"
@@ -202,7 +201,6 @@
       }
     </aside>
 
-    <!-- F2-17: content pane - 44px header + body/editor. -->
     <main class="pane">
       @if (openTabs().length > 0) {
         <div

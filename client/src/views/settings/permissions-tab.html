@@ -74,7 +74,6 @@
   } @else if (toolSafety.entries().length === 0) {
     <p class="empty">{{ t('settings.toolSafetyEmpty') }}</p>
   } @else {
-    <!-- Uncategorized first: the one place a new tool gets its category. -->
     <div class="safety-section uncategorized" data-testid="tool-safety-uncategorized">
       <h4 class="safety-heading">
         <span class="safety-swatch safety-uncategorized" aria-hidden="true"></span>
@@ -125,7 +124,6 @@
       }
     </div>
 
-    <!-- Every tool, grouped by its effective category. -->
     @for (group of safetyGroups(); track group.category) {
       <div class="safety-section" [attr.data-testid]="'tool-safety-group-' + group.category">
         <h4 class="safety-heading">

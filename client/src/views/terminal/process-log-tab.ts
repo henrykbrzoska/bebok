@@ -1,14 +1,3 @@
-/**
- * Read-only live log of one background process (F9-14).
- *
- * Same xterm surface as the PTY tab (palette, font, scrollback) but with
- * input disabled: the body is fed from `GET /processes/{id}/log` (last 64 KB)
- * and then from the `process.output` SSE chunks the `ProcessesStore` relays.
- * xterm keeps the viewport pinned to the bottom while the user has not
- * scrolled up, and leaves it alone once they did - the "follow" behaviour
- * comes for free. The header carries the status, "Stop" (kill the process
- * tree; disabled once exited) and "Open URL" when a local url was detected.
- */
 
 import {
   AfterViewInit,
@@ -169,7 +158,6 @@ export const LOG_TAIL_BYTES = 64 * 1024;
 })
 export class ProcessLogTab implements AfterViewInit, OnDestroy {
   readonly processId = input.required<string>();
-  /** Ticking clock for the uptime label (owned by the Terminal screen). */
   readonly now = input<number>(Date.now());
 
   private readonly screen = viewChild.required<ElementRef<HTMLElement>>('screen');
@@ -200,13 +188,11 @@ export class ProcessLogTab implements AfterViewInit, OnDestroy {
   private resizeObserver?: ResizeObserver;
   private chunks?: Subscription;
   private terminated = false;
-  /** Chunks that stream in before the snapshot arrived (replayed after it). */
   private pending: string[] = [];
   private seeded = false;
   private openedFor: string | null = null;
 
   constructor() {
-    // A new process id on the same instance: reset the surface and re-seed.
     effect(() => {
       const id = this.processId();
       if (this.term && this.openedFor !== null && this.openedFor !== id) {
@@ -286,9 +272,7 @@ export class ProcessLogTab implements AfterViewInit, OnDestroy {
       if (this.terminated || id !== this.processId()) {
         return;
       }
-      // No snapshot (older engine / log gone): fall back to what streamed in.
       this.error.set(err instanceof Error ? err.message : String(err));
-      // The buffer already holds the chunks queued in `pending`.
       this.pending = [];
       this.write(this.store.output(id)());
     } finally {

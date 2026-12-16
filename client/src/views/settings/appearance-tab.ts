@@ -1,13 +1,3 @@
-/**
- * Appearance tab (WP-SETTINGS / F2-28): runtime-path inputs in a 2-column
- * grid, the F6-1 "Expand tool calls by default" toggle (`ui-prefs.store.ts`),
- * plus the custom CSS editor and the Docker probe that already lived under
- * "Others".
- *
- * F7-2: the Comfortable/Compact density control that used to live here was
- * removed - compact spacing is now the app's only layout, so there is
- * nothing left to choose (see `ui-prefs.store.ts` and `styles.css`).
- */
 
 import { Component, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -31,7 +21,6 @@ export class AppearanceTab {
   readonly store = inject(SettingsStore);
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /** F6-1: tool calls in the transcript start expanded. */
   readonly expandToolCalls = this.prefs.expandToolCallsByDefault;
 
   readonly runtimes: RuntimeField[] = ['python', 'python3', 'node', 'php', 'docker', 'git'];

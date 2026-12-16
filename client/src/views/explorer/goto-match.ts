@@ -1,28 +1,12 @@
-/**
- * IntelliJ-style fuzzy matching for the Explorer "Go to" dialog
- * (Ctrl/Cmd+Shift+N files, Ctrl/Cmd+N classes, Ctrl/Cmd+Alt+Shift+N symbols).
- *
- * - Pattern characters must appear in order (case-insensitive); word starts
- *   (`FindInFiles` -> `fif`, `find-in-files.ts` -> `fif`), consecutive runs
- *   and prefixes score higher, gaps cost a little.
- * - Spaces and `*` are wildcards (just dropped: the match is already a
- *   subsequence).
- * - `dir/name` patterns: the part after the last `/` must match the file
- *   name, the part before it the directory path.
- * - A trailing `:line[:column]` (or any other line syntax from
- *   `core/line-ref.ts`) is split off and returned separately.
- */
 
 import { splitLineRef } from '../../core/line-ref';
 
 export interface FuzzyMatch {
   score: number;
-  /** Matched character positions in the target (for highlighting). */
   indices: number[];
 }
 
 export interface GotoQuery {
-  /** Pattern without wildcards / line suffix. */
   pattern: string;
   line?: number;
   column?: number;
@@ -31,9 +15,7 @@ export interface GotoQuery {
 export interface FileMatch {
   path: string;
   score: number;
-  /** Matched positions inside the file name. */
   nameIndices: number[];
-  /** Matched positions inside the directory part. */
   dirIndices: number[];
 }
 
@@ -44,15 +26,8 @@ const BONUS_CASE = 1;
 const GAP = 1;
 const LEADING_GAP_MAX = 6;
 
-/**
- * Split a Go to File query into the pattern and the location. Every line
- * syntax `core/line-ref.ts` knows works: `foo.ts:12:3`, `Foo.cs(12,3)`,
- * `foo.py#L12`, `foo.rs line 12`, `foo.php on line 12`, `foo.rs linia 12`...
- * so a location copied from a compiler, a stack trace or a chat answer can be
- * pasted as is.
- */
+/** Split a Go to File query into the pattern and the location. Every line */
 export function parseGotoQuery(raw: string): GotoQuery {
-  // A bare `:12` (no file yet) keeps the recent-files list, now at line 12.
   const bare = /^\s*:(\d+)(?::(\d+))?\s*$/.exec(raw);
   if (bare) {
     return {
@@ -74,17 +49,13 @@ function isBoundary(target: string, j: number): boolean {
   if (/[/\\._\-\s$:]/.test(prev)) {
     return true;
   }
-  // camelCase hump / letter -> digit
   if (cur >= 'A' && cur <= 'Z' && !(prev >= 'A' && prev <= 'Z')) {
     return true;
   }
   return /\d/.test(cur) && !/\d/.test(prev);
 }
 
-/**
- * Best-scoring subsequence alignment of `pattern` inside `target` (DP,
- * O(pattern × target)), or `null` when `pattern` is not a subsequence.
- */
+/** Best-scoring subsequence alignment of `pattern` inside `target` (DP, */
 export function fuzzyMatch(pattern: string, target: string): FuzzyMatch | null {
   const m = pattern.length;
   const n = target.length;
@@ -96,7 +67,6 @@ export function fuzzyMatch(pattern: string, target: string): FuzzyMatch | null {
   }
   const p = pattern.toLowerCase();
   const t = target.toLowerCase();
-  // Cheap subsequence check first - most candidates fail here.
   for (let i = 0, j = 0; i < m; j++) {
     if (j >= n) {
       return null;
@@ -113,8 +83,6 @@ export function fuzzyMatch(pattern: string, target: string): FuzzyMatch | null {
     let gapFrom = -1;
     for (let j = 0; j < n; j++) {
       if (i > 0 && j >= 1) {
-        // `gap` = best previous-row cell at k <= j-2, penalised by distance.
-        // Before using it at j, fold in k = j-2.
         if (j >= 2) {
           const cand = score[(i - 1) * n + (j - 2)] - GAP;
           if (cand > gap - GAP) {
@@ -151,7 +119,7 @@ export function fuzzyMatch(pattern: string, target: string): FuzzyMatch | null {
         bonus += BONUS_BOUNDARY;
       }
       if (pattern[i] === target[j] && pattern[i] !== p[i]) {
-        bonus += BONUS_CASE; // an uppercase pattern char hit an uppercase hump
+        bonus += BONUS_CASE;
       }
       score[i * n + j] = base + bonus;
       parent[i * n + j] = from;
@@ -226,7 +194,6 @@ export function matchFile(pattern: string, path: string): FileMatch | null {
       dirIndices: [],
     };
   }
-  // Fallback: the pattern spans directory + name (`explorerhtml`).
   if (pattern.length < 3) {
     return null;
   }
@@ -243,11 +210,6 @@ export function matchFile(pattern: string, path: string): FileMatch | null {
   };
 }
 
-/**
- * Each `/`-separated piece of `pattern` must match inside one directory
- * segment of `dir`, in order (segments may be skipped): `vi/expl` matches
- * `client/src/views/explorer`, `core` does not match `client/src/views`.
- */
 function matchDirSegments(pattern: string, dir: string): FuzzyMatch | null {
   const pieces = pattern.split('/').filter((p) => p.length > 0);
   const segs = dir.split('/');

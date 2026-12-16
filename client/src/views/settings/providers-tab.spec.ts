@@ -1,14 +1,3 @@
-/**
- * Providers tab specs.
- *
- * F3-4: "Test connection" must only exercise the connection - it must not
- *       persist an unconfirmed draft of the form.
- * F3-5: the `kind` select must be disabled for built-in providers and only
- *       editable for genuinely custom ones.
- * CLI:  a `kind: "cli"` provider is keyless and endpoint-less, so neither the
- *       API-key nor the base-URL input may render; the "CLI agents" card lists
- *       one row per backend the engine reports.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -22,8 +11,8 @@ import { SettingsStore } from './settings.store';
 function configResponse(): ConfigResponse {
   return {
     config: {
-      model: 'zai/glm-4.6',
-      provider: 'zai',
+      model: 'opencode/glm-4.6',
+      provider: 'opencode',
       max_tokens: 4096,
       models: {},
       permission: {},
@@ -126,7 +115,6 @@ describe('ProvidersTab', () => {
     spyOn(engine, 'probeCliBackend').and.returnValue(Promise.resolve(probeResult({})));
     spyOn(engine, 'deployCliBackend').and.returnValue(Promise.resolve(deployResult({})));
 
-    // The catalog is fetched over HTTP; the static built-in list is enough here.
     const catalog = TestBed.inject(ProviderCatalog);
     spyOn(catalog, 'load').and.returnValue(Promise.resolve());
 
@@ -137,7 +125,6 @@ describe('ProvidersTab', () => {
   });
 
   it('F3-4: "Test connection" does not save the config', async () => {
-    // A pending edit that must NOT reach the engine while only testing.
     component.store.updateProvider('openai', { endpoint: 'https://draft.example/v1' });
     component.store.setKeyDraft('openai', 'sk-typed-but-not-saved');
 
@@ -146,14 +133,12 @@ describe('ProvidersTab', () => {
     expect(engine.listModels).toHaveBeenCalled();
     expect(engine.putConfig).not.toHaveBeenCalled();
     expect(component.store.checkedModels()['openai']).toEqual(['gpt-4o', 'gpt-4o-mini']);
-    // The user is told that the test ran against the saved configuration.
     expect(component.dirty()).toBeTrue();
   });
 
   it('F3-4: saving providers is what writes the config', async () => {
     await component.store.saveProviders();
     expect(engine.putConfig).toHaveBeenCalled();
-    // Providers are global-only: always written to the global scope.
     const opts = (engine.putConfig as jasmine.Spy).calls.mostRecent().args[2];
     expect(opts).toEqual({ scope: 'global' });
   });
@@ -227,10 +212,8 @@ describe('ProvidersTab', () => {
     const host = fixture.nativeElement as HTMLElement;
     expect(host.querySelector('input[data-testid="provider-api-key"]')).toBeNull();
     expect(host.querySelector('input[data-testid="provider-endpoint"]')).toBeNull();
-    // The CLI-specific extra fields take their place.
     expect(host.querySelector('input[data-testid="cli-extra-command"]')).not.toBeNull();
     expect(host.querySelector('input[data-testid="cli-extra-allow-write"]')).not.toBeNull();
-    // Writing through the CLI is opt-in, so the warning is always visible.
     expect(host.textContent).toContain(component.t('settings.cliAllowWriteWarning'));
   });
 
@@ -242,13 +225,11 @@ describe('ProvidersTab', () => {
     expect(host.querySelectorAll('.cli-row').length).toBe(2);
     expect(host.querySelector('[data-testid="cli-backend-test-claude"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="cli-backend-add-claude"]')).not.toBeNull();
-    // An unavailable backend says so instead of printing a missing binary.
     expect(host.textContent).toContain(component.t('settings.cliNotInstalled'));
   });
 
   it('"Add as provider" writes a keyless cli entry through the config PUT', async () => {
     await fixture.whenStable();
-    // Start from a config without the CLI provider so the entry is created here.
     component.store.removeProvider('claude-cli');
     await component.addCliProvider(component.backends()[0]);
 
@@ -267,8 +248,6 @@ describe('ProvidersTab', () => {
       timeout_secs: 900,
     });
 
-    // The new provider is keyless by construction, so no key field appears.
-    // putConfig triggers a reload from the (static) mock, so re-select it.
     component.store.addProvider({
       name: 'claude-cli',
       kind: 'cli',
@@ -373,7 +352,6 @@ describe('ProvidersTab', () => {
       const eng = engine as unknown as Record<string, jasmine.Spy>;
       expect(eng['authorizeCopilot']).toHaveBeenCalled();
       expect(component.copilotAuth()?.mode).toBe('paste');
-      // Paste mode does not poll: it waits for the user's submit.
       expect(component.copilotPolling()).toBeFalse();
 
       component.pastedCode.set('the-code');

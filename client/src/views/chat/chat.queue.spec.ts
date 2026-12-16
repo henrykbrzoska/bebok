@@ -2,8 +2,6 @@ import { QueuedPrompt, queuePrompt, queuedPromptBody } from './chat';
 
 describe('queuedPromptBody', () => {
   it('keeps the model selected when the message was queued', () => {
-    // The controls can change while an earlier turn runs. The queued request
-    // must still use the model that was selected before Send was pressed.
     const queued = queuePrompt(
       'Build the Studio Board',
       [],

@@ -1,9 +1,3 @@
-/**
- * Pure helpers for the Explorer editor's completion popup: identifier prefix at the caret, member
- * triggers, byte offset for `POST /fs/complete`, Lapce-style fuzzy ranking
- * between requests, popup placement and caret measurement in the
- * transparent `<textarea>`.
- */
 
 import type { FsCompleteItem } from '../../core/engine.dtos';
 
@@ -29,13 +23,7 @@ export function utf8Offset(text: string, index: number): number {
   return new TextEncoder().encode(text.slice(0, Math.max(0, index))).length;
 }
 
-/**
- * Can an answer requested for `(reqText, reqCaret)` still be shown now that
- * the buffer is `(curText, curCaret)`? Yes when the caret is still in the
- * same word: same word start and unchanged text before it (typing or
- * Backspace inside the word). Returns the current prefix to re-rank the
- * answer with, or `null` when the answer is stale.
- */
+/** Can an answer requested for `(reqText, reqCaret)` still be shown now that */
 export function reusablePrefix(
   reqText: string,
   reqCaret: number,
@@ -59,8 +47,7 @@ export function isPhpPath(path: string | null | undefined): boolean {
   return !!path && /\.php$/i.test(path);
 }
 
-/** Member access operator right before `start` (`.`, `->`, `::`), as in the
- *  engine's `member_trigger`: opens the popup with an empty prefix. */
+/** Member access operator right before `start` (`.`, `->`, `::`), as in the */
 export function memberTriggerAt(text: string, start: number): '.' | '->' | '::' | null {
   const head = text.slice(0, Math.max(0, start));
   if (head.endsWith('->')) return '->';
@@ -81,19 +68,13 @@ function isBoundary(prev: string, cur: string): boolean {
   return (lower(prev) && upper(cur)) || (/\p{L}/u.test(prev) && /\p{N}/u.test(cur));
 }
 
-/** Fuzzy match result: score (higher is better) and matched UTF-16 indices
- *  into the original label. */
+/** Fuzzy match result: score (higher is better) and matched UTF-16 indices */
 export interface FuzzyMatch {
   score: number;
   indices: number[];
 }
 
-/**
- * Lapce / fzf style subsequence match of `query` against `label`: the start,
- * word boundaries (`snake_case`, `camelCase`) and runs score more, gaps cost.
- * Same weights as the engine's `fuzzy_score`. A leading `$` is ignored on both
- * sides (PHP variables). `null` when `query` is not a subsequence.
- */
+/** Lapce / fzf style subsequence match of `query` against `label`: the start, */
 export function fuzzyMatch(query: string, label: string): FuzzyMatch | null {
   const q = Array.from(query.replace(/^\$/, '').toLowerCase());
   const shift = label.startsWith('$') ? 1 : 0;
@@ -104,7 +85,6 @@ export function fuzzyMatch(query: string, label: string): FuzzyMatch | null {
   if (n > m) return null;
   const lower = chars.map((c) => c.toLowerCase());
   const bonus = (j: number) => (j === 0 ? 10 : isBoundary(chars[j - 1], chars[j]) ? 8 : 0);
-  // dp[i][j]: best score with query[i] matched at label[j]; from[i][j]: previous j.
   const dp: (number | null)[][] = [];
   const from: number[][] = [];
   dp.push(lower.map((c, j) => (c === q[0] ? 16 + bonus(j) - Math.min(j, 5) : null)));
@@ -141,7 +121,6 @@ export function fuzzyMatch(query: string, label: string): FuzzyMatch | null {
     points.unshift(j);
     j = from[i][j];
   }
-  // Code point positions -> UTF-16 indices in the original label.
   const offsets: number[] = [];
   let acc = shift;
   for (const c of chars) {
@@ -158,8 +137,7 @@ export interface RankedCompleteItem extends FsCompleteItem {
 
 const SOURCE_RANK: Record<string, number> = { local: 0, file: 1, project: 2, keyword: 3 };
 
-/** Fuzzy-filter and rank items for `prefix`: score, then source (local first),
- *  then shorter labels. Used to narrow the open list while typing. */
+/** Fuzzy-filter and rank items for `prefix`: score, then source (local first), */
 export function rankCompletions(items: FsCompleteItem[], prefix: string): RankedCompleteItem[] {
   const out: { score: number; item: RankedCompleteItem }[] = [];
   for (const item of items) {
@@ -237,12 +215,7 @@ const MIRROR_PROPS = [
   'borderLeftWidth',
 ] as const;
 
-/**
- * Measure where the caret at `offset` (UTF-16 index) is drawn. A hidden
- * mirror `<div>` with the textarea's typography holds the text before the
- * caret, and a marker span reports its offset. Scroll is subtracted so the
- * result is relative to the visible area.
- */
+/** Measure where the caret at `offset` (UTF-16 index) is drawn. A hidden */
 export function caretBox(area: HTMLTextAreaElement, offset: number): CaretBox {
   const style = getComputedStyle(area);
   const mirror = document.createElement('div');
@@ -267,8 +240,7 @@ export function caretBox(area: HTMLTextAreaElement, offset: number): CaretBox {
   return { top, left, lineHeight };
 }
 
-/** Popup placement inside the editor box: below the caret, or above it when
- *  there is no room, clamped horizontally to the box. */
+/** Popup placement inside the editor box: below the caret, or above it when */
 export function popupPlacement(
   caret: CaretBox,
   box: { width: number; height: number },

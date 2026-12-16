@@ -1,15 +1,3 @@
-/**
- * "Xdebug" card, shown in Settings -> General (project scope).
- *
- * Edits the project's `xdebug` config section: master toggle, DBGp listener
- * (port, bind address), IDE key filter, break at first line, and the server
- * list. A server maps server paths to project paths (`/var/www/html` -> `.`
- * for ddev / Docker) and may carry an SSH reverse tunnel for a remote host
- * (`ssh -N -R <remote_port>:127.0.0.1:<port> user@host`). Saving writes the
- * whole section with `PUT /config` (`{ xdebug: {...} }`); the engine reloads
- * the instance, (un)registers the `xdebug_*` agent tools and restarts the
- * listener when the port, bind address or tunnels changed.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -32,7 +20,6 @@ import { XdebugStore } from '../../core/xdebug.store';
 import { I18nService } from '../../i18n/i18n.service';
 import { SettingsStore } from './settings.store';
 
-/** Editable form shape: every field present, tunnel args as one string. */
 interface TunnelForm {
   enabled: boolean;
   target: string;
@@ -64,10 +51,6 @@ interface XdebugForm {
 
 const DEFAULT_PORT = 9003;
 
-/**
- * `autoEnabled`: what the engine runs with when `enabled` is not set (on for
- * PHP / ddev projects), so the checkbox shows the effective state.
- */
 function toForm(raw: XdebugConfigDto | boolean | undefined | null, autoEnabled = false): XdebugForm {
   const c: XdebugConfigDto = typeof raw === 'boolean' ? { enabled: raw } : (raw ?? {});
   return {
@@ -149,7 +132,6 @@ export class XdebugCard {
   private readonly xdebug = inject(XdebugStore);
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /** Servers the engine adds by itself (ddev detected). */
   readonly autoServers = computed(
     () => this.xdebug.status()?.servers.filter((s) => s.auto) ?? [],
   );
@@ -177,14 +159,10 @@ export class XdebugCard {
     });
   }
 
-  // -- top-level fields ---------------------------------------------------------
-
   set<K extends keyof XdebugForm>(key: K, value: XdebugForm[K]): void {
     this.form.update((f) => ({ ...f, [key]: value }));
     this.saved.set(false);
   }
-
-  // -- servers ------------------------------------------------------------------
 
   addServer(): void {
     this.form.update((f) => ({
@@ -251,8 +229,6 @@ export class XdebugCard {
     this.setServer(i, { tunnel: { ...s.tunnel, ...patch } });
   }
 
-  // -- save ---------------------------------------------------------------------
-
   reset(): void {
     this.form.set(toForm(JSON.parse(this.loaded()) as XdebugConfigDto));
   }
@@ -275,8 +251,6 @@ export class XdebugCard {
       this.saving.set(false);
     }
   }
-
-  // -- template helpers -----------------------------------------------------------
 
   str(event: Event): string {
     return (event.target as HTMLInputElement).value;

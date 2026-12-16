@@ -1,8 +1,3 @@
-/**
- * WP-BROWSER2 (F7-6): the browser viewer window mirrors the agent's browser
- * from `browser.frame` events / `GET /browser/frame` and drives it through
- * `POST /browser/{action}`.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -57,17 +52,13 @@ function frameEvent(seq: number, over: Partial<BrowserFrame> = {}): EngineEvent 
 
 describe('BrowserView helpers (F7-6)', () => {
   it('maps clicks on a letterboxed image back to page pixels', () => {
-    // 1280x800 page drawn into a 640x480 box: scale 0.5, drawn 640x400,
-    // centred vertically (40px bars top and bottom).
     const box = { width: 640, height: 480 };
     const natural = { width: 1280, height: 800 };
     expect(clickToPage(box, natural, { x: 0, y: 40 })).toEqual({ x: 0, y: 0 });
     expect(clickToPage(box, natural, { x: 320, y: 240 })).toEqual({ x: 640, y: 400 });
     expect(clickToPage(box, natural, { x: 640, y: 440 })).toEqual({ x: 1280, y: 800 });
-    // Letterbox margins are not clicks on the page.
     expect(clickToPage(box, natural, { x: 100, y: 10 })).toBeNull();
     expect(clickToPage(box, natural, { x: 100, y: 470 })).toBeNull();
-    // Degenerate sizes never divide by zero.
     expect(clickToPage({ width: 0, height: 0 }, natural, { x: 1, y: 1 })).toBeNull();
     expect(clickToPage(box, { width: 0, height: 0 }, { x: 1, y: 1 })).toBeNull();
   });
@@ -110,7 +101,6 @@ describe('BrowserView (F7-6)', () => {
         .createSpy('browserAction')
         .and.returnValue(Promise.resolve({ sessionID: SID, ok: true, url: 'https://x/' })),
       isTauri: jasmine.createSpy('isTauri').and.returnValue(false),
-      // No engine token in the spec: outbound links pass through unchanged.
       withEngineToken: (url: string) => url,
     };
     events = {
@@ -193,9 +183,7 @@ describe('BrowserView (F7-6)', () => {
     await init();
     expect(el().querySelector('[data-testid="bv-empty"]')).not.toBeNull();
     expect(el().querySelector('[data-testid="bv-error"]')).toBeNull();
-    // Navigation is still possible (it opens the browser).
     expect(el().querySelector<HTMLButtonElement>('[data-testid="bv-go"]')!.disabled).toBeFalse();
-    // Page-dependent controls are not.
     expect(el().querySelector<HTMLButtonElement>('[data-testid="bv-back"]')!.disabled).toBeTrue();
   });
 
@@ -211,10 +199,8 @@ describe('BrowserView (F7-6)', () => {
     expect(el().querySelector<HTMLInputElement>('[data-testid="bv-url"]')!.value).toBe(
       'https://example.com/2',
     );
-    // An older frame arriving late is dropped.
     listener!(frameEvent(3, { data: 'OLD=' }));
     expect(component.frame()!.data).toBe('NEW=');
-    // Other sessions are ignored.
     listener!({ ...frameEvent(9, { data: 'OTHER=' }), sessionID: 'other' });
     expect(component.frame()!.data).toBe('NEW=');
   });
@@ -246,7 +232,6 @@ describe('BrowserView (F7-6)', () => {
     expect(engine.browserAction).toHaveBeenCalledWith(SID, 'navigate', {
       url: 'https://example.org',
     });
-    // A frame is fetched after every action (in case nobody streamed).
     expect(engine.browserFrame.calls.count()).toBeGreaterThan(1);
   });
 
@@ -337,8 +322,6 @@ describe('BrowserView (F7-6)', () => {
       y: 20,
       toJSON: () => ({}),
     } as DOMRect);
-    // A HiDPI capture is bigger than the CSS viewport the frame reports:
-    // the click must land in CSS pixels (1280x800), not image pixels.
     spyOnProperty(img, 'naturalWidth').and.returnValue(1920);
     spyOnProperty(img, 'naturalHeight').and.returnValue(1200);
     component.onFrameClick({ clientX: 10 + 320, clientY: 20 + 200 } as MouseEvent);
@@ -350,7 +333,6 @@ describe('BrowserView (F7-6)', () => {
     setup();
     await init();
     engine.browserState.and.returnValue(Promise.resolve(state({ open: false, headed: null })));
-    // After `close` the engine has no page: `GET /browser/frame` is a 404.
     engine.browserFrame.and.returnValue(
       Promise.reject(new Error('engine GET /session/s1/browser/frame -> 404: no page')),
     );

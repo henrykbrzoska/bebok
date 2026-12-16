@@ -1,4 +1,3 @@
-/* Providers tab (F2-23). */
 
 .row-status {
   flex: none;
@@ -59,9 +58,6 @@
   max-width: 220px;
 }
 
-/* --- CLI agents card ---------------------------------------------------- */
-
-/* The card sits below the provider split, so it needs its own top gap. */
 .cli-card {
   margin-top: var(--space-14);
 }
@@ -100,7 +96,6 @@
   flex: none;
 }
 
-/* Probe output spans the full row below the label and buttons. */
 .cli-probe,
 .cli-env {
   flex-basis: 100%;
@@ -142,14 +137,12 @@
   margin: 0;
 }
 
-/* Checkbox row in the CLI provider editor (allow_write). */
 .checkbox-field {
   flex-direction: row;
   align-items: center;
   gap: var(--space-8);
 }
 
-/* Managed CLI profile preview (read-only). */
 .cli-profile {
   display: flex;
   flex-direction: column;
@@ -171,7 +164,6 @@
   margin-top: var(--space-4);
 }
 
-/* GitHub Device Flow: the user code is the thing to read off and type. */
 .copilot-device {
   display: flex;
   flex-direction: column;
@@ -190,4 +182,11 @@
   font-weight: 600;
   letter-spacing: 0.15em;
   color: var(--code-text-strong);
+}
+
+.template-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+  margin-bottom: var(--space-12);
 }

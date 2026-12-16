@@ -1,11 +1,3 @@
-/**
- * The "Delegation" block of Settings -> Agents.
- *
- * A single numeric field: `delegation.max_concurrent` (1-16, default 3).
- * Saved as a `PUT /config` delta `{ delegation: { max_concurrent } }` like
- * every other Settings block. On save, legacy `mode` / `model_policy` keys
- * are dropped from the project layer so stale policy cannot linger.
- */
 
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -85,18 +77,14 @@ export class DelegationBlock {
 
   readonly maxLimit = MAX_CONCURRENT_LIMIT;
 
-  /** Effective (resolved) value from `GET /config`. */
   readonly effective = computed<number>(() => {
     const raw = this.store.config()?.config.delegation?.max_concurrent;
     return typeof raw === 'number' && raw > 0 ? raw : DEFAULT_MAX_CONCURRENT;
   });
 
-  /** Draft of the numeric field (committed on blur / Enter). */
   readonly maxDraft = signal<number>(DEFAULT_MAX_CONCURRENT);
 
   constructor() {
-    // Keep the draft in sync with the loaded value (a reload after save must
-    // not leave a stale number in the box).
     effect(() => {
       this.maxDraft.set(this.effective());
     });
@@ -120,8 +108,6 @@ export class DelegationBlock {
     this.store.error.set(null);
     this.store.saved.set(null);
     try {
-      // Drop legacy policy keys (`mode`, `model_policy`, `model`) from the
-      // project layer so a stale policy cannot shadow the new value.
       let parsed: Record<string, unknown> | null = null;
       try {
         parsed = JSON.parse(this.store.rawProjectText()) as Record<string, unknown>;

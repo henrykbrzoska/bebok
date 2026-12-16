@@ -1,15 +1,3 @@
-/**
- * "Go to" dialog (Explorer) - IntelliJ-style navigation popup.
- *
- * - Ctrl/Cmd+Shift+N - Files (fuzzy over every project file, `GET /fs/files`,
- *   `dir/name` and `name:line[:col]` patterns),
- * - Ctrl/Cmd+N        - Classes (types from the engine symbol cache),
- * - Ctrl/Cmd+Alt+Shift+N - Symbols (every definition),
- * - Shift, Shift      - All (grouped: classes, files, symbols).
- *
- * Tab / Shift+Tab cycles the tabs, Up/Down/PgUp/PgDn move, Enter opens,
- * Esc closes. An empty query lists the recently opened files.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -53,10 +41,8 @@ type Run = { text: string; hit: boolean };
 
 export interface GotoRow {
   kind: 'file' | 'symbol';
-  /** Group header shown above this row (All tab). */
   group?: string;
   label: Run[];
-  /** Directory / location shown dimmed after the label. */
   detail: Run[];
   badge: string;
   target: GotoTarget;
@@ -66,7 +52,6 @@ const DEBOUNCE_MS = 120;
 const FILE_LIMIT = 200;
 const SYMBOL_LIMIT = 200;
 const ALL_LIMITS = { classes: 8, files: 15, symbols: 8 };
-/** Reopening within this window reuses the file list (instant popup). */
 const FILES_TTL_MS = 30_000;
 
 const filesCache = new Map<string, { at: number; files: string[] }>();
@@ -100,7 +85,6 @@ export class GotoDialogComponent {
   readonly directory = input.required<string>();
   readonly initialTab = input<GotoTab>('files');
   readonly initialQuery = input('');
-  /** Recently opened files, most recent first (shown for an empty query). */
   readonly recent = input<readonly string[]>([]);
 
   readonly opened = output<GotoTarget>();
@@ -115,7 +99,6 @@ export class GotoDialogComponent {
   readonly filesTruncated = signal(false);
   readonly symbols = signal<FsSymbolHit[]>([]);
   readonly symbolsLoading = signal(false);
-  /** Query the current `symbols()` answer belongs to. */
   private symbolsFor = '';
   readonly error = signal<string | null>(null);
 
@@ -288,7 +271,6 @@ export class GotoDialogComponent {
     this.queryInput()?.nativeElement.focus();
   }
 
-  /** Symbols are only fetched for tabs that show them. */
   private queueSymbols(delay = DEBOUNCE_MS): void {
     window.clearTimeout(this.timer);
     if (this.tab() === 'files') {

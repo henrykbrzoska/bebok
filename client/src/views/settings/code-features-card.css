@@ -1,5 +1,3 @@
-/* "Code intelligence" card (Settings -> General): one row per feature,
-   mirroring .plugin-row / .index-row from general-tab.css. */
 
 .feature-row {
   display: flex;

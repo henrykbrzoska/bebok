@@ -1,4 +1,3 @@
-/* Raw JSON tab (F2-29): two columns - easy tree left, raw text right. */
 
 :host {
   max-width: 1200px;
@@ -84,8 +83,6 @@
   text-align: right;
 }
 
-/* --- editor: a highlighted <pre> under a transparent <textarea> --------- */
-
 .editor {
   position: relative;
   border: 1px solid var(--border);
@@ -134,7 +131,6 @@
   background: rgba(232, 147, 90, 0.3);
 }
 
-/* token colors */
 .highlight ::ng-deep .jt-key {
   color: var(--accent);
 }
@@ -171,8 +167,6 @@
   background: rgba(224, 182, 74, 0.16);
   border-radius: 3px;
 }
-
-/* --- diagnostics -------------------------------------------------------- */
 
 .diagnostics {
   list-style: none;

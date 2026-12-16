@@ -1,7 +1,3 @@
-/**
- * F9-7: the status part renders a single-line system row whose dot colour
- * follows the kind (started / progress / ended) and the failure words.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -52,7 +48,6 @@ describe('StatusPartComponent (F9-7)', () => {
     expect(row!.getAttribute('data-tone')).toBe('started');
     expect(row!.classList.contains('tone-started')).toBeTrue();
     expect(row!.querySelector('.dot')).not.toBeNull();
-    // No link without a child session id.
     expect(row!.querySelector('a')).toBeNull();
   });
 

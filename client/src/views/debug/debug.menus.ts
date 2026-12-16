@@ -1,10 +1,3 @@
-/**
- * Debug-log and settings context-menu providers (WP-CTXMENU).
- *
- * Debug targets: log rows (`debug.row`) and LLM call cards
- * (`debug.call`). Settings targets: the raw-JSON textarea
- * (`settings.raw`) and permission-rule rows (`settings.rule`).
- */
 
 import type { ContextMenuItem, ContextMenuProvider } from '../../ui/context-menu/context-menu.types';
 

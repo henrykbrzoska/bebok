@@ -1,11 +1,3 @@
-/**
- * Terminal view (M5): a tab bar of engine-owned PTY sessions.
- *
- * Each tab is one `ptyId`. Tabs are created lazily (the "+" button); existing
- * sessions are listed from the engine so a GUI restart can reattach to the same
- * terminals (the PTYs keep running in the engine). Closing a tab only detaches
- * the client - the PTY survives.
- */
 
 import { Component, OnDestroy, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
@@ -29,9 +21,7 @@ import { TerminalTab, type TerminalTabStatus } from './terminal-tab';
 
 /** Registry list poll while the screen is visible (F9-14). */
 export const PROCESS_POLL_MS = 5_000;
-/** Uptime tick. */
 const CLOCK_MS = 1_000;
-
 
 interface TabMeta {
   ptyId: string;
@@ -62,28 +52,17 @@ export class TerminalView implements OnInit, OnDestroy {
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
 
-  /** Shell-style prompt shown in the empty state (`PS <cwd»`). */
   readonly promptPrefix = computed(() => `PS ${this.directory() ?? ''}>`);
 
-  // --- F9-14: background processes ------------------------------------------
-
-  /** Registry rows of the resolved session (running first). */
   readonly processes = this.procs.processes;
-  /** Ticks every second while the screen is alive (uptime labels). */
   readonly now = signal(Date.now());
-  /** Open log tabs (process ids) in the tab strip, after the PTY tabs. */
   readonly logTabs = signal<string[]>([]);
-  /** Active log tab; `activePtyId` is null while one is shown. */
   readonly activeLogId = signal<string | null>(null);
   readonly activeProcess = computed<ProcessInfo | null>(() => {
     const id = this.activeLogId();
     return id ? this.procs.byId(id) : null;
   });
 
-  /**
-   * Session whose registry is listed: the chat's active session when it
-   * belongs to this directory, else the newest root session of the directory.
-   */
   private readonly resolvedSessionId = signal<string | null>(null);
 
   private nextTabNumber = 1;
@@ -98,7 +77,6 @@ export class TerminalView implements OnInit, OnDestroy {
   constructor() {
     this.menus.register(TERMINAL_TAB_PROVIDER);
     this.menus.register(TERMINAL_PROCESS_PROVIDER);
-    // Follow the chat's active session while it matches this directory.
     effect(
       () => {
         const meta = this.session.meta();
@@ -118,7 +96,6 @@ export class TerminalView implements OnInit, OnDestroy {
       },
       { allowSignalWrites: true },
     );
-    // Drawer handoff: a selection made elsewhere opens that log tab here.
     effect(
       () => {
         const selected = this.procs.selected();
@@ -128,8 +105,6 @@ export class TerminalView implements OnInit, OnDestroy {
       },
       { allowSignalWrites: true },
     );
-    // A project switch while Terminal is open reloads the tabs for the new
-    // project (otherwise new terminals spawn in the previous project's dir).
     effect(
       () => {
         const dir = this.project.directory();
@@ -144,7 +119,6 @@ export class TerminalView implements OnInit, OnDestroy {
     );
   }
 
-  /** Status word paired with every tab's colored dot (never color alone). */
   statusLabel(status: TerminalTabStatus): string {
     switch (status) {
       case 'live':
@@ -192,9 +166,6 @@ export class TerminalView implements OnInit, OnDestroy {
     document.removeEventListener('visibilitychange', this.onVisibility);
   }
 
-  // --- F9-14: processes ------------------------------------------------------
-
-  /** Pick the session to list when the chat has none for this directory. */
   private async resolveSession(): Promise<void> {
     if (this.resolvedSessionId()) {
       return;
@@ -213,11 +184,9 @@ export class TerminalView implements OnInit, OnDestroy {
         this.resolvedSessionId.set(newest.id);
       }
     } catch {
-      /* no session list: the processes section stays empty */
     }
   }
 
-  /** Manual refresh button + the 5 s poll. */
   async refreshProcesses(): Promise<void> {
     if (!this.resolvedSessionId()) {
       await this.resolveSession();
@@ -247,7 +216,6 @@ export class TerminalView implements OnInit, OnDestroy {
     return formatUptime(p.started_at, end);
   }
 
-  /** `localhost:4200` from the url, else `:4200` from the port, for the badge. */
   portBadge(p: ProcessInfo): string {
     if (p.url) {
       try {
@@ -259,12 +227,10 @@ export class TerminalView implements OnInit, OnDestroy {
     return p.port ? `:${p.port}` : '';
   }
 
-  /** Tab title for a log tab (the command, ellipsised by CSS). */
   logTabTitle(id: string): string {
     return this.procs.byId(id)?.command ?? this.i18n.t('processes.log');
   }
 
-  /** Row click / drawer handoff: open (or focus) the read-only log tab. */
   openLog(id: string): void {
     if (!this.logTabs().includes(id)) {
       this.logTabs.update((list) => [...list, id]);
@@ -290,7 +256,6 @@ export class TerminalView implements OnInit, OnDestroy {
     this.activePtyId.set(ptys.length > 0 ? ptys[ptys.length - 1].ptyId : null);
   }
 
-  /** Payload for the `terminal.tab` provider (PTY tab strip). */
   tabMenuData(tab: TabMeta): TerminalTabPayload {
     return {
       ptyId: tab.ptyId,
@@ -304,7 +269,6 @@ export class TerminalView implements OnInit, OnDestroy {
     };
   }
 
-  /** Payload for the `terminal.process` provider (registry rows). */
   processMenuData(p: ProcessInfo): TerminalProcessPayload {
     return {
       processId: p.id,
@@ -324,7 +288,6 @@ export class TerminalView implements OnInit, OnDestroy {
     };
   }
 
-  /** List existing terminal sessions from the engine (reattach targets). */
   async refresh(): Promise<void> {
     this.loading.set(true);
     this.error.set(null);
@@ -381,7 +344,6 @@ export class TerminalView implements OnInit, OnDestroy {
         remaining.length > 0 ? remaining[remaining.length - 1].ptyId : null,
       );
     }
-    // Deliberately no kill: the PTY keeps running in the engine.
   }
 
   onStatus(ptyId: string, status: TerminalTabStatus): void {

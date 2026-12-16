@@ -1,10 +1,3 @@
-/**
- * F2-17: the Explorer's lightweight markdown reading view.
- *
- * The handoff asks for bold headings and colored bullet keywords only - these
- * specs pin that shape, plus the fact that no raw HTML ever survives the parse
- * (rows are rendered with plain bindings, never `innerHTML`).
- */
 
 import { toMarkdownRows } from './explorer-markdown';
 

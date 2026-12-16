@@ -55,12 +55,7 @@ import { MessageRowComponent } from './parts/message-row';
 import { ToolRunRowComponent } from './parts/tool-run-row';
 
 const REFRESH_DEBOUNCE_MS = 300;
-/**
- * F6-2: how many of the newest messages the transcript renders initially, and
- * how many more each "Load earlier messages" click reveals. `messages` always
- * holds the full history (index-based SSE patches depend on it); only the
- * rendered slice is windowed.
- */
+/** F6-2: how many of the newest messages the transcript renders initially, and */
 export const MESSAGE_WINDOW = 60;
 const DRAFT_KEY = 'bebok.sessionDrafts';
 const MAX_IMAGES = 5;
@@ -72,11 +67,6 @@ const TEXT_FILE_TYPES = new Set([
   'application/x-yaml', 'application/yaml', 'application/x-sh',
 ]);
 const TEXT_FILE_EXTENSIONS = /\.(txt|md|markdown|json|jsonc|csv|tsv|log|ya?ml|toml|xml|html?|css|scss|js|jsx|ts|tsx|py|rs|go|java|c|cc|cpp|h|hpp|cs|sh|bash|zsh|ps1|sql|ini|conf|env|gitignore)$/i;
-/**
- * Documents sent as bytes and converted to text by the engine. Decided by
- * extension: browsers report '' or odd MIME types for these, and the engine
- * sniffs the payload anyway (the declared type is advisory).
- */
 const DOCUMENT_MEDIA_TYPES: Readonly<Record<string, string>> = {
   pdf: 'application/pdf',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -87,7 +77,6 @@ const DOCUMENT_MEDIA_TYPES: Readonly<Record<string, string>> = {
   epub: 'application/epub+zip',
 };
 
-/** Media type to send for a document attachment, or null when `name` is not one. */
 function documentMediaType(name: string): string | null {
   const dot = name.lastIndexOf('.');
   if (dot < 0) {
@@ -101,28 +90,18 @@ const ACCEPTED_IMAGE_TYPES = new Set([
   'image/webp',
   'image/gif',
 ]);
-/** Longest edge kept when downscaling a staged image. */
 const IMAGE_MAX_EDGE = 2048;
-/** Staged files above this are downscaled/re-encoded before sending (~1 MiB). */
 const IMAGE_DOWNSCALE_THRESHOLD = 1 * 1024 * 1024;
-/** Decoded-byte target after downscaling (~2 MiB); the engine's 5 MiB is the hard cap. */
 const IMAGE_TARGET_BYTES = 2 * 1024 * 1024;
-/** Tallest the auto-growing composer gets before it scrolls (F2-10). */
 const COMPOSER_MAX_HEIGHT = 200;
 let pendingSeq = 0;
 let attachmentSeq = 0;
 
-/**
- * What to do before a prompt/compaction: `compact` (with the cutoff the user
- * saw in the preview), or leave the session as it is (`cancel`) / send without
- * compacting (`send-without`).
- */
 type CompactDecision =
   | { action: 'compact'; cutoff?: number }
   | { action: 'cancel' }
   | { action: 'send-without' };
 
-/** Minimal shape of the (non-standard) Web Speech API we rely on. */
 interface SpeechRecognitionResultLike {
   readonly length: number;
   [index: number]: { transcript: string };
@@ -142,20 +121,17 @@ interface SpeechRecognitionLike {
   stop(): void;
 }
 
-/** `SpeechRecognition` / `webkitSpeechRecognition`, when the host has it. */
 function speechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   const scope = globalThis as unknown as Record<string, unknown>;
   const ctor = scope['SpeechRecognition'] ?? scope['webkitSpeechRecognition'];
   return typeof ctor === 'function' ? (ctor as new () => SpeechRecognitionLike) : null;
 }
 
-/** A user prompt echoed locally while waiting for the engine to reflect it. */
 interface PendingPrompt {
   id: string;
   text: string;
   images?: PromptImage[];
   files?: PromptFile[];
-  /** "sending" until accepted by the engine, then "sent". */
   state: 'sending' | 'sent';
   ts: number;
 }
@@ -165,13 +141,9 @@ export interface QueuedPrompt {
   text: string;
   images: PromptImage[];
   files: PromptFile[];
-  /** Agent selected when this message was queued. */
   agent: string;
-  /** Explicit model selected when this message was queued, if any. */
   model?: string;
-  /** Per-prompt fleet fan-out requested when this message was queued. */
   fleet?: boolean;
-  /** `/btw` side question: delivered into the running turn, never aborts it. */
   btw?: boolean;
 }
 
@@ -215,11 +187,9 @@ export interface StagedAttachment {
   base64: string;
   name: string;
   size: number;
-  /** Present for text-file attachments; images use dataUrl/base64 instead. */
   fileBase64?: string;
 }
 
-/** Per-session drafts persisted to localStorage (survive tab switches). */
 function loadDrafts(): Record<string, string> {
   try {
     const raw = localStorage.getItem(DRAFT_KEY);
@@ -234,7 +204,6 @@ function persistDrafts(drafts: Record<string, string>): void {
   try {
     localStorage.setItem(DRAFT_KEY, JSON.stringify(drafts));
   } catch {
-    /* storage full/unavailable - drafts stay in memory only */
   }
 }
 
@@ -263,7 +232,6 @@ function persistDrafts(drafts: Record<string, string>): void {
 export class ChatView implements OnInit, OnDestroy {
   private readonly engine = inject(EngineClient);
   private readonly toolSafety = inject(ToolSafetyStore);
-  /** WP-DELEGATION: live progress of the children listed in the active-tasks block. */
   readonly liveTasks = inject(TaskProgressStore);
   private readonly events = inject(EventsStore);
   private readonly route = inject(ActivatedRoute);
@@ -277,47 +245,29 @@ export class ChatView implements OnInit, OnDestroy {
 
   readonly t = this.i18n.t.bind(this.i18n);
 
-  /**
-   * Active session id, driven by the route (`/chat/:sessionID`). A signal (not
-   * a snapshot): Angular reuses this component instance when navigating
-   * between tabs (`/chat/A` -> `/chat/B`), so the id must be re-read on every
-   * `paramMap` emission and the whole view reloaded (see `switchSession`).
-   */
   readonly sessionID = signal<string>('');
 
-  /** PR1 host: is the "Share session" dialog open? */
   readonly shareOpen = signal(false);
 
   readonly meta = signal<SessionMeta | null>(null);
   private readonly directory = signal<string | null>(null);
-  /** Public view of the working directory (templates cannot read private fields). */
   readonly workingDirectory = computed(() => this.directory() ?? '');
   readonly messages = signal<Message[]>([]);
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
   readonly running = signal(false);
   readonly sending = signal(false);
-  /** An abort request is waiting for the engine to release the turn slot. */
   readonly aborting = signal(false);
-  /** Force-send is stopping the current turn and dispatching the queue. */
   readonly forceSending = signal(false);
-  /** Injection POSTs in flight (steering a running turn). */
   private readonly injecting = signal(0);
   readonly draft = signal('');
   readonly follow = signal(true);
 
-  /** M6: agent + model switchers (change mid-chat). */
   readonly agents = signal<AgentInfo[]>([]);
   readonly selectedAgent = signal('code');
   readonly availableModels = signal<string[]>([]);
   readonly selectedModel = signal('');
-  /** F9-9: `config.model` (provider-qualified when the engine gives one) as the last fallback. */
   readonly configDefaultModel = signal<string | null>(null);
-  /**
-   * F9-9: the model a prompt will actually run on - the explicit selection,
-   * else the engine's `effective_model` (never "(default)"). Empty when
-   * nothing is known yet, which hides the toolbar badge.
-   */
   readonly effectiveModel = computed(() =>
     resolveEffectiveModel(
       this.selectedModel(),
@@ -327,29 +277,21 @@ export class ChatView implements OnInit, OnDestroy {
     ),
   );
 
-  /** Reasoning/thinking effort for this directory, set in the chat header. */
   readonly thinking = signal('off');
 
-  /** "Run as fleet" per-prompt toggle (fleet-first when available; sticky). */
   readonly runAsFleet = signal(false);
-  /** True when the directory config enables the fleet with at least one member. */
   readonly fleetAvailable = signal(false);
 
-  /** M6: filter the transcript by model (driven from the drawer's Session panel). */
   readonly filterModel = this.sessionStore.filterModel;
 
-  /** F6-3: context meter in the toolbar (`42k / 200k · 21%`), from the store. */
   readonly contextLabel = this.sessionStore.contextLabel;
   readonly contextLevel = this.sessionStore.contextLevel;
   readonly contextFill = computed(() =>
     Math.min(100, Math.max(0, this.sessionStore.contextPercent() ?? 0)),
   );
 
-  /** F6-4: a compaction request is in flight (manual or automatic). */
   readonly compacting = signal(false);
-  /** The compaction confirmation dialog is open (the queue waits for the answer). */
   readonly compactPrompting = signal(false);
-  /** "Compact now" is offered once the engine has enough to summarize. */
   readonly canCompact = computed(
     () =>
       this.sessionStore.canCompact() &&
@@ -359,37 +301,22 @@ export class ChatView implements OnInit, OnDestroy {
       !this.compacting() &&
       !this.compactPrompting(),
   );
-  /** Sessions already offered auto-compaction once (never loop on a stubborn gauge). */
   private readonly autoCompacted = new Set<string>();
 
-  /** Confirmation dialog: previews a compaction, then resolves the user's choice. */
   readonly compactConfirm = viewChild(CompactConfirmDialog);
 
-  /** M6: prompt queue - messages waiting to be sent while a turn runs. */
   readonly queue = signal<QueuedPrompt[]>([]);
 
-  /** Images staged in the composer (previews; sent as raw base64). */
   readonly attachments = signal<StagedAttachment[]>([]);
-  /** Last attachment validation error (shown under the composer). */
   readonly attachError = signal<string | null>(null);
-  /** Staged attachment count (n/MAX_IMAGES shown above the composer). */
   readonly attachCount = computed(() => this.attachments().length);
 
-  /** Optimistic echo of prompts sent this session (shown immediately on the
-   *  board, replaced once the engine reflects the real message). */
   readonly pending = signal<PendingPrompt[]>([]);
 
-  /** Active sub-tasks spawned by the orchestrator (from task.started events). */
   readonly activeTasks = signal<ActiveTask[]>([]);
 
-  /**
-   * Durable map of task name/ID → child session ID, fed by task.started
-   * events. NOT cleared on task.ended/aborted/turn end so that completed
-   * tool-part links remain resolvable.
-   */
   readonly taskLinks = signal<Map<string, string>>(new Map());
 
-  /** Resolve a task name or ID to its child session ID (if known). */
   resolveTaskLink(nameOrId: string): string | null {
     return this.taskLinks().get(nameOrId) ?? null;
   }
@@ -402,34 +329,20 @@ export class ChatView implements OnInit, OnDestroy {
     return this.messages().filter((m) => m.meta?.model === filter);
   });
 
-  /**
-   * F6-2: number of newest (filtered) messages actually rendered. Starts at
-   * `MESSAGE_WINDOW`, grows by `loadEarlier()`, resets on session switch.
-   */
   readonly visibleCount = signal(MESSAGE_WINDOW);
 
-  /** The rendered slice: the last `visibleCount()` of `filteredMessages()`. */
   readonly windowedMessages = computed<Message[]>(() =>
     windowMessages(this.filteredMessages(), this.visibleCount()),
   );
 
-  /** Older messages kept out of the DOM (drives the "Load earlier" control). */
   readonly hiddenCount = computed(() =>
     Math.max(0, this.filteredMessages().length - this.visibleCount()),
   );
 
-  /**
-   * F6-1c: `windowedMessages()` with runs of >= 2 consecutive tool-only
-   * assistant turns folded into one `RunRow` (rendered as `<app-tool-run-row>`
-   * instead of one `<app-message-row>` per turn). Computed from the already
-   * windowed slice, so a run can span - and be split by - the window edge;
-   * that is expected, not a bug (see `groupMessageRuns`).
-   */
   readonly transcriptRows = computed<TranscriptRow[]>(() =>
     groupMessageRuns(this.windowedMessages(), this.questionAnchors()),
   );
 
-  /** Message ids an answered question is anchored after. */
   private readonly questionAnchors = computed(
     () =>
       new Set(
@@ -439,7 +352,6 @@ export class ChatView implements OnInit, OnDestroy {
       ),
   );
 
-  /** Answered questions rendered right after a transcript row (by the row's last message id). */
   readonly questionRecordsByAnchor = computed(() => {
     const out = new Map<string, AnsweredQuestion[]>();
     for (const rec of this.visibleQuestionRecords()) {
@@ -451,19 +363,15 @@ export class ChatView implements OnInit, OnDestroy {
     return out;
   });
 
-  /** Answered questions without an anchor in the transcript: shown at the end. */
   readonly trailingQuestionRecords = computed(() => {
     const ids = new Set(this.filteredMessages().map((m) => m.id));
     return this.visibleQuestionRecords().filter((r) => !r.anchorID || !ids.has(r.anchorID));
   });
 
-  /** Last message id of a transcript row (where anchored question records go). */
   rowLastId(row: TranscriptRow): string {
     return row.kind === 'run' ? row.messages[row.messages.length - 1].id : row.message.id;
   }
 
-  /** Show the "jump to last user message" button when user has scrolled up
-   *  and there is at least one user message in the conversation. */
   readonly showJump = computed<boolean>(() => {
     if (this.follow()) {
       return false;
@@ -472,62 +380,43 @@ export class ChatView implements OnInit, OnDestroy {
   });
 
   readonly scrollArea = viewChild<ElementRef<HTMLElement>>('scroll');
-  /** CDK handle on the same element (`cdkScrollable`) for offset measuring. */
   private readonly scrollable = viewChild(CdkScrollable);
-  /** Inline permission prompt (F2-8) - blocks sending while unresolved. */
   readonly permission = viewChild(PermissionPopup);
 
-  /** True while a permission decision is outstanding (F2-8, bug B15). */
   readonly permissionBlocked = computed(
     () => (this.permission()?.asks().length ?? 0) > 0,
   );
 
-  /** Modal question prompt (client question tool) - blocks sending while open. */
   readonly question = viewChild(QuestionDialog);
 
-  /** True while the agent waits for an answer to a question (same send lock as permissions). */
   readonly questionBlocked = computed(() => this.question()?.blocking() ?? false);
 
-  /** Answered/skipped questions, rendered back into the transcript (in-memory, per page load). */
   readonly questionRecords = signal<AnsweredQuestion[]>([]);
-  /** Records of the session on screen only. */
   readonly visibleQuestionRecords = computed(() =>
     this.questionRecords().filter((record) => record.sessionID === this.sessionID()),
   );
 
-  /** Per-session drafts (sessionID -> text), persisted to localStorage. */
   private readonly drafts: Record<string, string> = loadDrafts();
-  /** Per-session queued prompts + optimistic echoes (survive tab switches). */
   private readonly queuedBySession = new Map<string, QueuedPrompt[]>();
   private readonly pendingBySession = new Map<string, PendingPrompt[]>();
-  /** Attachments restored only when retrying a prompt in a newly forked session. */
   private readonly retryAttachmentsBySession = new Map<string, StagedAttachment[]>();
-  /** Local running flag per session (fallback when activity store missed it). */
   private readonly runningBySession = new Map<string, boolean>();
   private readonly unsubscribeEvents: () => void;
   private refreshTimer: number | undefined;
   private lastReconnectVersion = 0;
   private routeSub: Subscription | null = null;
-  /** Unlisten for the Tauri window `drag-drop` event (desktop shell only). */
   private tauriDropUnlisten: (() => void) | null = null;
-  /** Monotonic load generation: stale fetches from a previous tab never win. */
   private loadSeq = 0;
 
   constructor() {
     this.unsubscribeEvents = this.events.onEvent((ev) => this.handleEvent(ev));
-    // The command palette asks for a compaction of the open session (it has no
-    // access to this view's confirmation dialog, so it dispatches an event).
     window.addEventListener(COMPACT_REQUESTED_EVENT, this.onCompactRequested);
 
-    // Publish the visible session to the shared store so the right drawer's
-    // Session panel derives tokens/cost/files from the same data (F2-12).
     effect(() => this.sessionStore.meta.set(this.meta()));
     effect(() => this.sessionStore.messages.set(this.messages()));
     effect(() => this.sessionStore.running.set(this.running()));
     effect(() => this.sessionStore.awaitingAnswer.set(this.questionBlocked()));
 
-    // Full transcript sync whenever the SSE stream (re)connects: events that
-    // fell into the reconnect gap are recovered from the engine, not guessed.
     effect(() => {
       const version = this.events.reconnectVersion();
       if (version !== this.lastReconnectVersion) {
@@ -536,10 +425,6 @@ export class ChatView implements OnInit, OnDestroy {
       }
     });
 
-    // Follow the stream unless the user scrolled up. `loading` and the
-    // rendered window are read too: the rows only enter the DOM once the
-    // loading placeholder goes away, and the initial scroll-to-bottom must
-    // happen after that, not while the placeholder is still showing (F6-2).
     effect(() => {
       this.messages();
       this.windowedMessages();
@@ -555,9 +440,6 @@ export class ChatView implements OnInit, OnDestroy {
       });
     });
 
-    // Drain the prompt queue once the agent becomes idle. Skipped while a
-    // session is (re)loading so a restored queue is sent with that session's
-    // own agent/model (loaded in loadAll), not the previous tab's.
     effect(() => {
       const running = this.running();
       if (this.loading()) {
@@ -568,9 +450,6 @@ export class ChatView implements OnInit, OnDestroy {
       }
     });
 
-    // Keep the per-session running cache live: the activity store only sees
-    // transitions that arrive as events, while local POST/abort flows set the
-    // signal directly (e.g. 409 race, in-flight prompt before any event).
     effect(() => {
       const id = this.sessionID();
       if (!id) {
@@ -579,8 +458,6 @@ export class ChatView implements OnInit, OnDestroy {
       this.runningBySession.set(id, this.running());
     });
 
-    // Persist the visible tab's queue/pending echoes as they change so a
-    // later switchSession() restores them (switch saves once more, cheap).
     effect(() => {
       const id = this.sessionID();
       if (!id) {
@@ -608,26 +485,12 @@ export class ChatView implements OnInit, OnDestroy {
       }
     }
     this.events.start();
-    // React to tab switches: the router reuses this component for
-    // `/chat/A` -> `/chat/B`, so `ngOnInit` runs once and every later
-    // navigation arrives here as a new `paramMap` emission.
     this.routeSub = this.route.paramMap.subscribe((params) => {
       void this.switchSession(params.get('sessionID') ?? '');
     });
-    // Tauri desktop: the webview does not populate HTML `dataTransfer.files`
-    // for OS-level drops, so listen to the window's native `drag-drop` event
-    // (file paths) and read the files via the fs plugin. One subscription per
-    // component lifetime; the handler no-ops when the drop lands outside the
-    // composer or no session is open.
     void this.listenTauriDrop();
   }
 
-  /**
-   * Subscribe to the Tauri window `drag-drop` event (desktop shell only).
-   * In the Tauri webview an OS file drop never reaches the DOM `drop`
-   * handler with populated `dataTransfer.files`, so dropped files would be
-   * silently ignored without this native listener.
-   */
   private async listenTauriDrop(): Promise<void> {
     if (!this.engine.isTauri()) {
       return;
@@ -644,12 +507,10 @@ export class ChatView implements OnInit, OnDestroy {
         void this.addTauriPaths(event.payload.paths);
       });
     } catch {
-      // Tauri API unavailable (browser mode, tests): HTML handlers cover it.
       this.tauriDropUnlisten = null;
     }
   }
 
-  /** Read OS paths from a Tauri `drag-drop` event into staged attachments. */
   private async addTauriPaths(paths: string[]): Promise<void> {
     try {
       const { readFile, stat } = await import('@tauri-apps/plugin-fs');
@@ -664,7 +525,6 @@ export class ChatView implements OnInit, OnDestroy {
           const name = path.split(/[/\\]/).pop() ?? path;
           files.push(new File([bytes as unknown as BlobPart], name));
         } catch {
-          // Unreadable entry: skip, keep the readable ones.
         }
       }
       if (files.length > 0) {
@@ -675,7 +535,6 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /** Palette "Compact session" → same flow as the toolbar button, for the open session only. */
   private readonly onCompactRequested = (event: Event): void => {
     const sessionID = (event as CustomEvent<{ sessionID?: string }>).detail?.sessionID;
     if (sessionID && sessionID === this.sessionID()) {
@@ -697,12 +556,6 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /**
-   * Switch the visible session (tab click, back/forward, direct link).
-   * Queue/pending/running are per-session: the previous tab's state is saved
-   * and the next tab's state is restored, so queued prompts are never lost.
-   * The previous session keeps running on the engine untouched.
-   */
   private async switchSession(nextID: string): Promise<void> {
     if (!nextID) {
       void this.router.navigate(['/']);
@@ -716,7 +569,6 @@ export class ChatView implements OnInit, OnDestroy {
       window.clearTimeout(this.refreshTimer);
       this.refreshTimer = undefined;
     }
-    // Persist the outgoing tab's queue/pending/running before resetting.
     const prevID = this.sessionID();
     if (prevID) {
       this.queuedBySession.set(prevID, this.queue());
@@ -726,7 +578,6 @@ export class ChatView implements OnInit, OnDestroy {
     this.sessionID.set(nextID);
     this.meta.set(null);
     this.messages.set([]);
-    // Restore this tab's queued prompts + optimistic echoes (not cleared).
     this.pending.set(this.pendingBySession.get(nextID) ?? []);
     this.queue.set(this.queuedBySession.get(nextID) ?? []);
     this.attachments.set(this.retryAttachmentsBySession.get(nextID) ?? []);
@@ -734,9 +585,6 @@ export class ChatView implements OnInit, OnDestroy {
     this.attachError.set(null);
     this.activeTasks.set([]);
     this.error.set(null);
-    // Restore running state: the activity store (SSE `session.updated`) is
-    // authoritative; fall back to the locally cached flag for turns started
-    // here that haven't produced an event yet.
     this.running.set(
       this.activity.isRunning(nextID) || this.runningBySession.get(nextID) === true,
     );
@@ -745,12 +593,9 @@ export class ChatView implements OnInit, OnDestroy {
     this.follow.set(true);
     this.visibleCount.set(MESSAGE_WINDOW);
     await this.loadAll(nextID, seq);
-    // Stale navigation already moved on: leave the new tab alone.
     if (seq !== this.loadSeq || nextID !== this.sessionID()) {
       return;
     }
-    // Re-sync running (events may have arrived during load) and drain any
-    // restored queue now that agent/model for this session are loaded.
     this.running.set(
       this.activity.isRunning(nextID) || this.running(),
     );
@@ -767,38 +612,29 @@ export class ChatView implements OnInit, OnDestroy {
         this.engine.sessionMeta(sessionID),
         this.engine.messages(sessionID),
       ]);
-      // A faster tab switch already moved on: drop this stale response.
       if (seq !== this.loadSeq || sessionID !== this.sessionID()) {
         return;
       }
       this.meta.set(meta);
       this.messages.set(messages);
-      // SSE events are ephemeral. The metadata snapshot restores Abort after
-      // a reload or tab switch while a tool call is still in progress.
       this.running.set(meta.running === true || this.activity.isRunning(sessionID));
       this.directory.set(meta.directory);
       // F7-7: the tool safety map colours historical tool calls' dots.
       void this.toolSafety.ensure(meta.directory);
       this.selectedAgent.set(meta.agent);
       this.selectedModel.set(meta.model ?? '');
-      // Restore this session's draft (per-session input, survives tab switches).
       this.setComposerText(this.drafts[sessionID] ?? '');
-      // `autofocus` only fires on a full page load; after SPA navigation
-      // (start -> chat, tab switch) focus the composer explicitly so
-      // keyboard shortcuts (incl. native Ctrl/Cmd+Z) work right away.
       requestAnimationFrame(() => {
         if (sessionID === this.sessionID()) {
           this.composerInput()?.nativeElement.focus({ preventScroll: true });
         }
       });
-      // Nav tab: open (or refresh the title of) this session's tab.
       if (!this.tabs.get(meta.id)) {
         this.tabs.open(meta.id, meta.title ?? null, meta.alias ?? null);
       } else {
         this.tabs.setTitle(meta.id, meta.title ?? null);
         this.tabs.setAlias(meta.id, meta.alias ?? null);
       }
-      // Load the agent presets + provider model list for the switchers.
       try {
         const [agents, cfg] = await Promise.all([
           this.engine.listAgents(meta.directory),
@@ -816,7 +652,6 @@ export class ChatView implements OnInit, OnDestroy {
         if (!available) {
           this.runAsFleet.set(false);
         } else if (!wasAvailable) {
-          // Fleet just became available: prefer fleet over solo.
           this.runAsFleet.set(true);
         }
         const defaultModel = (cfg.config.model ?? '').trim();
@@ -830,7 +665,6 @@ export class ChatView implements OnInit, OnDestroy {
         const models = selectableModels(cfg.providers);
         this.availableModels.set(models);
       } catch {
-        /* switcher lists are non-critical */
       }
     } catch (err) {
       if (seq !== this.loadSeq || sessionID !== this.sessionID()) {
@@ -838,7 +672,6 @@ export class ChatView implements OnInit, OnDestroy {
       }
       const message = this.describe(err);
       if (message.includes('404')) {
-        // Session is gone (engine restart wiped it / bad link): drop the tab.
         this.tabs.close(sessionID);
         void this.router.navigate(['/']);
         return;
@@ -851,7 +684,6 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /** Drop pending echoes whose text is now reflected by a real message. */
   private reconcilePending(): void {
     const texts = new Set(
       this.messages()
@@ -866,7 +698,6 @@ export class ChatView implements OnInit, OnDestroy {
         if (!texts.has(x.text)) {
           return true;
         }
-        // Keep echoes that carried images until an image part is reflected.
         if (x.images?.length) {
           return !this.messages().some(
             (m) =>
@@ -899,7 +730,6 @@ export class ChatView implements OnInit, OnDestroy {
     }
     try {
       const messages = await this.engine.messages(sessionID);
-      // Tab switched mid-fetch: never paint session A into session B.
       if (sessionID !== this.sessionID()) {
         return;
       }
@@ -913,7 +743,6 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /** Re-read session metadata (usage, context gauge) once a turn settles. */
   private async refreshMeta(): Promise<void> {
     const sessionID = this.sessionID();
     if (!sessionID || this.loading()) {
@@ -925,7 +754,6 @@ export class ChatView implements OnInit, OnDestroy {
         this.meta.set(meta);
       }
     } catch {
-      /* metadata refresh is best-effort; the next load re-reads it */
     }
   }
 
@@ -953,8 +781,6 @@ export class ChatView implements OnInit, OnDestroy {
         break;
       }
       case 'session.updated': {
-        // Bare session updates are metadata changes, not turn transitions.
-        // Only an explicit `running` property may change the live state.
         const running = event.properties?.['running'];
         if (typeof running !== 'boolean') {
           break;
@@ -985,7 +811,6 @@ export class ChatView implements OnInit, OnDestroy {
           if (taskID) {
             this.activeTasks.update((tasks) => [...tasks, task]);
           }
-          // Feed the durable link map (name → childSessionID, taskID → childSessionID).
           if (childSessionID) {
             this.taskLinks.update((m) => {
               const next = new Map(m);
@@ -1026,7 +851,6 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /** Fast path: the event carries the full message snapshot - no refetch. */
   private applyPartEvent(event: EngineEvent): void {
     const props = event.properties;
     if (!props) {
@@ -1058,11 +882,6 @@ export class ChatView implements OnInit, OnDestroy {
     this.follow.set(distance < 90);
   }
 
-  /**
-   * F6-2: reveal the next `MESSAGE_WINDOW` older messages. The viewport is
-   * kept anchored on the row the user was looking at: the newly rendered rows
-   * grow the content above it, so `scrollTop` is advanced by that growth.
-   */
   loadEarlier(): void {
     if (this.hiddenCount() === 0) {
       return;
@@ -1079,7 +898,6 @@ export class ChatView implements OnInit, OnDestroy {
     });
   }
 
-  /** Scroll to the last user message among the rendered (windowed) rows. */
   scrollToLastUser(): void {
     const msgs = this.windowedMessages();
     for (let i = msgs.length - 1; i >= 0; i--) {
@@ -1100,10 +918,7 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /** Answer callback from the question dialog: keep the Q&A in the transcript. */
   onQuestionAnswered(record: AnsweredQuestion): void {
-    // Anchor the record to the turn it was asked in (the last message right
-    // now), so later turns render below it rather than above it.
     const msgs = this.messages();
     const anchorID = record.anchorID ?? msgs[msgs.length - 1]?.id ?? null;
     this.questionRecords.update((list) => [...list, { ...record, anchorID }]);
@@ -1115,17 +930,12 @@ export class ChatView implements OnInit, OnDestroy {
     if ((!text && staged.length === 0) || this.loading()) {
       return;
     }
-    // /btw <prompt> — ask about current task status without interrupting the turn.
-    // When a turn is running, inject as a side question; otherwise send normally
-    // with a status-context prefix so the model answers about the current work.
     const btw = text.startsWith('/btw ');
     if (btw) {
       const btwPrompt = text.slice(5).trim();
       if (!btwPrompt) return;
-      // Build a prompt that asks the model to answer about current status
       text = `[BTW — side question about current task, answer concisely without interrupting main work]: ${btwPrompt}`;
     }
-    // A pending permission prompt blocks turn progress (F2-8); so does an open question.
     if (this.permissionBlocked() || this.questionBlocked()) {
       return;
     }
@@ -1142,14 +952,7 @@ export class ChatView implements OnInit, OnDestroy {
     }));
     this.attachments.set([]);
     this.attachError.set(null);
-    // Per-prompt fleet fan-out: frozen with the message. The toggle stays
-    // sticky (fleet-first when available); only force solo when unavailable.
     const fleet = this.fleetAvailable() && this.runAsFleet();
-    // Always enqueue; sends immediately when idle, otherwise waits for the turn.
-    // Preserve the dispatch settings with the message. A queued prompt may
-    // wait for a running turn, and reading these controls in `drainQueue()`
-    // would otherwise send it using whichever model happens to be selected
-    // later rather than the model the user chose before pressing Send.
     const queued = {
       ...queuePrompt(text, images, this.selectedAgent(), this.selectedModel(), fleet, files),
       ...(btw ? { btw: true } : {}),
@@ -1166,9 +969,6 @@ export class ChatView implements OnInit, OnDestroy {
         ts: Date.now(),
       },
     ]);
-    // Steering: while the model works, offer the message to the engine. A CLI
-    // turn takes it on the spot, a native turn at its next step boundary;
-    // a 409 (turn finishing) keeps it queued for the end of the turn.
     if (this.running()) {
       await this.injectPrompt(queued);
       return;
@@ -1187,7 +987,6 @@ export class ChatView implements OnInit, OnDestroy {
     });
   }
 
-  /** Send the first queued message when the agent is idle. */
   private async drainQueue(): Promise<void> {
     if (
       this.running() ||
@@ -1203,9 +1002,6 @@ export class ChatView implements OnInit, OnDestroy {
     if (!sessionID) {
       return;
     }
-    // F6-4: the meter crossed the auto-compact threshold - ask first (suggest
-    // mode). Accept = compact and carry the queue over to the fork, which
-    // drains it once loaded. Cancel / send-without = send here as usual.
     if (
       this.sessionStore.needsAutoCompact() &&
       this.sessionStore.canCompact() &&
@@ -1229,7 +1025,6 @@ export class ChatView implements OnInit, OnDestroy {
         if (sessionID !== this.sessionID()) {
           return;
         }
-        // Compaction failed: fall through and send anyway (error is shown).
       }
     }
     const head = this.queue()[0];
@@ -1240,15 +1035,12 @@ export class ChatView implements OnInit, OnDestroy {
         sessionID,
         queuedPromptBody(head),
       );
-      // Tab switched while the POST was in flight: leave the new tab alone.
       if (sessionID !== this.sessionID()) {
         return;
       }
       this.markPending(head.text, 'sent');
       this.queue.update((q) => q.slice(1));
       if (result?.status === 'batch') {
-        // Queued into an async Batch job: no turn is running for it, so the
-        // transcript must not be marked running - point the user at the panel.
         this.running.set(false);
         this.toasts.show(this.t('chat.batch.queued'), { kind: 'success' });
         this.shell.revealRightDrawerPanel('batch');
@@ -1261,7 +1053,6 @@ export class ChatView implements OnInit, OnDestroy {
       }
       const message = this.describe(err);
       if (message.includes('409')) {
-        // Already running (rare race): keep it queued, the turn will drain it.
         this.running.set(true);
       } else {
         this.error.set(message);
@@ -1274,11 +1065,6 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /**
-   * Try to hand a queued message to the running turn (text only). Returns
-   * `true` when the engine took it; otherwise it stays queued and drains
-   * when the turn ends.
-   */
   private async injectPrompt(item: QueuedPrompt): Promise<boolean> {
     const sessionID = this.sessionID();
     if (!sessionID || item.images.length || item.files?.length) {
@@ -1294,22 +1080,15 @@ export class ChatView implements OnInit, OnDestroy {
       this.queue.update((q) => q.filter((x) => x !== item));
       return true;
     } catch {
-      // 409 or transport error: the message stays queued and drains normally.
       return false;
     } finally {
       this.injecting.update((n) => Math.max(0, n - 1));
-      // The turn may have ended while the POST was in flight.
       if (sessionID === this.sessionID() && !this.running()) {
         void this.drainQueue();
       }
     }
   }
 
-  /**
-   * Force-send: deliver the queued message now. Text is first steered into
-   * the running turn; only when the engine cannot take it is the turn
-   * aborted — and never for a `/btw` side question.
-   */
   async forceSend(): Promise<void> {
     if (this.queue().length === 0 || this.forceSending() || this.aborting()) {
       return;
@@ -1320,7 +1099,6 @@ export class ChatView implements OnInit, OnDestroy {
       }
       const rest = this.queue();
       if (rest.length === 0 || rest.every((q) => q.btw)) {
-        // Only side questions left: they wait for the turn, work continues.
         return;
       }
     }
@@ -1333,8 +1111,6 @@ export class ChatView implements OnInit, OnDestroy {
         return;
       }
       this.running.set(result.stopped ? false : this.running());
-      // The engine normally waits for the old slot before returning. If a
-      // tool overran its grace period, retry through the short 409 window.
       for (let attempt = 0; result.timedOut && attempt < 12; attempt++) {
         await new Promise((resolve) => setTimeout(resolve, 250));
         if (sessionID !== this.sessionID()) {
@@ -1358,11 +1134,9 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /** Remove a single message from the queue by index. */
   removeFromQueue(index: number): void {
     const removed = this.queue()[index];
     this.queue.update((q) => q.filter((_, i) => i !== index));
-    // Drop the matching optimistic echo as well.
     if (removed) {
       this.pending.update((p) => {
         const at = p.findIndex(
@@ -1376,17 +1150,11 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /** Remove all messages from the queue. */
   clearQueue(): void {
     this.queue.set([]);
     this.pending.update((p) => p.filter((x) => x.state !== 'sending'));
   }
 
-  /**
-   * Retry a user prompt from an independent branch. The original transcript
-   * remains intact, while the branch opens with the prompt's text and images
-   * restored in the composer for editing.
-   */
   async rollbackTo(messageID: string): Promise<void> {
     const index = this.messages().findIndex((m) => m.id === messageID);
     if (index < 0 || this.sending() || this.loading()) {
@@ -1400,8 +1168,6 @@ export class ChatView implements OnInit, OnDestroy {
     }
     this.error.set(null);
     try {
-      // The fork endpoint is inclusive. A first prompt has no prior message,
-      // so start an equivalent empty session instead.
       const created = index === 0
         ? await this.engine.createSession(
             directory,
@@ -1429,7 +1195,6 @@ export class ChatView implements OnInit, OnDestroy {
 
   readonly composerInput = viewChild<ElementRef<HTMLTextAreaElement>>('composerInput');
 
-  /** Save the draft for this session (called on every input change). */
   saveDraft(text: string): void {
     const sessionID = this.sessionID();
     if (!sessionID) {
@@ -1439,12 +1204,6 @@ export class ChatView implements OnInit, OnDestroy {
     persistDrafts(this.drafts);
   }
 
-  /**
-   * Uncontrolled composer input: the textarea owns its value so the browser
-   * keeps its native undo stack (Ctrl/Cmd+Z). The signal only mirrors the
-   * text for send/queue logic — it never writes back into the DOM, so typing
-   * and undo are never clobbered by a re-render.
-   */
   onComposerInput(event: Event, el: HTMLTextAreaElement): void {
     const value = (event.target as HTMLTextAreaElement | null)?.value ?? el.value;
     this.draft.set(value);
@@ -1452,7 +1211,6 @@ export class ChatView implements OnInit, OnDestroy {
     this.autoGrow(el);
   }
 
-  /** Write a value into the composer without breaking the native undo stack. */
   private setComposerText(text: string): void {
     this.draft.set(text);
     this.saveDraft(text);
@@ -1463,7 +1221,6 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /** Persist a thinking change for the session's directory; applies on save. */
   onThinkingChange(value: string): void {
     this.thinking.set(value);
     const dir = this.directory();
@@ -1471,31 +1228,14 @@ export class ChatView implements OnInit, OnDestroy {
       return;
     }
     void this.engine.putConfig(dir, { thinking: value }).catch(() => {
-      /* non-critical: next full reload reads the engine value */
     });
   }
 
-  /**
-   * Agent switched in the chat header. Remember the new agent and clear the
-   * model override so the engine resolves the default model for this agent
-   * type (config.models.<agent> -> preset -> config) on the next prompt.
-   * The agent's display model must NOT be copied into `selectedModel`: that
-   * signal is sent as an explicit override, which would freeze the choice.
-   */
   onAgentChange(value: string): void {
     this.selectedAgent.set(value);
     this.selectedModel.set('');
   }
 
-  /**
-   * "Compact now" (toolbar + palette, F6-4): summarize the older messages into
-   * a fresh forked session and open it. Compaction is fork-based, so the
-   * caller navigates to the new id rather than expecting an in-place change.
-   */
-  /**
-   * PR1 host: open the sharing dialog for the open session (`ShareStore` loads
-   * the invites/guests/tunnel on demand, so nothing is fetched until here).
-   */
   openShare(): void {
     if (!this.sessionID()) {
       return;
@@ -1522,19 +1262,10 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /**
-   * Preview the compaction, then ask the user. Resolves with `compact` (and the
-   * preview's cutoff, so the engine splits exactly where the user saw), or with
-   * `cancel` / `send-without`. When the preview route is unavailable (older
-   * engine) manual mode falls back to a direct compaction, but suggest mode
-   * never compacts silently: it resolves `send-without` so the prompt is sent
-   * as-is instead.
-   */
   private async decideCompaction(
     sessionID: string,
     mode: CompactConfirmMode,
   ): Promise<CompactDecision> {
-    // Set before the preview fetch so a second request cannot start meanwhile.
     this.compactPrompting.set(true);
     try {
       let preview: CompactPreviewResponse;
@@ -1563,7 +1294,6 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /** Run one compaction of `sessionID`; the forked session id, or null on error. */
   private async compactInto(sessionID: string, cutoff?: number): Promise<string | null> {
     this.compacting.set(true);
     this.error.set(null);
@@ -1607,7 +1337,6 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /** Abort a specific orchestrator sub-task (cancels the child + parent turn). */
   async abortTask(taskID: string): Promise<void> {
     const sessionID = this.sessionID();
     this.error.set(null);
@@ -1625,22 +1354,15 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Composer (F2-10): auto-grow textarea + optional dictation.
-  // ---------------------------------------------------------------------------
-
-  /** Grow the textarea with its content, up to `COMPOSER_MAX_HEIGHT`. */
   autoGrow(el: HTMLTextAreaElement): void {
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, COMPOSER_MAX_HEIGHT)}px`;
   }
 
-  /** Speech recognition is a browser extra: absent in most webviews. */
   readonly micSupported = signal(speechRecognitionCtor() !== null);
   readonly dictating = signal(false);
   private recognition: SpeechRecognitionLike | null = null;
 
-  /** Toggle dictation; recognized text is appended to the current draft. */
   toggleDictation(): void {
     if (this.dictating()) {
       this.recognition?.stop();
@@ -1682,30 +1404,22 @@ export class ChatView implements OnInit, OnDestroy {
     return err instanceof Error ? err.message : String(err);
   }
 
-  /** Truncate a queued message for display (keeps first 60 chars). */
   truncateQueueText(text: string): string {
     return text.length > 60 ? text.slice(0, 60) + '\u2026' : text;
   }
 
-  /** Preview data URL for a queued prompt's images. */
   queuedImageUrl(image: PromptImage): string {
     return `data:${image.media_type};base64,${image.data}`;
   }
 
-  /** Preview data URL for an optimistic pending echo's images. */
   pendingImageUrl(image: PromptImage): string {
     return `data:${image.media_type};base64,${image.data}`;
   }
-
-  // ---------------------------------------------------------------------------
-  // Image attachments (composer): file picker + drag&drop + paste.
-  // ---------------------------------------------------------------------------
 
   onFilesPicked(event: Event): void {
     const input = event.target as HTMLInputElement | null;
     if (input?.files) {
       void this.addFiles([...input.files]);
-      // Reset so picking the same file twice still fires `change`.
       input.value = '';
     }
   }
@@ -1726,7 +1440,6 @@ export class ChatView implements OnInit, OnDestroy {
       void this.addFiles(files);
       return;
     }
-    // Folder drop (or files without File entries): read entries via webkitGetAsEntry.
     const entries = [...(dt?.items ?? [])]
       .map((item) => (typeof item.webkitGetAsEntry === 'function' ? item.webkitGetAsEntry() : null))
       .filter((e): e is FileSystemEntry => e !== null && e.isFile);
@@ -1746,7 +1459,6 @@ export class ChatView implements OnInit, OnDestroy {
       void this.addFiles(files);
       return;
     }
-    // Chrome/Electron expose pasted images only via items (files is empty).
     const itemFiles = [...(cd.items ?? [])]
       .filter((item) => item.kind === 'file')
       .map((item) => item.getAsFile())
@@ -1756,19 +1468,9 @@ export class ChatView implements OnInit, OnDestroy {
       void this.addFiles(itemFiles);
       return;
     }
-    // Plain-text paste stays native (keeps the undo stack intact).
-    // Tauri webview fallback: the sync clipboardData is often empty for
-    // images, so try the async Clipboard API (needs clipboard-read
-    // permission / focus; failure simply keeps the native paste).
     void this.pasteFromAsyncClipboard();
   }
 
-  /**
-   * Tauri webview fallback for image paste: `clipboardData` arrives empty,
-   * but `navigator.clipboard.read()` can still see the image. Only stages
-   * files when something readable is found; otherwise leaves the native
-   * (text) paste untouched.
-   */
   private async pasteFromAsyncClipboard(): Promise<void> {
     const clipboard = navigator.clipboard as unknown as {
       read?: () => Promise<Array<{ types: string[]; getType: (t: string) => Promise<Blob> }>>;
@@ -1789,7 +1491,6 @@ export class ChatView implements OnInit, OnDestroy {
             const ext = type.split('/')[1] ?? 'png';
             files.push(new File([blob], `pasted-image.${ext}`, { type }));
           } catch {
-            // Unreadable type: try the next one.
           }
         }
       }
@@ -1797,11 +1498,9 @@ export class ChatView implements OnInit, OnDestroy {
         await this.addFiles(files);
       }
     } catch {
-      // Denied/unsupported: the native paste already handled text.
     }
   }
 
-  /** Read dropped FileSystemFileEntry objects into File attachments. */
   private async addEntryFiles(entries: FileSystemFileEntry[]): Promise<void> {
     const files = await Promise.all(
       entries.map(
@@ -1820,14 +1519,11 @@ export class ChatView implements OnInit, OnDestroy {
     }
   }
 
-  /** Validate and stage image, document (PDF, DOCX, ...) or UTF-8 text-file attachments. */
   async addFiles(files: File[]): Promise<void> {
     for (const file of files) {
       const docType = documentMediaType(file.name);
       const mime = docType ?? ((file.type || '').toLowerCase() || 'application/octet-stream');
       if (file.size === 0) {
-        // Zero-byte File with a name usually means an unsupported drop shape
-        // (e.g. a dropped folder entry); skip silently instead of an error.
         if (!file.name) {
           this.attachError.set(this.t('chat.emptyAttachment'));
         }
@@ -1835,7 +1531,6 @@ export class ChatView implements OnInit, OnDestroy {
       }
       const isImage = !docType && (mime.startsWith('image/') || ACCEPTED_IMAGE_TYPES.has(mime));
       if (!isImage && !docType && !TEXT_FILE_TYPES.has(mime) && !TEXT_FILE_EXTENSIONS.test(file.name)) {
-        // MIME allow-list by prefix: many editors report text/*, extension-less
         // files (LICENSE, Dockerfile) still pass via the text/* prefix.
         if (!mime.startsWith('text/')) {
           this.attachError.set(this.t('chat.unsupportedFileType').replace('{name}', file.name));
@@ -1868,8 +1563,6 @@ export class ChatView implements OnInit, OnDestroy {
           size = prepared.size;
         } else {
           fileData = await readAsDataUrl(file);
-          // Documents are binary: the engine extracts their text, so only
-          // plain-text files must decode as UTF-8 here.
           if (!docType) {
             try {
               const comma = fileData.indexOf(',');
@@ -1917,13 +1610,7 @@ export function windowMessages<T>(messages: readonly T[], count: number): T[] {
   return messages.length > count ? messages.slice(-count) : [...messages];
 }
 
-/**
- * F6-1c: a "tool-only" turn - the unit `groupMessageRuns` merges - is an
- * assistant message with no `text` part: only tool calls/results, and
- * optionally thinking/usage/image parts. A user message, or any assistant
- * message that *does* carry a text part, is never tool-only and always ends
- * a run.
- */
+/** F6-1c: a "tool-only" turn - the unit `groupMessageRuns` merges - is an */
 export function isToolOnlyTurn(message: Message): boolean {
   return message.role === 'assistant' && !message.parts.some((part) => part.type === 'text');
 }
@@ -1934,13 +1621,7 @@ export interface SingleMessageRow {
   message: Message;
 }
 
-/**
- * A run of >= 2 consecutive tool-only turns (F6-1c), rendered as one
- * `<app-tool-run-row>`. `key` is the first message's id: stable for the
- * run's lifetime (it never changes as later turns join the same run), used
- * both as the `@for` track expression and, inside `ToolRunRowComponent`, to
- * decide whether an expand/collapse override still applies.
- */
+/** A run of >= 2 consecutive tool-only turns (F6-1c), rendered as one */
 export interface ToolRunRow {
   kind: 'run';
   key: string;
@@ -1949,13 +1630,7 @@ export interface ToolRunRow {
 
 export type TranscriptRow = SingleMessageRow | ToolRunRow;
 
-/**
- * F6-1c: walk a (already windowed/filtered) message list and fold every run
- * of >= 2 consecutive tool-only assistant turns into one `ToolRunRow`. A
- * lone tool-only turn - one with no tool-only neighbour - stays a
- * `SingleMessageRow`, rendered exactly as before merging existed; so does
- * every user message and every assistant turn that carries a text part.
- */
+/** F6-1c: walk a (already windowed/filtered) message list and fold every run */
 export function groupMessageRuns(
   messages: readonly Message[],
   breakAfter: ReadonlySet<string> = new Set(),
@@ -1975,8 +1650,6 @@ export function groupMessageRuns(
   for (const message of messages) {
     if (isToolOnlyTurn(message)) {
       run.push(message);
-      // An answered question is anchored after this turn: end the run here so
-      // the Q&A record stays in place instead of sliding below later turns.
       if (breakAfter.has(message.id)) flush();
       continue;
     }
@@ -2010,7 +1683,6 @@ export function retryDraft(message: Message): {
   return { text: text?.type === 'text' ? text.text : '', attachments };
 }
 
-/** Read a file as a `data:<mime>;base64,...` URL. */
 function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -2020,14 +1692,12 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
-/** Decoded byte size of a `data:<mime>;base64,<payload>` URL. */
 function dataUrlBytes(dataUrl: string): number {
   const comma = dataUrl.indexOf(',');
   const payload = comma >= 0 ? dataUrl.length - comma - 1 : dataUrl.length;
   return Math.floor((payload * 3) / 4);
 }
 
-/** Detect an image media type from the payload's magic bytes (client-side labelling). */
 function sniffMediaType(base64: string): string | null {
   const head = base64.slice(0, 24);
   if (head.length < 4) return null;
@@ -2049,18 +1719,6 @@ function sniffMediaType(base64: string): string | null {
   return null;
 }
 
-/**
- * Read + normalize a staged image file.
- *
- * Files above ~1 MiB are downscaled to at most `IMAGE_MAX_EDGE` on the longest
- * edge and re-encoded (PNG keeps PNG/alpha, everything else becomes JPEG) with
- * a quality step-down until the payload is near `IMAGE_TARGET_BYTES`. This
- * keeps a large photo from becoming ~6.7 MB of base64 in every request and in
- * the on-disk transcript. The engine's 5 MB / 5-image limits and payload
- * validation remain authoritative.
- *
- * Animated GIFs are passed through untouched (canvas would keep only frame 1).
- */
 async function prepareImage(
   file: File,
   declared: string,
@@ -2093,13 +1751,10 @@ async function prepareImage(
     }
     return { dataUrl, media_type: outType, size: dataUrlBytes(dataUrl) };
   } catch {
-    // Downscaling unavailable (no createImageBitmap/canvas): keep the original
-    // bytes; the engine's size check stays authoritative.
     return { dataUrl: original, media_type: declared, size: file.size };
   }
 }
 
-/** Extract a full message snapshot from event properties. */
 function properties_message(props: Record<string, unknown>): Message | null {
   const raw = props['message'];
   if (raw && typeof raw === 'object') {

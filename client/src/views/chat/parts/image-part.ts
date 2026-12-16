@@ -2,7 +2,6 @@ import { Component, computed, input } from '@angular/core';
 
 import { ImagePart, Part } from '../../../core/engine.dtos';
 
-/** Renders an `image` part as an inline image (base64 data URL). */
 @Component({
   selector: 'app-image-part',
   template: `<img class="msg-image" [src]="dataUrl()" [alt]="name()" />`,

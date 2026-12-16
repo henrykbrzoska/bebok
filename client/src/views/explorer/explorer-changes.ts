@@ -1,7 +1,3 @@
-/**
- * Git gutter helpers: parse unified diff `@@` hunks (unified=0) into
- * per-line change sets for the explorer gutter.
- */
 import type { FileDiffHunk } from '../../core/engine.dtos';
 
 export interface GitLineChanges {
@@ -14,7 +10,6 @@ export function emptyChanges(): GitLineChanges {
   return { added: new Set(), removed: new Set(), modified: new Set() };
 }
 
-/** Normalize one hunk: accept snake_case (engine) and camelCase. */
 function normHunk(h: FileDiffHunk): { oldStart: number; oldLines: number; newStart: number; newLines: number } {
   const pick = (camel?: number, snake?: number): number => camel ?? snake ?? 0;
   return {
@@ -34,7 +29,6 @@ export function hunksToLineChanges(hunks: readonly FileDiffHunk[]): GitLineChang
     const nl = h.newLines;
     const ol = h.oldLines;
     if (nl <= 0) {
-      // Pure deletion: mark the anchor line (previous new line, min 1).
       out.removed.add(Math.max(1, ns));
       continue;
     }

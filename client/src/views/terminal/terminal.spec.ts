@@ -1,7 +1,3 @@
-/**
- * F9-14: the Terminal screen lists the active session's background processes
- * above the PTY tab strip and opens a read-only log tab on a row click.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -146,7 +142,6 @@ describe('TerminalView processes section (F9-14)', () => {
     expect(exited.textContent).toContain('cargo test');
     expect(exited.textContent).toContain('exit code 1');
     expect(exited.querySelector('.dot')!.classList).toContain('tone-failed');
-    // The processes section sits above the PTY tab strip.
     const section = el().querySelector('[data-testid="processes"]')!;
     const strip = el().querySelector('.tab-strip')!;
     expect(section.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -201,7 +196,6 @@ describe('TerminalView processes section (F9-14)', () => {
     await settle();
     expect(fixture.componentInstance.activeLogId()).toBe('b');
     expect(fixture.componentInstance.logTabs()).toEqual(['b']);
-    // An exited process cannot be stopped.
     const stop = el().querySelector('app-process-log-tab button.stop') as HTMLButtonElement;
     expect(stop.disabled).toBeTrue();
   });

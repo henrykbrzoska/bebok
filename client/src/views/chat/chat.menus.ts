@@ -1,25 +1,15 @@
-/**
- * Chat context-menu providers (WP-CTXMENU).
- *
- * Targets: user bubbles (`chat.message-user`), assistant messages
- * (`chat.message-assistant`) and tool rows (`chat.tool`). The chat view
- * passes message text plus callbacks (copy, rollback, ask-about) through
- * the payload; providers only build items.
- */
 
 import type { ContextMenuItem, ContextMenuProvider } from '../../ui/context-menu/context-menu.types';
 
 export interface ChatMessagePayload {
   messageId: string;
   role: 'user' | 'assistant';
-  /** Plain text of the message (joined parts) for copy / quote. */
   text: string;
   canRollback: boolean;
   actions: {
     copyText: () => void;
     rollback?: () => void;
     quoteInComposer?: (text: string) => void;
-    /** PR1 host: open the session sharing dialog from the message menu. */
     shareSession?: () => void;
   };
 }
@@ -34,7 +24,6 @@ export interface ChatToolPayload {
   };
 }
 
-/** PR1 host: "Share session" entry, only when the view wired a handler. */
 function shareItem(share?: () => void): ContextMenuItem[] {
   return share
     ? [

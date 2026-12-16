@@ -1,13 +1,3 @@
-/**
- * Raw JSON tab (WP-SETTINGS / F2-29) - the retired standalone Config page.
- *
- * Two columns: a clickable/editable JSON tree on the left (easy editor) and
- * the real raw JSON text on the right. The raw TEXT per layer (in
- * SettingsStore) stays the single source of truth:
- * - tree -> text: tree edits are always valid JSON; stringify into the store.
- * - text -> tree: when the raw text parses and differs from the tree state,
- *   push it; while the raw text is broken the tree keeps the last-good state.
- */
 
 import { Component, computed, effect, inject, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -34,7 +24,6 @@ export class RawJsonTab {
   readonly t = this.i18n.t.bind(this.i18n);
   private readonly tree = viewChild(TreeJsonEditor);
 
-  /** Text of the active layer. */
   readonly text = computed(() =>
     this.store.rawTab() === 'project' ? this.store.rawProjectText() : this.store.rawGlobalText(),
   );
@@ -45,7 +34,6 @@ export class RawJsonTab {
     () => this.diagnostics().filter((d) => d.severity === 'error').length,
   );
 
-  /** Raw text is parseable — the tree shows live state. */
   readonly treeLive = computed(() => {
     try {
       JSON.parse(this.text());
@@ -55,20 +43,17 @@ export class RawJsonTab {
     }
   });
 
-  /** Parsed object for the tree (last-good value while raw text is broken). */
   private lastGood: unknown = {};
   readonly treeValue = computed<unknown>(() => {
     try {
       this.lastGood = JSON.parse(this.text());
     } catch {
-      /* keep last-good while the user is mid-edit */
     }
     return this.lastGood;
   });
 
   readonly highlighted = computed(() => highlightJson(this.text(), this.diagnostics()));
 
-  /** Scope key of the active layer (`project:<dir>` / `global`). */
   readonly layerScope = computed(() =>
     this.store.rawTab() === 'project' ? this.store.rawProjectScope() : this.store.rawGlobalScope(),
   );
@@ -77,20 +62,16 @@ export class RawJsonTab {
     this.store.rawTab() === 'project' ? this.store.rawProjectExists() : this.store.rawGlobalExists(),
   );
 
-  /** Debounce timer for tree -> text sync. */
   private treeTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
     this.menus.register(SETTINGS_RAW_PROVIDER);
-    // Text -> tree: push freshly parsed raw text (layer switches included).
-    // TreeJsonEditor.setValue() no-ops on identical values, so no echo loop.
     effect(() => {
       const value = this.treeValue();
       this.tree()?.setValue(value);
     });
   }
 
-  /** Payload for the `settings.raw` provider (raw JSON textarea). */
   rawMenuData(area: HTMLTextAreaElement): SettingsRawPayload {
     const start = area.selectionStart ?? 0;
     const end = area.selectionEnd ?? 0;
@@ -112,7 +93,6 @@ export class RawJsonTab {
     };
   }
 
-  /** Best-effort paste at the caret (falls back to appending). */
   private async pasteInto(area: HTMLTextAreaElement): Promise<void> {
     const text = await this.menus.readText();
     if (!text) {
@@ -132,7 +112,6 @@ export class RawJsonTab {
     this.store.setRawText(value);
   }
 
-  /** Tree -> text: stringify the edited object back into the store. */
   onTreeChanged(value: unknown): void {
     if (this.treeTimer !== undefined) clearTimeout(this.treeTimer);
     this.treeTimer = setTimeout(() => {
@@ -141,7 +120,6 @@ export class RawJsonTab {
     }, 300);
   }
 
-  /** Keep the highlighted layer aligned while the textarea scrolls. */
   syncScroll(event: Event): void {
     const area = event.target as HTMLTextAreaElement;
     const pre = area.previousElementSibling as HTMLElement | null;
@@ -151,7 +129,6 @@ export class RawJsonTab {
     }
   }
 
-  /** Pretty-print the active layer (only when it parses). */
   format(): void {
     try {
       const parsed: unknown = JSON.parse(this.text());
@@ -163,7 +140,6 @@ export class RawJsonTab {
     }
   }
 
-  /** Localized text of one diagnostic. */
   message(diagnostic: JsonDiagnostic): string {
     switch (diagnostic.key) {
       case 'parse':

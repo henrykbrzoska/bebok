@@ -3,7 +3,6 @@ import { Component, computed, inject, input } from '@angular/core';
 import { Part, UsagePart } from '../../../core/engine.dtos';
 import { I18nService } from '../../../i18n/i18n.service';
 
-/** Per-turn token/cost footer under an assistant message. */
 @Component({
   selector: 'app-usage-part',
   template: `

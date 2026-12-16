@@ -1,12 +1,3 @@
-/**
- * F7-5: sortable breakdown table.
- *
- * - default sort is the first numeric column, descending;
- * - clicking a header sorts by it, a second click flips the direction and
- *   `aria-sort` follows;
- * - cells render numbers grouped, unknown costs as "—", model ids in
- *   monospace and empty text through the column's fallback key.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -81,7 +72,6 @@ describe('StatsTable (F7-5)', () => {
     await fixture.whenStable();
     expect(fixture.componentInstance.sort()).toEqual({ key: 'key', dir: 'asc' });
     expect(header(0).getAttribute('aria-sort')).toBe('ascending');
-    // Empty text sinks to the bottom regardless of direction.
     expect(firstColumnCells()).toEqual([
       'anthropic/claude-sonnet',
       'openai/gpt-x',
@@ -122,8 +112,6 @@ describe('StatsTable (F7-5)', () => {
 
     const monoCell = fixture.nativeElement.querySelector('tbody tr td.mono') as HTMLElement;
     expect(monoCell).withContext('model ids render in the monospace cell class').not.toBeNull();
-    // R11: long keys are clipped inside the cell (not by the card) and the
-    // full value stays reachable through the tooltip.
     expect(monoCell.querySelector('.clip')?.textContent?.trim()).toBe('anthropic/claude-sonnet');
     expect(monoCell.getAttribute('title')).toBe('anthropic/claude-sonnet');
     const numCells = fixture.nativeElement.querySelectorAll('tbody tr td.num');

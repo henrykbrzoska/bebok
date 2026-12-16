@@ -1,10 +1,3 @@
-/**
- * F6-2: windowed transcript.
- *
- * `messages` stays the full history (index-based SSE patches rely on it);
- * only the rendered slice is windowed to the newest `MESSAGE_WINDOW` rows and
- * grown by "Load earlier messages".
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -49,8 +42,6 @@ describe('ChatView transcript window (F6-2)', () => {
       imports: [ChatView],
       providers: [provideZonelessChangeDetection(), provideRouter([])],
     });
-    // No detectChanges(): ngOnInit (engine connect + SSE) is not exercised
-    // here, only the signal graph that drives the rendered slice.
     view = TestBed.createComponent(ChatView).componentInstance;
   });
 
@@ -82,7 +73,6 @@ describe('ChatView transcript window (F6-2)', () => {
     expect(view.windowedMessages().length).toBe(150);
     expect(view.hiddenCount()).toBe(0);
 
-    // Nothing left to reveal: the count stays put.
     const before = view.visibleCount();
     view.loadEarlier();
     expect(view.visibleCount()).toBe(before);
@@ -92,8 +82,6 @@ describe('ChatView transcript window (F6-2)', () => {
     view.messages.set(history(100));
     view.loadEarlier();
 
-    // A snapshot of message 5 (outside the initial window) replaces index 5
-    // in the full array and shows up once the window covers it.
     view.messages.update((list) => {
       const next = [...list];
       next[5] = { ...next[5], parts: [{ type: 'text', text: 'patched' }] };

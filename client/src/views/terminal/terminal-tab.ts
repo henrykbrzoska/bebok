@@ -1,10 +1,3 @@
-/**
- * A single terminal tab (M5): one xterm.js instance bound to one engine PTY.
- *
- * The component is rendered with `*ngIf` on the active tab, so switching tabs
- * destroys and re-creates it - which reconnects the WebSocket and replays the
- * scrollback (the PTY itself lives in the engine and keeps running).
- */
 
 import {
   AfterViewInit,
@@ -30,13 +23,7 @@ export type TerminalTabStatus = 'connecting' | 'live' | 'exited' | 'error';
 
 const RESIZE_DEBOUNCE_MS = 100;
 
-/**
- * One xterm instance with the design's terminal palette (F2-19): the #0f1013
- * background, 12.5px/1.7 monospace body text and a blinking block cursor.
- * `green` is mapped onto --success so a shell prompt that colors itself
- * (PowerShell, oh-my-posh, bash PS1) lands on the design's green. Shared by
- * the PTY tab and the read-only process log tab (F9-14).
- */
+/** One xterm instance with the design's terminal palette (F2-19): the #0f1013 */
 export function createXterm(options: ITerminalOptions = {}): Terminal {
   return new Terminal({
     cursorBlink: true,
@@ -119,7 +106,6 @@ export class TerminalTab implements AfterViewInit, OnDestroy {
   private async connect(): Promise<void> {
     this.status.emit('connecting');
     try {
-      // One-time ticket -> WebSocket URL (browsers cannot set WS headers).
       const url = await this.engine.ptyWebSocketUrl(this.ptyId);
       if (this.terminated) {
         return;
@@ -127,8 +113,6 @@ export class TerminalTab implements AfterViewInit, OnDestroy {
       this.openTerminal();
 
       this.ws = new WebSocket(url);
-      // Binary PTY frames arrive as ArrayBuffer; xterm decodes UTF-8 itself
-      // (never pre-decode - it would split multi-byte characters).
       this.ws.binaryType = 'arraybuffer';
       this.ws.onopen = () => {
         this.status.emit('live');
@@ -148,14 +132,11 @@ export class TerminalTab implements AfterViewInit, OnDestroy {
     const fit = new FitAddon();
     term.loadAddon(fit);
 
-    // WebGL renderer with a canvas fallback (the constructor throws when WebGL
-    // is unavailable, e.g. in some webviews).
     try {
       const webgl = new WebglAddon();
       term.loadAddon(webgl);
       webgl.onContextLoss(() => webgl.dispose());
     } catch {
-      /* canvas fallback (default renderer) */
     }
 
     term.open(this.screen.nativeElement);
@@ -165,7 +146,6 @@ export class TerminalTab implements AfterViewInit, OnDestroy {
     this.term = term;
     this.fit = fit;
 
-    // Re-fit when the container size changes (window resize, pane resize).
     this.resizeObserver = new ResizeObserver(() => this.fit?.fit());
     this.resizeObserver.observe(this.screen.nativeElement);
   }
@@ -181,7 +161,6 @@ export class TerminalTab implements AfterViewInit, OnDestroy {
     }
   }
 
-  /** Payload for the `terminal.screen` provider (xterm selection/clipboard). */
   menuData(): TerminalScreenPayload {
     return {
       hasSelection: !!this.term?.hasSelection(),
@@ -197,7 +176,6 @@ export class TerminalTab implements AfterViewInit, OnDestroy {
     };
   }
 
-  /** Best-effort paste: async clipboard -> xterm input (bracketed as typed). */
   private async pasteFromClipboard(): Promise<void> {
     const text = await this.menus.readText();
     if (text) {
@@ -205,7 +183,6 @@ export class TerminalTab implements AfterViewInit, OnDestroy {
     }
   }
 
-  /** `term.onData` -> raw bytes -> base64 JSON control frame (input). */
   private sendInput(data: string): void {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return;
@@ -219,7 +196,6 @@ export class TerminalTab implements AfterViewInit, OnDestroy {
     this.ws.send(JSON.stringify({ type: 'input', data: b64 }));
   }
 
-  /** Fit -> cols/rows -> debounced resize control frame. */
   private scheduleResize(): void {
     if (this.resizeTimer !== undefined) {
       return;

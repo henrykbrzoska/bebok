@@ -1,22 +1,3 @@
-/**
- * Browser viewer window (WP-BROWSER2 / F7-6): `/browser-view?session=<id>`.
- *
- * Rendered without the app shell in its own window (Tauri `WebviewWindow` or
- * a `window.open` popup). It mirrors the agent's browser for one session:
- *
- * * frames arrive as `browser.frame` SSE events (at most 2 fps while a
- *   `browser_*` tool is running) and on demand via `GET
- *   /session/{id}/browser/frame` (first paint, and a slow keep-alive poll
- *   that also tells the engine a viewer is watching);
- * * the toolbar drives the page through `POST /session/{id}/browser/{action}`
- *   - the engine executes the very same tools the model uses, under the same
- *   permission rules (a `deny` rule comes back as HTTP 403 and is shown);
- * * a click on the frame is translated to page coordinates (the image is
- *   scaled to fit the window, the engine wants CSS pixels of the page).
- *
- * The page connects to the engine on its own (`EngineClient.connect()`), so
- * it works in a fresh window with nothing handed over but the session id.
- */
 
 import {
   ChangeDetectionStrategy,
@@ -41,10 +22,7 @@ import { isLinkable } from '../../ui/right-drawer/panels/browser-panel';
 /** Keep-alive poll: below the engine's 120 s viewer TTL, cheap (one JPEG). */
 export const KEEPALIVE_MS = 45_000;
 
-/**
- * Map a click inside the rendered `<img>` (object-fit: contain) to page
- * coordinates. Returns `null` for clicks on the letterbox margins.
- */
+/** Map a click inside the rendered `<img>` (object-fit: contain) to page */
 export function clickToPage(
   box: { width: number; height: number },
   natural: { width: number; height: number },
@@ -98,11 +76,9 @@ export class BrowserView implements OnInit {
   readonly state = signal<BrowserState | null>(null);
   readonly frame = signal<BrowserFrame | null>(null);
   readonly error = signal<string | null>(null);
-  /** Result text of the last user action (`ok:false` tool messages too). */
   readonly notice = signal<string | null>(null);
   readonly busy = signal(false);
   readonly connecting = signal(true);
-  /** URL bar draft (follows the page until the user edits it). */
   readonly urlDraft = signal('');
   readonly urlEdited = signal(false);
   readonly typeDraft = signal('');
@@ -117,7 +93,6 @@ export class BrowserView implements OnInit {
   readonly open = computed(() => this.state()?.open ?? this.frame() !== null);
   readonly headed = computed(() => this.frame()?.headed ?? this.state()?.headed ?? false);
   readonly linkable = computed(() => isLinkable(this.currentUrl()));
-  /** Outbound link target: the engine's own pages keep the capability token. */
   readonly externalUrl = computed(() => this.engine.withEngineToken(this.currentUrl()));
 
   private readonly img = viewChild<ElementRef<HTMLImageElement>>('frameImg');
@@ -160,7 +135,6 @@ export class BrowserView implements OnInit {
     this.keepAlive = window.setInterval(() => void this.pollFrame(), KEEPALIVE_MS);
   }
 
-  /** Re-read state + one frame (initial paint, reconnects, after actions). */
   async refresh(): Promise<void> {
     const id = this.sessionId();
     if (!id) {
@@ -180,7 +154,6 @@ export class BrowserView implements OnInit {
     await this.pollFrame();
   }
 
-  /** One on-demand frame; a 404 just means no browser is open (not an error). */
   async pollFrame(): Promise<void> {
     const id = this.sessionId();
     if (!id) {
@@ -216,7 +189,6 @@ export class BrowserView implements OnInit {
         break;
       case 'session.updated':
         if (event.properties?.['running'] === false) {
-          // Turn ended: the last streamed frame may predate the final render.
           void this.pollFrame();
         }
         break;
@@ -225,7 +197,6 @@ export class BrowserView implements OnInit {
     }
   }
 
-  /** Accept a frame unless it is older than the newest one already shown. */
   applyFrame(frame: BrowserFrame): void {
     if (frame.seq < this.lastSeq) {
       return;
@@ -239,8 +210,6 @@ export class BrowserView implements OnInit {
       this.urlDraft.set(frame.url);
     }
   }
-
-  // --- toolbar -------------------------------------------------------------
 
   onUrlInput(value: string): void {
     this.urlDraft.set(value);
@@ -286,16 +255,12 @@ export class BrowserView implements OnInit {
     await this.refresh();
   }
 
-  /** A click on the mirrored page becomes a `browser_click` at page coordinates. */
   onFrameClick(event: MouseEvent): void {
     const el = this.img()?.nativeElement;
     if (!el || this.busy()) {
       return;
     }
     const rect = el.getBoundingClientRect();
-    // The engine wants CSS pixels of the page. Frames carry the CSS viewport
-    // size (the image itself may be scaled on HiDPI screens); fall back to
-    // the image's own size when a frame did not say.
     const f = this.frame();
     const natural =
       f && f.width > 0 && f.height > 0
@@ -311,11 +276,6 @@ export class BrowserView implements OnInit {
     void this.action('click', { x: point.x, y: point.y });
   }
 
-  /**
-   * Run one user action. Resolves to `true` when the engine executed it
-   * successfully; tool-level failures (`ok: false`) and HTTP errors (403 for a
-   * `deny` rule) are shown in the status line.
-   */
   async action(action: BrowserAction, body: Record<string, unknown> = {}): Promise<boolean> {
     const id = this.sessionId();
     if (!id || this.busy()) {
@@ -345,8 +305,6 @@ export class BrowserView implements OnInit {
       return false;
     } finally {
       this.busy.set(false);
-      // The stream sends a frame when the tool finishes; fetch one anyway in
-      // case nobody was streaming (e.g. first action after the window opened).
       void this.pollFrame();
     }
   }

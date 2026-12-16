@@ -9,7 +9,6 @@ import { ThinkingPartComponent } from './thinking-part';
 import { ToolPartComponent } from './tool-part';
 import { UsagePartComponent } from './usage-part';
 
-/** Maps one `Part` to its renderer (SPEC §7: parts drive the chat). */
 @Component({
   selector: 'app-part-renderer',
   imports: [
@@ -49,7 +48,6 @@ import { UsagePartComponent } from './usage-part';
 })
 export class PartRendererComponent {
   readonly part = input.required<Part>();
-  /** Ordinal of this tool part within its message (-1 for non-tool parts). */
   readonly toolIndex = input(-1);
   readonly taskLinks = input<Map<string, string>>(new Map());
 }

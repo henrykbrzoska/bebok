@@ -1,8 +1,3 @@
-/**
- * The Delegation block holds a single numeric field: max_concurrent
- * (1-16, default 3). Saving writes a `PUT /config` delta and clears legacy
- * `mode` / `model_policy` keys from the project layer.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -18,8 +13,8 @@ function configResponse(
 ): ConfigResponse {
   return {
     config: {
-      model: 'zai/glm-4.6',
-      provider: 'zai',
+      model: 'opencode/glm-4.6',
+      provider: 'opencode',
       max_tokens: 4096,
       models: {},
       permission: { rules: [] },
@@ -29,7 +24,7 @@ function configResponse(
       runtimes: {},
       ...(delegation ? { delegation: { max_concurrent: 3, ...delegation } } : {}),
     },
-    providers: [{ name: 'zai', kind: 'openai', models: ['glm-4.6', 'glm-4.5'], has_key: true } as never],
+    providers: [{ name: 'opencode', kind: 'openai', models: ['glm-4.6', 'glm-4.5'], has_key: true } as never],
     skills: [],
     mcp: [],
     agents: [],

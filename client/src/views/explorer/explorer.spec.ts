@@ -1,9 +1,3 @@
-/**
- * F6-11: Explorer's "Open in preview" action. It should hand the currently
- * selected file to `ExplorerSelectionStore` (F6-10's Preview panel picks the
- * request up from there) and open the "preview" right-drawer panel if it
- * was closed - without touching Explorer's own tree/edit state.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
@@ -32,7 +26,6 @@ describe('ExplorerView "Open in preview" (F6-11)', () => {
         provideRouter([]),
         {
           provide: ActivatedRoute,
-          // `data`/`paramMap` are walked by ShellStore.refresh().
           useValue: {
             snapshot: {
               firstChild: null,
@@ -40,15 +33,11 @@ describe('ExplorerView "Open in preview" (F6-11)', () => {
               paramMap: convertToParamMap({}),
               queryParamMap: convertToParamMap({}),
             },
-            // The view watches `?directory=` as a stream, so a re-navigation
-            // (sidebar "Open in Bebok Explorer") is picked up without a remount.
             queryParamMap: of(convertToParamMap({})),
           },
         },
       ],
     });
-    // Component logic only - ngOnInit (network calls) is not exercised here,
-    // so detectChanges() is deliberately not called.
     fixture = TestBed.createComponent(ExplorerView);
     view = fixture.componentInstance;
     selection = TestBed.inject(ExplorerSelectionStore);
@@ -109,8 +98,6 @@ describe('ExplorerView content-pane syntax highlighting (F7-4)', () => {
               paramMap: convertToParamMap({}),
               queryParamMap: convertToParamMap({}),
             },
-            // The view watches `?directory=` as a stream, so a re-navigation
-            // (sidebar "Open in Bebok Explorer") is picked up without a remount.
             queryParamMap: of(convertToParamMap({})),
           },
         },
@@ -141,12 +128,6 @@ describe('ExplorerView content-pane syntax highlighting (F7-4)', () => {
   });
 });
 
-/**
- * F7-3: clicking a file in the right-drawer Explorer panel navigates here
- * and points `ExplorerSelectionStore.openRequest()` at it; this view should
- * open that file (selection + content) exactly once, then clear the request
- * so a later, unrelated visit to `/explorer` doesn't replay it.
- */
 describe('ExplorerView "open in Explorer" request (F7-3)', () => {
   let fixture: ComponentFixture<ExplorerView>;
   let view: ExplorerView;
@@ -181,8 +162,6 @@ describe('ExplorerView "open in Explorer" request (F7-3)', () => {
                 directoryQueryParam ? { directory: directoryQueryParam } : {},
               ),
             },
-            // The view watches `?directory=` as a stream, so a re-navigation
-            // (sidebar "Open in Bebok Explorer") is picked up without a remount.
             queryParamMap: of(convertToParamMap({})),
           },
         },
@@ -201,7 +180,7 @@ describe('ExplorerView "open in Explorer" request (F7-3)', () => {
     makeFixture('/proj');
     selection.openInExplorer('/proj', 'src/a.ts');
 
-    await view.ngOnInit(); // sets `directory` from the query param, then loads the tree
+    await view.ngOnInit();
     await fixture.whenStable();
 
     expect(fsFile).toHaveBeenCalledWith('/proj', 'src/a.ts');
@@ -248,16 +227,10 @@ describe('ExplorerView "open in Explorer" request (F7-3)', () => {
 
     expect(fsFile).not.toHaveBeenCalled();
     expect(view.selectedPath()).toBeNull();
-    // Left pending in case the user later switches to the matching directory.
     expect(selection.openRequest()).not.toBeNull();
   });
 
   it('does not replay an already-consumed request on a later mount of the same store', async () => {
-    // Unlike `makeFixture` (which resets the whole TestBed module, so its
-    // root-provided ExplorerSelectionStore is fresh every time), this test
-    // keeps one module - and so one store instance - across two `ExplorerView`
-    // mounts, mimicking a real "navigate away, then back without a fresh
-    // drawer click" within the same app session.
     const queryParamMap = convertToParamMap({ directory: '/proj' });
     const routeStub = {
       provide: ActivatedRoute,
@@ -293,9 +266,6 @@ describe('ExplorerView "open in Explorer" request (F7-3)', () => {
     expect(fsFile).toHaveBeenCalledTimes(1);
     expect(selection.openRequest()).toBeNull();
 
-    // A second ExplorerView instance mounts for the same directory (e.g. the
-    // user navigated away and clicked "Explorer" in the sidebar again)
-    // without a fresh drawer click - the request is already consumed.
     const second = TestBed.createComponent(ExplorerView);
     await second.componentInstance.ngOnInit();
     await second.whenStable();
@@ -331,8 +301,6 @@ describe('ExplorerView editor tabs', () => {
               paramMap: convertToParamMap({}),
               queryParamMap: convertToParamMap({}),
             },
-            // The view watches `?directory=` as a stream, so a re-navigation
-            // (sidebar "Open in Bebok Explorer") is picked up without a remount.
             queryParamMap: of(convertToParamMap({})),
           },
         },
@@ -480,10 +448,6 @@ describe('ExplorerView completion requests', () => {
   });
 });
 
-/**
- * Document preview: DOCX/XLSX/PPTX/ODT/RTF/EPUB open as engine-extracted,
- * read-only text (`GET /fs/extract`); PDF keeps the plain `/fs/file` path.
- */
 describe('ExplorerView document preview', () => {
   let fixture: ComponentFixture<ExplorerView>;
   let view: ExplorerView;
@@ -569,7 +533,6 @@ describe('ExplorerView document preview', () => {
     expect(box).not.toBeNull();
     expect(box?.querySelector('[data-testid="explorer-doc-text"]')?.textContent).toContain('Hello document');
     expect(box?.textContent).toContain('Report');
-    // The editor must not open on a document (saving would clobber it).
     view.startEdit();
     expect(view.editing()).toBeFalse();
   });

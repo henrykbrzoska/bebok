@@ -24,7 +24,6 @@ import { ExplorerSelectionStore } from '../../../ui/right-drawer/panels/explorer
 import { ShellStore } from '../../../ui/shell/shell.store';
 import { ChatSessionStore } from '../chat-session.store';
 
-/** Extract fenced ```html blocks from raw markdown (untrusted source). */
 function extractHtmlBlocks(source: string): string[] {
   const out: string[] = [];
   const lines = source.split('\n');
@@ -49,8 +48,6 @@ function extractHtmlBlocks(source: string): string[] {
 
 @Component({
   selector: 'app-text-part',
-  // Markdown nodes come from innerHTML and do not receive Angular's scoped
-  // attributes. Scope these rules by the component element instead.
   encapsulation: ViewEncapsulation.None,
   imports: [HtmlPreviewComponent],
   template: `
@@ -198,22 +195,13 @@ export class TextPartComponent {
   private readonly textPart = computed(() => this.part() as TextPart);
   readonly html = computed(() => renderMarkdown(this.textPart().text));
 
-  /** The `[innerHTML]` host, needed to post-process the rendered anchors. */
   private readonly mdHost = viewChild<ElementRef<HTMLElement>>('md');
 
-  /** Sandboxed preview of the first ```html block (right-click to open). */
   readonly previewHtml = signal<string | null>(null);
 
   constructor() {
-    // Path mentions are only link *candidates*: `renderMarkdown` turns every
-    // relative-looking chip into `<a class="preview-link">`, and this pass
-    // asks the engine which project file each one really is. Runs after
-    // every render (streaming replaces `innerHTML` on each token), and the
-    // store de-duplicates + caches, so the cost stays one request per burst.
     afterRenderEffect(() => {
       const host = this.mdHost()?.nativeElement;
-      // Dependency: re-run whenever the rendered markup changes.
-      // Read the computed so this effect re-runs on every new render.
       this.html();
       if (!host) {
         return;
@@ -222,13 +210,6 @@ export class TextPartComponent {
     });
   }
 
-  /**
-   * Ask the engine where each path mention really lives and rewrite the
-   * anchors in place: a hit gets the resolved path (`dataset.bebokPath`, the
-   * click handler's source of truth), a miss loses its `href` so a dead link
-   * is never clickable. An engine without `/fs/resolve` answers `unavailable`
-   * and every anchor keeps the old behaviour.
-   */
   private resolveLinks(host: HTMLElement): void {
     const dir = this.session.directory();
     if (!dir) {
@@ -246,7 +227,6 @@ export class TextPartComponent {
     }
     void this.paths.resolve(dir, inputs).then((results) => {
       for (const anchor of anchors) {
-        // A newer render replaced this node - it will be decorated itself.
         if (!anchor.isConnected) {
           continue;
         }
@@ -294,12 +274,10 @@ export class TextPartComponent {
         anchor.title = this.t('chat.linkMissing');
         return;
       default:
-        // `unavailable` - engine has no resolver; leave the legacy link alone.
         return;
     }
   }
 
-  /** Right-click a rendered HTML code block: open it sandboxed below. */
   onContextMenu(event: MouseEvent): void {
     const target = event.target as HTMLElement | null;
     const code = target?.closest?.('pre code');
@@ -314,20 +292,11 @@ export class TextPartComponent {
     this.previewHtml.set(blocks[0] ?? null);
   }
 
-  /**
-   * F6-11: a scheme-less link (`class="preview-link"`, set by `core/markdown.ts`
-   * for a relative path or a bare `.md` mention) opens the Preview panel
-   * instead of navigating the browser away. A normal `http(s)://` link (no
-   * such class) is left completely alone. The marker is a class rather than
-   * a `data-*` attribute because Angular's `[innerHTML]` sanitizer strips the
-   * latter.
-   */
   onClick(event: MouseEvent): void {
     const target = event.target as HTMLElement | null;
     if (!target) {
       return;
     }
-    // Copy affordances win over every link they sit inside.
     const chipCopy = target.closest?.('.ic-copy') as HTMLElement | null;
     if (chipCopy) {
       event.preventDefault();
@@ -355,12 +324,8 @@ export class TextPartComponent {
       return;
     }
     event.preventDefault();
-    // `dataset.bebokPath` is the engine-resolved location; the raw `href` is
-    // only the fallback for an engine that answers `unavailable`.
     const resolved = anchor.dataset['bebokPath'];
     const href = anchor.getAttribute('href') ?? '';
-    // The href carries `path:line[:col]` (see `core/line-ref.ts`); the engine
-    // echoes the line back as `bebokLine`, the column only lives in the href.
     const ref = splitLineRef(href);
     const path = resolved ?? ref.path.replace(/^\.\//, '').replace(/^\/+/, '');
     if (!path) {
@@ -369,13 +334,10 @@ export class TextPartComponent {
     const line = Number(anchor.dataset['bebokLine']) || ref.line;
     const column = line === ref.line ? ref.column : undefined;
     if (anchor.dataset['bebokDir'] === 'true') {
-      // A directory mention: show it in the OS file manager - opening it in
-      // the Explorer view would try to read a folder as a file.
       void this.engineReveal(dir, path);
       return;
     }
     if (event.ctrlKey || event.metaKey) {
-      // Ctrl/Cmd+click: straight into the editor, caret on the line.
       this.selection.openInExplorer(dir, path, line, column);
       void this.router.navigate(['/explorer'], { queryParams: { directory: dir } });
       return;
@@ -389,7 +351,6 @@ export class TextPartComponent {
     }
   }
 
-  /** Keyboard equivalent of clicking a copy affordance (it is focusable). */
   onKeydown(event: KeyboardEvent): void {
     if (event.key !== 'Enter' && event.key !== ' ') {
       return;
@@ -403,7 +364,6 @@ export class TextPartComponent {
     button.click();
   }
 
-  /** Copy `text` and flash the confirmation state on `button` for a moment. */
   private async copyInto(button: HTMLElement, text: string): Promise<void> {
     if (!text.trim()) {
       return;
@@ -426,13 +386,10 @@ export class TextPartComponent {
     }, 1500);
   }
 
-  /** Open a directory mention in the OS file manager (engine must be local). */
   private async engineReveal(directory: string, path: string): Promise<void> {
     try {
       await this.engine.fsReveal(directory, path);
     } catch {
-      // A remote engine cannot open anything on this machine - fall back to
-      // selecting the directory in the Bebok Explorer instead of failing.
       this.selection.select(directory, null);
       void this.router.navigate(['/explorer']);
     }

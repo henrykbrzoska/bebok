@@ -1,9 +1,3 @@
-/* Terminal (WP-TOOLS-UI / F2-18, F2-19).
- *
- * Design handoff, section "6. Terminal": a 40px tab strip (status dot + name +
- * ✕ per PTY, accent "+ New terminal" on the right) over a #0f1013 body with
- * 12.5px/1.7 monospace text, a --success prompt and a blinking block cursor.
- */
 
 :host {
   display: flex;
@@ -19,8 +13,6 @@
   min-height: 0;
   background: var(--terminal-bg);
 }
-
-/* --- Processes (F9-14) -------------------------------------------------- */
 
 .processes {
   flex: none;
@@ -184,8 +176,6 @@
   color: var(--text-faint);
 }
 
-/* --- Tab strip (F2-18) -------------------------------------------------- */
-
 .tab-strip {
   height: 40px;
   flex: none;
@@ -299,7 +289,6 @@
   border-radius: var(--radius-control-sm);
 }
 
-/* Log tabs (F9-14) share the PTY tab look; the kind prefix tells them apart. */
 .tab.log-tab .tab-kind {
   flex: none;
   font-size: 10px;
@@ -315,8 +304,6 @@
 .tab .dot.tone-failed {
   background: var(--danger);
 }
-
-/* --- Body (F2-19) ------------------------------------------------------- */
 
 .term-body {
   flex: 1 1 auto;

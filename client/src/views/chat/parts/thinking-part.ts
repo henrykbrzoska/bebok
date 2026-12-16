@@ -5,13 +5,6 @@ import { renderMarkdown } from '../../../core/markdown';
 import { I18nService } from '../../../i18n/i18n.service';
 import { ContextMenuService } from '../../../ui/context-menu/context-menu.service';
 
-/**
- * Reasoning block (F2-5): a bordered `--surface` card, clearly distinct from
- * ordinary assistant text - 11.5px italic muted body behind a "💭 Thinking"
- * header that collapses and expands. Collapsed to a one-line
- * "Thinking · N chars" row by default (F6-1b); never affected by the "Expand
- * tool calls by default" preference, which is about tool calls only.
- */
 @Component({
   selector: 'app-thinking-part',
   template: `
@@ -121,18 +114,10 @@ export class ThinkingPartComponent {
   readonly open = signal(false);
   readonly html = computed(() => renderMarkdown(this.thinkingPart().text));
 
-  /**
-   * Copy affordances inside the thinking text (`renderMarkdown` emits the
-   * same `.code-copy` / `.ic-copy` spans as the answer body) - the reasonings
-   * block has no link handling of its own, so only the copy path is wired.
-   */
   onClick(event: MouseEvent): void {
     const target = event.target as HTMLElement | null;
     const button = target?.closest?.('.ic-copy, .code-copy') as HTMLElement | null;
     if (!button) {
-      // A path chip in the reasoning text is not a navigable link here (there
-      // is no session-scoped resolver in this component) - swallow the click
-      // instead of letting the browser navigate to a relative URL.
       if (target?.closest?.('a.preview-link')) {
         event.preventDefault();
       }
@@ -167,7 +152,6 @@ export class ThinkingPartComponent {
     });
   }
 
-  /** Character count shown next to the header while collapsed, e.g. "1234 chars". */
   readonly charCount = computed(() => this.thinkingPart().text.trim().length);
   readonly preview = computed(() => this.t('thinking.charCount', { n: this.charCount() }));
 }

@@ -1,7 +1,3 @@
-/**
- * Skills tab (WP-SETTINGS / F2-26): a 230px toggle list (name + pill switch)
- * and a detail card with the selected skill's description and source path.
- */
 
 import { Component, computed, inject } from '@angular/core';
 

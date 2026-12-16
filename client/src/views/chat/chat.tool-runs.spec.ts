@@ -1,12 +1,3 @@
-/**
- * F6-1c: merge a run of >= 2 consecutive tool-only assistant turns (no text
- * part) into one `ToolRunRow`, rendered as a single `<app-tool-run-row>`
- * instead of one `<app-message-row>` per turn. `groupMessageRuns` operates
- * on whatever message list it is given, so `ChatView.transcriptRows` runs it
- * over the already-windowed slice (`windowedMessages()`, F6-2): a run can
- * span - and be split at - the "Load earlier" window edge, which is expected
- * (see `WP-CHAT2.md`'s scope note), not a bug.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -118,17 +109,12 @@ describe('ChatView.transcriptRows (F6-1c)', () => {
   });
 
   it('may split a run at the "Load earlier" window edge - the window wins, not the run', () => {
-    // MESSAGE_WINDOW newest messages are rendered; build a run that straddles
-    // the boundary so only its tail is in the initial window.
     const history: Message[] = [text('u0')];
     for (let i = 0; i < MESSAGE_WINDOW + 5; i++) {
       history.push(toolOnly(`a${i}`));
     }
     view.messages.set(history);
 
-    // Initial window keeps only the newest MESSAGE_WINDOW messages, i.e. the
-    // run's tail; its earlier part ("u0" and the first 5 tool-only turns) is
-    // hidden, so the visible run is shorter than the full run in `messages`.
     const rows = view.transcriptRows();
     expect(rows.length).toBe(1);
     expect(rows[0].kind).toBe('run');
@@ -137,7 +123,6 @@ describe('ChatView.transcriptRows (F6-1c)', () => {
       expect(rows[0].key).toBe('a5');
     }
 
-    // After "Load earlier" the whole run (now including "u0") is visible again.
     view.loadEarlier();
     const grown = view.transcriptRows();
     expect(grown.map((r) => r.kind)).toEqual(['single', 'run']);

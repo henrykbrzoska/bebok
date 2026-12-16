@@ -1,22 +1,9 @@
-/**
- * F9-9: which model a prompt sent from the chat will actually run on.
- *
- * Pure helper behind the toolbar badge: an explicit selection in the model
- * switcher wins; otherwise the engine-attached `meta.effective_model`
- * (session.model -> agent preset -> `models.<agent>` -> config default);
- * for older engines without that field, the selected agent's own resolved
- * model from `GET /agent`, then the config default. `''` when nothing is
- * known, so the badge stays hidden rather than showing "(default)".
- */
 
 import { AgentInfo, SessionMeta } from '../../core/engine.dtos';
 
 export interface EffectiveModel {
-  /** Full id, e.g. `openai/gpt-5.6-luna` (`''` = unknown). */
   id: string;
-  /** Part before the first `/` (`''` when the id has no provider prefix). */
   provider: string;
-  /** Part after the first `/` (the whole id when it has no prefix). */
   model: string;
 }
 
@@ -51,7 +38,6 @@ export function resolveEffectiveModel(
   }
   if (meta && !isPlaceholder(meta.effective_model)) {
     const split = splitModelId(meta.effective_model!);
-    // The engine's provider wins when the id carries no prefix.
     return split.provider || !meta.effective_provider
       ? split
       : { ...split, provider: meta.effective_provider };

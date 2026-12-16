@@ -17,43 +17,23 @@ import { RenderedPart, SafetyCounts, ToolGroupComponent, summarizeToolRun } from
 
 export type { RenderedPart };
 
-/** How long the copy-message glyph shows "copied" before it reverts. */
 const COPY_FEEDBACK_MS = 1500;
 
-/**
- * A run of >= 2 consecutive tool calls folded into one collapsible summary
- * row (F6-1). `key` is the index of the run's first part in `message.parts`,
- * stable for the lifetime of the message and used to remember toggles.
- */
+/** A run of >= 2 consecutive tool calls folded into one collapsible summary */
 export interface ToolGroup {
   kind: 'group';
   key: number;
   rows: RenderedPart[];
-  /** Worst state across the run: error > running/pending > completed. */
   state: ToolStateKind;
-  /** "read ×3, edit ×2" - tool names by first appearance with their counts. */
   names: string;
   /** F7-7 per-category safety counts for the group header's dot cluster. */
   safety: SafetyCounts;
-  /** F9-9: child models (`task`/`fleet` structured output) differing from the session's. */
   childModels: string[];
 }
 
 export type RenderedItem = RenderedPart | ToolGroup;
 
-/**
- * Grouping pass (F6-1): walks one message's parts, numbering tool calls with
- * their per-message ordinal (`toolIndex`, so the first call of the turn can
- * open by default) and folding any run of two or more consecutive tool parts
- * into a single `ToolGroup`. A lone tool call - one with no tool neighbour -
- * stays an ungrouped `RenderedPart`, exactly as before grouping existed.
- *
- * F9-7: a `status` part (delegation progress row) never splits a run of tool
- * calls. Statuses seen while a run is open are collected and emitted right
- * after the run (group first, then its statuses, in order); a status outside
- * a run is emitted in place. `sessionModel` feeds the group header's child
- * model badge (F9-9).
- */
+/** Grouping pass (F6-1): walks one message's parts, numbering tool calls with */
 export function groupParts(
   parts: readonly Part[],
   resolve?: SafetyResolver,
@@ -107,12 +87,6 @@ function makeGroup(
   return { kind: 'group', key, rows, state, names, safety, childModels };
 }
 
-/**
- * One message in the transcript (F2-4).
- *
- * User turns are right-aligned, compact `--accent` bubbles; assistant turns have
- * no bubble at all - just an `ASSISTANT` micro-label above a readable body.
- */
 @Component({
   selector: 'app-message-row',
   imports: [PartRendererComponent, ToolGroupComponent, ContextMenuDirective],
@@ -332,16 +306,12 @@ export class MessageRowComponent {
   readonly message = input.required<Message>();
   readonly rollbackEnabled = input(false);
   readonly rollback = output<string>();
-  /** PR1 host: "Share session" picked from the message context menu. */
   readonly share = output<void>();
   readonly rowId = input('');
-  /** Task name/ID → childSessionID map for clickable sub-agent links. */
   readonly taskLinks = input<Map<string, string>>(new Map());
-  /** F9-9: the session's effective model; child models equal to it are not badged. */
   readonly sessionModel = input<string>('');
   readonly isUser = computed(() => this.message().role === 'user');
 
-  /** True for ~1.5 s after the copy-message button was used. */
   readonly copied = signal(false);
   private copyResetTimer: ReturnType<typeof setTimeout> | null = null;
   private destroyed = false;
@@ -357,7 +327,6 @@ export class MessageRowComponent {
     });
   }
 
-  /** Plain text of the message (text/thinking parts joined) for copy/quote. */
   readonly plainText = computed(() =>
     this.message()
       .parts.map((p) => (p.type === 'text' || p.type === 'thinking' ? p.text : ''))
@@ -365,7 +334,6 @@ export class MessageRowComponent {
       .join('\n\n'),
   );
 
-  /** Copy the whole message text and flash the glyph to "copied" briefly. */
   async copyMessage(): Promise<void> {
     const ok = await this.menus.copyText(this.plainText());
     if (!ok || this.destroyed) {
@@ -393,11 +361,6 @@ export class MessageRowComponent {
     },
   }));
 
-  /**
-   * Parts plus their tool ordinal (F2-6, now only used for numbering - every
-   * tool call starts collapsed regardless, F6-1b), with runs of >= 2
-   * consecutive tool calls folded into collapsible groups (F6-1).
-   */
   readonly items = computed<RenderedItem[]>(() =>
     groupParts(
       this.message().parts,
@@ -406,11 +369,6 @@ export class MessageRowComponent {
     ),
   );
 
-  /**
-   * Per-group open/closed overrides (keyed by `ToolGroup.key`). Reset whenever
-   * the message identity or the "expand by default" preference changes, so a
-   * flipped preference takes effect immediately, like `ToolPartComponent`.
-   */
   private readonly groupOverrides = linkedSignal<
     { id: string; expand: boolean },
     Record<number, boolean>

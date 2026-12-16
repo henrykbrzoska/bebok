@@ -54,11 +54,7 @@ export function groupBySafety(entries: readonly ToolSafetyEntry[]): SafetyGroup[
 /** Default for `browser.display` when the config does not say (engine default). */
 export const DEFAULT_BROWSER_DISPLAY: BrowserDisplay = 'headed';
 
-/**
- * Where the headed browser window should appear: directly right of the app
- * window, on the same top edge (screen pixels). `null` when the app window's
- * geometry is unknown (browser mode) - Chrome then picks a spot.
- */
+/** Where the headed browser window should appear: directly right of the app */
 export function windowPositionRightOf(
   app: { x: number; y: number; width: number } | null,
   gap = 8,
@@ -89,20 +85,16 @@ export class PermissionsTab implements OnInit {
   // --- WP-CHAT4 (F7-7): "Tool safety" ---------------------------------------
 
   readonly safetyCategories = SAFETY_CATEGORIES;
-  /** Uncategorized tools, listed first (the "confirmation" place). */
   readonly uncategorizedTools = computed(() => this.toolSafety.uncategorized());
-  /** Every tool grouped by its effective category. */
   readonly safetyGroups = computed(() => groupBySafety(this.toolSafety.entries()));
 
   constructor() {
     this.menus.register(SETTINGS_RULE_PROVIDER);
-    // The tool list is directory-scoped like the config itself.
     effect(() => {
       void this.toolSafety.ensure(this.store.directory());
     });
   }
 
-  /** Payload for the `settings.rule` provider (permission rule rows). */
   ruleMenuData(rule: PermissionRule, index: number): SettingsRulePayload {
     const text = `${rule.pattern} -> ${rule.action}`;
     return {
@@ -131,7 +123,6 @@ export class PermissionsTab implements OnInit {
     }
   }
 
-  /** Display label of a `source` column value. */
   sourceLabel(source: string): string {
     if (source === 'built-in') {
       return this.t('settings.toolSafetySourceBuiltin');
@@ -142,7 +133,6 @@ export class PermissionsTab implements OnInit {
     return source;
   }
 
-  /** Persist a category change for one tool (global layer). */
   async setToolCategory(name: string, raw: string): Promise<void> {
     if (!isSafetyCategory(raw)) {
       return;
@@ -153,7 +143,6 @@ export class PermissionsTab implements OnInit {
     this.afterSafetyWrite();
   }
 
-  /** Drop the override(s) for one tool so its default category shows again. */
   async resetToolCategory(name: string): Promise<void> {
     this.store.error.set(null);
     this.store.saved.set(null);
@@ -170,11 +159,8 @@ export class PermissionsTab implements OnInit {
     }
   }
 
-  // --- WP-BROWSER2 (F7-6): "Browser display" ---------------------------------
-
   readonly browserDisplays = BROWSER_DISPLAYS;
 
-  /** Effective `browser.display` of the loaded config (resolved view). */
   readonly browserDisplay = computed<BrowserDisplay>(() => {
     const raw = this.store.config()?.config.browser?.display;
     return isBrowserDisplay(raw) ? raw : DEFAULT_BROWSER_DISPLAY;
@@ -191,12 +177,6 @@ export class PermissionsTab implements OnInit {
     }
   }
 
-  /**
-   * Persist `browser.display` to the *global* config (a user preference,
-   * shared by every project). For `headed` in the desktop shell the current
-   * app-window geometry is stored as `windowPosition` so the browser window
-   * opens right of the app.
-   */
   async setBrowserDisplay(raw: string): Promise<void> {
     const mode = isBrowserDisplay(raw) ? raw : DEFAULT_BROWSER_DISPLAY;
     const dir = this.store.directory();
@@ -222,7 +202,6 @@ export class PermissionsTab implements OnInit {
     }
   }
 
-  /** Right-of-app position (Tauri only; `null` elsewhere or on failure). */
   private async appWindowPosition(): Promise<[number, number] | null> {
     if (!this.engine.isTauri()) {
       return null;

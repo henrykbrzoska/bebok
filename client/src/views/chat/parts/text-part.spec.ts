@@ -1,9 +1,3 @@
-/**
- * F6-11: link detection in chat text. A relative/`.md` link (or a bare
- * relative-path mention) opens the Preview panel instead of navigating the
- * browser away; a normal `http(s)://` link is left completely alone (still
- * `target="_blank"`, no interception).
- */
 
 import { Component, provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';

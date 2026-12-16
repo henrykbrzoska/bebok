@@ -1,12 +1,4 @@
-/**
- * Lightweight markdown "reading view" for the Explorer content pane (F2-17).
- *
- * The design handoff asks for *lightly* styled markdown - bold headings and
- * colored bullet keywords - not a full markdown implementation, and the brief
- * forbids adding a new dependency. `core/markdown.ts` (used by chat) renders to
- * an HTML string for `[innerHTML]`; here we instead emit structured rows that
- * the template renders with plain bindings, so nothing is ever injected as HTML.
- */
+/** Lightweight markdown "reading view" for the Explorer content pane (F2-17). */
 
 export type MarkdownRow =
   | { kind: 'h1' | 'h2' | 'h3'; text: string }
@@ -16,7 +8,6 @@ export type MarkdownRow =
   | { kind: 'blank' }
   | { kind: 'text'; text: string };
 
-/** Drop the inline emphasis/code markers we do not render as marks. */
 function plain(value: string): string {
   return value
     .replace(/\*\*([^*]+)\*\*/g, '$1')
@@ -25,10 +16,6 @@ function plain(value: string): string {
     .replace(/\[([^\]\n]+)\]\([^)\s]+\)/g, '$1');
 }
 
-/**
- * A bullet's "keyword" is the short lead-in before a ` - `/` — ` separator, or
- * a leading `**bold**` run - that is what the mock paints in the add-diff green.
- */
 function splitBullet(body: string): { keyword: string | null; text: string } {
   const bold = /^\*\*([^*]+)\*\*\s*[-–—:]?\s*(.*)$/.exec(body);
   if (bold) {

@@ -1,14 +1,3 @@
-/**
- * Settings screen (WP-SETTINGS / F2-22): one full-screen list+detail view.
- *
- * A 210px left rail lists the tabs of the design handoff (§8) - Providers,
- * Agents, MCP, Skills, Tools, Permissions, Appearance, Raw JSON - and the
- * detail pane swaps one component per tab. The old standalone Config page is
- * folded in as the Raw JSON tab; `/config` redirects here (WP-SHELL / F1-11).
- *
- * This component owns nothing but the shell: loading, the banners and the tab
- * selection. Everything else lives in `SettingsStore`, which it provides.
- */
 
 import { Component, OnInit, effect, inject, untracked } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
@@ -33,7 +22,6 @@ import { PermissionsTab } from './permissions-tab';
 import { AppearanceTab } from './appearance-tab';
 import { RawJsonTab } from './raw-json-tab';
 
-/** Query-param aliases accepted for `?tab=` (the command palette uses these). */
 const TAB_ALIASES: Record<string, SettingsTab> = {
   general: 'general',
   ogolne: 'general',
@@ -77,15 +65,10 @@ export class SettingsView implements OnInit {
   private readonly catalog = inject(ProviderCatalog);
 
   readonly store = inject(SettingsStore);
-  /** F7-7: the Permissions rail entry carries an uncategorized-tools badge. */
   readonly toolSafety = inject(ToolSafetyStore);
   readonly t = this.i18n.t.bind(this.i18n);
   readonly tabs = SETTINGS_TABS;
 
-  /**
-   * Tab requested through `?tab=` (command palette deep links), plus an
-   * optional `?agent=` / `?provider=` list selection (the onboarding tour).
-   */
   private readonly requested = toSignal(
     this.route.queryParamMap.pipe(
       map((p) => ({ tab: p.get('tab'), agent: p.get('agent'), provider: p.get('provider') })),
@@ -100,12 +83,7 @@ export class SettingsView implements OnInit {
   );
 
   constructor() {
-    // A `?tab=` deep link (command palette) selects the rail entry, also when
-    // the user is already on this screen.
     effect(() => this.applyRequestedTab(), { allowSignalWrites: true });
-    // A project switch while Settings is open reloads the screen for the new
-    // project (otherwise the config and the code-index card keep showing the
-    // previous project's data).
     effect(
       () => {
         const directory = this.project.directory();
@@ -134,7 +112,6 @@ export class SettingsView implements OnInit {
     await this.store.load(directory);
   }
 
-  /** Label key of a tab in the left rail. */
   tabLabel(tab: SettingsTab): MessageKey {
     return `settings.tab.${tab}` as MessageKey;
   }
@@ -149,7 +126,6 @@ export class SettingsView implements OnInit {
     if (tab) {
       this.store.tab.set(tab);
     }
-    // Kept by `reload()` once the config arrives, as long as the name exists.
     if (req.agent) {
       this.store.selectedAgent.set(req.agent);
     }
