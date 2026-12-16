@@ -117,12 +117,10 @@ export const hi: Record<MessageKey, string> = {
   'toolGroup.collapse': 'उपकरण कॉल संक्षिप्त करें',
 
   // F7-1: safety-dot legend (green = auto-allowed & read-only, yellow =
-  // asked & approved, orange = mutating/dangerous or a matched deny).
   'tool.safetyAllow': 'स्वतः अनुमत · केवल पठन',
   'tool.safetyAsk': 'पूछा गया · स्वीकृत',
   'tool.safetyMutating': 'परिवर्तनकारी या उच्च-जोखिम',
   'toolGroup.safetyTitle': 'सुरक्षा',
-
 
   'thinking.label': 'सोच रहा है - {text}',
 
@@ -232,7 +230,6 @@ export const hi: Record<MessageKey, string> = {
   'settings.saveAppearance': 'रूप-रंग सहेजें',
   'settings.savedAppearance': 'रूप-रंग सहेजा गया।',
 
-  // WP-SETTINGS: redesigned Settings screen (F2-22..F2-29).
   'settings.tab.providers': 'प्रदाता',
   'settings.tab.agents': 'एजेंट',
   'settings.tab.mcp': 'MCP',
@@ -438,7 +435,6 @@ export const hi: Record<MessageKey, string> = {
   'chat.tooManyImages': 'बहुत अधिक छवियां (अधिकतम {n}): फ़ाइल नहीं जोड़ी गई',
   'chat.attachReady': '{n}/5 छवियां — भेजने के लिए तैयार',
 
-  // --- WP-SHELL: app shell, sidebar, topbar, command palette, right drawer
   'shell.openPalette': 'कमांड पैलेट खोलें',
   'shell.collapseSidebar': 'साइडबार छोटा करें',
   'shell.expandSidebar': 'साइडबार बड़ा करें',
@@ -568,7 +564,6 @@ export const hi: Record<MessageKey, string> = {
   'projectSwitcher.group.move': 'समूह में ले जाएँ…',
   'projectSwitcher.group.placeholder': 'समूह का नाम',
 
-  // F6-3: context meter
   'chat.context': 'संदर्भ',
   'chat.contextTitle': 'उपयोग में संदर्भ विंडो (पिछला अनुरोध)',
   'drawer.context': 'संदर्भ',
@@ -576,7 +571,6 @@ export const hi: Record<MessageKey, string> = {
   'drawer.contextWindow': 'विंडो',
   'drawer.contextNone': 'अभी कोई टर्न नहीं',
 
-  // F6-4: compaction
   'chat.compact': 'संदर्भ संक्षिप्त करें',
   'chat.compacting': 'संक्षिप्त हो रहा है…',
   'chat.compactTitle': 'पुराने संदेशों का सारांश बनाकर नया सत्र खोलें (संदर्भ संक्षेपण)',
@@ -596,10 +590,8 @@ export const hi: Record<MessageKey, string> = {
   'settings.compactSuggest': 'Suggest compaction when the context fills up',
   'settings.compactThreshold': 'Threshold (%)',
 
-  // F6-5: unknown pricing
   'drawer.costUnknown': 'इस सत्र में प्रयुक्त मॉडल की कीमत ज्ञात नहीं है',
 
-  // F6-13: Agents panel + sub-agent transcript viewer (WP-AGENTS)
   'drawer.agents': 'एजेंट',
   'agents.none': 'इस सत्र में अभी कोई उप-एजेंट नहीं है',
   'agents.loading': 'उप-एजेंट लोड हो रहे हैं…',
@@ -614,7 +606,6 @@ export const hi: Record<MessageKey, string> = {
   'agents.close': 'बंद करें',
   'agents.empty': 'अभी कोई संदेश नहीं',
   'agents.tokens': 'टोकन',
-  // WP-CHANGES (F6-9): engine-tracked file changes panel + diff overlay
   'drawer.changes': 'परिवर्तन',
   'changes.count': 'ट्रैक की गई फ़ाइलें: {n}',
   'changes.refresh': 'रीफ़्रेश',
@@ -630,7 +621,6 @@ export const hi: Record<MessageKey, string> = {
   'changes.close': 'बंद करें',
   'changes.loadingDiff': 'डिफ़ लोड हो रहा है…',
   'changes.noDiff': 'आधार की तुलना में कोई अंतर नहीं',
-  // F6-10/F6-11: पूर्वावलोकन पैनल (markdown/तालिकाएँ/लिंक + एक्सप्लोरर और चैट)
   'drawer.preview': 'पूर्वावलोकन',
   'drawer.batch': 'बैच',
   'batch.count': 'बैच: {n}',
@@ -652,7 +642,6 @@ export const hi: Record<MessageKey, string> = {
   'preview.loading': 'लोड हो रहा है…',
   'preview.cannotPreview': '{path} नहीं खोला जा सका।',
 
-  // WP-GIT (F6-16): New-session dialog, branch badge, worktree removal offer
   'newSession.title': 'नया सत्र',
   'newSession.directory': 'डायरेक्टरी',
   'newSession.agent': 'एजेंट',
@@ -674,7 +663,6 @@ export const hi: Record<MessageKey, string> = {
   'start.removeWorktreeToo': 'git worktree भी हटाएँ',
   'start.worktreeRemoved': 'git worktree हटा दिया गया।',
   'start.worktreeRemoveFailed': 'सत्र हटा दिया गया, लेकिन worktree नहीं हटाया जा सका: {error}',
-  // WP-BROWSER (F6-19): headless-browser panel
   'drawer.browser': 'ब्राउज़र',
   'browser.none': 'इस सत्र में अभी तक कोई ब्राउज़र गतिविधि नहीं',
   'browser.openExternal': 'मेरे ब्राउज़र में खोलें',
@@ -682,7 +670,6 @@ export const hi: Record<MessageKey, string> = {
   'browser.screenshotAlt': 'एजेंट के ब्राउज़र का नवीनतम स्क्रीनशॉट',
   'browser.screenshotOf': 'स्क्रीनशॉट:',
 
-  // F7-5: Stats screen
   'nav.stats': 'आँकड़े',
   'sidebar.railStats': 'Us',
   'palette.openStats': 'आँकड़े खोलें',
@@ -742,7 +729,6 @@ export const hi: Record<MessageKey, string> = {
   'stats.colCost': 'लागत',
   'stats.colTokens': 'टोकन',
   'stats.colToolCalls': 'टूल कॉल',
-  // WP-BROWSER2 (F7-6): browser display modes + viewer window
   'browser.openWindow': 'विंडो में खोलें',
   'browser.openWindowBlocked': 'व्यूअर विंडो ब्लॉक हो गई - Bebok के लिए पॉप-अप की अनुमति दें।',
   'browserView.title': 'ब्राउज़र व्यूअर',
@@ -806,7 +792,6 @@ export const hi: Record<MessageKey, string> = {
   'settings.toolSafetyGroupUncategorized': 'अवर्गीकृत (धूसर)',
   'settings.toolSafetyBadge': '{n} अवर्गीकृत टूल',
 
-  // F8-4: "बेबोक क्या है?" पेज
   'topbar.about': 'बेबोक क्या है?',
   'palette.openAbout': 'बेबोक क्या है?',
   'about.back': '← निर्देशिका',
@@ -856,7 +841,6 @@ export const hi: Record<MessageKey, string> = {
   'settings.frontendVerifySaved': 'फ़्रंटएंड सत्यापन सहेजा गया।',
   'settings.frontendVerifySave': 'सहेजें',
 
-  // Build & test policy
   'settings.buildTestTitle': 'Build & test policy',
   'settings.buildTestHint': 'Whether the agent runs build and test commands itself after writing code, asks you first, or stays silent about it.',
   'settings.buildTestLabel': 'Policy',
@@ -872,7 +856,6 @@ export const hi: Record<MessageKey, string> = {
   'settings.buildTestSaved': 'Build & test policy saved.',
   'settings.buildTestSave': 'Save',
 
-  // WP-DELEGATION (F8-2)
   'agents.queued': 'कतार में',
   'agents.queuedHint': 'खाली स्लॉट की प्रतीक्षा',
   'agents.thinking': 'सोच रहा है…',
@@ -882,11 +865,6 @@ export const hi: Record<MessageKey, string> = {
   'settings.delegationHint': 'मुख्य एजेंट को कार्य के हिस्से उप-एजेंटों को सौंपने और उनकी निगरानी करने दें। चैट ड्रॉअर के एजेंट पैनल में हर उप-एजेंट को लाइव देखा जा सकता है।',
   'settings.delegationMaxConcurrent': 'अधिकतम समानांतर उप-एजेंट',
   'settings.delegationMaxConcurrentHint': 'अतिरिक्त उप-एजेंट स्लॉट खाली होने तक कतार में रहते हैं (1–16)।',
-
-
-
-
-
 
   'settings.delegationToolsNote': 'उप-एजेंट task टूल (पृष्ठभूमि) से शुरू होते हैं और task_status, task_wait, task_cancel और task_report से उनकी निगरानी होती है।',
   'settings.delegationSaved': 'प्रत्यायोजन सेटिंग सहेजी गईं।',
@@ -919,7 +897,6 @@ export const hi: Record<MessageKey, string> = {
   'preview.pickerNoMatch': 'कोई मेल खाती पूर्वावलोकन योग्य फ़ाइल नहीं।',
   'preview.pickerHint': '↑↓ चलें · Enter खोलें · Esc बंद करें',
   'preview.pickerClose': 'बंद करें',
-  // F9-14: background process registry (Terminal screen + drawer panel)
   'processes.title': 'प्रक्रियाएँ',
   'processes.empty': 'कोई पृष्ठभूमि प्रक्रिया नहीं।',
   'processes.stop': 'रोकें',
@@ -931,7 +908,6 @@ export const hi: Record<MessageKey, string> = {
   'processes.refresh': 'ताज़ा करें',
   'processes.log': 'लॉग',
   'processes.agent': 'एजेंट',
-  // F9-5/6/7/9/10: sub-agent permissions, aggregated changes, status rows, model badges, delegation policy
   'perm.subagentHint': 'सब-एजेंट {name} ({agent}) {tool} चलाना चाहता है',
   'perm.allowAlwaysToolTitle': 'इस प्रोजेक्ट में {tool} टूल को हमेशा अनुमति दें (एक अनुमति नियम लिखता है)',
   'perm.allowedToast': '{tool} इस प्रोजेक्ट के लिए अनुमत (सेटिंग्स → अनुमतियाँ)',
@@ -1016,7 +992,6 @@ export const hi: Record<MessageKey, string> = {
   'find.counter': '{current}/{total}',
   'find.counterLimited': '{current}/{total}+',
 
-  // Schedules
   'nav.schedules': 'शेड्यूल',
   'palette.openSchedules': 'शेड्यूल खोलें',
   'schedules.title': 'शेड्यूल',
@@ -1053,12 +1028,10 @@ export const hi: Record<MessageKey, string> = {
   'schedules.day.fri': 'शुक्र',
   'schedules.day.sat': 'शनि',
   'schedules.day.sun': 'रवि',
-  // Stats link in General tab
   'schedules.statsCard': 'आंकडे',
   'schedules.statsCardHint': 'उपयोग आंकडे और मापदंड देखें',
   'schedules.statsCardLink': 'आंकडे खोलें',
 
-  // Persistent SSH sessions (password dialog)
   'ssh.title': 'SSH पासवर्ड आवश्यक है',
   'ssh.hint': '{host} का पासवर्ड दर्ज करें। यह केवल एक बार ssh प्रक्रिया को भेजा जाता है और कभी सहेजा या ट्रांसक्रिप्ट में नहीं दिखाया जाता।',
   'ssh.password': 'पासवर्ड',
@@ -1068,7 +1041,6 @@ export const hi: Record<MessageKey, string> = {
   'ssh.failed': 'पासवर्ड नहीं भेजा जा सका: {error}',
   'ssh.sudoTitle': 'root अनुमति आवश्यक है',
   'ssh.sudoHint': 'इस कमांड के लिए {host} का sudo पासवर्ड चाहिए। यह रिमोट होस्ट को एक बार भेजा जाता है और इस सत्र के आगे के sudo कमांड में दोबारा उपयोग होता है; अस्वीकृत पासवर्ड भुला दिया जाता है।',
-  // CLI agents (agentic CLIs driven as providers).
   'settings.cliAgentsTitle': 'CLI एजेंट',
   'settings.cliAgentsHint': 'इस मशीन पर इंस्टॉल किए गए एजेंटिक CLI, प्रोवाइडर के रूप में उपयोग किए जाते हैं। CLI अपने स्वयं के टूल चलाता है, इसलिए उसके बदलाव Bebok के अनुमति नियमों और परिवर्तन ट्रैकिंग से बाहर रहते हैं।',
   'settings.cliAgentsEmpty': 'इंजन कोई CLI बैकएंड नहीं बताता।',
@@ -1116,7 +1088,6 @@ export const hi: Record<MessageKey, string> = {
   'settings.copilotCopyRedirect': 'URL कॉपी करें',
   'settings.cliAllowWriteWarning': 'CLI अपने टूल से फ़ाइलें बदलता है: Bebok के अनुमति नियम और परिवर्तन ट्रैकिंग लागू नहीं होते और वे बदलाव Changes पैनल में कभी नहीं दिखते। इसे केवल तभी चालू करें जब आप इसे स्वीकार करते हों।',
 
-  // --- WP-CTXMENU: context menu
   'ctx.close': 'Close',
   'ctx.copySelection': 'Copy selection',
   'ctx.copyMessage': 'Copy message',
@@ -1333,7 +1304,6 @@ export const hi: Record<MessageKey, string> = {
   'git.graph': 'Graph',
   'git.working': 'Working…',
 
-  // Settings: per-tool enable/disable + descriptions.
   'settings.tab.tools': 'टूल्स',
   'settings.toolsTitle': 'टूल्स',
   'settings.toolsHint': 'अलग-अलग टूल्स को सक्षम या अक्षम करें और वह विवरण संपादित करें जो मॉडल देखता है। अक्षम टूल हर अनुरोध से हट जाता है; खाली विवरण अंतर्निहित विवरण बहाल करता है।',
@@ -1353,7 +1323,6 @@ export const hi: Record<MessageKey, string> = {
   'settings.toolsSource': 'स्रोत',
   'settings.toolsNoSelected': 'बाईं ओर से एक टूल चुनें।',
 
-  // Explorer: History / Blame column.
   'explorer.viewMode': 'दृश्य मोड',
   'explorer.viewCode': 'कोड',
   'explorer.viewHistory': 'इतिहास',
@@ -1451,7 +1420,6 @@ export const hi: Record<MessageKey, string> = {
   'tutorial.codeIntel.title': 'कोड इंटेलिजेंस',
   'tutorial.codeIntel.body': 'सामान्य → कोड इंटेलिजेंस में: कोड इंडेक्स (डिफ़ॉल्ट रूप से चालू) एजेंट को कोड जल्दी ढूँढने देता है; कोड मैप, डिपेंडेंसी ग्राफ़ और AST सर्च वैकल्पिक हैं - बड़े कोडबेस के लिए इन्हें प्रोजेक्ट में चालू करें।',
 
-  // Xdebug debugger
   'drawer.debug': "डीबग",
   'xdebug.debug': "डीबग",
   'xdebug.dockToggle': "डीबग विंडो दिखाएँ (Xdebug)",

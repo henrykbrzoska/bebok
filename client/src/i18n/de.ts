@@ -118,12 +118,10 @@ export const de: Record<MessageKey, string> = {
   'toolGroup.collapse': 'Werkzeugaufrufe einklappen',
 
   // F7-1: safety-dot legend (green = auto-allowed & read-only, yellow =
-  // asked & approved, orange = mutating/dangerous or a matched deny).
   'tool.safetyAllow': 'automatisch erlaubt · nur lesend',
   'tool.safetyAsk': 'nachgefragt · genehmigt',
   'tool.safetyMutating': 'verändernd oder riskant',
   'toolGroup.safetyTitle': 'Sicherheit',
-
 
   'thinking.label': 'Denken - {text}',
 
@@ -233,7 +231,6 @@ export const de: Record<MessageKey, string> = {
   'settings.saveAppearance': 'Darstellung speichern',
   'settings.savedAppearance': 'Darstellung gespeichert.',
 
-  // WP-SETTINGS: redesigned Settings screen (F2-22..F2-29).
   'settings.tab.providers': 'Anbieter',
   'settings.tab.agents': 'Agenten',
   'settings.tab.mcp': 'MCP',
@@ -439,7 +436,6 @@ export const de: Record<MessageKey, string> = {
   'chat.tooManyImages': 'Zu viele Bilder (max. {n}): Datei nicht hinzugefügt',
   'chat.attachReady': '{n}/5 Bilder — bereit zum Senden',
 
-  // --- WP-SHELL: app shell, sidebar, topbar, command palette, right drawer
   'shell.openPalette': 'Befehlspalette öffnen',
   'shell.collapseSidebar': 'Seitenleiste einklappen',
   'shell.expandSidebar': 'Seitenleiste ausklappen',
@@ -569,7 +565,6 @@ export const de: Record<MessageKey, string> = {
   'projectSwitcher.group.move': 'In Gruppe verschieben…',
   'projectSwitcher.group.placeholder': 'Gruppenname',
 
-  // F6-3: context meter
   'chat.context': 'Kontext',
   'chat.contextTitle': 'Belegtes Kontextfenster (letzte Anfrage)',
   'drawer.context': 'Kontext',
@@ -577,7 +572,6 @@ export const de: Record<MessageKey, string> = {
   'drawer.contextWindow': 'Fenster',
   'drawer.contextNone': 'Noch kein Durchlauf',
 
-  // F6-4: compaction
   'chat.compact': 'Kontext verdichten',
   'chat.compacting': 'Verdichte…',
   'chat.compactTitle': 'Ältere Nachrichten in einer neuen Sitzung zusammenfassen (Kontext verdichten)',
@@ -597,10 +591,8 @@ export const de: Record<MessageKey, string> = {
   'settings.compactSuggest': 'Suggest compaction when the context fills up',
   'settings.compactThreshold': 'Threshold (%)',
 
-  // F6-5: unknown pricing
   'drawer.costUnknown': 'Für die in dieser Sitzung verwendeten Modelle sind keine Preise bekannt',
 
-  // F6-13: Agents panel + sub-agent transcript viewer (WP-AGENTS)
   'drawer.agents': 'Agenten',
   'agents.none': 'Noch keine Sub-Agenten in dieser Sitzung',
   'agents.loading': 'Sub-Agenten werden geladen…',
@@ -615,7 +607,6 @@ export const de: Record<MessageKey, string> = {
   'agents.close': 'Schließen',
   'agents.empty': 'Noch keine Nachrichten',
   'agents.tokens': 'Tokens',
-  // WP-CHANGES (F6-9): engine-tracked file changes panel + diff overlay
   'drawer.changes': 'Änderungen',
   'changes.count': 'Verfolgte Dateien: {n}',
   'changes.refresh': 'Aktualisieren',
@@ -631,7 +622,6 @@ export const de: Record<MessageKey, string> = {
   'changes.close': 'Schließen',
   'changes.loadingDiff': 'Diff wird geladen…',
   'changes.noDiff': 'Keine Unterschiede zur Ausgangsversion',
-  // F6-10/F6-11: Vorschau-Panel (Markdown/Tabellen/Links + Explorer und Chat)
   'drawer.preview': 'Vorschau',
   'drawer.batch': 'Stapel',
   'batch.count': 'Stapel: {n}',
@@ -653,7 +643,6 @@ export const de: Record<MessageKey, string> = {
   'preview.loading': 'Wird geladen…',
   'preview.cannotPreview': '{path} kann nicht geöffnet werden.',
 
-  // WP-GIT (F6-16): New-session dialog, branch badge, worktree removal offer
   'newSession.title': 'Neue Sitzung',
   'newSession.directory': 'Verzeichnis',
   'newSession.agent': 'Agent',
@@ -675,7 +664,6 @@ export const de: Record<MessageKey, string> = {
   'start.removeWorktreeToo': 'Auch den Git-Worktree entfernen',
   'start.worktreeRemoved': 'Git-Worktree entfernt.',
   'start.worktreeRemoveFailed': 'Sitzung gelöscht, aber der Worktree konnte nicht entfernt werden: {error}',
-  // WP-BROWSER (F6-19): headless-browser panel
   'drawer.browser': 'Browser',
   'browser.none': 'Noch keine Browser-Aktivität in dieser Sitzung',
   'browser.openExternal': 'In meinem Browser öffnen',
@@ -683,7 +671,6 @@ export const de: Record<MessageKey, string> = {
   'browser.screenshotAlt': 'Letzter Screenshot aus dem Browser des Agenten',
   'browser.screenshotOf': 'Screenshot von',
 
-  // F7-5: Stats screen
   'nav.stats': 'Statistik',
   'sidebar.railStats': 'Us',
   'palette.openStats': 'Statistik öffnen',
@@ -743,7 +730,6 @@ export const de: Record<MessageKey, string> = {
   'stats.colCost': 'Kosten',
   'stats.colTokens': 'Tokens',
   'stats.colToolCalls': 'Tool-Aufrufe',
-  // WP-BROWSER2 (F7-6): browser display modes + viewer window
   'browser.openWindow': 'Im Fenster öffnen',
   'browser.openWindowBlocked': 'Das Viewer-Fenster wurde blockiert – Pop-ups für Bebok erlauben.',
   'browserView.title': 'Browser-Viewer',
@@ -807,7 +793,6 @@ export const de: Record<MessageKey, string> = {
   'settings.toolSafetyGroupUncategorized': 'Nicht kategorisiert (grau)',
   'settings.toolSafetyBadge': '{n} nicht kategorisierte Werkzeuge',
 
-  // F8-4: Seite "Was ist Bebok?"
   'topbar.about': 'Was ist Bebok?',
   'palette.openAbout': 'Was ist Bebok?',
   'about.back': '← Verzeichnis',
@@ -857,7 +842,6 @@ export const de: Record<MessageKey, string> = {
   'settings.frontendVerifySaved': 'Frontend-Verifikation gespeichert.',
   'settings.frontendVerifySave': 'Speichern',
 
-  // Build & test policy
   'settings.buildTestTitle': 'Build & test policy',
   'settings.buildTestHint': 'Whether the agent runs build and test commands itself after writing code, asks you first, or stays silent about it.',
   'settings.buildTestLabel': 'Policy',
@@ -873,7 +857,6 @@ export const de: Record<MessageKey, string> = {
   'settings.buildTestSaved': 'Build & test policy saved.',
   'settings.buildTestSave': 'Save',
 
-  // WP-DELEGATION (F8-2)
   'agents.queued': 'wartend',
   'agents.queuedHint': 'wartet auf einen freien Platz',
   'agents.thinking': 'denkt nach…',
@@ -883,11 +866,6 @@ export const de: Record<MessageKey, string> = {
   'settings.delegationHint': 'Lässt den Hauptagenten Teile einer Aufgabe an Sub-Agenten abgeben und diese überwachen. Jeden Sub-Agenten kannst du live im Agenten-Panel der Chat-Schublade verfolgen.',
   'settings.delegationMaxConcurrent': 'Max. gleichzeitige Sub-Agenten',
   'settings.delegationMaxConcurrentHint': 'Weitere Sub-Agenten warten, bis ein Platz frei wird (1–16).',
-
-
-
-
-
 
   'settings.delegationToolsNote': 'Sub-Agenten werden mit dem task-Werkzeug (im Hintergrund) gestartet und mit task_status, task_wait, task_cancel und task_report überwacht.',
   'settings.delegationSaved': 'Delegationseinstellungen gespeichert.',
@@ -920,7 +898,6 @@ export const de: Record<MessageKey, string> = {
   'preview.pickerNoMatch': 'Keine passende Datei für die Vorschau.',
   'preview.pickerHint': '↑↓ bewegen · Enter öffnen · Esc schließen',
   'preview.pickerClose': 'Schließen',
-  // F9-14: background process registry (Terminal screen + drawer panel)
   'processes.title': 'Prozesse',
   'processes.empty': 'Keine Hintergrundprozesse.',
   'processes.stop': 'Stoppen',
@@ -932,7 +909,6 @@ export const de: Record<MessageKey, string> = {
   'processes.refresh': 'Aktualisieren',
   'processes.log': 'Log',
   'processes.agent': 'Agent',
-  // F9-5/6/7/9/10: sub-agent permissions, aggregated changes, status rows, model badges, delegation policy
   'perm.subagentHint': 'Sub-Agent {name} ({agent}) möchte {tool} ausführen',
   'perm.allowAlwaysToolTitle': 'Das Tool {tool} in diesem Projekt immer erlauben (schreibt eine Berechtigungsregel)',
   'perm.allowedToast': '{tool} für dieses Projekt erlaubt (Einstellungen → Berechtigungen)',
@@ -1016,7 +992,6 @@ export const de: Record<MessageKey, string> = {
   'find.invalidRegex': 'Ungültiges Muster',
   'find.counter': '{current}/{total}',
   'find.counterLimited': '{current}/{total}+',
-  // Schedules
   'nav.schedules': 'Planner',
   'palette.openSchedules': 'Open Planner',
   'schedules.title': 'Planner',
@@ -1054,12 +1029,10 @@ export const de: Record<MessageKey, string> = {
   'schedules.day.sat': 'Sa',
   'schedules.day.sun': 'So',
 
-  // Stats link in General tab
   'schedules.statsCard': 'Statistiken',
   'schedules.statsCardHint': 'Nutzungsstatistiken und Metriken anzeigen',
   'schedules.statsCardLink': 'Statistiken öffnen',
 
-  // Persistent SSH sessions (password dialog)
   'ssh.title': 'SSH-Passwort erforderlich',
   'ssh.hint': 'Passwort für {host} eingeben. Es wird einmalig an den ssh-Prozess übergeben und niemals gespeichert oder im Verlauf angezeigt.',
   'ssh.password': 'Passwort',
@@ -1069,7 +1042,6 @@ export const de: Record<MessageKey, string> = {
   'ssh.failed': 'Passwort konnte nicht übermittelt werden: {error}',
   'ssh.sudoTitle': 'Root-Rechte erforderlich',
   'ssh.sudoHint': '{host} benötigt das sudo-Passwort für diesen Befehl. Es wird einmal an den entfernten Host gesendet und für weitere sudo-Befehle dieser Sitzung wiederverwendet — ein abgelehntes Passwort wird verworfen.',
-  // CLI agents (agentic CLIs driven as providers).
   'settings.cliAgentsTitle': 'CLI-Agenten',
   'settings.cliAgentsHint': 'Auf diesem Rechner installierte agentische CLIs, die als Provider genutzt werden. Eine CLI führt ihre eigenen Werkzeuge aus, daher bleiben ihre Änderungen außerhalb von Beboks Berechtigungsregeln und Änderungsverfolgung.',
   'settings.cliAgentsEmpty': 'Die Engine meldet keine CLI-Backends.',
@@ -1117,7 +1089,6 @@ export const de: Record<MessageKey, string> = {
   'settings.copilotCopyRedirect': 'URL kopieren',
   'settings.cliAllowWriteWarning': 'Die CLI bearbeitet Dateien mit ihren eigenen Werkzeugen: Beboks Berechtigungsregeln und Änderungsverfolgung greifen nicht und diese Änderungen erscheinen nie im Changes-Panel. Nur aktivieren, wenn das akzeptabel ist.',
 
-  // --- WP-CTXMENU: context menu
   'ctx.close': 'Close',
   'ctx.copySelection': 'Copy selection',
   'ctx.copyMessage': 'Copy message',
@@ -1334,7 +1305,6 @@ export const de: Record<MessageKey, string> = {
   'git.graph': 'Graph',
   'git.working': 'Working…',
 
-  // Settings: per-tool enable/disable + descriptions.
   'settings.tab.tools': 'Werkzeuge',
   'settings.toolsTitle': 'Werkzeuge',
   'settings.toolsHint': 'Einzelne Werkzeuge ein- oder ausschalten und die Beschreibung bearbeiten, die das Modell sieht. Ein deaktiviertes Werkzeug fehlt in jeder Anfrage; eine leere Beschreibung stellt die eingebaute wieder her.',
@@ -1354,7 +1324,6 @@ export const de: Record<MessageKey, string> = {
   'settings.toolsSource': 'Quelle',
   'settings.toolsNoSelected': 'Wähle links ein Werkzeug aus.',
 
-  // Explorer: History / Blame column.
   'explorer.viewMode': 'Ansicht',
   'explorer.viewCode': 'Code',
   'explorer.viewHistory': 'Verlauf',
@@ -1452,7 +1421,6 @@ export const de: Record<MessageKey, string> = {
   'tutorial.codeIntel.title': 'Code-Intelligenz',
   'tutorial.codeIntel.body': 'Unter Allgemein → Code-Intelligenz: Der Code-Index (standardmäßig an) lässt Agenten Code schnell finden; Code-Map, Abhängigkeitsgraph und AST-Suche sind optional - aktiviere sie pro Projekt für größere Codebasen.',
 
-  // Xdebug debugger
   'drawer.debug': "Debug",
   'xdebug.debug': "Debug",
   'xdebug.dockToggle': "Debug-Fenster anzeigen (Xdebug)",

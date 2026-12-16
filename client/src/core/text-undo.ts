@@ -1,18 +1,3 @@
-/**
- * App-wide undo / redo for `<textarea>` and text `<input>` fields.
- *
- * The webview's native undo stack is unreliable (WebKitGTK in the Tauri
- * shell drops it, programmatic value writes from Angular reset it) and
- * Ctrl+Y is not a redo shortcut on Linux/macOS at all. This keeps our own
- * history per element and handles Ctrl/Cmd+Z, Ctrl/Cmd+Y and
- * Ctrl/Cmd+Shift+Z.
- *
- * Typing is grouped into word-sized steps (a step closes on whitespace, a
- * change of input kind or a pause). A value written by code (e.g. the
- * explorer loading another file) starts a fresh history, so undo never
- * resurrects an unrelated document. The xterm helper textarea and
- * contenteditable editors keep their own key handling.
- */
 
 interface Snap {
   value: string;
@@ -23,7 +8,6 @@ interface Snap {
 interface History {
   undo: Snap[];
   redo: Snap[];
-  /** The value as of the last recorded change. */
   last: Snap;
   lastKind: string;
   lastAt: number;
@@ -67,7 +51,6 @@ export function installTextUndo(doc: Document = document): () => void {
     return h;
   };
 
-  /** History for `el`, reset when code changed the value behind our back. */
   const historyOf = (el: Field): History => {
     const h = histories.get(el);
     return h && h.last.value === el.value ? h : fresh(el);
@@ -80,7 +63,6 @@ export function installTextUndo(doc: Document = document): () => void {
     }
   };
 
-  // Capture the caret before the edit so an undo puts it back there.
   const onBeforeInput = (event: Event): void => {
     const el = asField(event.target);
     if (el && !restoring) {
@@ -126,7 +108,6 @@ export function installTextUndo(doc: Document = document): () => void {
     try {
       el.value = s.value;
       el.setSelectionRange(s.start, s.end);
-      // Let ngModel / (input) bindings see the restored value.
       el.dispatchEvent(new Event('input', { bubbles: true }));
     } finally {
       restoring = false;

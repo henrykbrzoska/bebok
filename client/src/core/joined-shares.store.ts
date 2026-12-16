@@ -1,10 +1,3 @@
-/**
- * Sessions shared by ANOTHER Bebok that this engine has joined
- * (`GET /share/remote`). The topbar shows a "Shared sessions" chip while the
- * list is non-empty; the join view pushes its fresh list here after every
- * join / leave so the chip reacts at once, and a slow poll catches engine
- * restarts (joined sessions live in engine memory only).
- */
 
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 
@@ -30,12 +23,10 @@ export class JoinedSharesStore {
     try {
       this.shares.set(await this.engine.listRemoteShares());
     } catch {
-      // Engine not reachable yet, or an older engine without `/share/remote`.
       this.shares.set([]);
     }
   }
 
-  /** The join view already fetched the list - adopt it without a request. */
   set(shares: RemoteShare[]): void {
     this.shares.set(shares);
   }

@@ -1,9 +1,4 @@
-/**
- * Typed DTOs mirroring the engine JSON API (bebok-core session/part model).
- *
- * Wire naming follows the Rust `serde` output exactly (snake_case fields,
- * tagged enums), so these types can be used 1:1 against the REST + SSE API.
- */
+/** Typed DTOs mirroring the engine JSON API (bebok-core session/part model). */
 
 export type Role = 'user' | 'assistant';
 
@@ -33,7 +28,6 @@ export interface TaskLink {
   name: string;
   agent: string;
   childSessionID: string;
-  /** F9-9: effective model of the child turn (`task`/`fleet` structured output). */
   model?: string;
 }
 
@@ -84,11 +78,7 @@ export interface ToolPart {
   id: string;
   name: string;
   state: ToolState;
-  /** Verdict the permission gate applied to this call (F7-1, kept for
-   *  backward compatibility; no longer drives the dot colour). */
   permission?: PermissionLevel;
-  /** Whether the call is mutating/dangerous, independent of the verdict
-   *  actually applied (F7-1, kept for backward compatibility). */
   mutating?: boolean;
   /** Explicit safety category stamped by the engine (F7-7). Absent on
    *  parts persisted before this field existed - derive it from the tool
@@ -106,17 +96,11 @@ export interface UsagePart {
   cache_creation_input_tokens?: number | null;
 }
 
-/**
- * F9-7: one progress row appended to the parent's latest assistant message
- * while a delegated child runs (`task.started` / `task.progress` /
- * `task.ended`). Display only - never sent to the LLM.
- */
+/** F9-7: one progress row appended to the parent's latest assistant message */
 export interface StatusPart {
   type: 'status';
-  /** `task.started` | `task.progress` | `task.ended` (open set). */
   kind: string;
   text: string;
-  /** Unix ms. */
   at: number;
   taskID?: string;
   name?: string;
@@ -129,7 +113,6 @@ export type Part = TextPart | ThinkingPart | ToolPart | UsagePart | ImagePart | 
 export interface ImagePart {
   type: 'image';
   media_type: string;
-  /** Raw base64 payload (no `data:` prefix). */
   data: string;
   name?: string;
   bytes?: number;
@@ -151,9 +134,7 @@ export interface PromptFile {
 
 export interface MessageMeta {
   created_at?: number;
-  /** Agent preset that produced this message (assistant messages only). */
   agent?: string | null;
-  /** Model that produced this message (assistant messages only). */
   model?: string | null;
 }
 
@@ -174,9 +155,7 @@ export interface UsageTotals {
 
 export interface SessionMeta {
   id: string;
-  /** Current engine turn state, also available after a page reload. */
   running?: boolean;
-  /** Normalized working directory the session is bound to. */
   directory: string;
   title?: string | null;
   alias?: string | null;
@@ -186,42 +165,16 @@ export interface SessionMeta {
   created_at: number;
   updated_at: number;
   usage: UsageTotals;
-  /**
-   * F6-3: tokens the provider read on the *last* LLM call (input + cache
-   * buckets) - the live context size, not a running total. Absent until the
-   * first turn completes.
-   */
   context_used?: number | null;
-  /** Model that produced `context_used` (may differ from `model`). */
   context_model?: string | null;
-  /** Context window of that model, resolved live from the engine's catalog. */
   context_window?: number | null;
   share?: unknown;
-  /**
-   * WP-GIT: branch name when the session runs in a Bebok git worktree
-   * (`<root>/.bebok/worktrees/<branch>`), derived by the engine from
-   * `directory` at response time. `null`/absent for ordinary sessions - the
-   * client never splits paths to work this out.
-   */
   worktree_branch?: string | null;
-  /**
-   * F9-9: engine-attached effective model (`session.model`, else the agent
-   * preset model, else `models.<agent>`, else the config default), e.g.
-   * `openai/gpt-5.6-luna`. Absent on older engines.
-   */
   effective_model?: string;
-  /** F9-9: the part of `effective_model` before the first `/` (or the config provider). */
   effective_provider?: string;
 }
 
-/**
- * F9-12: is this session a sub-agent child (spawned by the `task` / `fleet`
- * tools)? The engine sets `parent` for three kinds of derived session - a
- * fork, a compaction and a delegated child - but only the child gets an
- * `alias` (the orchestrator-assigned name, allocated at spawn time). A fork
- * or compaction copies neither, so "has a parent AND an alias" is the
- * client-side definition; no extra engine field is needed.
- */
+/** F9-12: is this session a sub-agent child (spawned by the `task` / `fleet` */
 export function isSubAgentSession(session: Pick<SessionMeta, 'parent' | 'alias'>): boolean {
   return !!session.parent && !!session.alias?.trim();
 }
@@ -251,14 +204,7 @@ export interface SessionListResponse {
 export interface PromptResponse {
   sessionID: string;
   messageIndex: number;
-  /**
-   * `running` = a live turn was started (default), `batch` = the prompt was
-   * queued into an async Batch job and no turn is running for it,
-   * `injected` = the message was handed to the running turn (CLI stdin, or
-   * the native loop's steering queue — appended at its next step).
-   */
   status?: 'running' | 'batch' | 'injected';
-  /** Batch job the prompt was queued into (only when `status` is `batch`). */
   batchID?: string;
 }
 
@@ -276,16 +222,13 @@ export interface PromptBody {
   model?: string;
   images?: PromptImage[];
   files?: PromptFile[];
-  /** Per-prompt fan-out to the parallel fleet (solo turn when absent/false). */
   fleet?: boolean;
 }
 
 export interface AbortResponse {
   sessionID: string;
   aborted: boolean;
-  /** The running turn released its slot before the response was produced. */
   stopped: boolean;
-  /** Cancellation was accepted but the turn exceeded the five-second grace period. */
   timedOut: boolean;
 }
 
@@ -302,10 +245,7 @@ export interface PermissionResponse {
   resolved: boolean;
 }
 
-/**
- * One event from `GET /event` (the global SSE stream). Clients route by
- * `directory`/`sessionID`; `properties` carries event-specific payloads.
- */
+/** One event from `GET /event` (the global SSE stream). Clients route by */
 export interface EngineEvent {
   type: string;
   directory: string;
@@ -321,11 +261,8 @@ export interface PermissionAsked {
   agent: string;
   input: unknown;
   pattern: string;
-  /** F9-5: alias of the asking session (sub-agent name); absent for a main session. */
   sessionAlias?: string;
-  /** F9-5: set when the asking session is a child (sub-agent). */
   parentSessionID?: string;
-  /** F9-5: the rule "Always allow" will write, e.g. `write_file(*)`. */
   suggestedRule?: string;
 }
 
@@ -338,9 +275,7 @@ export interface PermissionResolved {
   decision: string;
   always: boolean;
   allowed: boolean;
-  /** F9-5: the rule written when `always: true` was applied. */
   rule?: string;
-  /** F9-5: `"project"` when `always: true` was applied. */
   scope?: string;
 }
 
@@ -352,15 +287,11 @@ export interface QuestionOption {
 
 /** One question inside a `question.asked` prompt. */
 export interface QuestionItem {
-  /** Stable key; the answer object is keyed by it. */
   id: string;
-  /** Short heading shown above the question (may be empty). */
   header: string;
   question: string;
   options: QuestionOption[];
-  /** `true` = checkboxes (several answers), `false` = radio buttons (one answer). */
   multiple: boolean;
-  /** Offer a free-text answer besides the options (always true when there are no options). */
   allowFreeText: boolean;
 }
 
@@ -415,7 +346,6 @@ function parseQuestion(raw: unknown): QuestionItem | null {
     header: typeof record['header'] === 'string' ? record['header'] : '',
     question,
     options,
-    // Wire format is `multiSelect` (serde rename); accept legacy `multiple`.
     multiple: record['multiSelect'] === true || record['multiple'] === true,
     allowFreeText: record['allowFreeText'] !== false || options.length === 0,
   };
@@ -442,7 +372,6 @@ export interface QuestionResolved {
 
 /** One answer to one question: `selected` holds option labels, `text` a free-text answer. */
 export interface QuestionAnswer {
-  /** Stable key of the question (`QuestionItem.id`). */
   id: string;
   selected: string[];
   text?: string;
@@ -462,14 +391,10 @@ export type QuestionEvent = EngineEvent & { type: QuestionEventType };
 
 /** Properties of an `ssh.prompt` event: the engine needs a password to open a persistent SSH session. */
 export interface SshPrompt {
-  /** Single-use id answered with `POST /ssh/prompt/{requestID}`. */
   requestID: string;
-  /** Bebok session that is trying to connect. */
   sessionID: string;
   directory: string;
-  /** `user@host:port` shown to the user. */
   host: string;
-  /** Short reason, currently always `password`. */
   prompt: string;
 }
 
@@ -484,7 +409,6 @@ export interface SshSessionInfo {
   startedAt: number;
   lastUsed: number;
   commands: number;
-  /** `running` or `dead`. */
   status: string;
 }
 
@@ -495,25 +419,17 @@ export interface ActiveTask {
   childSessionID: string;
   name?: string;
   agent?: string;
-  /** F6-12: effective model of the child turn. */
   model?: string;
-  /** F6-12: unix ms when the child turn was registered. */
   startedAt?: number;
 }
 
 /** F6-12: lifecycle of one delegated child as reported by `GET /session/{id}/agents`. */
 export type AgentStatus = 'queued' | 'running' | 'done' | 'failed' | 'aborted' | 'unknown';
 
-/**
- * WP-DELEGATION: one-line live view of what a child is doing (payload of
- * `task.progress` events and of `AgentEntry.progress`).
- */
+/** WP-DELEGATION: one-line live view of what a child is doing (payload of */
 export interface TaskProgress {
-  /** Name of the most recent tool call in the child's transcript. */
   lastTool?: string;
-  /** `pending` | `running` | `completed` | `error` of that call. */
   lastToolState?: string;
-  /** Last non-empty line of the child's latest assistant text. */
   summary: string;
   toolCalls: number;
   steps: number;
@@ -533,7 +449,6 @@ export interface TaskProgressEvent {
 
 /** One row of `GET /session/{id}/agents` (live task map merged with finished children). */
 export interface AgentEntry {
-  /** Present while running only (the id is not persisted once the task ends). */
   taskID?: string;
   childSessionID: string;
   name: string;
@@ -545,9 +460,7 @@ export interface AgentEntry {
   endedAt?: number;
   error?: string;
   usage: UsageTotals;
-  /** WP-DELEGATION: live progress line (running children only). */
   progress?: TaskProgress;
-  /** WP-DELEGATION: spawned with `background: true`. */
   background?: boolean;
 }
 
@@ -570,7 +483,6 @@ export interface FleetMemberStatus {
   name: string;
   agent: string;
   model: string;
-  /** False when the model is not in any provider's model list. */
   modelListed: boolean;
 }
 
@@ -638,27 +550,20 @@ export function safetyCategory(part: ToolPart, resolve?: SafetyResolver): Safety
 /** One row of `GET /tools/safety` (F7-7). */
 export interface ToolSafetyEntry {
   name: string;
-  /** `built-in`, `mcp:<server>` or `plugin`. */
   source: string;
   category: SafetyCategory;
   default_category: SafetyCategory;
   is_override: boolean;
-  /** The `tool_safety` key that produced the override (name or glob). */
   override_pattern?: string;
 }
 
-/**
- * One tool as resolved by `GET /tools/list` — the per-tool enable/disable
- * + description view of the Settings "Tools" tab.
- */
+/** One tool as resolved by `GET /tools/list` — the per-tool enable/disable */
 export interface ResolvedTool {
   name: string;
   enabled: boolean;
-  /** Effective description (user override or the built-in one). */
   description?: string | null;
   isReadOnly?: boolean;
   safety?: SafetyCategory;
-  /** `built-in`, `mcp:<server>`, `plugin` or `ssh` (free-form on the engine). */
   source?: string;
 }
 
@@ -676,24 +581,14 @@ export interface ToolConfigPatch {
 /** `GET /tools/safety` / `PUT /tools/safety` payload (F7-7). */
 export interface ToolSafetyResponse {
   tools: ToolSafetyEntry[];
-  /** Number of tools currently `uncategorized`. */
   uncategorized: number;
   categories: SafetyCategory[];
-  /** Raw `tool_safety` maps of each config layer. */
   overrides: { global: Record<string, string>; project: Record<string, string> };
 }
-
-// ---------------------------------------------------------------------------
-// M4: agents, skills, MCP, config
-// ---------------------------------------------------------------------------
 
 export interface AgentInfo {
   name: string;
   description?: string | null;
-  /**
-   * Effective model for this agent: the preset's own model if it pins one,
-   * else `config.models.<name>`, else the global `config.model`.
-   */
   model?: string | null;
   builtin: boolean;
   source?: string | null;
@@ -718,10 +613,7 @@ export interface McpListResponse {
 /** Transport of one MCP server entry (`config.mcp.<name>.transport`). */
 export type McpTransport = 'stdio' | 'http';
 
-/**
- * One MCP server definition as written to `config.mcp.<name>` (stdio:
- * command/args/env; http: url/headers). `enabled` defaults to true in the UI.
- */
+/** One MCP server definition as written to `config.mcp.<name>` (stdio: */
 export interface McpServerInput {
   transport: McpTransport;
   command?: string;
@@ -745,15 +637,7 @@ export interface DeclaredPlugin {
   url: string;
   enabled: boolean;
   installed: boolean;
-  /**
-   * Plan B: version of the installed plugin (omitted by engines that predate
-   * the version-aware install/update path).
-   */
   version?: string;
-  /**
-   * Plan B: whether the release binary for the running platform is present
-   * (`missing` = the plugin was installed without a usable build for this OS).
-   */
   binary?: 'present' | 'missing';
 }
 
@@ -776,7 +660,6 @@ export interface RegistryPlugin {
   repo: string;
   url: string;
   description: string;
-  /** Latest version advertised by the registry (absent on older engines). */
   version?: string;
 }
 
@@ -801,12 +684,7 @@ export interface FleetMember {
   model: string;
 }
 
-/**
- * `POST /fleet/generate?directory=` - fleet members proposed by the engine from
- * the configured providers. `fallback` is set when the LLM call was not usable
- * and the engine produced a deterministic list instead; `warning` carries the
- * provider error (or `null` when the generation went through the LLM).
- */
+/** `POST /fleet/generate?directory=` - fleet members proposed by the engine from */
 export interface FleetGenResponse {
   members: FleetMember[];
   generationModel: string;
@@ -830,81 +708,57 @@ export interface ResolvedConfig {
   provider: string;
   max_tokens: number;
   api_key?: string | null;
-  /** Per-agent-type model overrides (`{ code, ask, plan, debug, orchestrator }`). */
   models?: Record<string, string>;
-  /** Raw provider overrides from config (resolved view is `ConfigResponse.providers`). */
   providers?: ProviderSpec[];
   context_budget?: number;
   tool_output_cap?: number;
-  /** YOLO mode: auto-allow every tool call without asking. */
   yolo?: boolean;
-  /** Reasoning/thinking effort: `off` | `low` | `medium` | `high` | `max`. */
   thinking?: string;
-  /** Parallel-agents fleet (absent = disabled with no members). */
   fleet?: FleetConfig;
-  /** WP-DELEGATION: sub-agent delegation policy (absent on older engines = defaults). */
   delegation?: DelegationConfig;
   permission: unknown;
   mcp: unknown;
   skills: unknown;
   terminal: unknown;
   runtimes: unknown;
-  /** Client-only UI overrides: custom CSS (plain text, never executed by the engine). */
   ui?: UiConfig;
-  /** WP-BROWSER2 (F7-6): how the agent's browser is shown. */
   browser?: BrowserConfig;
-  /** F7-7: `{ "<tool name or glob>": SafetyCategory }` (merged global + project). */
   tool_safety?: Record<string, string>;
-  /** WP-AUTOVERIFY (F8-1): autonomous frontend verification policy. */
   verify?: VerifyConfig;
-  /** Pre-computed project code map injected into the system prompt (opt-in). */
   code_map?: {
     enabled?: boolean;
     max_tokens?: number;
     max_depth?: number;
     overrides?: Record<string, string>;
   };
-  /** Module dependency graph for the code_graph_* tools (opt-in). */
   code_graph?: {
     enabled?: boolean;
     max_files?: number;
     ignore_patterns?: string[];
   };
-  /** Built-in full-text code index behind code_index_* and Find in Files (on by default). */
   code_index?: {
     enabled?: boolean;
     max_files?: number;
   };
-  /** AST-aware structural search backing the code_ast tool (opt-in). */
   ast_search?: {
     enabled?: boolean;
     max_files?: number;
     languages?: string[];
   };
-  /** Remote-server access through the `ssh` tool (on by default). */
   ssh?: {
     enabled?: boolean;
   };
-  /** Xdebug (DBGp) debugger: listener, path mappings, SSH tunnels (opt-in). */
   xdebug?: XdebugConfigDto | boolean;
-  /** Session sharing host (invites, guests, tunnel) - off by default. */
   share?: {
     enabled?: boolean;
-    /** Public path the tunnel proxies (`/` by default). */
     path?: string;
-    /**
-     * ngrok authtoken (global scope). GET /config always returns `null`
-     * (redacted); sending `null` back keeps the stored value.
-     */
     ngrok_authtoken?: string | null;
-    /** Collaboration with guests (locks, chat, conflicts). */
     guest_policy?: ShareGuestPolicyDto;
   };
 }
 
 /** `share.guest_policy`: what guests of a shared session can do. */
 export interface ShareGuestPolicyDto {
-  /** Master switch (global only, off by default). */
   enabled?: boolean;
   locks?: {
     enabled?: boolean;
@@ -938,9 +792,7 @@ export function isBuildTestMode(value: unknown): value is BuildTestMode {
 }
 
 export interface VerifyConfig {
-  /** `auto` (default): verify without asking; `ask`: ask once; `off`: no policy. */
   frontend?: FrontendVerify;
-  /** `auto` (default): agent runs builds/tests; `ask`: ask first; `off`: no policy. */
   buildTest?: BuildTestMode;
 }
 
@@ -955,7 +807,6 @@ export function isBrowserDisplay(value: unknown): value is BrowserDisplay {
 
 export interface BrowserConfig {
   display?: BrowserDisplay;
-  /** Top-left corner for the headed window (screen px), `[x, y]`. */
   windowPosition?: [number, number];
 }
 
@@ -964,9 +815,7 @@ export interface BrowserState {
   sessionID: string;
   directory: string;
   display: BrowserDisplay;
-  /** A browser process is live for the session. */
   open: boolean;
-  /** Visible OS window (headed mode); `null` when no browser is open. */
   headed: boolean | null;
   url: string;
   title: string;
@@ -981,7 +830,6 @@ export interface BrowserFrame {
   url: string;
   title: string;
   media_type: string;
-  /** Raw base64 (no `data:` prefix). */
   data: string;
   width: number;
   height: number;
@@ -1013,11 +861,7 @@ export interface UiConfig {
   custom_css_files?: string[];
 }
 
-/**
- * Wire protocol of a provider. `cli` is not an HTTP protocol at all: it drives
- * an external agentic CLI (Claude Code) as a subprocess, is always keyless and
- * has no endpoint/base URL.
- */
+/** Wire protocol of a provider. `cli` is not an HTTP protocol at all: it drives */
 export type ProviderKind = 'openai' | 'anthropic' | 'cli';
 
 /** One provider (name, endpoint, API key, known models). */
@@ -1027,13 +871,7 @@ export interface ProviderSpec {
   endpoint?: string | null;
   api_key?: string | null;
   models: string[];
-  /** True when an API key is resolvable (explicit or env var). */
   has_key?: boolean;
-  /**
-   * Provider-specific extra fields declared by the catalog (WP-LLM F3-2).
-   * Values are raw JSON on the wire: CLI providers store booleans
-   * (`allow_write`) and numbers (`timeout_secs`) here, not just strings.
-   */
   extra?: Record<string, unknown>;
 }
 
@@ -1052,22 +890,17 @@ export interface CliCapabilities {
 export interface CliBackend {
   id: string;
   label: string;
-  /** The binary was found on this machine; `binary` may still be null otherwise. */
   available: boolean;
   binary: string | null;
   version: string | null;
   capabilities: CliCapabilities;
-  /** Model ids offered by default when adding this backend as a provider. */
   defaultModels: string[];
-  /** Environment variable that overrides the discovered binary path. */
   envOverride: string;
 }
 
 /** What the installed binary advertises (`features` of a probe result). */
 export interface CliProbeFeatures {
-  /** First line of `--version`; null when the binary did not answer. */
   version: string | null;
-  /** Advertised long flags (`--foo`), sorted. Empty when `--help` did not answer. */
   flags: string[];
 }
 
@@ -1078,25 +911,18 @@ export interface CliProbeResult {
   code: number | null;
   stdout: string;
   stderr: string;
-  /** Null when no binary was found. The engine has no login-status probe. */
   features: CliProbeFeatures | null;
-  /** Models the CLI itself reports (e.g. `codex debug models`); empty when unknown. */
   models?: string[];
 }
 
 /** One precondition of `POST /cli/backends/{id}/deploy`. */
 export interface CliDeployCheck {
-  /** Stable id: `binary`, `bebok-tools` or `mcp-server`. */
   name: string;
   ok: boolean;
-  /** Reason or evidence, in English like the probe's stderr. */
   detail: string;
 }
 
-/**
- * `POST /cli/backends/{id}/deploy?directory=` result: whether the next turn can
- * mount Bebok's tools. `repaired` is true only when the engine changed something.
- */
+/** `POST /cli/backends/{id}/deploy?directory=` result: whether the next turn can */
 export interface CliDeployResult {
   id: string;
   ok: boolean;
@@ -1107,16 +933,11 @@ export interface CliDeployResult {
 
 /** One file of a managed CLI profile (`GET /cli/profile/{provider}`). */
 export interface CliProfileFile {
-  /** Path relative to the profile directory. */
   name: string;
   contents: string;
 }
 
-/**
- * Read-only preview of the managed profile a CLI provider would use
- * (`GET /cli/profile/{provider}?directory=`). Serialised snake_case by the
- * engine (plain serde struct); `env` is a list of `[key, value]` pairs.
- */
+/** Read-only preview of the managed profile a CLI provider would use */
 export interface CliProfilePreview {
   dir: string;
   files: CliProfileFile[];
@@ -1135,26 +956,18 @@ export interface CopilotAuthorizeStart {
   expiresIn: number;
 }
 
-/**
- * `POST /providers/copilot/device/start` answer: one GitHub Device Flow login
- * (used when no OAuth App client secret is configured).
- */
+/** `POST /providers/copilot/device/start` answer: one GitHub Device Flow login */
 export interface CopilotDeviceStart {
   loginId: string;
   userCode: string;
   verificationUri: string;
   verificationUriComplete?: string | null;
-  /** Seconds until the user code expires. */
   expiresIn: number;
-  /** Minimum seconds between polls, as GitHub suggests. */
   interval: number;
   mode: 'device';
 }
 
-/**
- * Any login start the Copilot flow can return: the web-OAuth session
- * (`loopback` / `paste`) or the Device Flow session (`device`). Narrow on `mode`.
- */
+/** Any login start the Copilot flow can return: the web-OAuth session */
 export type CopilotAuthorizeResult = CopilotAuthorizeStart | CopilotDeviceStart;
 
 /** `GET /providers/copilot/login/{id}` answer: poll state of one login. */
@@ -1180,7 +993,6 @@ export interface CopilotExchangeResult {
 export interface CopilotStatus {
   configured: boolean;
   login?: string | null;
-  /** Exact callback URL to register on GitHub (engine's own bind address). */
   redirectUri?: string;
 }
 
@@ -1203,11 +1015,8 @@ export interface DockerStatus {
 
 /** One stored config scope in `bebok.db` (`global` or `project:<dir>`), secrets redacted. */
 export interface ConfigScopeDoc {
-  /** Scope key: `global` or `project:<dir>`. */
   scope: string;
-  /** Whether the scope holds any key. */
   exists: boolean;
-  /** Pretty-printed JSON of the scope (`{}` when empty). */
   content: string;
 }
 
@@ -1217,25 +1026,18 @@ export type ConfigScope = 'project' | 'global';
 /** Shape of `GET /config` / `PUT /config` (resolved view + raw scope documents). */
 export interface ConfigResponse {
   config: ResolvedConfig;
-  /** Effective provider registry (built-ins + config overrides). */
   providers: ProviderSpec[];
   skills: ResolvedSkill[];
   mcp: McpStatus[];
   agents: AgentInfo[];
   runtimes: Runtimes;
-  /** Stored scope contents for the raw JSON editor. */
   scopes: { global: ConfigScopeDoc; project: ConfigScopeDoc };
 }
 
 /** Body of `POST /config/copy?directory=<target>`. */
 export interface ConfigCopyRequest {
-  /** Project whose project-scope config is copied into the target. */
   source_directory: string;
 }
-
-// ---------------------------------------------------------------------------
-// M6: explorer (/fs/*), providers (/models), session lifecycle
-// ---------------------------------------------------------------------------
 
 /** One directory entry from `GET /fs/tree`. */
 export interface FsEntry {
@@ -1252,9 +1054,7 @@ export interface FsTreeResponse {
 /** One hit of `GET /fs/definition` (Explorer Ctrl/Cmd+click). */
 export interface FsDefinitionHit {
   path: string;
-  /** 1-based. */
   line: number;
-  /** 1-based. */
   column: number;
   kind: string;
   snippet: string;
@@ -1265,21 +1065,17 @@ export interface FsDefinitionResponse {
   results: FsDefinitionHit[];
   parsed_files: number;
   truncated: boolean;
-  /** The caret is on the declaration itself (POST only). */
   on_declaration?: boolean;
 }
 
 /** One completion suggestion (`POST /fs/complete`). */
 export interface FsCompleteItem {
   label: string;
-  /** `variable`, `parameter`, `function`, `class`, …, `keyword`. */
   kind: string;
   detail?: string;
   path?: string;
   line?: number;
-  /** Definition line (signature) for symbols. */
   snippet?: string;
-  /** `local` | `file` | `project` | `keyword`. */
   source: 'local' | 'file' | 'project' | 'keyword';
 }
 
@@ -1301,18 +1097,14 @@ export interface FsSearchOptions {
   caseSensitive?: boolean;
   wholeWord?: boolean;
   regex?: boolean;
-  /** File-name globs, e.g. `*.rs, !*.min.js`. */
   mask?: string;
-  /** Project-relative folders / files to search in; empty = whole project. */
   scopes?: string[];
   limit?: number;
 }
 
 export interface FsTextHit {
   path: string;
-  /** 1-based. */
   line: number;
-  /** 1-based, in characters. */
   column: number;
   length: number;
   text: string;
@@ -1333,27 +1125,15 @@ export interface FsFilesResponse {
   truncated: boolean;
 }
 
-/**
- * `POST /fs/resolve` - how one path mentioned in text maps onto the project.
- *  - `exact`      relative path exists as a file
- *  - `suffix`     unique suffix match against the project file list
- *  - `ambiguous`  several files match; `path` is the best-ranked one
- *  - `dir`        the path exists but is a directory
- *  - `none`       nothing in the project matches (the link must not work)
- *  - `unavailable` the engine does not serve `/fs/resolve` (client-side only)
- */
+/** `POST /fs/resolve` - how one path mentioned in text maps onto the project. */
 export type PathResolveStatus = 'exact' | 'suffix' | 'ambiguous' | 'dir' | 'none' | 'unavailable';
 
 /** One entry of `POST /fs/resolve`'s `results` array. */
 export interface FsResolveResult {
-  /** The input exactly as it was sent (the key to map results back by). */
   input: string;
   status: PathResolveStatus;
-  /** Project-relative path (`/`-separated); null for `none`. */
   path?: string | null;
-  /** Line number parsed from a `:42` / `:42:7` suffix, when present. */
   line?: number | null;
-  /** Ranked matches for `ambiguous` (best first, `path` included). */
   candidates?: string[];
 }
 
@@ -1370,31 +1150,24 @@ export interface FsSearchResponse {
     truncated: boolean;
   };
   symbols: FsSymbolHit[];
-  /** The built-in code index ranked the scanned files. */
   indexed: boolean;
 }
 
 export interface FsFileResponse {
   path: string;
   content: string;
-  /** Present when `?binary=true` – the file was read as raw bytes. */
   binary?: boolean;
-  /** MIME type detected from the file extension (only when `binary: true`). */
   media_type?: string;
 }
 
 /** `GET /fs/extract` - plain text extracted from a document (PDF, DOCX, …). */
 export interface FsExtractResponse {
   path: string;
-  /** Sniffed kind label: `PDF`, `DOCX`, `XLSX`, `PPTX`, `ODT`, `RTF`, `EPUB`. */
   kind: string;
   media_type: string;
   title: string | null;
-  /** Number of units (pages, slides, sheets, chapters or sections). */
   units: number;
-  /** Name of one unit: `page`, `slide`, `sheet`, `chapter`, `section`. */
   unit_name: string;
-  /** `false` for a scanned document without a text layer. */
   has_text: boolean;
   text: string;
   warnings: string[];
@@ -1416,12 +1189,9 @@ export interface ExportResponse {
 }
 
 export interface CompactResponse {
-  /** The *new* (forked) session holding the summary + tail. */
   sessionID: string;
   parent: [string, number];
-  /** Context size before compaction (last-call gauge, else an estimate). */
   before?: number;
-  /** Estimated context size of the forked transcript. */
   after?: number;
 }
 
@@ -1433,20 +1203,12 @@ export interface CompactPreviewMessage {
   tokens: number;
 }
 
-/**
- * `POST /session/{id}/compact/preview` - what a compaction would do, without
- * forking. Messages with `index < cutoff` are summarized; the rest are kept.
- */
+/** `POST /session/{id}/compact/preview` - what a compaction would do, without */
 export interface CompactPreviewResponse {
-  /** First kept message index: messages `0..cutoff-1` get summarized. */
   cutoff: number;
-  /** Total number of messages in the transcript. */
   total: number;
-  /** Number of messages kept verbatim after the summary. */
   kept: number;
-  /** Estimated context size before compaction. */
   before: number;
-  /** Estimated context size of the compacted transcript. */
   after: number;
   messages: CompactPreviewMessage[];
 }
@@ -1455,52 +1217,33 @@ export interface DeleteSessionResponse {
   sessionID: string;
   directory: string;
   deleted: boolean;
-  /**
-   * WP-GIT: the deleted session's directory was a Bebok git worktree. The
-   * engine never removes it as a side effect - the client may *offer* removal
-   * through `EngineClient.removeWorktree` (explicit, separate call).
-   */
   is_worktree?: boolean;
-  /** Worktree path (same as `directory`) when `is_worktree`. */
   worktree_path?: string | null;
   worktree_branch?: string | null;
-  /** Project root that owns the worktree (`<root>/.bebok/worktrees/...`). */
   project_root?: string | null;
 }
-
-// ---------------------------------------------------------------------------
-// WP-GIT: git probe + worktree-backed sessions
-// ---------------------------------------------------------------------------
 
 /** `GET /projects/{id}/git` (mirrors `bebok_core::git::GitInfo` + project fields). */
 export interface ProjectGitInfo {
   project_id: string;
-  /** Registered, engine-normalised project path. */
   path: string;
-  /** `<path>/.bebok/worktrees`, engine-built. */
   worktrees_dir: string;
-  /** False for a non-repo directory or a host without `git`; other fields are then null. */
   is_repo: boolean;
   root: string | null;
-  /** Current branch; null on a detached HEAD. */
   branch: string | null;
   remote_url: string | null;
   is_github: boolean;
-  /** `git status --porcelain` line count (staged + unstaged + untracked). */
   dirty_count: number | null;
 }
 
 /** `POST /session` `worktree` field: run the session in a fresh git worktree. */
 export interface WorktreeSpec {
-  /** Branch to check out (created from `base` when new); also the path below `.bebok/worktrees`. */
   branch: string;
-  /** Start point for a new branch; engine default is the current HEAD. */
   base?: string;
 }
 
 /** `POST /session` answer when a `worktree` spec was sent. */
 export interface CreateWorktreeSessionResponse extends CreateSessionResponse {
-  /** Normalised worktree path the session is bound to. */
   directory: string;
   worktree: { path: string; branch: string };
 }
@@ -1511,21 +1254,14 @@ export interface RemoveWorktreeResponse {
   path: string;
 }
 
-// ---------------------------------------------------------------------------
-// Git panel (read ops): status / log / branches / show
-// ---------------------------------------------------------------------------
-
 /** One file row of `git status --porcelain=v1` (`bebok_core::git::GitFileStatus`). */
 export interface GitFileStatus {
   path: string;
-  /** Index (staged) status code, `' '` when nothing staged for this file. */
   x: string;
-  /** Worktree (unstaged) status code, `' '` when nothing unstaged. */
   y: string;
   staged: boolean;
   unstaged: boolean;
   untracked: boolean;
-  /** Previous path of a rename, `null` otherwise. */
   renamed_from: string | null;
 }
 
@@ -1543,18 +1279,15 @@ export interface GitLogEntry {
   parents: string[];
   author: string;
   email: string;
-  /** Commit time, seconds since epoch. */
   ts: number;
   subject: string;
   body: string;
-  /** Decorations (`git log --decorate`), e.g. `HEAD -> main`, `tag: v1.0`. */
   refs: string[];
 }
 
 /** `GET /projects/{id}/git/log?limit&skip&path` answer. */
 export interface GitLogResponse {
   entries: GitLogEntry[];
-  /** The engine returned a full page - asking for the next `skip` may yield more. */
   has_more: boolean;
 }
 
@@ -1577,7 +1310,6 @@ export interface GitBranchesResponse {
 
 /** One file touched by a commit (`bebok_core::git::GitShowFile`). */
 export interface GitShowFile {
-  /** Name-status code: `A`, `M`, `D`, `R100`, … */
   status: string;
   path: string;
 }
@@ -1586,14 +1318,9 @@ export interface GitShowFile {
 export interface GitShow {
   hash: string;
   subject: string;
-  /** Unified diff of the commit, capped by the engine at 2 MB. */
   diff: string;
   files: GitShowFile[];
 }
-
-// ---------------------------------------------------------------------------
-// Git panel (write ops): stage / commit / stash / branch / sync / config / …
-// ---------------------------------------------------------------------------
 
 /** `git reset --<mode>`; `hard` discards work-tree changes and needs `confirm`. */
 export type GitResetMode = 'soft' | 'mixed' | 'hard';
@@ -1619,9 +1346,7 @@ export interface GitRemotesResponse {
 
 /** One `git stash list` entry. */
 export interface GitStashEntry {
-  /** Position in the stash stack (0 = most recent). */
   index: number;
-  /** `stash@{0}` style selector. */
   name: string;
   message: string;
 }
@@ -1634,7 +1359,6 @@ export interface GitStashListResponse {
 /** One path with unresolved merge conflicts. */
 export interface GitConflict {
   path: string;
-  /** Number of unresolved index stages (1..3). */
   stages: number;
 }
 
@@ -1674,10 +1398,6 @@ export interface GitCloneResponse {
   path: string;
 }
 
-// ---------------------------------------------------------------------------
-// M6: debug log
-// ---------------------------------------------------------------------------
-
 export interface DebugEntry {
   ts: number;
   source: 'llm' | 'http';
@@ -1698,13 +1418,8 @@ export interface DebugLlmCall {
 export interface DebugLogResponse {
   entries: DebugEntry[];
   maxChars: number;
-  /** Last 2 full LLM request/response payloads (absent on old engines). */
   calls?: DebugLlmCall[];
 }
-
-// ---------------------------------------------------------------------------
-// M5: terminal (PTY)
-// ---------------------------------------------------------------------------
 
 /** One terminal session returned by `GET /pty`. */
 export interface PtyInfo {
@@ -1729,24 +1444,14 @@ export interface PtyTicketResponse {
   ticket: string;
 }
 
-// ---------------------------------------------------------------------------
-// F5: projects registry (`/projects`) + directory picker (`/fs/browse`)
-// ---------------------------------------------------------------------------
-
 /** One registered project directory (mirrors `bebok_core::config::projects::ProjectEntry`). */
 export interface ProjectEntry {
   id: string;
   name: string;
-  /** Absolute, engine-normalised path - never split it client-side. */
   path: string;
   added_at: number;
   last_opened_at: number | null;
   pinned: boolean;
-  /**
-   * Free-form group name for the project switcher's collapsible sections
-   * (F6-7). `null` (or missing, for entries from an older engine) means
-   * "ungrouped".
-   */
   group?: string | null;
 }
 
@@ -1754,14 +1459,7 @@ export interface ProjectsListResponse {
   projects: ProjectEntry[];
 }
 
-/**
- * `PATCH /projects/{id}` body.
- *
- * Wire contract for `group` (mirrors `bebok_core::config::projects::ProjectPatch`):
- * omit the field to leave the group unchanged; send `''` (or whitespace-only)
- * to ungroup; send a non-empty name to set/move the group. There is no
- * separate "create group" call - a project's `group` value *is* the group.
- */
+/** `PATCH /projects/{id}` body. */
 export interface ProjectPatch {
   name?: string;
   pinned?: boolean;
@@ -1773,18 +1471,13 @@ export type ChangeBaseline = 'git' | 'snapshot';
 
 /** One engine-tracked file change (`GET /session/{id}/changes`). */
 export interface ChangeEntry {
-  /** Project-relative path, forward slashes. */
   path: string;
   added: number;
   removed: number;
   baseline: ChangeBaseline;
-  /** Whether the file currently exists on disk. */
   exists: boolean;
-  /** F9-6: session that made the change (the main session or a descendant). */
   sessionID?: string;
-  /** F9-6: label - the child's alias, or the session agent name for the main session (e.g. `main`). */
   agent?: string;
-  /** F9-6: the change was made by a child (sub-agent) session. */
   isChild?: boolean;
 }
 
@@ -1817,30 +1510,21 @@ export interface FsBrowseEntry {
 }
 
 export interface FsBrowseResponse {
-  /** The listed directory, or null when the response carries the host roots. */
   path: string | null;
   entries: FsBrowseEntry[];
 }
 
-// ---------------------------------------------------------------------------
-// F7-5: usage statistics (`GET /stats`)
-// ---------------------------------------------------------------------------
-
 /** Token/cost totals shared by every stats row (`bebok_core::stats::Totals`). */
 export interface StatsTotals {
   sessions: number;
-  /** User prompts. */
   turns: number;
-  /** LLM round-trips. */
   llm_calls: number;
   tool_calls: number;
   input_tokens: number;
   output_tokens: number;
   cache_read_tokens: number;
   cache_write_tokens: number;
-  /** Sum over calls with known pricing; null when none had a price. */
   cost: number | null;
-  /** Calls whose model had no pricing entry. */
   cost_unknown_calls: number;
 }
 
@@ -1850,7 +1534,6 @@ export interface StatsBucket extends StatsTotals {
 }
 
 export interface StatsDay {
-  /** `YYYY-MM-DD` (UTC). */
   day: string;
   input_tokens: number;
   output_tokens: number;
@@ -1887,7 +1570,6 @@ export interface StatsResponse {
   by_provider: StatsBucket[];
   by_agent: StatsBucket[];
   by_project: StatsBucket[];
-  /** 30 contiguous days, oldest first. */
   by_day: StatsDay[];
   top_sessions: StatsSessionRow[];
   tools: StatsToolRow[];
@@ -1896,40 +1578,24 @@ export interface StatsResponse {
 
 export interface StatsQuery {
   directory?: string | null;
-  /** Epoch ms or ISO date. */
   from?: number | string | null;
   to?: number | string | null;
 }
 
-// ---------------------------------------------------------------------------
-// F9-14: background process registry (`bash background:true` / `bash_kill`)
-// ---------------------------------------------------------------------------
-
-/**
- * One registry row as serialised by the engine (snake_case struct fields) plus
- * the per-request decorations of `GET /session/{id}/processes` (`agent`, and
- * `port`/`url` when detected in the log).
- */
+/** One registry row as serialised by the engine (snake_case struct fields) plus */
 export interface ProcessInfo {
-  /** uuid */
   id: string;
-  /** camelCase alias some payloads carry; `session_id` is the canonical field. */
   sessionID?: string;
   session_id: string;
   command: string;
   cwd: string;
   pid: number;
-  /** Unix ms. */
   started_at: number;
   status: 'running' | 'exited';
   exit_code?: number | null;
-  /** Unix ms, set once exited. */
   ended_at?: number | null;
-  /** Absolute path of `<root>/.bebok/run/<id>.log`. */
   log_path: string;
-  /** Child alias or the owning session's agent name. */
   agent: string;
-  /** First `http://localhost:<port>` / `127.0.0.1:<port>` / "port <n>" seen in the log. */
   port?: number;
   url?: string;
 }
@@ -1943,17 +1609,14 @@ export interface SessionProcessesResponse {
 export interface ProcessLogResponse {
   id: string;
   log: string;
-  /** Total size of the log file in bytes (before the tail cut). */
   size: number;
 }
 
 /** `GET /code-index/status?directory=` payload: built-in code-index snapshot. */
 export interface IndexStatusResponse {
-  /** `ready` | `indexing` | `disabled` (`code_index.enabled = false` or a failed build). */
   status: string;
   files: number;
   symbols: number;
-  /** Legacy full-rebuild echo of the former plugin; the engine no longer sends it. */
   rebuild?: boolean;
 }
 
@@ -1962,27 +1625,21 @@ export interface IndexRebuildResponse {
   status: string;
   files: number;
   symbols: number;
-  /** Legacy full-rebuild echo of the former plugin; the engine no longer sends it. */
   rebuild?: boolean;
-  /** `false` = the rebuild did not start. */
   ok?: boolean;
-  /** Normalised project root the snapshot belongs to. */
   directory?: string;
 }
 
 /** `GET /code-map` / `POST /code-map/regenerate` payload. */
 export interface CodeMapResponse {
   enabled: boolean;
-  /** `{ version, generated_at, root, entries: [...] }` when a cache exists. */
   map?: unknown;
-  /** Rendered prompt section (null when the feature is off or empty). */
   section: string | null;
 }
 
 /** `GET /code-graph` / `POST /code-graph/regenerate` payload. */
 export interface CodeGraphResponse {
   enabled: boolean;
-  /** `{ meta, modules, edges }` when a graph is cached. */
   graph?: unknown;
 }
 
@@ -1991,7 +1648,6 @@ export interface ProcessOutputEvent {
   id: string;
   sessionID: string;
   chunk: string;
-  /** Unix ms. */
   at: number;
 }
 
@@ -2001,10 +1657,6 @@ export interface ProcessExitedEvent {
   sessionID: string;
   code: number | null;
 }
-
-// ---------------------------------------------------------------------------
-// Batch (OpenRouter Batch API, async bulk jobs)
-// ---------------------------------------------------------------------------
 
 /** One item inside a batch record. */
 export interface BatchItem {
@@ -2057,10 +1709,6 @@ export interface BatchFailedEvent {
   error: string;
 }
 
-// ---------------------------------------------------------------------------
-// Schedules (task scheduling / cron-like)
-// ---------------------------------------------------------------------------
-
 export interface ScheduleTask {
   id: string;
   name: string;
@@ -2078,19 +1726,11 @@ export interface ScheduleTask {
   next_run_at: string;
 }
 
-// ---------------------------------------------------------------------------
-
-/** One hunk of `GET /projects/{id}/git/file/diff` (unified=0 style).
- * The engine serializes Rust `Hunk` as snake_case; both casings are accepted
- * because older payloads/tests may already use camelCase. */
+/** One hunk of `GET /projects/{id}/git/file/diff` (unified=0 style). */
 export interface FileDiffHunk {
-  /** 1-based start line in the new file. */
   newStart?: number;
-  /** Number of new-file lines the hunk covers (0 = deletion only). */
   newLines?: number;
-  /** 1-based start line in the old file. */
   oldStart?: number;
-  /** Number of old-file lines the hunk covers (0 = addition only). */
   oldLines?: number;
   new_start?: number;
   new_lines?: number;
@@ -2100,7 +1740,6 @@ export interface FileDiffHunk {
 
 /** One line of `GET /projects/{id}/git/file/blame` (`git blame --line-porcelain`). */
 export interface BlameLine {
-  /** 1-based line number in the blamed revision (or working tree). */
   line: number;
   hash: string;
   author: string;
@@ -2124,24 +1763,16 @@ export interface FileDiffResponse {
   removed: number;
 }
 
-// ---------------------------------------------------------------------------
-// Xdebug (DBGp) debugger - `/xdebug/*` routes and `xdebug.*` events
-// ---------------------------------------------------------------------------
-
 /** `xdebug.servers[].mappings[]`: server path -> project path. */
 export interface XdebugPathMapping {
-  /** Absolute path on the server (`/var/www/html`). */
   remote: string;
-  /** Project-relative (or absolute) local path (`.`, `web`). */
   local: string;
 }
 
 /** `xdebug.servers[].tunnel`: reverse SSH forward for a remote host. */
 export interface XdebugSshTunnel {
   enabled: boolean;
-  /** `user@host` or a `~/.ssh/config` alias. */
   target: string;
-  /** Port Xdebug connects to on the remote host. */
   remote_port: number;
   ssh_port?: number | null;
   identity_file?: string | null;
@@ -2150,11 +1781,9 @@ export interface XdebugSshTunnel {
 
 export interface XdebugServerDto {
   name: string;
-  /** Informational (site URL). */
   host: string;
   mappings: XdebugPathMapping[];
   tunnel?: XdebugSshTunnel | null;
-  /** The server's `xdebug.trigger_value` (sent as the trigger cookie). */
   trigger_value?: string;
 }
 
@@ -2182,7 +1811,6 @@ export interface XdebugSessionInfo {
   server?: string;
   peer: string;
   state: XdebugSessionState;
-  /** Paused location, project-relative (absent when it does not map). */
   file?: string;
   remote_file?: string;
   line?: number;
@@ -2193,7 +1821,6 @@ export interface XdebugSessionInfo {
 
 export interface XdebugBreakpoint {
   id: string;
-  /** Project-relative path. */
   file: string;
   line: number;
   condition?: string;
@@ -2232,7 +1859,6 @@ export interface XdebugTunnelStatus {
   server: string;
   target: string;
   remote_port: number;
-  /** `starting` | `up` | `failed` | `closed`. */
   state: string;
   error?: string;
 }
@@ -2249,10 +1875,8 @@ export interface XdebugStatus {
     host: string;
     mappings: XdebugPathMapping[];
     tunnel: string | null;
-    /** Implicit server (ddev detected), not stored in the config. */
     auto?: boolean;
   }[];
-  /** Last request / command started by Bebok (`POST /xdebug/run`). */
   lastRun?: XdebugRun | null;
   tunnels: XdebugTunnelStatus[];
   sessions: XdebugSessionInfo[];
@@ -2281,23 +1905,13 @@ export interface XdebugRun {
   output?: string;
 }
 
-// ---------------------------------------------------------------------------
-// PR1 host: session sharing (invites, guests, tunnel)
-// ---------------------------------------------------------------------------
-
 /** One share invite (`POST /session/{id}/share`, `GET /session/{id}/share`). */
 export interface ShareInvite {
-  /** Invite identifier used by `DELETE /share/{invite}` and the QR route. */
   invite: string;
-  /** Short human-typable code the guest enters to join. */
   code?: string;
-  /** Public link (tunnel URL + invite) the guest opens. */
   url?: string;
-  /** Secret invite token (the `#fragment` of the join link), when known. */
   token?: string;
-  /** Unix ms (or ISO string, both normalised to ms by `parseShareInvite`). */
   expiresAt?: number;
-  /** True when a guest joining through this invite needs an explicit approval. */
   requireApproval?: boolean;
 }
 
@@ -2315,7 +1929,6 @@ export interface ShareGuest {
   id: string;
   name?: string;
   role: string;
-  /** Unix ms, when the engine reports it. */
   joinedAt?: number;
 }
 
@@ -2323,9 +1936,7 @@ export interface ShareGuest {
 export interface ShareStatusResponse {
   enabled: boolean;
   tunnelState: ShareTunnelState;
-  /** Public base URL of the tunnel, when one is up. */
   publicUrl?: string;
-  /** Human-readable tunnel detail (error message / "starting" hint). */
   tunnelMessage?: string;
   invites: ShareInvite[];
   guests: ShareGuest[];
@@ -2337,27 +1948,21 @@ export interface ShareProbeResponse {
   tunnelState: ShareTunnelState;
   publicUrl?: string;
   tunnelMessage?: string;
-  /** Where the ngrok authtoken comes from (`null` = not configured). */
   tokenSource?: 'config' | 'env' | null;
 }
 
 /** A guest asking to join a shared session (`share.join.asked`). */
 export interface ShareJoinRequest {
   requestID: string;
-  /** Invite the guest used (may be empty for a code-matched request). */
   invite?: string;
-  /** Display name the guest sent. */
   name?: string;
-  /** Session the request belongs to, when the payload carries it. */
   sessionID?: string;
   askedAt: number;
 }
 
 /** `POST /session/{id}/share` body. */
 export interface CreateShareBody {
-  /** Invite lifetime in minutes (0 / absent = no expiry). */
   ttlMinutes?: number;
-  /** Require the host to approve every guest (off by default). */
   requireApproval?: boolean;
 }
 
@@ -2391,8 +1996,6 @@ export function parseShareInvite(raw: unknown): ShareInvite | null {
     return null;
   }
   const obj = raw as Record<string, unknown>;
-  // The engine answers `invite_id` (+ `invite_token`); `invite_id` is what
-  // `DELETE /share/{id}`, the QR route and the `/j/{id}` join link use.
   const invite = pickString(obj, 'invite', 'invite_id', 'inviteId', 'id', 'token', 'code') ?? '';
   if (!invite) {
     return null;
@@ -2451,31 +2054,16 @@ export function parseTunnelState(value: unknown): ShareTunnelState {
   return 'unknown';
 }
 
-// ---------------------------------------------------------------------------
-// Guest side of sharing: sessions this engine joined on ANOTHER Bebok
-// (`/share/remote/*`, the engine proxies the foreign tunnel).
-// ---------------------------------------------------------------------------
-
 /** One shared session this engine joined as a guest. */
 export interface RemoteShare {
-  /** Local id of the joined session (path segment for `/share/remote/{id}`). */
   id: string;
-  /** Host tunnel base, e.g. `https://abcd.ngrok-free.app`. */
   base: string;
   invite_id: string;
   nick: string;
-  /** `collaborator` may send prompts, `viewer` only watches. */
   role: string;
-  /** Host-side session id. */
   session_id: string;
-  /** The host has guest collaboration on (locks, chat, conflicts). */
   collab?: boolean;
 }
-
-// ---------------------------------------------------------------------------
-// Collaboration in a shared session (host: `/session/{id}/locks|share/*`,
-// guest: `/share/remote/{id}/collab/*`). All 404 while it is switched off.
-// ---------------------------------------------------------------------------
 
 /** Who did something in a shared session. */
 export type CollabParty = { kind: 'host' } | { kind: 'guest'; id: string; nick: string };
@@ -2488,7 +2076,6 @@ export interface CollabLock {
   reason?: string;
   sessionID?: string;
   since?: string;
-  /** Absent for turn locks (they end with the turn). */
   expires?: string;
 }
 

@@ -1,7 +1,3 @@
-/**
- * Find bar state (Ctrl+F): opening/closing, the query and its toggles, and
- * the match bookkeeping (count, active index, cap flag, wrap-around).
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';

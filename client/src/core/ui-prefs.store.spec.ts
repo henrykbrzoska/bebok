@@ -1,9 +1,3 @@
-/**
- * F9-2: right-drawer layout preferences - 320px default / 280px floor,
- * per-panel collapsed state persisted to localStorage, and the programmatic
- * "reveal" request that opens the drawer + panel, expands it and bumps a
- * nonce for the drawer to scroll on.
- */
 
 import { TestBed } from '@angular/core/testing';
 
@@ -43,7 +37,6 @@ describe('UiPrefsStore (F9-2 drawer collapse + reveal)', () => {
     const stored = JSON.parse(localStorage.getItem('bebok.ui.shell.rightDrawerCollapsed') ?? '{}');
     expect(stored.session).toBeTrue();
 
-    // A fresh store instance reads the persisted state back.
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({});
     const again = TestBed.inject(UiPrefsStore);
@@ -65,7 +58,6 @@ describe('UiPrefsStore (F9-2 drawer collapse + reveal)', () => {
     expect(first?.panel).toBe('preview');
     expect(first?.nonce).toBe(1);
 
-    // Same panel again: a new nonce so the drawer scrolls again.
     prefs.revealRightDrawerPanel('preview');
     expect(prefs.rightDrawerReveal()?.nonce).toBe(2);
   });

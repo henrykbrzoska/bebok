@@ -1,15 +1,7 @@
-/**
- * F8-3: `classifyInline` picks which chip an inline (backtick) code span
- * gets in chat. Cases below are grouped by kind, plus a block of
- * false-positive guards - the classifier must stay conservative and leave
- * ordinary prose or ambiguous tokens as the plain `code` fallback rather
- * than over-claiming a kind.
- */
 
 import { classifyInline, highlightInlineJson, renderClassifiedInlineCode } from './inline-classify';
 
 describe('classifyInline', () => {
-  // --- path ---------------------------------------------------------
   it('classifies a relative dir/file path', () => {
     expect(classifyInline('apps/api')).toBe('path');
   });
@@ -29,7 +21,6 @@ describe('classifyInline', () => {
     expect(classifyInline('./src/main.ts')).toBe('path');
   });
 
-  // --- url / route ----------------------------------------------------
   it('classifies an http(s) URL', () => {
     expect(classifyInline('http://127.0.0.1:8787')).toBe('url');
   });
@@ -43,7 +34,6 @@ describe('classifyInline', () => {
     expect(classifyInline('/session/123/events')).toBe('route');
   });
 
-  // --- http method + route --------------------------------------------
   it('classifies GET + route as http', () => {
     expect(classifyInline('GET /api/health')).toBe('http');
   });
@@ -54,7 +44,6 @@ describe('classifyInline', () => {
     expect(classifyInline('DELETE /session/42')).toBe('http');
   });
 
-  // --- shell ------------------------------------------------------------
   it('classifies an npm invocation as shell', () => {
     expect(classifyInline('npm exec nx -- generate lib')).toBe('shell');
   });
@@ -74,7 +63,6 @@ describe('classifyInline', () => {
     expect(classifyInline('some-tool --verbose | grep error')).toBe('shell');
   });
 
-  // --- env / constant -----------------------------------------------
   it('classifies an ALL_CAPS env var', () => {
     expect(classifyInline('NX_IGNORE_UNSUPPORTED_TS_SETUP')).toBe('env');
   });
@@ -82,7 +70,6 @@ describe('classifyInline', () => {
     expect(classifyInline('ALL_CAPS_WITH_UNDERSCORES')).toBe('env');
   });
 
-  // --- package@version --------------------------------------------------
   it('classifies a scoped package@version', () => {
     expect(classifyInline('@nx/angular@23.2.1')).toBe('package');
   });
@@ -90,7 +77,6 @@ describe('classifyInline', () => {
     expect(classifyInline('react@18')).toBe('package');
   });
 
-  // --- json ---------------------------------------------------------
   it('classifies a JSON object literal', () => {
     expect(classifyInline('{"status":"ok"}')).toBe('json');
   });
@@ -98,7 +84,6 @@ describe('classifyInline', () => {
     expect(classifyInline('[1,2,3]')).toBe('json');
   });
 
-  // --- identifier -----------------------------------------------------
   it('classifies a camelCase identifier', () => {
     expect(classifyInline('emitDeclarationOnly')).toBe('identifier');
   });
@@ -112,7 +97,6 @@ describe('classifyInline', () => {
     expect(classifyInline('foo.bar')).toBe('identifier');
   });
 
-  // --- number/port ----------------------------------------------------
   it('classifies a bare port number', () => {
     expect(classifyInline('3333')).toBe('number');
   });
@@ -120,7 +104,6 @@ describe('classifyInline', () => {
     expect(classifyInline('4200')).toBe('number');
   });
 
-  // --- false-positive guards -----------------------------------------
   it('leaves ordinary prose as the plain code fallback', () => {
     expect(classifyInline('this is just code')).toBe('code');
   });
@@ -211,9 +194,6 @@ describe('highlightInlineJson', () => {
     const html = highlightInlineJson('{&quot;a&quot;:&quot;b&quot;}');
     expect(html).toContain('&quot;a&quot;');
     expect(html).toContain('&quot;b&quot;');
-    // The escaped string bodies themselves never regain a literal quote -
-    // only the span-tag markup this function adds uses `"` (for its own
-    // `class="..."` attributes).
     expect(html.replace(/<span class="ic-jt-\w+">|<\/span>/g, '')).not.toContain('"');
   });
 });

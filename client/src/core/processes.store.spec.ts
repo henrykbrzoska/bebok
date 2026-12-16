@@ -1,8 +1,3 @@
-/**
- * F9-14: the process registry store folds `process.output` / `process.exited`
- * into the listed rows, keeps a capped output buffer per process and detects
- * a local URL when the engine did not.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -134,7 +129,6 @@ describe('ProcessesStore (F9-14)', () => {
     const buffer = store.output('a')();
     expect(buffer.length).toBeLessThanOrEqual(OUTPUT_RING_BYTES);
     expect(buffer.endsWith('TAIL')).toBeTrue();
-    // Cut on a line boundary: the buffer starts with a full line, not a fragment.
     expect(buffer.startsWith('x')).toBeTrue();
     expect(buffer.indexOf('\n')).toBe(1023);
   });
@@ -154,7 +148,6 @@ describe('ProcessesStore (F9-14)', () => {
     listener!(output('a', '  ➜  Local:   http://localhost:4200/\n'));
     expect(store.byId('a')?.port).toBe(4200);
     expect(store.byId('a')?.url).toBe('http://localhost:4200/');
-    // Engine-supplied values win and are never overwritten by later output.
     listener!(output('a', 'http://localhost:9999'));
     expect(store.byId('a')?.port).toBe(4200);
   });

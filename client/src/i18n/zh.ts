@@ -117,12 +117,10 @@ export const zh: Record<MessageKey, string> = {
   'toolGroup.collapse': '折叠工具调用',
 
   // F7-1: safety-dot legend (green = auto-allowed & read-only, yellow =
-  // asked & approved, orange = mutating/dangerous or a matched deny).
   'tool.safetyAllow': '自动允许 · 只读',
   'tool.safetyAsk': '已请求 · 已批准',
   'tool.safetyMutating': '具有修改性或高风险',
   'toolGroup.safetyTitle': '安全性',
-
 
   'thinking.label': '思考中 - {text}',
 
@@ -232,7 +230,6 @@ export const zh: Record<MessageKey, string> = {
   'settings.saveAppearance': '保存外观',
   'settings.savedAppearance': '外观已保存。',
 
-  // WP-SETTINGS: redesigned Settings screen (F2-22..F2-29).
   'settings.tab.providers': '提供商',
   'settings.tab.agents': '智能体',
   'settings.tab.mcp': 'MCP',
@@ -438,7 +435,6 @@ export const zh: Record<MessageKey, string> = {
   'chat.tooManyImages': '图片太多（最多 {n} 张）：未添加文件',
   'chat.attachReady': '{n}/5 张图片 — 可发送',
 
-  // --- WP-SHELL: app shell, sidebar, topbar, command palette, right drawer
   'shell.openPalette': '打开命令面板',
   'shell.collapseSidebar': '收起侧边栏',
   'shell.expandSidebar': '展开侧边栏',
@@ -568,7 +564,6 @@ export const zh: Record<MessageKey, string> = {
   'projectSwitcher.group.move': '移动到分组…',
   'projectSwitcher.group.placeholder': '分组名称',
 
-  // F6-3: context meter
   'chat.context': '上下文',
   'chat.contextTitle': '上下文窗口占用（上一次请求）',
   'drawer.context': '上下文',
@@ -576,7 +571,6 @@ export const zh: Record<MessageKey, string> = {
   'drawer.contextWindow': '窗口',
   'drawer.contextNone': '尚无回合',
 
-  // F6-4: compaction
   'chat.compact': '压缩上下文',
   'chat.compacting': '压缩中…',
   'chat.compactTitle': '将较早的消息摘要到新会话（压缩上下文）',
@@ -596,10 +590,8 @@ export const zh: Record<MessageKey, string> = {
   'settings.compactSuggest': 'Suggest compaction when the context fills up',
   'settings.compactThreshold': 'Threshold (%)',
 
-  // F6-5: unknown pricing
   'drawer.costUnknown': '本会话所用模型的定价未知',
 
-  // F6-13: Agents panel + sub-agent transcript viewer (WP-AGENTS)
   'drawer.agents': '代理',
   'agents.none': '此会话中尚无子代理',
   'agents.loading': '正在加载子代理…',
@@ -614,7 +606,6 @@ export const zh: Record<MessageKey, string> = {
   'agents.close': '关闭',
   'agents.empty': '暂无消息',
   'agents.tokens': '个令牌',
-  // WP-CHANGES (F6-9): engine-tracked file changes panel + diff overlay
   'drawer.changes': '变更',
   'changes.count': '已跟踪文件：{n}',
   'changes.refresh': '刷新',
@@ -630,7 +621,6 @@ export const zh: Record<MessageKey, string> = {
   'changes.close': '关闭',
   'changes.loadingDiff': '正在加载差异…',
   'changes.noDiff': '与基线没有差异',
-  // F6-10/F6-11: 预览面板(markdown/表格/链接 + 资源管理器和聊天)
   'drawer.preview': '预览',
   'drawer.batch': '批量',
   'batch.count': '批量: {n}',
@@ -652,7 +642,6 @@ export const zh: Record<MessageKey, string> = {
   'preview.loading': '加载中…',
   'preview.cannotPreview': '无法打开 {path}。',
 
-  // WP-GIT (F6-16): New-session dialog, branch badge, worktree removal offer
   'newSession.title': '新建会话',
   'newSession.directory': '目录',
   'newSession.agent': '代理',
@@ -674,7 +663,6 @@ export const zh: Record<MessageKey, string> = {
   'start.removeWorktreeToo': '同时删除 git worktree',
   'start.worktreeRemoved': '已删除 git worktree。',
   'start.worktreeRemoveFailed': '会话已删除，但无法删除 worktree：{error}',
-  // WP-BROWSER (F6-19): headless-browser panel
   'drawer.browser': '浏览器',
   'browser.none': '此会话中尚无浏览器活动',
   'browser.openExternal': '在我的浏览器中打开',
@@ -682,7 +670,6 @@ export const zh: Record<MessageKey, string> = {
   'browser.screenshotAlt': '代理浏览器的最新截图',
   'browser.screenshotOf': '截图：',
 
-  // F7-5: Stats screen
   'nav.stats': '统计',
   'sidebar.railStats': 'Us',
   'palette.openStats': '打开统计',
@@ -742,7 +729,6 @@ export const zh: Record<MessageKey, string> = {
   'stats.colCost': '费用',
   'stats.colTokens': '令牌',
   'stats.colToolCalls': '工具调用',
-  // WP-BROWSER2 (F7-6): browser display modes + viewer window
   'browser.openWindow': '在窗口中打开',
   'browser.openWindowBlocked': '查看器窗口被拦截——请允许 Bebok 的弹出窗口。',
   'browserView.title': '浏览器查看器',
@@ -806,7 +792,6 @@ export const zh: Record<MessageKey, string> = {
   'settings.toolSafetyGroupUncategorized': '未分类（灰色）',
   'settings.toolSafetyBadge': '{n} 个未分类工具',
 
-  // F8-4:"什么是 Bebok?"页面
   'topbar.about': '什么是 Bebok?',
   'palette.openAbout': '什么是 Bebok?',
   'about.back': '← 目录',
@@ -856,7 +841,6 @@ export const zh: Record<MessageKey, string> = {
   'settings.frontendVerifySaved': '前端验证已保存。',
   'settings.frontendVerifySave': '保存',
 
-  // Build & test policy
   'settings.buildTestTitle': 'Build & test policy',
   'settings.buildTestHint': 'Whether the agent runs build and test commands itself after writing code, asks you first, or stays silent about it.',
   'settings.buildTestLabel': 'Policy',
@@ -872,7 +856,6 @@ export const zh: Record<MessageKey, string> = {
   'settings.buildTestSaved': 'Build & test policy saved.',
   'settings.buildTestSave': 'Save',
 
-  // WP-DELEGATION (F8-2)
   'agents.queued': '排队中',
   'agents.queuedHint': '等待空闲名额',
   'agents.thinking': '思考中…',
@@ -882,11 +865,6 @@ export const zh: Record<MessageKey, string> = {
   'settings.delegationHint': '允许主代理把任务的部分工作交给子代理并进行监督。你可以在聊天抽屉的“代理”面板中实时观察每个子代理。',
   'settings.delegationMaxConcurrent': '最大并发子代理数',
   'settings.delegationMaxConcurrentHint': '超出的子代理会排队等待空闲名额（1–16）。',
-
-
-
-
-
 
   'settings.delegationToolsNote': '子代理通过 task 工具（后台）启动，并通过 task_status、task_wait、task_cancel 和 task_report 进行监督。',
   'settings.delegationSaved': '委派设置已保存。',
@@ -919,7 +897,6 @@ export const zh: Record<MessageKey, string> = {
   'preview.pickerNoMatch': '没有匹配的可预览文件。',
   'preview.pickerHint': '↑↓ 移动 · Enter 打开 · Esc 关闭',
   'preview.pickerClose': '关闭',
-  // F9-14: background process registry (Terminal screen + drawer panel)
   'processes.title': '进程',
   'processes.empty': '没有后台进程。',
   'processes.stop': '停止',
@@ -931,7 +908,6 @@ export const zh: Record<MessageKey, string> = {
   'processes.refresh': '刷新',
   'processes.log': '日志',
   'processes.agent': '代理',
-  // F9-5/6/7/9/10: sub-agent permissions, aggregated changes, status rows, model badges, delegation policy
   'perm.subagentHint': '子代理 {name}（{agent}）请求运行 {tool}',
   'perm.allowAlwaysToolTitle': '在此项目中始终允许工具 {tool}（写入权限规则）',
   'perm.allowedToast': '{tool} 已在此项目中允许（设置 → 权限）',
@@ -1015,7 +991,6 @@ export const zh: Record<MessageKey, string> = {
   'find.invalidRegex': '无效的模式',
   'find.counter': '{current}/{total}',
   'find.counterLimited': '{current}/{total}+',
-  // Schedules
   'nav.schedules': 'Schedules',
   'palette.openSchedules': 'Open Schedules',
   'schedules.title': 'Schedules',
@@ -1052,12 +1027,10 @@ export const zh: Record<MessageKey, string> = {
   'schedules.day.fri': 'Fri',
   'schedules.day.sat': 'Sat',
   'schedules.day.sun': 'Sun',
-  // Stats link in General tab
   'schedules.statsCard': 'Statistics',
   'schedules.statsCardHint': 'View usage statistics and metrics',
   'schedules.statsCardLink': 'Open Statistics',
 
-  // Persistent SSH sessions (password dialog)
   'ssh.title': '需要 SSH 密码',
   'ssh.hint': '请输入 {host} 的密码。它只会传递给 ssh 进程一次，绝不会保存或显示在对话记录中。',
   'ssh.password': '密码',
@@ -1067,7 +1040,6 @@ export const zh: Record<MessageKey, string> = {
   'ssh.failed': '无法传递密码：{error}',
   'ssh.sudoTitle': '需要 root 权限',
   'ssh.sudoHint': '该命令需要 {host} 的 sudo 密码。它只会向远程主机发送一次，并在本会话后续的 sudo 命令中复用；被拒绝的密码会被丢弃。',
-  // CLI agents (agentic CLIs driven as providers).
   'settings.cliAgentsTitle': 'CLI 代理',
   'settings.cliAgentsHint': '本机安装的代理型 CLI，用作提供商。CLI 会运行自己的工具，因此其修改不受 Bebok 的权限规则和变更跟踪约束。',
   'settings.cliAgentsEmpty': '引擎未报告任何 CLI 后端。',
@@ -1115,7 +1087,6 @@ export const zh: Record<MessageKey, string> = {
   'settings.copilotCopyRedirect': '复制 URL',
   'settings.cliAllowWriteWarning': 'CLI 使用自己的工具编辑文件：Bebok 的权限规则和变更跟踪不适用，这些修改也永远不会出现在 Changes 面板中。仅在你能接受这一点时启用。',
 
-  // --- WP-CTXMENU: context menu
   'ctx.close': 'Close',
   'ctx.copySelection': 'Copy selection',
   'ctx.copyMessage': 'Copy message',
@@ -1332,7 +1303,6 @@ export const zh: Record<MessageKey, string> = {
   'git.graph': 'Graph',
   'git.working': 'Working…',
 
-  // Settings: per-tool enable/disable + descriptions.
   'settings.tab.tools': '工具',
   'settings.toolsTitle': '工具',
   'settings.toolsHint': '启用或禁用单个工具，并编辑模型看到的描述。禁用的工具会从每次请求中移除；描述留空可恢复内置描述。',
@@ -1352,7 +1322,6 @@ export const zh: Record<MessageKey, string> = {
   'settings.toolsSource': '来源',
   'settings.toolsNoSelected': '请在左侧选择一个工具。',
 
-  // Explorer: History / Blame column.
   'explorer.viewMode': '视图模式',
   'explorer.viewCode': '代码',
   'explorer.viewHistory': '历史',
@@ -1450,7 +1419,6 @@ export const zh: Record<MessageKey, string> = {
   'tutorial.codeIntel.title': '代码智能',
   'tutorial.codeIntel.body': '在“常规”→“代码智能”中:代码索引(默认开启)让智能体快速找到代码;代码地图、依赖图和 AST 搜索为可选功能,大型代码库可按项目启用。',
 
-  // Xdebug debugger
   'drawer.debug': "调试",
   'xdebug.debug': "调试",
   'xdebug.dockToggle': "显示调试窗口 (Xdebug)",

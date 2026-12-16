@@ -1,11 +1,3 @@
-/**
- * Selectable-model list derivation (shared by the settings store, the chat
- * header switcher and the new-session dialog).
- *
- * New projects often carry provider entries without a resolvable API key and
- * blank model rows (`""` from the editor, or a partially merged catalog) -
- * none of those may reach a model `<select>`.
- */
 
 import { ProviderSpec } from './engine.dtos';
 import { providerUsable, selectableModels } from './model-list';
@@ -41,9 +33,9 @@ describe('selectableModels', () => {
     const models = selectableModels([
       provider({ name: 'openai', has_key: true, models: ['', '   ', 'gpt-5', 'gpt-5'] }),
       provider({ name: '   ', has_key: true, models: ['weird-model'] }),
-      provider({ name: 'zai', has_key: true, models: ['glm-4.6'] }),
+      provider({ name: 'opencode', has_key: true, models: ['glm-4.6'] }),
     ]);
-    expect(models).toEqual(['openai/gpt-5', 'zai/glm-4.6']);
+    expect(models).toEqual(['openai/gpt-5', 'opencode/glm-4.6']);
   });
 
   it('trims model names in the composed id', () => {

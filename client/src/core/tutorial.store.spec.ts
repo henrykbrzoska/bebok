@@ -1,7 +1,3 @@
-/**
- * First-run tutorial: auto-start only on a fresh install, the done flag,
- * and the step list filtered against the DOM before the tour starts.
- */
 
 import { Component } from '@angular/core';
 import { TestBed, fakeAsync, tick } from '@angular/core/testing';

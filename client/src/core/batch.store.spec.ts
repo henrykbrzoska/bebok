@@ -1,6 +1,3 @@
-/**
- * Batch store: folds `batch.*` SSE events into the session's batch list.
- */
 
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';

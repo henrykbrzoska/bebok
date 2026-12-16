@@ -1,26 +1,3 @@
-/**
- * Xdebug (DBGp) debugger state for the current project.
- *
- * One signal store shared by the Debug panel (right drawer and the bottom dock
- * of the Explorer) and the editor gutter. The engine owns everything (listener,
- * sessions, breakpoints persisted in `<project>/.bebok/xdebug-breakpoints.json`);
- * this store mirrors `GET /xdebug/status` and keeps it current from the
- * `xdebug.*` SSE events:
- *
- * - `xdebug.listening`          `{ listening, port, bind, error? }`
- * - `xdebug.session.started`    `{ debugSessionId, session }`
- * - `xdebug.running`            `{ debugSessionId, command }`
- * - `xdebug.break`              `{ debugSessionId, file, remoteFile, line, reason, exception, frames }`
- * - `xdebug.output`             `{ debugSessionId, stream, text }`
- * - `xdebug.session.ended`      `{ debugSessionId }`
- * - `xdebug.breakpoints.changed` `{ breakpoints }`
- * - `xdebug.tunnel`             `TunnelStatus`
- * - `xdebug.run`                `XdebugRun` (request / command Bebok started)
- *
- * A break shows the paused line: in the Explorer the file is opened on that
- * line; elsewhere the Debug drawer panel is revealed instead of stealing the
- * screen. Clicking a frame always opens the Explorer.
- */
 
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { Router } from '@angular/router';
@@ -43,7 +20,6 @@ import { ExplorerSelectionStore } from './explorer-selection.store';
 import { UiPrefsStore } from './ui-prefs.store';
 import { ProjectSessionsStore } from '../ui/shell/project-sessions.store';
 
-/** Output kept per session (characters); older text is dropped. */
 const OUTPUT_CAP = 64_000;
 
 /** Compare engine and client directory strings (slashes, trailing slash, drive case). */
@@ -70,7 +46,6 @@ export interface XdebugWatch {
 
 function describe(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
-  // `engine POST /x -> 400: {"error":"..."}` -> the engine's message.
   const json = raw.indexOf('{');
   if (json >= 0) {
     try {
@@ -80,7 +55,6 @@ function describe(err: unknown): string {
         return msg;
       }
     } catch {
-      /* not JSON */
     }
   }
   return raw;
@@ -99,28 +73,20 @@ export class XdebugStore {
   private readonly selection = inject(ExplorerSelectionStore);
   private readonly prefs = inject(UiPrefsStore);
 
-  /** Project the store follows (the current project, or the Explorer's directory). */
   readonly directory = signal<string | null>(null);
   readonly status = signal<XdebugStatus | null>(null);
   readonly error = signal<string | null>(null);
-  /** Request in flight (`listen`, an action name, ...); disables the buttons. */
   readonly busy = signal<string | null>(null);
 
   readonly sessions = signal<XdebugSessionInfo[]>([]);
   readonly breakpoints = signal<XdebugBreakpoint[]>([]);
   readonly tunnels = signal<XdebugTunnelStatus[]>([]);
-  /** Last debugged request / command started from Bebok. */
   readonly lastRun = signal<XdebugRun | null>(null);
-  /** Session the panel shows (defaults to the newest live one). */
   readonly selectedId = signal<string | null>(null);
-  /** Frames of each paused session (from `xdebug.break` or `GET stack`). */
   readonly frames = signal<Record<string, XdebugFrame[]>>({});
-  /** Selected stack depth of the shown session. */
   readonly frameDepth = signal(0);
-  /** Script output per session. */
   readonly output = signal<Record<string, string>>({});
   readonly watches = signal<XdebugWatch[]>([]);
-  /** Bumped on every break / frame change so variable trees reload. */
   readonly pauseVersion = signal(0);
 
   readonly enabled = computed(() => !!this.status()?.enabled);
@@ -145,7 +111,6 @@ export class XdebugStore {
     const s = this.session();
     return s && s.state === 'break' ? (this.frames()[s.id] ?? []) : [];
   });
-  /** Location of the selected frame (project-relative file + line). */
   readonly currentLocation = computed<{ file: string | null; line: number } | null>(() => {
     const s = this.session();
     if (!s || s.state !== 'break') {
@@ -157,7 +122,6 @@ export class XdebugStore {
     }
     return s.line ? { file: s.file ?? null, line: s.line } : null;
   });
-  /** Where execution is paused (top frame), for the gutter arrow. */
   readonly execLocation = computed<{ file: string; line: number } | null>(() => {
     const s = this.session();
     return s && s.state === 'break' && s.file && s.line ? { file: s.file, line: s.line } : null;
@@ -166,7 +130,6 @@ export class XdebugStore {
     const s = this.session();
     return s ? (this.output()[s.id] ?? '') : '';
   });
-  /** Debugging is in progress or ready: decides whether the Explorer dock shows. */
   readonly active = computed(
     () => this.listening() || this.sessions().some((s) => s.state !== 'stopped'),
   );
@@ -176,14 +139,12 @@ export class XdebugStore {
   constructor() {
     this.events.start();
     this.events.onEvent((e) => this.onEvent(e));
-    // Follow the current project (the Explorer may point it elsewhere).
     effect(() => {
       const dir = this.project.directory();
       if (dir) {
         untracked(() => this.follow(dir));
       }
     });
-    // Re-sync after an SSE gap.
     effect(() => {
       if (this.events.reconnectVersion() > 0) {
         untracked(() => void this.refresh());
@@ -191,7 +152,6 @@ export class XdebugStore {
     });
   }
 
-  /** Point the store at `directory` (no-op when it already follows it). */
   follow(directory: string | null): void {
     if (!directory || sameDirectory(directory, this.directory())) {
       return;
@@ -223,7 +183,6 @@ export class XdebugStore {
         return;
       }
       this.adopt(status);
-      // Paused sessions found on load: fetch their stacks.
       for (const s of status.sessions) {
         if (s.state === 'break' && !this.frames()[s.id]) {
           void this.loadStack(s.id);
@@ -244,9 +203,6 @@ export class XdebugStore {
     this.lastRun.set(status.lastRun ?? null);
   }
 
-  // -- breakpoints ------------------------------------------------------------
-
-  /** Breakpoints of one project-relative file, keyed by line. */
   breakpointsFor(file: string | null): Map<number, XdebugBreakpoint> {
     const out = new Map<number, XdebugBreakpoint>();
     if (!file) {
@@ -260,11 +216,6 @@ export class XdebugStore {
     return out;
   }
 
-  /**
-   * Gutter click. The engine moves a breakpoint off a non-executable line
-   * (brace, comment, blank) to the next statement. Adding one also starts
-   * listening, so the next triggered request stops there.
-   */
   async toggleBreakpoint(file: string, line: number): Promise<void> {
     await this.run(null, async (dir) => {
       const res = await this.engine.xdebugToggleBreakpoint(dir, file, line);
@@ -274,10 +225,6 @@ export class XdebugStore {
     });
   }
 
-  /**
-   * Debug a URL (`http(s)://…`) or a CLI command (`ddev exec php bin/x.php`):
-   * the engine starts it in the background with the Xdebug trigger.
-   */
   async runTarget(target: string): Promise<void> {
     const t = target.trim();
     if (!t) {
@@ -316,8 +263,6 @@ export class XdebugStore {
     });
   }
 
-  // -- listener / sessions ----------------------------------------------------
-
   async setListening(enabled: boolean): Promise<void> {
     await this.run('listen', async (dir) => {
       this.adopt(await this.engine.xdebugListen(dir, enabled));
@@ -351,7 +296,6 @@ export class XdebugStore {
     }
   }
 
-  /** Select a stack frame and show its location. */
   selectFrame(depth: number): void {
     this.frameDepth.set(depth);
     this.pauseVersion.update((v) => v + 1);
@@ -361,8 +305,6 @@ export class XdebugStore {
     }
     void this.evaluateWatches();
   }
-
-  // -- inspection -------------------------------------------------------------
 
   async contexts(): Promise<{ id: number; name: string }[]> {
     const s = this.session();
@@ -403,8 +345,6 @@ export class XdebugStore {
       return { ok: false, error: describe(err) };
     }
   }
-
-  // -- watches ----------------------------------------------------------------
 
   addWatch(expression: string): void {
     const expr = expression.trim();
@@ -461,15 +401,11 @@ export class XdebugStore {
         JSON.stringify(this.watches().map((w) => w.expression)),
       );
     } catch {
-      /* storage unavailable */
     }
   }
 
-  // -- events -----------------------------------------------------------------
-
   private onEvent(event: EngineEvent): void {
     if (event.type === 'config.changed') {
-      // `xdebug.enabled` / port / servers may have changed.
       if (!event.directory || sameDirectory(event.directory, this.directory())) {
         void this.refresh();
       }
@@ -590,10 +526,6 @@ export class XdebugStore {
     void this.evaluateWatches();
   }
 
-  /**
-   * Show `file:line`. In the Explorer (or when `navigate`) open it there;
-   * otherwise reveal the Debug drawer panel and leave the screen alone.
-   */
   reveal(file: string, line: number, navigate: boolean): void {
     const dir = this.directory();
     if (!dir) {
@@ -619,7 +551,6 @@ export class XdebugStore {
       const frames = await this.engine.xdebugStack(dir, id);
       this.frames.update((f) => ({ ...f, [id]: frames }));
     } catch {
-      /* session gone */
     }
   }
 

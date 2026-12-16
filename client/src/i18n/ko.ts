@@ -117,12 +117,10 @@ export const ko: Record<MessageKey, string> = {
   'toolGroup.collapse': '도구 호출 접기',
 
   // F7-1: safety-dot legend (green = auto-allowed & read-only, yellow =
-  // asked & approved, orange = mutating/dangerous or a matched deny).
   'tool.safetyAllow': '자동 허용 · 읽기 전용',
   'tool.safetyAsk': '확인 후 승인됨',
   'tool.safetyMutating': '변경 작업 또는 고위험',
   'toolGroup.safetyTitle': '안전 등급',
-
 
   'thinking.label': '생각 중 - {text}',
 
@@ -232,7 +230,6 @@ export const ko: Record<MessageKey, string> = {
   'settings.saveAppearance': '외관 저장',
   'settings.savedAppearance': '외관을 저장했습니다.',
 
-  // WP-SETTINGS: redesigned Settings screen (F2-22..F2-29).
   'settings.tab.providers': '공급자',
   'settings.tab.agents': '에이전트',
   'settings.tab.mcp': 'MCP',
@@ -438,7 +435,6 @@ export const ko: Record<MessageKey, string> = {
   'chat.tooManyImages': '이미지가 너무 많습니다(최대 {n}): 파일이 추가되지 않았습니다',
   'chat.attachReady': '{n}/5 이미지 — 전송 준비 완료',
 
-  // --- WP-SHELL: app shell, sidebar, topbar, command palette, right drawer
   'shell.openPalette': '명령 팔레트 열기',
   'shell.collapseSidebar': '사이드바 접기',
   'shell.expandSidebar': '사이드바 펼치기',
@@ -568,7 +564,6 @@ export const ko: Record<MessageKey, string> = {
   'projectSwitcher.group.move': '그룹으로 이동…',
   'projectSwitcher.group.placeholder': '그룹 이름',
 
-  // F6-3: context meter
   'chat.context': '컨텍스트',
   'chat.contextTitle': '사용 중인 컨텍스트 창 (마지막 요청)',
   'drawer.context': '컨텍스트',
@@ -576,7 +571,6 @@ export const ko: Record<MessageKey, string> = {
   'drawer.contextWindow': '창 크기',
   'drawer.contextNone': '아직 턴이 없습니다',
 
-  // F6-4: compaction
   'chat.compact': '컨텍스트 압축',
   'chat.compacting': '압축 중…',
   'chat.compactTitle': '이전 메시지를 요약해 새 세션으로 만듭니다 (컨텍스트 압축)',
@@ -596,10 +590,8 @@ export const ko: Record<MessageKey, string> = {
   'settings.compactSuggest': 'Suggest compaction when the context fills up',
   'settings.compactThreshold': 'Threshold (%)',
 
-  // F6-5: unknown pricing
   'drawer.costUnknown': '이 세션에서 사용한 모델의 요금 정보가 없습니다',
 
-  // F6-13: Agents panel + sub-agent transcript viewer (WP-AGENTS)
   'drawer.agents': '에이전트',
   'agents.none': '이 세션에는 아직 서브 에이전트가 없습니다',
   'agents.loading': '서브 에이전트 불러오는 중…',
@@ -614,7 +606,6 @@ export const ko: Record<MessageKey, string> = {
   'agents.close': '닫기',
   'agents.empty': '아직 메시지가 없습니다',
   'agents.tokens': '토큰',
-  // WP-CHANGES (F6-9): engine-tracked file changes panel + diff overlay
   'drawer.changes': '변경 사항',
   'changes.count': '추적 중인 파일: {n}',
   'changes.refresh': '새로 고침',
@@ -630,7 +621,6 @@ export const ko: Record<MessageKey, string> = {
   'changes.close': '닫기',
   'changes.loadingDiff': 'diff 불러오는 중…',
   'changes.noDiff': '기준과 차이가 없습니다',
-  // F6-10/F6-11: 미리보기 패널 (markdown/표/링크 + 탐색기 및 채팅)
   'drawer.preview': '미리보기',
   'drawer.batch': '배치',
   'batch.count': '배치: {n}',
@@ -652,7 +642,6 @@ export const ko: Record<MessageKey, string> = {
   'preview.loading': '불러오는 중…',
   'preview.cannotPreview': '{path}을(를) 열 수 없습니다.',
 
-  // WP-GIT (F6-16): New-session dialog, branch badge, worktree removal offer
   'newSession.title': '새 세션',
   'newSession.directory': '디렉터리',
   'newSession.agent': '에이전트',
@@ -674,7 +663,6 @@ export const ko: Record<MessageKey, string> = {
   'start.removeWorktreeToo': 'git worktree도 제거',
   'start.worktreeRemoved': 'git worktree를 제거했습니다.',
   'start.worktreeRemoveFailed': '세션은 삭제했지만 worktree를 제거하지 못했습니다: {error}',
-  // WP-BROWSER (F6-19): headless-browser panel
   'drawer.browser': '브라우저',
   'browser.none': '이 세션에는 아직 브라우저 활동이 없습니다',
   'browser.openExternal': '내 브라우저에서 열기',
@@ -682,7 +670,6 @@ export const ko: Record<MessageKey, string> = {
   'browser.screenshotAlt': '에이전트 브라우저의 최신 스크린샷',
   'browser.screenshotOf': '스크린샷:',
 
-  // F7-5: Stats screen
   'nav.stats': '통계',
   'sidebar.railStats': 'Us',
   'palette.openStats': '통계 열기',
@@ -742,7 +729,6 @@ export const ko: Record<MessageKey, string> = {
   'stats.colCost': '비용',
   'stats.colTokens': '토큰',
   'stats.colToolCalls': '도구 호출',
-  // WP-BROWSER2 (F7-6): browser display modes + viewer window
   'browser.openWindow': '창에서 열기',
   'browser.openWindowBlocked': '뷰어 창이 차단되었습니다. Bebok의 팝업을 허용하세요.',
   'browserView.title': '브라우저 뷰어',
@@ -806,7 +792,6 @@ export const ko: Record<MessageKey, string> = {
   'settings.toolSafetyGroupUncategorized': '미분류(회색)',
   'settings.toolSafetyBadge': '미분류 도구 {n}개',
 
-  // F8-4: "베복이란?" 페이지
   'topbar.about': '베복이란?',
   'palette.openAbout': '베복이란?',
   'about.back': '← 디렉터리',
@@ -856,7 +841,6 @@ export const ko: Record<MessageKey, string> = {
   'settings.frontendVerifySaved': '프런트엔드 검증을 저장했습니다.',
   'settings.frontendVerifySave': '저장',
 
-  // Build & test policy
   'settings.buildTestTitle': 'Build & test policy',
   'settings.buildTestHint': 'Whether the agent runs build and test commands itself after writing code, asks you first, or stays silent about it.',
   'settings.buildTestLabel': 'Policy',
@@ -872,7 +856,6 @@ export const ko: Record<MessageKey, string> = {
   'settings.buildTestSaved': 'Build & test policy saved.',
   'settings.buildTestSave': '저장',
 
-  // WP-DELEGATION (F8-2)
   'agents.queued': '대기 중',
   'agents.queuedHint': '빈 자리를 기다리는 중',
   'agents.thinking': '생각 중…',
@@ -882,11 +865,6 @@ export const ko: Record<MessageKey, string> = {
   'settings.delegationHint': '메인 에이전트가 작업의 일부를 하위 에이전트에게 맡기고 감독하도록 합니다. 채팅 서랍의 에이전트 패널에서 각 하위 에이전트를 실시간으로 볼 수 있습니다.',
   'settings.delegationMaxConcurrent': '최대 동시 하위 에이전트 수',
   'settings.delegationMaxConcurrentHint': '초과된 하위 에이전트는 자리가 날 때까지 대기합니다(1–16).',
-
-
-
-
-
 
   'settings.delegationToolsNote': '하위 에이전트는 task 도구(백그라운드)로 시작되며 task_status, task_wait, task_cancel, task_report로 감독합니다.',
   'settings.delegationSaved': '위임 설정을 저장했습니다.',
@@ -919,7 +897,6 @@ export const ko: Record<MessageKey, string> = {
   'preview.pickerNoMatch': '일치하는 미리보기 가능 파일이 없습니다.',
   'preview.pickerHint': '↑↓ 이동 · Enter 열기 · Esc 닫기',
   'preview.pickerClose': '닫기',
-  // F9-14: background process registry (Terminal screen + drawer panel)
   'processes.title': '프로세스',
   'processes.empty': '백그라운드 프로세스가 없습니다.',
   'processes.stop': '중지',
@@ -931,7 +908,6 @@ export const ko: Record<MessageKey, string> = {
   'processes.refresh': '새로 고침',
   'processes.log': '로그',
   'processes.agent': '에이전트',
-  // F9-5/6/7/9/10: sub-agent permissions, aggregated changes, status rows, model badges, delegation policy
   'perm.subagentHint': '서브 에이전트 {name}({agent})이(가) {tool} 실행을 요청합니다',
   'perm.allowAlwaysToolTitle': '이 프로젝트에서 {tool} 도구를 항상 허용 (권한 규칙을 기록)',
   'perm.allowedToast': '{tool}이(가) 이 프로젝트에서 허용됨 (설정 → 권한)',
@@ -1015,7 +991,6 @@ export const ko: Record<MessageKey, string> = {
   'find.invalidRegex': '잘못된 패턴',
   'find.counter': '{current}/{total}',
   'find.counterLimited': '{current}/{total}+',
-  // Schedules
   'nav.schedules': 'Schedules',
   'palette.openSchedules': 'Open Schedules',
   'schedules.title': 'Schedules',
@@ -1052,12 +1027,10 @@ export const ko: Record<MessageKey, string> = {
   'schedules.day.fri': 'Fri',
   'schedules.day.sat': 'Sat',
   'schedules.day.sun': 'Sun',
-  // Stats link in General tab
   'schedules.statsCard': 'Statistics',
   'schedules.statsCardHint': 'View usage statistics and metrics',
   'schedules.statsCardLink': 'Open Statistics',
 
-  // Persistent SSH sessions (password dialog)
   'ssh.title': 'SSH 비밀번호 필요',
   'ssh.hint': '{host}의 비밀번호를 입력하세요. ssh 프로세스에 한 번만 전달되며 저장되거나 기록에 표시되지 않습니다.',
   'ssh.password': '비밀번호',
@@ -1067,7 +1040,6 @@ export const ko: Record<MessageKey, string> = {
   'ssh.failed': '비밀번호를 전달하지 못했습니다: {error}',
   'ssh.sudoTitle': 'root 권한이 필요합니다',
   'ssh.sudoHint': '이 명령에는 {host}의 sudo 비밀번호가 필요합니다. 원격 호스트로 한 번만 전송되며 이 세션의 이후 sudo 명령에서 재사용됩니다. 거부된 비밀번호는 폐기됩니다.',
-  // CLI agents (agentic CLIs driven as providers).
   'settings.cliAgentsTitle': 'CLI 에이전트',
   'settings.cliAgentsHint': '이 컴퓨터에 설치된 에이전트형 CLI를 프로바이더로 사용합니다. CLI는 자체 도구를 실행하므로 그 편집은 Bebok의 권한 규칙과 변경 추적 밖에서 이루어집니다.',
   'settings.cliAgentsEmpty': '엔진이 보고한 CLI 백엔드가 없습니다.',
@@ -1115,7 +1087,6 @@ export const ko: Record<MessageKey, string> = {
   'settings.copilotCopyRedirect': 'URL 복사',
   'settings.cliAllowWriteWarning': 'CLI는 자체 도구로 파일을 편집합니다. Bebok의 권한 규칙과 변경 추적이 적용되지 않으며 그 편집은 Changes 패널에 나타나지 않습니다. 이를 받아들이는 경우에만 활성화하세요.',
 
-  // --- WP-CTXMENU: context menu
   'ctx.close': 'Close',
   'ctx.copySelection': 'Copy selection',
   'ctx.copyMessage': 'Copy message',
@@ -1332,7 +1303,6 @@ export const ko: Record<MessageKey, string> = {
   'git.graph': 'Graph',
   'git.working': 'Working…',
 
-  // Settings: per-tool enable/disable + descriptions.
   'settings.tab.tools': '도구',
   'settings.toolsTitle': '도구',
   'settings.toolsHint': '개별 도구를 켜거나 끄고 모델이 보는 설명을 편집합니다. 비활성화된 도구는 모든 요청에서 제외되며, 설명을 비우면 기본 설명으로 돌아갑니다.',
@@ -1352,7 +1322,6 @@ export const ko: Record<MessageKey, string> = {
   'settings.toolsSource': '출처',
   'settings.toolsNoSelected': '왼쪽에서 도구를 선택하세요.',
 
-  // Explorer: History / Blame column.
   'explorer.viewMode': '보기 모드',
   'explorer.viewCode': '코드',
   'explorer.viewHistory': '기록',
@@ -1450,7 +1419,6 @@ export const ko: Record<MessageKey, string> = {
   'tutorial.codeIntel.title': '코드 인텔리전스',
   'tutorial.codeIntel.body': '일반 → 코드 인텔리전스: 코드 인덱스(기본 활성)로 에이전트가 코드를 빠르게 찾습니다. 코드 맵, 의존성 그래프, AST 검색은 선택 사항이며 큰 코드베이스에서는 프로젝트별로 켜세요.',
 
-  // Xdebug debugger
   'drawer.debug': "디버그",
   'xdebug.debug': "디버그",
   'xdebug.dockToggle': "디버그 창 표시 (Xdebug)",

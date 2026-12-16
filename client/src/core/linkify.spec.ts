@@ -1,11 +1,3 @@
-/**
- * F9-11: every http(s) URL mentioned in assistant/user/tool-result text must
- * become a clickable `target="_blank" rel="noopener noreferrer"` link,
- * including a bare URL in plain prose - not only markdown `[x](y)` links or
- * backticked ones - without double-wrapping a URL already inside an `<a>`
- * (markdown syntax, or the `url` inline-code chip from
- * `core/inline-classify.ts`) or inside a `<code>` span.
- */
 
 import { LINK_REL, escapeAndLinkify, linkifyOutsideTags, protectUrls, renderSchemeLink } from './linkify';
 
@@ -203,14 +195,8 @@ describe('protectUrls (used by diff-view.ts to survive syntax highlighting)', ()
   it('keeps a URL intact through a highlighter that treats // as a comment start (the bug this guards against)', () => {
     const raw = 'fetched https://example.com/data.json ok';
     const guarded = protectUrls(raw);
-    // The placeholder text no longer contains a literal "//" for a C-style
-    // line-comment rule to catch - the URL is already swapped out.
     expect(guarded.text).not.toContain('//');
 
-    // A naive stand-in for a highlighter that (like several real hljs
-    // grammars) starts a comment span at the first `//` it sees: fed the
-    // *raw* URL directly, this is exactly what would otherwise split
-    // "https:" from "//example.com/..." into two separate text nodes.
     const fakeHighlighter = (text: string): string => {
       const i = text.indexOf('//');
       return i === -1 ? text : `${text.slice(0, i)}<span class="hljs-comment">${text.slice(i)}</span>`;

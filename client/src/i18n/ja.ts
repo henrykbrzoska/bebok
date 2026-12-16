@@ -117,12 +117,10 @@ export const ja: Record<MessageKey, string> = {
   'toolGroup.collapse': 'ツール呼び出しを折りたたむ',
 
   // F7-1: safety-dot legend (green = auto-allowed & read-only, yellow =
-  // asked & approved, orange = mutating/dangerous or a matched deny).
   'tool.safetyAllow': '自動許可 · 読み取り専用',
   'tool.safetyAsk': '確認済み · 承認済み',
   'tool.safetyMutating': '変更を伴う、または高リスク',
   'toolGroup.safetyTitle': '安全性',
-
 
   'thinking.label': '思考中 - {text}',
 
@@ -232,7 +230,6 @@ export const ja: Record<MessageKey, string> = {
   'settings.saveAppearance': '外観を保存',
   'settings.savedAppearance': '外観を保存しました。',
 
-  // WP-SETTINGS: redesigned Settings screen (F2-22..F2-29).
   'settings.tab.providers': 'プロバイダー',
   'settings.tab.agents': 'エージェント',
   'settings.tab.mcp': 'MCP',
@@ -438,7 +435,6 @@ export const ja: Record<MessageKey, string> = {
   'chat.tooManyImages': '画像が多すぎます（最大{n}）：ファイルは追加されませんでした',
   'chat.attachReady': '{n}/5 枚の画像 — 送信準備完了',
 
-  // --- WP-SHELL: app shell, sidebar, topbar, command palette, right drawer
   'shell.openPalette': 'コマンドパレットを開く',
   'shell.collapseSidebar': 'サイドバーを折りたたむ',
   'shell.expandSidebar': 'サイドバーを展開する',
@@ -568,7 +564,6 @@ export const ja: Record<MessageKey, string> = {
   'projectSwitcher.group.move': 'グループへ移動…',
   'projectSwitcher.group.placeholder': 'グループ名',
 
-  // F6-3: context meter
   'chat.context': 'コンテキスト',
   'chat.contextTitle': '使用中のコンテキストウィンドウ（直前のリクエスト）',
   'drawer.context': 'コンテキスト',
@@ -576,7 +571,6 @@ export const ja: Record<MessageKey, string> = {
   'drawer.contextWindow': 'ウィンドウ',
   'drawer.contextNone': 'まだターンがありません',
 
-  // F6-4: compaction
   'chat.compact': 'コンテキストを圧縮',
   'chat.compacting': '圧縮中…',
   'chat.compactTitle': '古いメッセージを要約して新しいセッションにまとめる（コンテキスト圧縮）',
@@ -596,10 +590,8 @@ export const ja: Record<MessageKey, string> = {
   'settings.compactSuggest': 'Suggest compaction when the context fills up',
   'settings.compactThreshold': 'Threshold (%)',
 
-  // F6-5: unknown pricing
   'drawer.costUnknown': 'このセッションで使用したモデルの料金は不明です',
 
-  // F6-13: Agents panel + sub-agent transcript viewer (WP-AGENTS)
   'drawer.agents': 'エージェント',
   'agents.none': 'このセッションにはまだサブエージェントがありません',
   'agents.loading': 'サブエージェントを読み込み中…',
@@ -614,7 +606,6 @@ export const ja: Record<MessageKey, string> = {
   'agents.close': '閉じる',
   'agents.empty': 'まだメッセージはありません',
   'agents.tokens': 'トークン',
-  // WP-CHANGES (F6-9): engine-tracked file changes panel + diff overlay
   'drawer.changes': '変更',
   'changes.count': '追跡中のファイル: {n}',
   'changes.refresh': '更新',
@@ -630,7 +621,6 @@ export const ja: Record<MessageKey, string> = {
   'changes.close': '閉じる',
   'changes.loadingDiff': '差分を読み込み中…',
   'changes.noDiff': 'ベースラインとの差分はありません',
-  // F6-10/F6-11: プレビューパネル(markdown/表/リンク + エクスプローラーとチャット)
   'drawer.preview': 'プレビュー',
   'drawer.batch': 'バッチ',
   'batch.count': 'バッチ: {n}',
@@ -652,7 +642,6 @@ export const ja: Record<MessageKey, string> = {
   'preview.loading': '読み込み中…',
   'preview.cannotPreview': '{path} を開けません。',
 
-  // WP-GIT (F6-16): New-session dialog, branch badge, worktree removal offer
   'newSession.title': '新しいセッション',
   'newSession.directory': 'ディレクトリ',
   'newSession.agent': 'エージェント',
@@ -674,7 +663,6 @@ export const ja: Record<MessageKey, string> = {
   'start.removeWorktreeToo': 'git worktree も削除する',
   'start.worktreeRemoved': 'git worktree を削除しました。',
   'start.worktreeRemoveFailed': 'セッションは削除しましたが、worktree を削除できませんでした: {error}',
-  // WP-BROWSER (F6-19): headless-browser panel
   'drawer.browser': 'ブラウザ',
   'browser.none': 'このセッションにはまだブラウザの操作がありません',
   'browser.openExternal': '自分のブラウザで開く',
@@ -682,7 +670,6 @@ export const ja: Record<MessageKey, string> = {
   'browser.screenshotAlt': 'エージェントのブラウザの最新スクリーンショット',
   'browser.screenshotOf': 'スクリーンショット:',
 
-  // F7-5: Stats screen
   'nav.stats': '統計',
   'sidebar.railStats': 'Us',
   'palette.openStats': '統計を開く',
@@ -742,7 +729,6 @@ export const ja: Record<MessageKey, string> = {
   'stats.colCost': 'コスト',
   'stats.colTokens': 'トークン',
   'stats.colToolCalls': 'ツール呼び出し',
-  // WP-BROWSER2 (F7-6): browser display modes + viewer window
   'browser.openWindow': 'ウィンドウで開く',
   'browser.openWindowBlocked': 'ビューアーウィンドウがブロックされました。Bebok のポップアップを許可してください。',
   'browserView.title': 'ブラウザビューアー',
@@ -806,7 +792,6 @@ export const ja: Record<MessageKey, string> = {
   'settings.toolSafetyGroupUncategorized': '未分類（グレー）',
   'settings.toolSafetyBadge': '未分類のツール {n} 件',
 
-  // F8-4:「Bebokとは?」ページ
   'topbar.about': 'Bebokとは?',
   'palette.openAbout': 'Bebokとは?',
   'about.back': '← ディレクトリ',
@@ -856,7 +841,6 @@ export const ja: Record<MessageKey, string> = {
   'settings.frontendVerifySaved': 'フロントエンド検証を保存しました。',
   'settings.frontendVerifySave': '保存',
 
-  // Build & test policy
   'settings.buildTestTitle': 'Build & test policy',
   'settings.buildTestHint': 'Whether the agent runs build and test commands itself after writing code, asks you first, or stays silent about it.',
   'settings.buildTestLabel': 'Policy',
@@ -872,7 +856,6 @@ export const ja: Record<MessageKey, string> = {
   'settings.buildTestSaved': 'Build & test policy saved.',
   'settings.buildTestSave': '保存',
 
-  // WP-DELEGATION (F8-2)
   'agents.queued': '待機中',
   'agents.queuedHint': '空き枠を待っています',
   'agents.thinking': '思考中…',
@@ -882,11 +865,6 @@ export const ja: Record<MessageKey, string> = {
   'settings.delegationHint': 'メインエージェントがタスクの一部をサブエージェントに任せ、監督できるようにします。各サブエージェントはチャットのドロワーにある「エージェント」パネルでリアルタイムに確認できます。',
   'settings.delegationMaxConcurrent': '同時実行サブエージェントの上限',
   'settings.delegationMaxConcurrentHint': '上限を超えたサブエージェントは空き枠が出るまで待機します（1–16）。',
-
-
-
-
-
 
   'settings.delegationToolsNote': 'サブエージェントは task ツール（バックグラウンド）で起動し、task_status、task_wait、task_cancel、task_report で監督します。',
   'settings.delegationSaved': '委任設定を保存しました。',
@@ -919,7 +897,6 @@ export const ja: Record<MessageKey, string> = {
   'preview.pickerNoMatch': '一致するプレビュー可能なファイルはありません。',
   'preview.pickerHint': '↑↓ 移動 · Enter 開く · Esc 閉じる',
   'preview.pickerClose': '閉じる',
-  // F9-14: background process registry (Terminal screen + drawer panel)
   'processes.title': 'プロセス',
   'processes.empty': 'バックグラウンドプロセスはありません。',
   'processes.stop': '停止',
@@ -931,7 +908,6 @@ export const ja: Record<MessageKey, string> = {
   'processes.refresh': '更新',
   'processes.log': 'ログ',
   'processes.agent': 'エージェント',
-  // F9-5/6/7/9/10: sub-agent permissions, aggregated changes, status rows, model badges, delegation policy
   'perm.subagentHint': 'サブエージェント {name}（{agent}）が {tool} の実行を求めています',
   'perm.allowAlwaysToolTitle': 'このプロジェクトでツール {tool} を常に許可（権限ルールを書き込みます）',
   'perm.allowedToast': '{tool} をこのプロジェクトで許可しました（設定 → 権限）',
@@ -1015,7 +991,6 @@ export const ja: Record<MessageKey, string> = {
   'find.invalidRegex': '無効なパターン',
   'find.counter': '{current}/{total}',
   'find.counterLimited': '{current}/{total}+',
-  // Schedules
   'nav.schedules': 'Schedules',
   'palette.openSchedules': 'Open Schedules',
   'schedules.title': 'Schedules',
@@ -1052,12 +1027,10 @@ export const ja: Record<MessageKey, string> = {
   'schedules.day.fri': 'Fri',
   'schedules.day.sat': 'Sat',
   'schedules.day.sun': 'Sun',
-  // Stats link in General tab
   'schedules.statsCard': 'Statistics',
   'schedules.statsCardHint': 'View usage statistics and metrics',
   'schedules.statsCardLink': 'Open Statistics',
 
-  // Persistent SSH sessions (password dialog)
   'ssh.title': 'SSH パスワードが必要です',
   'ssh.hint': '{host} のパスワードを入力してください。ssh プロセスに一度だけ渡され、保存も履歴への表示もされません。',
   'ssh.password': 'パスワード',
@@ -1067,7 +1040,6 @@ export const ja: Record<MessageKey, string> = {
   'ssh.failed': 'パスワードを送信できませんでした: {error}',
   'ssh.sudoTitle': 'root 権限が必要です',
   'ssh.sudoHint': 'このコマンドには {host} の sudo パスワードが必要です。リモートホストに一度だけ送信され、このセッションの以降の sudo コマンドで再利用されます。拒否されたパスワードは破棄されます。',
-  // CLI agents (agentic CLIs driven as providers).
   'settings.cliAgentsTitle': 'CLI エージェント',
   'settings.cliAgentsHint': 'このマシンにインストールされたエージェント型 CLI をプロバイダーとして利用します。CLI は独自のツールを実行するため、その編集は Bebok の権限ルールと変更追跡の対象外です。',
   'settings.cliAgentsEmpty': 'エンジンが報告する CLI バックエンドはありません。',
@@ -1115,7 +1087,6 @@ export const ja: Record<MessageKey, string> = {
   'settings.copilotCopyRedirect': 'URLをコピー',
   'settings.cliAllowWriteWarning': 'CLI は独自のツールでファイルを編集します。Bebok の権限ルールと変更追跡は適用されず、その編集は Changes パネルに表示されません。了承できる場合のみ有効にしてください。',
 
-  // --- WP-CTXMENU: context menu
   'ctx.close': 'Close',
   'ctx.copySelection': 'Copy selection',
   'ctx.copyMessage': 'Copy message',
@@ -1332,7 +1303,6 @@ export const ja: Record<MessageKey, string> = {
   'git.graph': 'Graph',
   'git.working': 'Working…',
 
-  // Settings: per-tool enable/disable + descriptions.
   'settings.tab.tools': 'ツール',
   'settings.toolsTitle': 'ツール',
   'settings.toolsHint': '個々のツールを有効/無効にし、モデルが参照する説明を編集します。無効化したツールはすべてのリクエストから除外され、説明を空にすると組み込みの説明に戻ります。',
@@ -1352,7 +1322,6 @@ export const ja: Record<MessageKey, string> = {
   'settings.toolsSource': 'ソース',
   'settings.toolsNoSelected': '左側からツールを選択してください。',
 
-  // Explorer: History / Blame column.
   'explorer.viewMode': '表示モード',
   'explorer.viewCode': 'コード',
   'explorer.viewHistory': '履歴',
@@ -1450,7 +1419,6 @@ export const ja: Record<MessageKey, string> = {
   'tutorial.codeIntel.title': 'コードインテリジェンス',
   'tutorial.codeIntel.body': '「一般」→「コードインテリジェンス」:コードインデックス(既定で有効)によりエージェントはコードをすばやく見つけられます。コードマップ、依存関係グラフ、AST 検索は任意で、大きなコードベースではプロジェクトごとに有効にしてください。',
 
-  // Xdebug debugger
   'drawer.debug': "デバッグ",
   'xdebug.debug': "デバッグ",
   'xdebug.dockToggle': "デバッグウィンドウを表示 (Xdebug)",

@@ -1,17 +1,3 @@
-/**
- * F9-14: background process registry, client side.
- *
- * The engine keeps every `bash background:true` child in a registry and
- * publishes `process.output` (coalesced log chunks) / `process.exited` on the
- * global SSE stream. This root store holds the list for one session (plus its
- * descendants - the endpoint already includes them), folds the events into
- * it and keeps a bounded per-process output buffer so a log tab can be opened
- * at any time and show what streamed in since the app started. It also
- * carries the "which log tab is selected" handoff between the right-drawer
- * Terminal panel and the Terminal screen.
- *
- * Only `load()`/`reload()`/`kill()` talk to the engine.
- */
 
 import { DestroyRef, Injectable, Signal, WritableSignal, computed, inject, signal } from '@angular/core';
 import { Subject } from 'rxjs';
@@ -28,10 +14,8 @@ import { EventsStore } from './events.store';
 /** Upper bound of one process' remembered output (characters ~ bytes). */
 export const OUTPUT_RING_BYTES = 200 * 1024;
 
-/** How far past the cap `trimRing` may look for a newline to cut on. */
 const LINE_CUT_SLACK = 4096;
 
-/** Debounce for the list reload triggered by events about unknown processes. */
 const RELOAD_DEBOUNCE_MS = 750;
 
 export interface ProcessChunk {
@@ -40,10 +24,7 @@ export interface ProcessChunk {
   at: number;
 }
 
-/**
- * `12s` / `3m 05s` / `2h 03m` / `1d 4h` for a process started at `startedAt`
- * (Unix ms) as seen at `now`. Never negative.
- */
+/** `12s` / `3m 05s` / `2h 03m` / `1d 4h` for a process started at `startedAt` */
 export function formatUptime(startedAt: number, now: number): string {
   const total = Math.max(0, Math.floor((now - startedAt) / 1000));
   const days = Math.floor(total / 86_400);
@@ -82,12 +63,7 @@ const LOCAL_URL_RE =
   /https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]|::1)(?::(\d{1,5}))?(?:\/[^\s"'<>)\]]*)?/i;
 const PORT_RE = /\bport\s*[:=]?\s*(\d{2,5})\b/i;
 
-/**
- * Client-side fallback for the engine's port/url detection: the first
- * `http://localhost:<port>` / `http://127.0.0.1:<port>` (any path) or a bare
- * "port <n>" mention (turned into `http://localhost:<n>`). Null when nothing
- * looks like a local server.
- */
+/** Client-side fallback for the engine's port/url detection: the first */
 export function detectUrl(text: string): DetectedUrl | null {
   if (!text) {
     return null;
@@ -117,23 +93,15 @@ export class ProcessesStore {
   private readonly events = inject(EventsStore);
   private readonly destroyRef = inject(DestroyRef);
 
-  /** Session whose processes are currently listed (null = nothing loaded). */
   readonly sessionId = signal<string | null>(null);
-  /** Rows of the loaded session and its descendants, newest first. */
   readonly processes = signal<ProcessInfo[]>([]);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
 
   readonly running = computed(() => this.processes().filter((p) => p.status === 'running'));
 
-  /**
-   * Log tab the Terminal screen should show. Set by the drawer panel (then
-   * navigates) and by the screen itself when the user activates a log tab;
-   * null while a PTY tab (or nothing) is active.
-   */
   readonly selected = signal<string | null>(null);
 
-  /** Every `process.output` chunk, after it was folded into the buffer. */
   readonly chunks$ = new Subject<ProcessChunk>();
 
   private readonly buffers = new Map<string, WritableSignal<string>>();
@@ -150,7 +118,6 @@ export class ProcessesStore {
     });
   }
 
-  /** Fetch the list for `sessionId` (replaces whatever was loaded). */
   async load(sessionId: string): Promise<void> {
     const seq = ++this.loadSeq;
     if (this.sessionId() !== sessionId) {
@@ -162,7 +129,7 @@ export class ProcessesStore {
     try {
       const list = await this.engine.sessionProcesses(sessionId);
       if (seq !== this.loadSeq) {
-        return; // a newer load() won
+        return;
       }
       this.processes.set(sort(list.map((p) => this.decorate(p))));
     } catch (err) {
@@ -176,7 +143,6 @@ export class ProcessesStore {
     }
   }
 
-  /** Re-fetch the current session's list (no-op when nothing is loaded). */
   async reload(): Promise<void> {
     const id = this.sessionId();
     if (id) {
@@ -184,7 +150,6 @@ export class ProcessesStore {
     }
   }
 
-  /** Forget the list (e.g. no active session). */
   clear(): void {
     this.loadSeq++;
     this.sessionId.set(null);
@@ -201,32 +166,21 @@ export class ProcessesStore {
     this.selected.set(id);
   }
 
-  /** `POST /processes/{id}/kill`; the returned row replaces the local one. */
   async kill(id: string): Promise<ProcessInfo> {
     const info = await this.engine.killProcess(id);
     this.upsert({ ...info, status: info.status ?? 'exited' });
     return info;
   }
 
-  /**
-   * Output of one process as accumulated from `process.output` (and
-   * `seed()`), capped at `OUTPUT_RING_BYTES` - the oldest part is dropped.
-   */
   output(id: string): Signal<string> {
     return this.bufferFor(id).asReadonly();
   }
 
-  /**
-   * Replace the buffer with a log snapshot (`GET /processes/{id}/log`), so a
-   * freshly opened tab starts from the file rather than from whatever
-   * streamed in since the app started.
-   */
   seed(id: string, text: string): void {
     this.bufferFor(id).set(trimRing(text));
     this.applyDetection(id, text);
   }
 
-  /** Append one chunk (public for tests and for the log fetch race handling). */
   append(id: string, chunk: string, at = Date.now()): void {
     if (!chunk) {
       return;
@@ -236,7 +190,6 @@ export class ProcessesStore {
     this.chunks$.next({ id, chunk, at });
   }
 
-  /** Insert or replace one row, keeping the newest-first order. */
   upsert(info: ProcessInfo): void {
     const decorated = this.decorate(info);
     this.processes.update((list) => {
@@ -259,7 +212,6 @@ export class ProcessesStore {
       }
       this.append(id, str(props.chunk), typeof props.at === 'number' ? props.at : Date.now());
       if (this.sessionId() && !this.byId(id)) {
-        // A process we have not listed yet (freshly spawned) - refresh soon.
         this.scheduleReload();
       }
       return;
@@ -300,7 +252,6 @@ export class ProcessesStore {
     return buffer;
   }
 
-  /** Fill `port`/`url` from the text when the engine did not detect them. */
   private applyDetection(id: string, text: string): void {
     const known = this.byId(id);
     if (!known || known.url || known.port) {
@@ -312,7 +263,6 @@ export class ProcessesStore {
     }
   }
 
-  /** Normalise a row: camelCase alias, and detection from the buffered output. */
   private decorate(info: ProcessInfo): ProcessInfo {
     const row: ProcessInfo = {
       ...info,
@@ -342,7 +292,6 @@ function sort(list: ProcessInfo[]): ProcessInfo[] {
   });
 }
 
-/** Keep the last `OUTPUT_RING_BYTES` characters, cutting at a line boundary when cheap. */
 function trimRing(text: string): string {
   if (text.length <= OUTPUT_RING_BYTES) {
     return text;

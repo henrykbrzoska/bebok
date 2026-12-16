@@ -1,9 +1,3 @@
-/**
- * Open session tabs: the list of sessions shown in the top nav, persisted in
- * localStorage so tabs survive a GUI restart. Newest opened tab goes first,
- * capped to MAX_OPEN. The engine stays the source of truth - a dead session id
- * is dropped when the tab is validated after (re)connect.
- */
 
 import { Injectable, signal } from '@angular/core';
 
@@ -46,7 +40,6 @@ function persist(list: OpenSession[]): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
   } catch {
-    /* storage full/unavailable - tabs stay in memory only */
   }
 }
 
@@ -54,7 +47,6 @@ function persist(list: OpenSession[]): void {
 export class OpenSessionsStore {
   readonly sessions = signal<OpenSession[]>(load());
 
-  /** Open (or move to front) a tab; optionally set its title and alias. */
   open(id: string, title: string | null = null, alias: string | null = null): void {
     if (!id) {
       return;

@@ -1,9 +1,3 @@
-/**
- * `UpdateStore`: version comparison, the GitHub-API detection path used in
- * browser mode, dismissal persistence and the "agent turn running" install
- * guard. The desktop (`invoke`) path is exercised end-to-end against a real
- * release, not here.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';

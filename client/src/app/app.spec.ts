@@ -1,14 +1,9 @@
-/**
- * WP-BROWSER2 (F7-6): routes flagged `data.bare` (the browser viewer window)
- * render without the shell.
- */
 
 import { ActivatedRouteSnapshot } from '@angular/router';
 
 import { isBarePath, isBareRoute } from './app';
 
 function snapshot(chain: Array<Record<string, unknown>>): ActivatedRouteSnapshot {
-  // Build a root -> child -> grandchild chain carrying `data` only.
   let child: ActivatedRouteSnapshot | null = null;
   for (let i = chain.length - 1; i >= 0; i--) {
     const node = { data: chain[i], firstChild: child } as unknown as ActivatedRouteSnapshot;

@@ -1,7 +1,3 @@
-/**
- * WP-BROWSER2 (F7-6): opening the browser viewer window - a Tauri
- * `WebviewWindow` on the desktop, a `window.open` popup elsewhere.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -70,9 +66,6 @@ describe('BrowserViewerService (F7-6)', () => {
   });
 
   it('falls back to a popup when the Tauri command is unavailable', async () => {
-    // Under Karma there is no `__TAURI_INTERNALS__`, so the dynamic import of
-    // `@tauri-apps/api/core` resolves but `invoke` rejects; the service must
-    // degrade to `window.open` instead of failing.
     isTauri.set(true);
     const open = spyOn(window, 'open').and.returnValue({
       focus: () => undefined,

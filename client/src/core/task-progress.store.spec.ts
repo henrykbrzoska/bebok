@@ -1,8 +1,3 @@
-/**
- * WP-DELEGATION (F8-2): the progress store folds `task.started` /
- * `task.progress` / `task.ended` events into one live map and can match a
- * `task` tool call's arguments to the child the engine spawned for it.
- */
 
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
@@ -112,8 +107,6 @@ describe('TaskProgressStore (WP-DELEGATION)', () => {
 
   it('matches a task call by its normalised name or by the prompt prefix', () => {
     listener!(started('n', { name: 'api-tests', description: descriptionOf('Add unit tests for the api app controller') }));
-    // 81 chars: the engine keeps only the first 80 as the task description, so
-    // the tool call's full prompt must match on that prefix.
     const long = 'Update README.md with a features section and nothing else, keep the style, thanks';
     expect(long.length).toBeGreaterThan(80);
     listener!(started('m', { name: 'code-2', description: descriptionOf(long) }));
