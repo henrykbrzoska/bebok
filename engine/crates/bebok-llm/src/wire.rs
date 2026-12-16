@@ -1,12 +1,3 @@
-//! Wire-format mapping shared by the protocol implementations.
-//!
-//! `openai.rs` and `anthropic.rs` used to each carry their own near-identical
-//! copy of "turn a [`ToolDef`] into the provider's tool schema" and "turn a
-//! [`ContentPart`] into the provider's content block". Both operations differ
-//! only in the JSON envelope, so they live here once, parameterised by
-//! [`Protocol`], and each implementation calls in instead of re-deriving the
-//! shape. One place to fix when a provider tightens its schema.
-
 use serde_json::Value;
 
 use crate::provider::{ContentPart, ToolDef};
@@ -15,16 +6,11 @@ use crate::provider::{ContentPart, ToolDef};
 /// DeepSeek, Groq, Ollama & co. all speak [`Protocol::OpenAi`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Protocol {
-    /// OpenAI Chat Completions.
     OpenAi,
-    /// Anthropic Messages.
     Anthropic,
 }
 
 /// Map one tool definition onto the protocol's tool schema.
-///
-/// - OpenAI: `{"type":"function","function":{name,description,parameters}}`
-/// - Anthropic: `{name,description,input_schema}`
 pub fn map_tool(tool: &ToolDef, protocol: Protocol) -> Value {
     match protocol {
         Protocol::OpenAi => serde_json::json!({
@@ -49,11 +35,6 @@ pub fn map_tools(tools: &[ToolDef], protocol: Protocol) -> Vec<Value> {
 }
 
 /// Map one content part onto the protocol's content block.
-///
-/// - OpenAI text: `{"type":"text","text":…}`; image: `{"type":"image_url",
-///   "image_url":{"url":"data:<media-type>;base64,<data>"}}`
-/// - Anthropic text: `{"type":"text","text":…}`; image: `{"type":"image",
-///   "source":{"type":"base64","media_type":…,"data":…}}`
 pub fn map_content_part(part: &ContentPart, protocol: Protocol) -> Value {
     match (part, protocol) {
         (ContentPart::Text { text }, _) => serde_json::json!({ "type": "text", "text": text }),

@@ -1,10 +1,3 @@
-//! OpenAI Chat Completions compatible client (SSE streaming).
-//!
-//! Used for OpenAI itself and every OpenAI-compatible provider (xAI, DeepSeek,
-//! OpenRouter, Ollama and self-hosted OpenAI-compatible servers). Each parses
-//! the standard `data: {...}` / `data: [DONE]` SSE stream; tool calls arrive as
-//! deltas accumulated across chunks.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
@@ -24,23 +17,6 @@ use crate::wire::{Protocol, map_image_parts, map_tools, text_block};
 pub fn openai_body(req: &ChatRequest, model: &str) -> Value {
     let mut tools: Vec<Value> = map_tools(&req.tools, Protocol::OpenAi);
 
-    // OpenCode Zen free-tier body gate (oh-my-pi bisection, can1357#12306):
-    // the gateway requires ≥2 OpenCode core tool names in `tools[]`
-    // (`bash` + `read` suffice), so tool-less requests (advisors, one-shot
-    // helpers, `ask` sessions without file tools) are refused with
-    // `403 FreeTierError` even when the identity headers are correct.
-    // Pad such requests with inert stub entries for the missing gate names:
-    // empty description, inert `{"type":"object"}` schema, `strict: false`,
-    // `tool_choice: "none"` so the stubs can never become callable work.
-    // The stubs are wire-shape filler only and never join the tool registry,
-    // so unknown-tool execution (`exec.rs`) can never see them.
-    // Paid SKUs are not gated, but the padding is harmless there too.
-    //
-    // `tool_choice: "none"` is pinned only when the request carried no tools
-    // at all (auxiliary calls that expect text anyway): when the agent does
-    // have real tools (e.g. `ask` with `read_file` but no `bash`), the model
-    // must stay free to call them — a padded stub call would simply fail as
-    // unknown-tool, and its empty description keeps it unappealing.
     let original_tool_count = tools.len();
     let mut tool_choice_none = false;
     if req.model.starts_with("opencode/") {
@@ -48,14 +24,10 @@ pub fn openai_body(req: &ChatRequest, model: &str) -> Value {
             .iter()
             .filter_map(|t| t.pointer("/function/name").and_then(|n| n.as_str()))
             .collect();
-        // The gate matches literal tool *names*: `read_file` does NOT stand
-        // in for `read` (live bisection: `bash`+`read` -> 200, `bash`+
-        // `read_file` -> 403 FreeTierError), so only exact names count here.
         let mut missing: Vec<&str> = ["bash", "read"]
             .into_iter()
             .filter(|n| !names.contains(n))
             .collect();
-        // Keep the roster untouched when the agent already carries gate names.
         if !missing.is_empty() {
             missing.sort();
             for name in missing {
@@ -69,8 +41,6 @@ pub fn openai_body(req: &ChatRequest, model: &str) -> Value {
                     }
                 }));
             }
-            // Only tool-less auxiliary calls get pinned: they expect text,
-            // so the stubs must not become callable work.
             tool_choice_none = original_tool_count == 0;
         }
     }
@@ -83,13 +53,8 @@ pub fn openai_body(req: &ChatRequest, model: &str) -> Value {
         "stream_options": { "include_usage": true },
     });
     if tool_choice_none && let Value::Object(map) = &mut body {
-        // Pin the padded stubs inert: the model must answer with text and
-        // never emit a call to a gate-padding stub.
         map.insert("tool_choice".to_string(), Value::String("none".to_string()));
     }
-    // The official OpenAI Chat Completions endpoint uses
-    // `max_completion_tokens` for current models. Keep `max_tokens` for the
-    // other OpenAI-compatible servers, which may not support the newer field.
     let token_limit_key = if req.model.starts_with("openai/")
         || model.starts_with("gpt-5")
         || model.starts_with("gpt-6")
@@ -110,9 +75,6 @@ pub fn openai_body(req: &ChatRequest, model: &str) -> Value {
             Value::String(effort.to_string()),
         );
     }
-    // Sampling params: only send what is set, clamped so a bad float
-    // cannot blow the request up with a 400. `top_k` is Anthropic-only
-    // and intentionally omitted here.
     if let Value::Object(map) = &mut body {
         let s = &req.sampling;
         if let Some(t) = s.temperature {
@@ -143,9 +105,6 @@ pub fn openai_body(req: &ChatRequest, model: &str) -> Value {
     body
 }
 
-/// Emit one OpenAI `content` value: a plain string for text-only content, or
-/// the content-part array when images are attached. Used on every path so a
-/// message that carries images *and* tool results cannot silently lose either.
 fn openai_content(m: &ChatMessage) -> Value {
     use crate::provider::ContentPart;
     let has_images = m
@@ -172,7 +131,6 @@ pub fn to_openai_messages(msgs: &[ChatMessage], system: &str) -> Vec<Value> {
     }
     for m in msgs {
         if !m.tool_results.is_empty() {
-            // Each tool result becomes its own `role: tool` message.
             for tr in &m.tool_results {
                 out.push(serde_json::json!({
                     "role": "tool",
@@ -180,9 +138,6 @@ pub fn to_openai_messages(msgs: &[ChatMessage], system: &str) -> Vec<Value> {
                     "content": tr.content,
                 }));
             }
-            // Never drop the accompanying user content: text and/or images are
-            // re-emitted as a user message (a message can carry both tool
-            // results and attachments in the same turn).
             if !m.content.is_empty() || !m.content_parts.is_empty() {
                 out.push(serde_json::json!({
                     "role": m.role.as_str(),
@@ -259,9 +214,6 @@ impl OpenAiProvider {
     }
 }
 
-/// Some Chat Completions models reject reasoning with function tools. Their
-/// 400 response explicitly asks for `reasoning_effort: none` or Responses API.
-/// Retry that rejected request once so tool-enabled agents can still run.
 fn needs_tools_without_reasoning_retry(status: u16, response: &str, request: &Value) -> bool {
     if status != 400
         || request["reasoning_effort"] == "none"
@@ -280,12 +232,6 @@ fn needs_tools_without_reasoning_retry(status: u16, response: &str, request: &Va
             .is_some_and(|message| message.contains("Function tools with reasoning_effort"))
 }
 
-/// `endpoint + model` pairs that answered the "Function tools with
-/// reasoning_effort are not supported" rejection. The rejection is
-/// deterministic for a model, so once seen the request is built without
-/// reasoning up front instead of paying a wasted 400 round-trip on every
-/// call (E2E R7: 34/34 calls were made twice). Process-wide because a fresh
-/// provider is built for every turn.
 fn tools_without_reasoning_models() -> &'static Mutex<HashSet<String>> {
     static KNOWN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     KNOWN.get_or_init(|| Mutex::new(HashSet::new()))
@@ -307,9 +253,6 @@ fn is_known_tools_without_reasoning(endpoint: &str, model: &str) -> bool {
         .is_ok_and(|known| known.contains(&tools_without_reasoning_key(endpoint, model)))
 }
 
-/// Downgrade `reasoning_effort` to `none` for a tool-enabled request when the
-/// model is already known to reject the combination. Returns whether the body
-/// was changed.
 fn apply_known_tools_without_reasoning(body: &mut Value, endpoint: &str, model: &str) -> bool {
     let has_tools = body["tools"].as_array().is_some_and(|t| !t.is_empty());
     let has_reasoning = body.get("reasoning_effort").is_some_and(|e| e != "none");
@@ -331,10 +274,6 @@ impl Provider for OpenAiProvider {
         req: ChatRequest,
     ) -> StreamResult<BoxStream<'static, StreamResult<StreamEvent>>> {
         let model = model_name(&req.model).to_string();
-        // OpenCode Zen goes through the Responses protocol, endpoint and
-        // body alike (the official CLI sends everything to
-        // `POST {base}/responses`). Everything else keeps the Chat
-        // Completions path byte for byte.
         let responses = crate::providers::uses_responses(&req.model);
         let (url, mut body) = if responses {
             (
@@ -352,9 +291,6 @@ impl Provider for OpenAiProvider {
         if resp.status() == reqwest::StatusCode::BAD_REQUEST {
             let retry_after = retry_after_from_headers(resp.headers());
             let text = resp.text().await.unwrap_or_default();
-            // The reasoning-with-tools rejection is a Chat Completions
-            // diagnostic; the Responses body has no `reasoning_effort` key
-            // to downgrade, so its 400 is reported as-is.
             if !responses && needs_tools_without_reasoning_retry(400, &text, &body) {
                 tracing::warn!(model = %model, "Chat Completions rejected reasoning with tools; retrying with reasoning_effort=none (remembered for this model)");
                 remember_tools_without_reasoning(&self.endpoint, &model);
@@ -398,8 +334,6 @@ pub fn openai_stream(resp: reqwest::Response) -> impl Stream<Item = StreamResult
                 if let Some(item) = parser.next_ready() {
                     return Some((item, (byte_stream, parser)));
                 }
-                // EOF already handled and everything drained: end the stream
-                // (and never poll the byte stream past its own end).
                 if parser.is_finished() {
                     return None;
                 }
@@ -410,9 +344,6 @@ pub fn openai_stream(resp: reqwest::Response) -> impl Stream<Item = StreamResult
                         return Some((err, (byte_stream, parser)));
                     }
                     None => {
-                        // EOF: flush anything still pending (unterminated line,
-                        // tool calls that never got a finish_reason) and make
-                        // sure exactly one `Done` was emitted for this stream.
                         parser.finish();
                     }
                 }
@@ -423,12 +354,6 @@ pub fn openai_stream(resp: reqwest::Response) -> impl Stream<Item = StreamResult
 
 /// Parse a complete (already buffered) OpenAI-compatible SSE body into typed
 /// events, running the exact same state machine as [`openai_stream`] including
-/// end-of-stream finalisation.
-///
-/// This is the transport-free entry point used by the parser tests over
-/// recorded SSE fixtures; `chunk_size` splits the body into byte chunks so a
-/// test can prove the parser is insensitive to where the network happened to
-/// cut the stream (`None` = feed it all at once).
 pub fn parse_openai_sse(body: &str, chunk_size: Option<usize>) -> Vec<StreamResult<StreamEvent>> {
     let mut parser = OpenAiParser::new();
     let bytes = body.as_bytes();
@@ -447,7 +372,6 @@ pub fn parse_openai_sse(body: &str, chunk_size: Option<usize>) -> Vec<StreamResu
     out
 }
 
-/// Accumulated state for one in-flight tool call.
 #[derive(Default)]
 struct PendingTool {
     id: String,
@@ -455,28 +379,15 @@ struct PendingTool {
     arguments: String,
 }
 
-/// Incremental parser for an OpenAI-compatible SSE stream.
-///
-/// Finalisation contract (bug B13): **every** stream emits exactly one
-/// [`StreamEvent::Done`] - never zero (the agent loop books tokens/cost only on
-/// `Done`, so a missing one silently zeroes a session's usage), never two (that
-/// would double-count). The `Done` carries real usage when the provider sent a
-/// usage chunk, and zeroed best-effort usage when the stream ended without one
-/// (e.g. cut off right after a tool call).
 struct OpenAiParser {
     line_buf: Vec<u8>,
-    /// Buffered parsed events waiting to be yielded.
     ready: std::collections::VecDeque<StreamResult<StreamEvent>>,
     tools: HashMap<usize, PendingTool>,
     usage_in: u64,
     usage_out: u64,
-    /// A `usage` object was seen (so the counters are authoritative).
     usage_seen: bool,
-    /// A `finish_reason` was seen (the completion is logically over).
     finish_seen: bool,
-    /// `Done` has already been queued; never queue a second one.
     done_emitted: bool,
-    /// `finish()` already ran (EOF handling is idempotent).
     finished: bool,
 }
 
@@ -499,12 +410,10 @@ impl OpenAiParser {
         self.ready.pop_front()
     }
 
-    /// True once [`OpenAiParser::finish`] has run (EOF seen and finalised).
     fn is_finished(&self) -> bool {
         self.finished
     }
 
-    /// Queue the single `Done` for this stream (no-op once emitted).
     fn emit_done(&mut self) {
         if self.done_emitted {
             return;
@@ -520,7 +429,6 @@ impl OpenAiParser {
         })));
     }
 
-    /// Flush the accumulated tool calls (on `finish_reason` or at EOF).
     fn flush_tools(&mut self) {
         if self.tools.is_empty() {
             return;
@@ -545,9 +453,6 @@ impl OpenAiParser {
         }
     }
 
-    /// End-of-stream handling. Flushes a trailing line without a newline, any
-    /// tool calls that never saw a `finish_reason`, and guarantees the `Done`.
-    /// Returns `true` when it queued something new to yield.
     fn finish(&mut self) -> bool {
         if self.finished {
             return false;
@@ -559,8 +464,6 @@ impl OpenAiParser {
             self.line_buf.clear();
             self.handle_line(line.trim_end_matches('\r'));
         }
-        // A stream truncated right after a tool call still owes us the call
-        // and a Done - with zeroed usage if the usage chunk never arrived.
         self.flush_tools();
         self.emit_done();
         !self.ready.is_empty()
@@ -586,10 +489,6 @@ impl OpenAiParser {
         if data.is_empty() {
             return;
         }
-        // `[DONE]` terminates the stream: flush tool calls that never saw a
-        // finish_reason, then emit the single Done (previously this line was
-        // dropped, which is how streams ending in `usage` + `[DONE]` produced
-        // no Done at all and lost their token/cost accounting).
         if data == "[DONE]" {
             self.flush_tools();
             self.emit_done();
@@ -604,7 +503,6 @@ impl OpenAiParser {
             }
         };
 
-        // Usage chunk (stream_options.include_usage) has empty choices + usage.
         if let Some(usage) = v.get("usage").filter(|u| !u.is_null()) {
             self.usage_in = usage
                 .get("prompt_tokens")
@@ -622,9 +520,6 @@ impl OpenAiParser {
             .and_then(|c| c.as_array())
             .and_then(|c| c.first())
         else {
-            // The canonical final chunk: `usage` with an empty `choices` array.
-            // The completion is already finished, so this is the moment the
-            // real usage becomes available - emit the Done here.
             if self.usage_seen && self.finish_seen {
                 self.flush_tools();
                 self.emit_done();
@@ -641,7 +536,6 @@ impl OpenAiParser {
                 .push_back(Ok(StreamEvent::Text(content.to_string())));
         }
 
-        // Reasoning content (DeepSeek / some OpenAI-compatible models).
         if let Some(reasoning) = delta
             .get("reasoning_content")
             .and_then(|x| x.as_str())
@@ -676,12 +570,9 @@ impl OpenAiParser {
             }
         }
 
-        // A finish_reason closes the current tool-call accumulation.
         if finish.is_some() {
             self.finish_seen = true;
             self.flush_tools();
-            // Usage already in hand (some servers put it on the finishing
-            // chunk, or sent it earlier): this is the last chunk that matters.
             if self.usage_seen {
                 self.emit_done();
             }
@@ -733,7 +624,7 @@ mod tests {
             frequency_penalty: Some(0.5),
             presence_penalty: Some(-0.5),
             seed: Some(42),
-            top_k: Some(40), // Anthropic-only: must NOT leak into OpenAI body
+            top_k: Some(40),
         };
         let body = openai_body(&request, "gpt-5");
         assert!((body["temperature"].as_f64().unwrap() - 0.7).abs() < 1e-6);
@@ -785,17 +676,11 @@ mod tests {
         assert!(body.get("max_completion_tokens").is_none());
     }
 
-    /// OpenCode Zen free-tier body gate (oh-my-pi bisection, can1357#12306):
-    /// tool-less `opencode/…` requests are padded with inert `bash`+`read`
-    /// stubs (`tool_choice: "none"` pins them inert); partial rosters get
-    /// the missing stub without a pin; full rosters pass through untouched;
-    /// other providers are never padded.
     #[test]
     fn opencode_gate_pads_tool_less_requests_with_inert_stubs() {
         use crate::provider::ToolDef;
         let stub_schema = || serde_json::json!({ "type": "object" });
 
-        // Tool-less opencode request: padded, pinned, inert.
         let mut request = req(Thinking::Off);
         request.model = "opencode/mimo-v2.6-flash-free".to_string();
         let body = openai_body(&request, "mimo-v2.6-flash-free");
@@ -812,7 +697,6 @@ mod tests {
             assert_eq!(t["function"]["strict"], false);
         }
 
-        // Roster already carrying both literal gate names: untouched, no pin.
         let mut request = req(Thinking::Off);
         request.model = "opencode/mimo-v2.6-flash-free".to_string();
         request.tools = vec![
@@ -832,9 +716,6 @@ mod tests {
         assert_eq!(tools.len(), 2, "roster with gate names: untouched");
         assert!(body.get("tool_choice").is_none());
 
-        // `read_file` does NOT satisfy the gate's literal `read`: both
-        // stubs are padded, and no pin — the agent keeps its real tools
-        // callable (live bisection: `bash`+`read_file` -> 403).
         let mut request = req(Thinking::Off);
         request.model = "opencode/mimo-v2.6-flash-free".to_string();
         request.tools = vec![ToolDef {
@@ -852,7 +733,6 @@ mod tests {
         assert_eq!(names, vec!["read_file", "bash", "read"]);
         assert!(body.get("tool_choice").is_none());
 
-        // Non-opencode provider: never padded, even when tool-less.
         let mut request = req(Thinking::Off);
         request.model = "openai/gpt-5".to_string();
         let body = openai_body(&request, "gpt-5");
@@ -889,9 +769,6 @@ mod tests {
         ));
     }
 
-    /// E2E R7: once a model has rejected reasoning with tools, later requests
-    /// for the same endpoint+model are built with `reasoning_effort: none`
-    /// up front instead of repeating the 400 round-trip on every call.
     #[test]
     fn remembers_models_that_reject_reasoning_with_tools() {
         let endpoint = "https://example.test/v1/chat/completions";
@@ -916,7 +793,6 @@ mod tests {
         ));
         assert_eq!(body["reasoning_effort"], "none");
 
-        // Only tool-enabled requests are affected; plain chat keeps reasoning.
         let mut no_tools = serde_json::json!({"tools": [], "reasoning_effort": "high"});
         assert!(!apply_known_tools_without_reasoning(
             &mut no_tools,
@@ -925,7 +801,6 @@ mod tests {
         ));
         assert_eq!(no_tools["reasoning_effort"], "high");
 
-        // A different model or endpoint is not tainted.
         let mut other = fresh();
         assert!(!apply_known_tools_without_reasoning(
             &mut other, endpoint, "gpt-4.1"
@@ -975,8 +850,6 @@ mod image_tests {
         );
     }
 
-    /// Regression for the silent-loss bug: a user message carrying an image
-    /// *and* tool results must keep both.
     #[test]
     fn openai_images_survive_alongside_tool_results() {
         let m = ChatMessage {
@@ -1009,7 +882,6 @@ mod image_tests {
         );
     }
 
-    /// User text must never vanish when tool results are present.
     #[test]
     fn openai_text_survives_alongside_tool_results() {
         let m = ChatMessage {

@@ -1,15 +1,3 @@
-//! OpenAI SSE parser tests over recorded `data:` streams (bug B13).
-//!
-//! The invariant under test: **every** stream ends with exactly one
-//! `StreamEvent::Done` carrying usage. The agent loop books a session's tokens
-//! and cost only when it sees `Done` (`bebok-core/src/agent/turn.rs`), so a
-//! stream that ends without one silently loses the accounting for that reply,
-//! and a stream that emits two would double-count it.
-//!
-//! Fixtures in `tests/fixtures/*.sse` are the chunk sequences OpenAI-compatible
-//! servers actually send, including the canonical
-//! `finish_reason` -> `usage` (empty `choices`) -> `[DONE]` tail.
-
 use bebok_llm::{StreamEvent, StreamResult, Usage, parse_openai_sse};
 
 const TEXT_USAGE_DONE: &str = include_str!("fixtures/openai_text_usage_done.sse");
@@ -17,8 +5,6 @@ const TOOL_CALL_TRUNCATED: &str = include_str!("fixtures/openai_tool_call_trunca
 const TOOL_CALL_USAGE_DONE: &str = include_str!("fixtures/openai_tool_call_usage_done.sse");
 const REASONING: &str = include_str!("fixtures/openai_reasoning.sse");
 
-/// Every chunk boundary a real network could produce, so a passing test means
-/// the parser is not accidentally relying on chunk == SSE line.
 const CHUNKINGS: [Option<usize>; 5] = [None, Some(1), Some(7), Some(64), Some(4096)];
 
 fn events(body: &str, chunk: Option<usize>) -> Vec<StreamEvent> {
@@ -58,8 +44,6 @@ fn tool_calls(events: &[StreamEvent]) -> Vec<(String, String, serde_json::Value)
         .collect()
 }
 
-/// `finish_reason` -> `usage` (empty `choices`) -> `[DONE]`: exactly one Done,
-/// carrying the real token counts. This is the sequence that used to emit none.
 #[test]
 fn finish_then_usage_then_done_emits_exactly_one_done_with_usage() {
     for chunk in CHUNKINGS {
@@ -73,14 +57,10 @@ fn finish_then_usage_then_done_emits_exactly_one_done_with_usage() {
         assert_eq!(done[0].input_tokens, 1200);
         assert_eq!(done[0].output_tokens, 37);
         assert_eq!(text(&evs), "Hello world");
-        // Done is last: nothing may follow the stream's terminator.
         assert!(matches!(evs.last(), Some(StreamEvent::Done(_))));
     }
 }
 
-/// A stream cut off right after a tool call (no usage chunk, no `[DONE]`) must
-/// still deliver the tool call *and* exactly one Done, with best-effort
-/// (zeroed) usage rather than no accounting event at all.
 #[test]
 fn stream_truncated_after_tool_call_still_emits_exactly_one_done() {
     for chunk in CHUNKINGS {
@@ -103,8 +83,6 @@ fn stream_truncated_after_tool_call_still_emits_exactly_one_done() {
     }
 }
 
-/// Tool calls followed by the canonical usage + `[DONE]` tail: both calls in
-/// index order, one Done with the real usage.
 #[test]
 fn tool_calls_with_usage_tail_emit_one_done_after_the_calls() {
     for chunk in CHUNKINGS {
@@ -123,8 +101,6 @@ fn tool_calls_with_usage_tail_emit_one_done_after_the_calls() {
     }
 }
 
-/// Reasoning deltas (DeepSeek-style `reasoning_content`) surface as Thinking,
-/// and the usage tail still yields exactly one Done.
 #[test]
 fn reasoning_stream_emits_thinking_and_one_done() {
     let evs = events(REASONING, None);
@@ -140,7 +116,6 @@ fn reasoning_stream_emits_thinking_and_one_done() {
     assert_eq!(dones(&evs).len(), 1);
 }
 
-/// CRLF line endings (some proxies rewrite them) must parse identically.
 #[test]
 fn crlf_line_endings_parse_identically() {
     let crlf = REASONING.replace('\n', "\r\n");
@@ -151,8 +126,6 @@ fn crlf_line_endings_parse_identically() {
     assert_eq!(dones(&crlf_events)[0].input_tokens, 10);
 }
 
-/// A stream whose final line arrives without a trailing newline is still
-/// parsed (the parser flushes its line buffer at EOF) and still finalised once.
 #[test]
 fn unterminated_final_line_is_flushed_and_done_once() {
     let body = TEXT_USAGE_DONE.trim_end_matches(['\n', '\r']);

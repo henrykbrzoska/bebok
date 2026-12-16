@@ -1,7 +1,4 @@
 //! LLM provider abstraction and clients.
-//!
-//! [`Provider`] is the streaming interface the agent loop consumes; each
-//! provider parses its own SSE format (there is no shared event format).
 
 mod anthropic;
 mod cache_policy;
@@ -40,8 +37,9 @@ pub use providers::openrouter_batch::{
     BatchUsage, get_batch, submit_batch,
 };
 pub use spec::{
-    ProviderAuth, ProviderExtraField, ProviderFieldType, ProviderKind, ProviderSpec,
-    ProviderUiSpec, builtin_provider_specs, find_provider_spec, is_batch_model, list_models,
-    provider_catalog, provider_ui_spec, resolve_api_key, resolve_provider_specs,
+    DEFAULT_PROVIDERS, ProviderAuth, ProviderExtraField, ProviderFieldType, ProviderKind,
+    ProviderSpec, ProviderUiSpec, builtin_provider_specs, default_provider_specs,
+    find_provider_spec, is_batch_model, list_models, provider_catalog, provider_ui_spec,
+    resolve_api_key, resolve_provider_specs,
 };
 pub use wire::{Protocol, map_content_part, map_image_parts, map_tool, map_tools};

@@ -1,17 +1,3 @@
-//! OpenRouter Batch API client (native shape).
-//!
-//! OpenRouter's native Batch API takes the work inline: one
-//! `POST {base}/batches` carrying `endpoint`, `model`, `completion_window`
-//! and a `requests` array of `{custom_id, body}` — no JSONL upload, no
-//! result download. Results come back inline in the completed batch object
-//! (`results[]`), so the lifecycle is submit → poll → read results.
-//!
-//! This module is *not* a [`crate::Provider`] implementation — the `Provider`
-//! trait exposes a single `stream` method that does not fit the batch REST
-//! lifecycle. Instead it provides standalone async functions driving the
-//! batch job, using the same authentication and base-URL resolution as the
-//! streaming provider.
-
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize, Serializer};
 
@@ -19,19 +5,10 @@ use crate::ProviderSpec;
 use crate::provider::{LlmError, retry_after_from_headers};
 use crate::spec::resolve_api_key;
 
-/// The endpoint a batch job runs against.
 const BATCH_ENDPOINT: &str = "/v1/chat/completions";
-/// The only completion window OpenRouter accepts.
 const COMPLETION_WINDOW: &str = "24h";
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
 /// Batch job status as reported by `POST /batches` / `GET /batches/{id}`.
-///
-/// Unknown strings the provider may add later are preserved in
-/// [`BatchStatus::Other`] instead of failing the whole deserialization.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BatchStatus {
     Validating,
@@ -46,7 +23,6 @@ pub enum BatchStatus {
 }
 
 impl BatchStatus {
-    /// Wire representation of the status.
     pub fn as_str(&self) -> &str {
         match self {
             Self::Validating => "validating",
@@ -75,7 +51,6 @@ impl BatchStatus {
         }
     }
 
-    /// True once the job reached a terminal state (no further polling useful).
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
@@ -122,7 +97,6 @@ pub struct BatchCounts {
 
 /// One inline request of the `requests` array: a `custom_id` (Bebok sends
 /// the item index) plus the request body (chat messages only — the model is
-/// declared once, at batch level).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchRequest {
     pub custom_id: String,
@@ -136,10 +110,6 @@ pub struct BatchRequestBody {
 }
 
 /// Body of `POST /batches`.
-///
-/// The field order is load-bearing: OpenRouter stream-parses the payload and
-/// returns `400` if `requests` is serialized before the scalar fields, so
-/// this must stay a struct with `requests` last.
 #[derive(Debug, Clone, Serialize)]
 pub struct SubmitBatchBody {
     pub endpoint: &'static str,
@@ -155,14 +125,11 @@ pub struct BatchResponse {
     pub status_code: u16,
     #[serde(default)]
     pub request_id: Option<String>,
-    /// The chat-completion body.
     #[serde(default)]
     pub body: serde_json::Value,
 }
 
 /// One entry of the completed batch's inline `results` array.
-///
-/// Exactly one of `response` / `error` is populated.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BatchResult {
     #[serde(default)]
@@ -176,10 +143,6 @@ pub struct BatchResult {
 }
 
 impl BatchResult {
-    /// The assistant message content of a successful result, if present.
-    ///
-    /// Usually a plain string; when the provider returns content parts,
-    /// their `text` fields are concatenated.
     pub fn content(&self) -> Option<String> {
         let content = self
             .response
@@ -214,8 +177,6 @@ pub struct BatchUsage {
 }
 
 /// A batch job returned by `POST /batches` / `GET /batches/{id}`.
-///
-/// Every field is defaulted so a partial provider response still deserializes.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BatchJob {
     #[serde(default)]
@@ -228,25 +189,16 @@ pub struct BatchJob {
     pub model: String,
     #[serde(default)]
     pub completion_window: String,
-    /// The provider reports progress in `request_counts`.
     #[serde(default, alias = "counts")]
     pub request_counts: BatchCounts,
     #[serde(default)]
     pub usage: Option<BatchUsage>,
-    /// Inline results — `null` until the batch completes.
     #[serde(default)]
     pub results: Option<Vec<BatchResult>>,
-    /// Top-level failure reason for a `failed` batch.
     #[serde(default)]
     pub error: Option<serde_json::Value>,
 }
 
-// ---------------------------------------------------------------------------
-// HTTP helpers
-// ---------------------------------------------------------------------------
-
-/// Build the request headers: `Authorization: Bearer <key>` plus the optional
-/// `HTTP-Referer` / `X-Title` extras OpenRouter recognises.
 fn build_headers(spec: &ProviderSpec) -> Result<Vec<(String, String)>, LlmError> {
     let key = resolve_api_key(spec)
         .ok_or_else(|| LlmError::Provider(format!("no API key for provider '{}'", spec.name)))?;
@@ -267,8 +219,6 @@ fn build_headers(spec: &ProviderSpec) -> Result<Vec<(String, String)>, LlmError>
     Ok(headers)
 }
 
-/// Send a request, mapping transport failures to [`LlmError::Request`] and
-/// non-2xx responses to [`LlmError::Http`].
 async fn send(
     mut req: reqwest::RequestBuilder,
     headers: &[(String, String)],
@@ -290,15 +240,7 @@ async fn send(
     Ok(resp)
 }
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
 /// Create a batch job from inline requests.
-///
-/// `POST {base}/batches` with
-/// `{"endpoint", "model", "completion_window", "requests"}` — in that exact
-/// key order, because OpenRouter rejects a body where `requests` comes first.
 pub async fn submit_batch(
     spec: &ProviderSpec,
     model: &str,
@@ -339,10 +281,6 @@ pub async fn get_batch(spec: &ProviderSpec, batch_id: &str) -> Result<BatchJob, 
     let job: BatchJob = resp.json().await.map_err(LlmError::Request)?;
     Ok(job)
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {

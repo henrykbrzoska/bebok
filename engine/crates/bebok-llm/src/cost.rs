@@ -1,7 +1,3 @@
-//! Model pricing + cost estimation. Providers don't return cost,
-//! so we estimate it from token counts and a per-model price table (USD per
-//! million tokens). Unknown models yield `None` (cost shown as "-").
-
 /// Price per 1M tokens (USD).
 #[derive(Debug, Clone, Copy)]
 pub struct Pricing {

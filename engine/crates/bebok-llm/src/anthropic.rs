@@ -1,9 +1,3 @@
-//! Anthropic-compatible request building and SSE parsing.
-//!
-//! Z.ai exposes an Anthropic-compatible Messages API; in M1 we use that single
-//! format, but it is parsed here in isolation so that additional providers can
-//! bring their own parsers later (no shared event format).
-
 use std::collections::VecDeque;
 
 use async_trait::async_trait;
@@ -105,8 +99,6 @@ pub fn anthropic_body(req: &ChatRequest, model: &str) -> Value {
             serde_json::json!({ "type": "enabled", "budget_tokens": budget }),
         );
     }
-    // Sampling params: only send what is set, clamped so a bad float
-    // cannot blow the request up with a 400.
     if let Value::Object(map) = &mut body {
         let s = &req.sampling;
         if let Some(t) = s.temperature {
@@ -130,9 +122,6 @@ pub fn to_anthropic_messages(msgs: &[ChatMessage]) -> Vec<Value> {
     let mut out = Vec::with_capacity(msgs.len());
     for m in msgs {
         let mut blocks: Vec<Value> = Vec::new();
-        // Anthropic requires tool_result blocks to come first in a user turn;
-        // images and text follow, so an attachment sent together with tool
-        // results is still delivered (never dropped, never misordered).
         for tr in &m.tool_results {
             blocks.push(serde_json::json!({
                 "type": "tool_result",
@@ -240,7 +229,6 @@ impl AnthropicParser {
     fn handle_line(&mut self, line: &str, out: &mut Vec<StreamResult<StreamEvent>>) {
         let line = line.trim_end_matches('\r');
         if let Some(rest) = line.strip_prefix("event:") {
-            // Event type is currently redundant (the JSON payload carries it).
             let _ = rest;
         } else if let Some(rest) = line.strip_prefix("data:") {
             self.data.push(rest.trim_start().to_string());
@@ -335,7 +323,6 @@ impl AnthropicParser {
                     .pointer("/usage/output_tokens")
                     .and_then(|x| x.as_u64())
                     .unwrap_or(0);
-                // Z.ai reports input/cache usage in message_delta (message_start is 0).
                 if let Some(n) = v.pointer("/usage/input_tokens").and_then(|x| x.as_u64()) {
                     self.usage_in = n;
                 }
@@ -410,7 +397,7 @@ mod tests {
         request.sampling = Sampling {
             temperature: Some(0.7),
             top_p: Some(0.9),
-            frequency_penalty: None, // OpenAI-only: must NOT leak into Anthropic body
+            frequency_penalty: None,
             presence_penalty: None,
             seed: None,
             top_k: Some(40),
@@ -504,8 +491,6 @@ mod image_tests {
         assert_eq!(blocks[1]["text"], "look");
     }
 
-    /// Regression: images attached in the same turn as tool results keep both,
-    /// with tool_result blocks first (Anthropic API ordering requirement).
     #[test]
     fn anthropic_tool_results_precede_images() {
         use crate::provider::ToolResult;
