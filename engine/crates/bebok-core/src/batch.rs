@@ -1,10 +1,3 @@
-//! Batch processing: asynchronous bulk LLM jobs that run alongside (but
-//! never block) the interactive session turn.
-//!
-//! Records are persisted in the `batches` / `batch_items` tables of the Bebok
-//! database (see `db.rs`). Every mutation runs in a single transaction, so a
-//! read-modify-write through [`BatchStore::update`] is atomic.
-
 use std::sync::{Mutex, MutexGuard};
 
 use chrono::Utc;
@@ -45,16 +38,11 @@ impl BatchItemStatus {
 /// One unit of work inside a batch — a prepared chat-completion request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchItem {
-    /// Zero-based index inside the batch.
     pub index: u32,
-    /// Model identifier (e.g. `"openai/gpt-4o"`).
     pub model: String,
-    /// Ready-to-send chat messages (`"role"` / `"content"` objects).
     pub messages: Vec<serde_json::Value>,
     pub status: BatchItemStatus,
-    /// Successful response body (the assistant message content).
     pub result: Option<String>,
-    /// Error message when `status == Failed`.
     pub error: Option<String>,
 }
 
@@ -71,8 +59,6 @@ pub enum BatchState {
 }
 
 impl BatchState {
-    /// `Completed`, `Failed` and `Cancelled` are terminal — no further
-    /// transitions are expected.
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
@@ -109,53 +95,34 @@ impl BatchState {
 /// Persistent record describing a batch job.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BatchRecord {
-    /// Unique id (UUID v4).
     pub id: String,
-    /// Instance directory this batch belongs to.
     pub directory: String,
-    /// Session that created the batch.
     pub session_id: String,
-    /// Provider key (e.g. `"openrouter"`).
     pub provider: String,
-    /// Model identifier shared by all items.
     pub model: String,
     pub state: BatchState,
-    /// Provider-specific external job id (set after submission).
     pub job_id: Option<String>,
     pub items: Vec<BatchItem>,
-    /// RFC 3339 creation timestamp.
     pub created_at: String,
-    /// RFC 3339 last-update timestamp.
     pub updated_at: String,
-    /// Top-level error when state is `Failed`.
     pub error: Option<String>,
 }
 
 /// Batch store backed by the `batches` / `batch_items` SQLite tables.
-///
-/// Methods keep their original signatures. Database errors are logged with
-/// `tracing::error!` and reported as `None` / `false` / an empty list; use
-/// [`BatchStore::insert`] knowing that an insert failure is only visible in
-/// the log.
 pub struct BatchStore {
     conn: Mutex<Connection>,
 }
 
 impl BatchStore {
-    /// Ephemeral store on an in-memory database. Used by tests and by
-    /// throw-away `AppState` instances.
     pub fn new() -> Self {
         let conn = crate::db::open_memory().expect("in-memory sqlite must open");
         Self::with_connection(conn)
     }
 
-    /// Store persisted in the shared Bebok database (`db::open_db`).
     pub fn open_default() -> Result<Self, String> {
         Ok(Self::with_connection(crate::db::open_db()?))
     }
 
-    /// Store on an existing connection (schema must already be applied,
-    /// e.g. via `db::open_db_at`).
     pub fn with_connection(conn: Connection) -> Self {
         Self {
             conn: Mutex::new(conn),
@@ -163,15 +130,9 @@ impl BatchStore {
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
-        // A poisoned lock only means a previous holder panicked mid-query;
-        // SQLite itself rolls back uncommitted transactions, so keep going.
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Insert a record and return its id.
-    ///
-    /// The id, `created_at` and `updated_at` are assigned here. If the write
-    /// fails the error is logged and the generated id is still returned.
     pub async fn insert(&self, record: BatchRecord) -> String {
         match self.try_insert(record) {
             Ok(id) => id,
@@ -195,13 +156,11 @@ impl BatchStore {
         Ok(id)
     }
 
-    /// Look up a record by id.
     pub async fn get(&self, id: &str) -> Option<BatchRecord> {
         let conn = self.lock();
         log_err(load_record(&conn, id), "batch get").flatten()
     }
 
-    /// Atomically mutate a record. Returns `true` if the record existed.
     pub async fn update(&self, id: &str, f: impl FnOnce(&mut BatchRecord)) -> bool {
         self.mutate(id, |rec| f(rec))
             .unwrap_or_else(|e| {
@@ -211,8 +170,6 @@ impl BatchStore {
             .is_some()
     }
 
-    /// Atomically mutate a record and map it to a value. Returns
-    /// `R::default()` when the record does not exist.
     pub async fn update_and_map<R: Default>(
         &self,
         id: &str,
@@ -226,8 +183,6 @@ impl BatchStore {
             .unwrap_or_default()
     }
 
-    /// Load, mutate and store a record in one transaction. `Ok(None)` when
-    /// the record does not exist; `updated_at` is bumped on every write.
     fn mutate<R>(
         &self,
         id: &str,
@@ -245,15 +200,11 @@ impl BatchStore {
         Ok(Some(out))
     }
 
-    /// All records that belong to a given `(directory, session_id)` pair,
-    /// oldest first.
     pub async fn list_for_session(&self, directory: &str, session: &str) -> Vec<BatchRecord> {
         let conn = self.lock();
         log_err(list_in(&conn, directory, session), "batch list").unwrap_or_default()
     }
 
-    /// Transition a batch to `Cancelled` unless it is already terminal.
-    /// Returns `true` if the transition happened.
     pub async fn cancel(&self, id: &str) -> bool {
         self.try_cancel(id).unwrap_or_else(|e| {
             tracing::error!("batch cancel failed: {e}");
@@ -283,10 +234,6 @@ impl Default for BatchStore {
         Self::new()
     }
 }
-
-// ---------------------------------------------------------------------------
-// SQL helpers (all take a plain connection; callers hold the lock)
-// ---------------------------------------------------------------------------
 
 fn now_rfc3339() -> String {
     Utc::now().to_rfc3339()
@@ -367,7 +314,6 @@ fn read_item(row: &Row<'_>) -> rusqlite::Result<BatchItem> {
     })
 }
 
-/// Upsert the batch row and replace its items. Must run inside a transaction.
 fn write_record(conn: &Connection, rec: &BatchRecord) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO batches

@@ -1,8 +1,3 @@
-//! Context management (SPEC §3.9): token estimation, pruning and the
-//! deterministic compaction summary. Pruning replaces old tool outputs with a
-//! compact digest (non-destructive: full history stays on disk); compaction
-//! produces a `[summary of messages 0..N]` marker for the internal fork.
-
 use bebok_llm::ChatMessage;
 
 use crate::session::{Message, Part, Role, ToolState};
@@ -19,7 +14,6 @@ pub const IMAGE_TOKENS_PER_IMAGE: usize = 1000;
 /// Estimate the token cost of one persisted message.
 pub fn estimate_message(m: &Message) -> usize {
     let mut total = estimate_tokens(&m.text_content());
-    // Flat per-image estimate so context budgets account for multimodal input.
     total += m.image_parts().len() * IMAGE_TOKENS_PER_IMAGE;
     for p in &m.parts {
         if let Part::Tool { state, .. } = p {
@@ -56,13 +50,10 @@ pub fn estimate_chat(chat: &[ChatMessage], system: &str) -> usize {
 
 /// Produce a compact digest of a tool output, preserving the most informative
 /// parts (last lines, error messages, key data) in ~100-200 tokens. This is
-/// used instead of bare `[truncated]` so the model retains semantic context
-/// about what the tool returned.
 pub fn summarize_tool_output(_tool_name: &str, output: &str) -> String {
     let lines: Vec<&str> = output.lines().collect();
     let line_count = lines.len();
 
-    // Error detection: if the output looks like an error, say so.
     let is_error = output.contains("error:")
         || output.contains("Error:")
         || output.contains("FAILED")
@@ -76,13 +67,9 @@ pub fn summarize_tool_output(_tool_name: &str, output: &str) -> String {
     };
 
     if line_count <= 5 {
-        // Short enough to include in full.
         return format!("{prefix} {output}");
     }
 
-    // For multi-line output: keep the first 3 lines (often a header/command
-    // echo) and the last 5 lines (often the actual result), with a note
-    // about what was dropped.
     let head: Vec<&str> = lines[..3.min(line_count)].to_vec();
     let tail_start = line_count.saturating_sub(5);
     let tail: Vec<&str> = lines[tail_start..].to_vec();
@@ -100,19 +87,12 @@ pub fn summarize_tool_output(_tool_name: &str, output: &str) -> String {
         summary.push_str(line);
         summary.push('\n');
     }
-    // Remove trailing newline.
     summary.trim_end().to_string()
 }
 
 /// Total tokens the provider read for one call: `input_tokens` plus the
 /// cache hit/write counts. Anthropic reports the three buckets separately
-/// (`input_tokens` excludes cached prompt tokens); OpenAI-style providers fold
-/// everything into `input_tokens` and leave the cache fields `None`, so the
-/// sum is right for both. Returns `None` when the provider reported nothing
-/// (all zero) so the caller can fall back to a local estimate.
 pub fn context_used_from_usage(usage: &bebok_llm::Usage) -> Option<u64> {
-    // A CLI reports the prompt size of its latest API call directly. Summing a
-    // multi-call turn's counters would count the same context several times.
     if let Some(prompt) = usage.context_tokens.filter(|n| *n > 0) {
         return Some(prompt);
     }
@@ -124,8 +104,6 @@ pub fn context_used_from_usage(usage: &bebok_llm::Usage) -> Option<u64> {
 
 /// Context window of a model served through a CLI backend. The backend maps
 /// the CLI's own name for the model (and the id it reported at startup, when
-/// known) to a catalog id; an unmapped model gets the same default as
-/// [`context_window_for`].
 pub fn cli_context_window(backend: &str, cli_model: &str, init_model: Option<&str>) -> u64 {
     let catalog_id =
         bebok_cli_agents::backend_for(backend).and_then(|b| b.catalog_model(cli_model, init_model));
@@ -133,8 +111,6 @@ pub fn cli_context_window(backend: &str, cli_model: &str, init_model: Option<&st
 }
 
 /// Context window (tokens) of `model`, resolved live from the model catalog.
-/// Unknown or unset models get the catalog's built-in fallback (64k) rather
-/// than a zero, so a meter can always be drawn.
 pub fn context_window_for(model: Option<&str>) -> u64 {
     let capabilities = bebok_llm::ModelCatalog::global().get(model.unwrap_or_default());
     capabilities.context_window.max(1)
@@ -147,7 +123,6 @@ pub fn estimate_transcript(messages: &[Message]) -> u64 {
 
 /// A deterministic compaction summary for messages `0..end`: a `[summary of
 /// messages 0..N]` marker followed by a digest of each message's text. (An LLM
-/// summarization can replace this later without changing the fork mechanics.)
 pub fn compact_summary(messages: &[Message], end: usize) -> String {
     let mut out = format!("[summary of messages 0..{}]\n", end.saturating_sub(1));
     for m in messages.iter().take(end) {
@@ -181,13 +156,11 @@ mod tests {
             context_tokens: None,
         };
         assert_eq!(context_used_from_usage(&usage), Some(33_000));
-        // OpenAI-style: everything in input_tokens, cache fields absent.
         let flat = bebok_llm::Usage {
             input_tokens: 4_200,
             ..Default::default()
         };
         assert_eq!(context_used_from_usage(&flat), Some(4_200));
-        // Nothing reported -> caller falls back to an estimate.
         assert_eq!(context_used_from_usage(&bebok_llm::Usage::default()), None);
     }
 
@@ -201,7 +174,6 @@ mod tests {
         };
         assert_eq!(context_used_from_usage(&usage), Some(12_000));
 
-        // Zero means "not reported": the sum is used instead.
         let zero = bebok_llm::Usage {
             input_tokens: 5,
             context_tokens: Some(0),
@@ -232,7 +204,6 @@ mod tests {
         let summary = summarize_tool_output("bash", &output);
         assert!(summary.contains("100 lines"));
         assert!(summary.contains("line 0"));
-        // Should contain last 5 lines.
         assert!(summary.contains("line 99"));
         assert!(summary.contains("line 95"));
     }

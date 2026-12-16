@@ -1,11 +1,3 @@
-//! Config layer resolution: defaults -> global -> project.
-//!
-//! The layers come from the config **database** (`crate::config::store`),
-//! never from files: the modules here are pure value merging on top of the
-//! `Value` objects read out of `config_kv`. Providers merge by name; `ui`
-//! merges (`customCss` overwrites per layer, `customCssFiles` concatenates
-//! de-duplicated).
-
 use std::path::Path;
 
 use serde_json::Value;
@@ -19,7 +11,6 @@ use super::model::{
 
 /// Load and resolve configuration for a project directory from the config
 /// database. An empty database resolves to the defaults; there is no file
-/// fallback. See [`crate::config::store::load_scoped`].
 pub fn load(directory: &Path) -> ResolvedConfig {
     super::store::load(directory)
 }
@@ -27,15 +18,12 @@ pub fn load(directory: &Path) -> ResolvedConfig {
 /// Which config scope a layer comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
-    /// The `global` scope: every key applies.
     Global,
-    /// A `project:<dir>` scope: the [`GLOBAL_ONLY_KEYS`] are ignored here.
     Project,
 }
 
 /// Top-level keys honoured only in the `global` scope: provider
 /// configuration and model / fleet / delegation selection are shared by
-/// every project. A project scope carrying them is ignored on load.
 pub const GLOBAL_ONLY_KEYS: [&str; 6] = [
     "providers",
     "api_key",
@@ -46,7 +34,6 @@ pub const GLOBAL_ONLY_KEYS: [&str; 6] = [
 ];
 
 /// Apply a global config layer on top of the current value.
-/// Shorthand for [`apply_layer`] with [`Layer::Global`].
 pub fn apply(cfg: &mut ResolvedConfig, v: &Value) {
     apply_layer(cfg, v, Layer::Global);
 }
@@ -87,16 +74,12 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
     if let Some(yolo) = v.get("yolo").and_then(|x| x.as_bool()) {
         cfg.yolo = yolo;
     }
-    // Hub step 4: global allowlist of directories (`allowed_paths`; any layer
-    // that carries the key replaces the list, project wins). Malformed values
-    // (non-array / non-string entries) are ignored; nothing is enforced yet.
     if let Some(paths) = v.get("allowed_paths").and_then(|x| x.as_array()) {
         cfg.allowed_paths = paths
             .iter()
             .filter_map(|p| p.as_str().map(str::to_string))
             .collect();
     }
-    // Per-agent-type model overrides (global-only; merged per key).
     if let Some(models) = v.get("models").and_then(|x| x.as_object()) {
         if let Some(existing) = cfg.models.as_object_mut() {
             for (k, val) in models {
@@ -106,7 +89,6 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
             cfg.models = v.get("models").cloned().unwrap_or_default();
         }
     }
-    // Providers are global-only; they merge by name over the built-ins.
     if global && let Some(providers) = v.get("providers").and_then(|x| x.as_array()) {
         let specs: Vec<ProviderSpec> = providers
             .iter()
@@ -127,8 +109,6 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
             *field = section.clone();
         }
     }
-    // `skills` is a toggle map: a higher layer overrides per skill, so a
-    // project's per-skill disables do not wipe the global toggles.
     if let Some(section) = v.get("skills") {
         match (section.as_object(), cfg.skills.as_object_mut()) {
             (Some(incoming), Some(existing)) => {
@@ -140,7 +120,6 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
         }
     }
     // F7-7: tool safety categories merge per key (project wins per tool),
-    // so a project can re-categorize one tool without repeating the global map.
     if let Some(map) = v.get("tool_safety").and_then(|x| x.as_object()) {
         if let Some(existing) = cfg.tool_safety.as_object_mut() {
             for (k, val) in map {
@@ -150,9 +129,6 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
             cfg.tool_safety = Value::Object(map.clone());
         }
     }
-    // Per-tool enable/disable + custom descriptions: merged per tool (project
-    // wins per tool) and deep-merged per field, so a project can flip only
-    // `enabled` (or only `description`) without repeating the global entry.
     if let Some(map) = v.get("tool_config").and_then(|x| x.as_object()) {
         if let Some(existing) = cfg.tool_config.as_object_mut() {
             for (k, val) in map {
@@ -162,7 +138,6 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
                             old.insert(fk.clone(), fv.clone());
                         }
                     }
-                    // A JSON null removes the whole per-tool entry.
                     _ if val.is_null() => {
                         existing.remove(k);
                     }
@@ -175,53 +150,33 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
             cfg.tool_config = Value::Object(map.clone());
         }
     }
-    // UI overrides (client-only custom CSS, plain text, never executed here).
-    // Layer order: defaults -> global -> project. `customCss` overwrites per
-    // layer (project non-empty wins; an explicit empty string clears);
-    // `customCssFiles` concatenates de-duplicated (global + project).
     if let Some(ui) = v.get("ui") {
         apply_ui(&mut cfg.ui, ui);
     }
-    // Fleet section (global-only): replaces the defaults when present.
     if let Some(fleet) = v.get("fleet") {
         cfg.fleet = parse_fleet(fleet);
     }
-    // `delegation` carries `max_concurrent` + watchdog knobs
-    // (`max_restarts`, `watchdog_secs`); global-only.
     if let Some(d) = v.get("delegation") {
         apply_delegation(&mut cfg.delegation, d);
     }
-    // Code map: merged per key (project overrides global per-field and
-    // per-path), so a project can flip `enabled` or add one override without
-    // repeating the whole global section.
     if let Some(cm) = v.get("code_map") {
         apply_code_map(&mut cfg.code_map, cm);
     }
-    // Code graph: project overrides global per-field.
     if let Some(cg) = v.get("code_graph") {
         apply_code_graph(&mut cfg.code_graph, cg);
     }
-    // Code index: project overrides global per-field.
     if let Some(ci) = v.get("code_index") {
         apply_code_index(&mut cfg.code_index, ci);
     }
-    // AST search: project overrides global per-field.
     if let Some(as_cfg) = v.get("ast_search") {
         apply_ast_search(&mut cfg.ast_search, as_cfg);
     }
-    // SSH tool: project overrides global per-field.
     if let Some(ssh) = v.get("ssh") {
         apply_ssh(&mut cfg.ssh, ssh);
     }
-    // Session sharing: `enabled` + `ngrok_authtoken` are global-only (the
-    // tunnel binary is a machine-wide setting); the remaining keys may be
-    // overridden per project.
     if let Some(share) = v.get("share") {
         apply_share(&mut cfg.share, share, layer);
     }
-    // Sampling overrides merge per key (project wins per key): global
-    // fields (`{ "temperature": 0.5 }`) and per-agent sections
-    // (`{ "code": { "temperature": 0.2 } }`) alike.
     if let Some(map) = v.get("sampling").and_then(|x| x.as_object()) {
         if let Some(existing) = cfg.sampling.as_object_mut() {
             for (k, val) in map {
@@ -243,9 +198,6 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
 }
 
 /// Apply one layer's `code_map` section on top of the current value.
-/// Malformed values are ignored key-by-key (a non-bool `enabled` keeps the
-/// default); `max_tokens` clamps to `100..=2000`, `max_depth` to `1..=6`;
-/// `overrides` merge per path (later layer wins per key).
 pub fn apply_code_map(cfg: &mut super::model::CodeMapConfig, v: &Value) {
     if let Some(enabled) = v.get("enabled").and_then(|x| x.as_bool()) {
         cfg.enabled = enabled;
@@ -266,8 +218,6 @@ pub fn apply_code_map(cfg: &mut super::model::CodeMapConfig, v: &Value) {
 }
 
 /// Apply one layer's `code_graph` section on top of the current value.
-/// `enabled` accepts bool only; `ignore_patterns` accepts an array of strings;
-/// `max_files` clamps to `100..=50_000`.
 pub fn apply_code_graph(cfg: &mut CodeGraphConfig, v: &Value) {
     if let Some(enabled) = v.get("enabled").and_then(|x| x.as_bool()) {
         cfg.enabled = enabled;
@@ -284,8 +234,6 @@ pub fn apply_code_graph(cfg: &mut CodeGraphConfig, v: &Value) {
 }
 
 /// Apply one layer's `code_index` section on top of the current value.
-/// `enabled` accepts bool only (a bare bool, `"code_index": false`, works
-/// too); `max_files` clamps to `100..=50_000`.
 pub fn apply_code_index(cfg: &mut CodeIndexConfig, v: &Value) {
     let enabled = match v {
         Value::Bool(b) => Some(*b),
@@ -300,8 +248,6 @@ pub fn apply_code_index(cfg: &mut CodeIndexConfig, v: &Value) {
 }
 
 /// Apply one layer's `ast_search` section on top of the current value.
-/// `enabled` accepts bool only; `max_files` clamps to `10..=5000`;
-/// `languages` accepts an array of strings (file extensions without dot).
 pub fn apply_ast_search(cfg: &mut AstSearchConfig, v: &Value) {
     if let Some(enabled) = v.get("enabled").and_then(|x| x.as_bool()) {
         cfg.enabled = enabled;
@@ -322,7 +268,6 @@ pub fn apply_ast_search(cfg: &mut AstSearchConfig, v: &Value) {
 }
 
 /// Apply one layer's `ssh` section on top of the current value.
-/// `enabled` accepts bool only; a bare bool (`"ssh": false`) works too.
 pub fn apply_ssh(cfg: &mut SshConfig, v: &Value) {
     let enabled = match v {
         Value::Bool(b) => Some(*b),
@@ -334,9 +279,6 @@ pub fn apply_ssh(cfg: &mut SshConfig, v: &Value) {
 }
 
 /// Apply one layer's `share` section on top of the current value.
-/// `enabled` and `ngrok_authtoken` are honoured only for [`Layer::Global`];
-/// `default_ttl_minutes` clamps to `5..=1440`, `max_guests` to `1..=16`;
-/// `guest_tools` accepts an array of strings (replaces when present).
 pub fn apply_share(cfg: &mut ShareConfig, v: &Value, layer: Layer) {
     let global = layer == Layer::Global;
     if global {
@@ -371,9 +313,6 @@ pub fn apply_share(cfg: &mut ShareConfig, v: &Value, layer: Layer) {
 
 /// Apply `share.guest_policy` field by field. The master `enabled` switch
 /// is honoured only for [`Layer::Global`] (same scope as `share.enabled`);
-/// the rest applies on any layer. Numbers are clamped: `manual_ttl_secs` to
-/// `60..=86400`, `timeout_secs` to `10..=900`, `max_patch_bytes` to
-/// `1024..=1_000_000`.
 pub fn apply_guest_policy(cfg: &mut super::model::GuestPolicy, v: &Value, layer: Layer) {
     let flag = |obj: &Value, key: &str| obj.get(key).and_then(Value::as_bool);
     if layer == Layer::Global
@@ -423,9 +362,6 @@ pub fn apply_guest_policy(cfg: &mut super::model::GuestPolicy, v: &Value, layer:
 }
 
 /// Apply one layer's `delegation` section on top of the current value.
-/// `max_concurrent` (`maxConcurrent`), `max_restarts` (`maxRestarts`) and
-/// `watchdog_secs` (`watchdogSecs`) are honoured; the removed legacy keys
-/// `mode`, `model_policy`/`modelPolicy` are ignored with a warning.
 pub fn apply_delegation(cfg: &mut DelegationConfig, v: &Value) {
     let Some(obj) = v.as_object() else {
         return;
@@ -464,7 +400,6 @@ pub fn apply_delegation(cfg: &mut DelegationConfig, v: &Value) {
 }
 
 fn apply_ui(ui: &mut UiConfig, v: &Value) {
-    // Accept both camelCase (`customCss`) and snake_case (`custom_css`) keys.
     let css = v
         .get("customCss")
         .or_else(|| v.get("custom_css"))
@@ -487,14 +422,11 @@ fn apply_ui(ui: &mut UiConfig, v: &Value) {
                 ui.custom_css_files.push(f);
             }
         }
-        // Cap total length (sanitize_files already caps fresh lists).
         ui.custom_css_files
             .truncate(super::model::MAX_CUSTOM_CSS_FILES);
     }
 }
 
-/// Parse a `fleet` section. Malformed values are ignored gracefully:
-/// `enabled` accepts bool only, `members` accepts an array of objects.
 fn parse_fleet(v: &Value) -> FleetConfig {
     let enabled = v.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false);
     let members = v
@@ -543,8 +475,6 @@ pub fn merge_providers(base: &mut Vec<ProviderSpec>, specs: &[ProviderSpec]) {
                 if !spec.models.is_empty() {
                     existing.models = spec.models.clone();
                 }
-                // Provider-specific extras merge key-by-key, so a project layer
-                // that sets one field keeps the global layer's other fields.
                 for (k, v) in &spec.extra {
                     existing.extra.insert(k.clone(), v.clone());
                 }
@@ -578,7 +508,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// Fresh temp project dir + the config DB path for it (never the real one).
     fn tmp(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
         let base = std::env::temp_dir().join(format!("bebok-cfg-{tag}-{}", uuid::Uuid::new_v4()));
         let project_dir = base.join("project");
@@ -603,29 +532,28 @@ mod tests {
     fn layered_resolution_defaults_global_project() {
         let (base, project_dir, db) = tmp("layers");
 
-        // 1. Empty DB -> defaults.
         let cfg = resolve(&db, &project_dir);
         assert_eq!(cfg.model, DEFAULT_MODEL);
 
-        // 2. Global scope only.
         global(
             &db,
-            json!({ "model": "zai/glm-4.5", "terminal": { "shell": "bash" } }),
+            json!({ "model": "openrouter/z-ai/glm-4.5", "terminal": { "shell": "bash" } }),
         );
         let cfg = resolve(&db, &project_dir);
-        assert_eq!(cfg.model, "zai/glm-4.5");
+        assert_eq!(cfg.model, "openrouter/z-ai/glm-4.5");
         assert_eq!(cfg.terminal["shell"], "bash");
 
-        // 3. Project scope overrides global (but `model` is global-only).
         project(
             &db,
             &project_dir,
-            json!({ "model": "zai/glm-4.6", "permission": { "edit": "allow" } }),
+            json!({ "model": "openrouter/z-ai/glm-4.6", "permission": { "edit": "allow" } }),
         );
         let cfg = resolve(&db, &project_dir);
-        assert_eq!(cfg.model, "zai/glm-4.5", "a project model is ignored");
+        assert_eq!(
+            cfg.model, "openrouter/z-ai/glm-4.5",
+            "a project model is ignored"
+        );
         assert_eq!(cfg.permission["edit"], "allow");
-        // Global terminal survives (shallow merge per top-level key).
         assert_eq!(cfg.terminal["shell"], "bash");
 
         std::fs::remove_dir_all(&base).ok();
@@ -635,11 +563,9 @@ mod tests {
     fn allowed_paths_defaults_empty_and_layers_global_project() {
         let (base, project_dir, db) = tmp("allow");
 
-        // 1. Empty DB -> empty list.
         let cfg = resolve(&db, &project_dir);
         assert!(cfg.allowed_paths.is_empty(), "default must be empty");
 
-        // 2. Global scope.
         global(
             &db,
             json!({ "allowed_paths": ["/home/user/hub", "/home/user/work"] }),
@@ -647,7 +573,6 @@ mod tests {
         let cfg = resolve(&db, &project_dir);
         assert_eq!(cfg.allowed_paths, vec!["/home/user/hub", "/home/user/work"]);
 
-        // 3. Project scope replaces the global list when it carries the key.
         project(
             &db,
             &project_dir,
@@ -656,7 +581,6 @@ mod tests {
         let cfg = resolve(&db, &project_dir);
         assert_eq!(cfg.allowed_paths, vec!["/home/user/other"]);
 
-        // 4. Project scope without the key keeps the global list.
         let (base2, project_dir2, db2) = tmp("allow2");
         global(
             &db2,
@@ -666,7 +590,6 @@ mod tests {
         let cfg = resolve(&db2, &project_dir2);
         assert_eq!(cfg.allowed_paths, vec!["/home/user/hub", "/home/user/work"]);
 
-        // 5. Malformed values are ignored gracefully.
         let mut cfg = ResolvedConfig::default();
         apply(&mut cfg, &json!({ "allowed_paths": "nope" }));
         assert!(cfg.allowed_paths.is_empty());
@@ -706,12 +629,9 @@ mod tests {
         );
 
         let cfg = resolve(&db, &project_dir);
-        // Global CSS survives when project does not override it.
         assert_eq!(cfg.ui.custom_css, "body { color: red; }");
-        // Files concatenate de-duplicated, global first.
         assert_eq!(cfg.ui.custom_css_files, vec!["a.css", "b.css"]);
 
-        // Project non-empty customCss wins.
         project(
             &db,
             &project_dir,
@@ -728,14 +648,13 @@ mod tests {
         let (base, project_dir, db) = tmp("fleet");
         global(
             &db,
-            json!({ "fleet": { "enabled": true, "members": [{ "name": "a", "agent": "code", "model": "zai/glm-4.5" }] } }),
+            json!({ "fleet": { "enabled": true, "members": [{ "name": "a", "agent": "code", "model": "openrouter/z-ai/glm-4.5" }] } }),
         );
         let cfg = resolve(&db, &project_dir);
         assert!(cfg.is_fleet_enabled());
         assert_eq!(cfg.fleet_members().len(), 1);
         assert_eq!(cfg.fleet_members()[0].name, "a");
 
-        // A project fleet is ignored.
         project(
             &db,
             &project_dir,
@@ -751,7 +670,6 @@ mod tests {
     #[test]
     fn fleet_empty_members_and_malformed_tolerance() {
         let mut cfg = ResolvedConfig::default();
-        // Empty members OK.
         apply(
             &mut cfg,
             &serde_json::json!({ "fleet": { "enabled": true, "members": [] } }),
@@ -759,8 +677,6 @@ mod tests {
         assert!(cfg.is_fleet_enabled());
         assert!(cfg.fleet_members().is_empty());
 
-        // Malformed: enabled non-bool ignored, members non-array ignored,
-        // non-object entries skipped.
         apply(
             &mut cfg,
             &serde_json::json!({ "fleet": { "enabled": "yes", "members": "nope" } }),
@@ -778,17 +694,13 @@ mod tests {
         assert_eq!(cfg.fleet_members()[0].agent, "");
     }
 
-    // -- WP-DELEGATION (F8-2) -------------------------------------------------
-
     #[test]
     fn delegation_max_concurrent_layers() {
         let (base, project_dir, db) = tmp("deleg");
         global(&db, json!({ "delegation": { "max_concurrent": 5 } }));
-        // No project key: global wins entirely.
         let cfg = resolve(&db, &project_dir);
         assert_eq!(cfg.delegation.max_concurrent, 5);
 
-        // A project delegation section is ignored (global-only).
         project(
             &db,
             &project_dir,
@@ -807,7 +719,6 @@ mod tests {
             &serde_json::json!({ "delegation": { "mode": "sometimes", "max_concurrent": 0 } }),
         );
         assert_eq!(cfg.delegation.max_concurrent, 3);
-        // camelCase accepted, huge values clamped.
         apply(
             &mut cfg,
             &serde_json::json!({ "delegation": { "maxConcurrent": 999 } }),
@@ -816,7 +727,6 @@ mod tests {
             cfg.delegation.max_concurrent,
             super::super::model::MAX_DELEGATION_MAX_CONCURRENT
         );
-        // Non-object section: no-op.
         apply(&mut cfg, &serde_json::json!({ "delegation": "off" }));
         assert_eq!(
             cfg.delegation.max_concurrent,
@@ -824,18 +734,14 @@ mod tests {
         );
     }
 
-    // -- code map ------------------------------------------------------------
-
     #[test]
     fn code_map_project_overrides_global() {
         let (base, project_dir, db) = tmp("codemap");
         global(&db, json!({ "code_map": { "enabled": true } }));
 
-        // Global on, project silent -> on.
         let cfg = resolve(&db, &project_dir);
         assert!(cfg.code_map.enabled);
 
-        // Project flips it off (per-field override).
         project(
             &db,
             &project_dir,
@@ -884,7 +790,6 @@ mod tests {
         apply(&mut cfg, &serde_json::json!({ "ssh": false }));
         assert!(!cfg.ssh.enabled);
 
-        // Malformed values keep the current setting.
         let mut cfg = ResolvedConfig::default();
         apply(
             &mut cfg,
@@ -901,12 +806,9 @@ mod tests {
         assert!(cfg.ssh.enabled, "a later layer must win");
     }
 
-    // -- code_index ---------------------------------------------------------
-
     #[test]
     fn code_index_project_overrides_global() {
         let (base, project_dir, db) = tmp("codeindex");
-        // Nothing stored -> default on.
         let cfg = resolve(&db, &project_dir);
         assert!(cfg.code_index.enabled);
 
@@ -918,7 +820,6 @@ mod tests {
         assert!(!cfg.code_index.enabled);
         assert_eq!(cfg.code_index.max_files, 2000);
 
-        // Project flips it back on; max_files is inherited (per-field).
         project(
             &db,
             &project_dir,
@@ -960,8 +861,6 @@ mod tests {
         assert_eq!(cfg.code_index.max_files, 50_000);
     }
 
-    // -- ast_search ---------------------------------------------------------
-
     #[test]
     fn ast_search_languages_filter() {
         let mut cfg = ResolvedConfig::default();
@@ -970,7 +869,6 @@ mod tests {
             &serde_json::json!({ "ast_search": { "languages": ["rs", ""] } }),
         );
         assert_eq!(cfg.ast_search.languages, vec!["rs"]);
-        // Empty list is ignored (keeps default).
         apply(
             &mut cfg,
             &serde_json::json!({ "ast_search": { "languages": [] } }),
@@ -990,7 +888,6 @@ mod tests {
                 }
             }),
         );
-        // Project flips only `enabled` on bash, leaves rm alone, adds one tool.
         apply(
             &mut cfg,
             &serde_json::json!({
@@ -1002,12 +899,10 @@ mod tests {
         );
         let map = crate::tool_config::ToolConfigMap::parse(&cfg.tool_config);
         assert!(map.is_enabled("bash"), "project enabled override wins");
-        // Field-level merge: the global description survives the project flip.
         assert_eq!(map.custom_description("bash"), Some("global bash"));
         assert!(!map.is_enabled("rm"), "untouched project-wise");
         assert_eq!(map.custom_description("grep"), Some("project grep"));
 
-        // A JSON null removes the whole per-tool entry.
         apply(
             &mut cfg,
             &serde_json::json!({ "tool_config": { "rm": null } }),

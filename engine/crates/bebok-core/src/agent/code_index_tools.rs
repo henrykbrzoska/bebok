@@ -1,11 +1,3 @@
-//! `code_index_status` and `code_index_search` tools: in-process tools over
-//! the built-in code index ([`crate::code_index::CodeIndexManager`]).
-//!
-//! These tools live in `bebok-core` (not `bebok-tools`) to avoid a cyclic
-//! dependency (`core → tools → mcp → core`). They follow the same pattern as
-//! [`super::task_tool::TaskTool`]: implement [`bebok_tools::Tool`], register
-//! via `instance_store.rs` (only while `code_index.enabled`).
-
 use async_trait::async_trait;
 use bebok_tools::{Tool, ToolCtx, ToolOutput};
 use serde::Deserialize;
@@ -17,10 +9,6 @@ fn render(value: &Value, tool: &str) -> ToolOutput {
     let text = serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string());
     ToolOutput::new(text, tool)
 }
-
-// ---------------------------------------------------------------------------
-// code_index_status
-// ---------------------------------------------------------------------------
 
 /// Returns the status of the built-in code index.
 pub struct CodeIndexStatus;
@@ -56,18 +44,12 @@ impl Tool for CodeIndexStatus {
     }
 }
 
-// ---------------------------------------------------------------------------
-// code_index_search
-// ---------------------------------------------------------------------------
-
 /// Search the built-in code index.
 pub struct CodeIndexSearch;
 
 #[derive(Debug, Deserialize)]
 struct SearchArgs {
-    /// The search query (required, non-empty).
     query: String,
-    /// Maximum number of results (default 5).
     #[serde(default = "default_limit")]
     limit: usize,
 }
@@ -141,23 +123,14 @@ impl Tool for CodeIndexSearch {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 /// Project-relative paths the code index ranks best for `query` (empty when
 /// the index is disabled or not ready). Used by the Explorer "Find in Files"
-/// search to order the files it scans.
 pub async fn index_ranked_paths(root: &std::path::Path, query: &str, limit: usize) -> Vec<String> {
     let settings = IndexSettings::for_root(root);
     CodeIndexManager::global()
         .ranked_paths(root, settings, query, limit)
         .await
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -175,7 +148,6 @@ mod tests {
 
     #[tokio::test]
     async fn status_reports_directory_without_any_plugin() {
-        // No plugin install anywhere: the built-in index answers directly.
         let root = std::env::temp_dir().join(format!("bebok-cit-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let out = CodeIndexStatus.execute(ctx(root.clone()), json!({})).await;

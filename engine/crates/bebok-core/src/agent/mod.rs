@@ -1,21 +1,5 @@
 //! Agent loop (SPEC §3.3): presets + catalog + request builder +
 //! permission gate + tool execution + turn orchestrator.
-//!
-//! Split (Task 2, no behavior change):
-//! - `preset.rs` — `Agent` + CODE/ASK/PLAN/DEBUG/ORCHESTRATOR prompts
-//!   (pure data; future seam for config/plugin editable prompts).
-//! - `catalog.rs` — `AgentInfo`, `AgentCatalog`, hot-reload watcher.
-//! - `request.rs` — `RequestBuilder` (`build_request` + `prune_for_budget`).
-//! - `turn.rs` — `TurnRunner` (owns state/agent/tools/provider/permission/
-//!   bus/abort/model); `run_turn` kept as a delegating shim.
-//! - `gate.rs` — permission Strategy (`GateCtx`, `resolve_permission`,
-//!   `ask_for_permission`).
-//! - `exec.rs` — tool execution + `fail_tool`.
-//! - `observe.rs` — Observer (`emit_message`/`emit_part`/`emit_session`,
-//!   `title_from`) on the `EventBus`.
-//!
-//! Public surface is unchanged: `crate::agent::{Agent, AgentCatalog, ...,
-//! run_turn, build_request, ...}` keep resolving here.
 
 pub mod ast_search;
 pub mod build_test_gate;

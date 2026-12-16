@@ -1,7 +1,3 @@
-//! Permission rules (config shapes).
-//!
-//! Parses the `permission` config section into [`Rule`]s.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -47,7 +43,6 @@ pub fn parse_rules(value: &Value) -> Vec<Rule> {
             }
         }
         Value::Object(map) => {
-            // A single rule placed directly as the whole permission section.
             if map.contains_key("pattern") {
                 if let Some(rule) = rule_from_object(value, None) {
                     out.push(rule);
@@ -61,7 +56,6 @@ pub fn parse_rules(value: &Value) -> Vec<Rule> {
                     }
                 }
             }
-            // SPEC §6 per-tool shorthand: tool -> action string or rule list.
             for (tool, v) in map {
                 if tool == "rules" {
                     continue;
@@ -104,8 +98,6 @@ pub(crate) fn rule_from_object(v: &Value, tool: Option<&str>) -> Option<Rule> {
         .and_then(Value::as_str)
         .and_then(parse_action)?;
     let pattern = match tool {
-        // Per-tool shorthand stores argument globs; wrap them into the
-        // canonical `tool(arg-glob)` form.
         Some(tool) => format!("{tool}({inner})"),
         None => inner.to_string(),
     };

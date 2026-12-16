@@ -1,8 +1,3 @@
-//! `xdebug_*` agent tools over [`crate::xdebug::XdebugManager`]: the agent
-//! debugs alongside the user (same listener, sessions and breakpoints as the
-//! Debug panel). Registered while Xdebug is enabled for the project (on by
-//! default for PHP projects, see `XdebugConfig::resolve`).
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,7 +18,6 @@ fn parse<T: for<'de> Deserialize<'de>>(tool: &str, args: Value) -> Result<T, Str
     serde_json::from_value(args).map_err(|e| format!("{tool}: invalid arguments: {e}"))
 }
 
-/// `file:line` with ±3 lines of source (when the file maps into the project).
 fn location(root: &Path, info: &SessionInfo) -> String {
     let line = info.line.unwrap_or(0);
     let Some(file) = info.file.as_deref() else {
@@ -76,10 +70,6 @@ fn describe(root: &Path, info: &SessionInfo) -> String {
 fn session_for(root: &Path, id: Option<&str>) -> Result<Arc<DebugSession>, String> {
     XdebugManager::global().session(root, id)
 }
-
-// ---------------------------------------------------------------------------
-// xdebug_status
-// ---------------------------------------------------------------------------
 
 pub struct XdebugStatusTool;
 
@@ -162,10 +152,6 @@ impl Tool for XdebugStatusTool {
         out("xdebug_status", s)
     }
 }
-
-// ---------------------------------------------------------------------------
-// xdebug_breakpoint
-// ---------------------------------------------------------------------------
 
 pub struct XdebugBreakpointTool;
 
@@ -275,10 +261,6 @@ impl Tool for XdebugBreakpointTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// xdebug_control
-// ---------------------------------------------------------------------------
-
 pub struct XdebugControlTool;
 
 #[derive(Deserialize)]
@@ -375,7 +357,6 @@ impl Tool for XdebugControlTool {
                     Ok(s) => match s.resume(cmd) {
                         Err(e) => e,
                         Ok(()) => {
-                            // Give the resume a moment to register as running.
                             tokio::time::sleep(Duration::from_millis(20)).await;
                             let info = tokio::select! {
                                 _ = ctx.abort.cancelled() => return out(T, "aborted"),
@@ -409,10 +390,6 @@ impl Tool for XdebugControlTool {
         out(T, text)
     }
 }
-
-// ---------------------------------------------------------------------------
-// xdebug_inspect
-// ---------------------------------------------------------------------------
 
 pub struct XdebugInspectTool;
 
@@ -525,10 +502,6 @@ impl Tool for XdebugInspectTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// xdebug_eval
-// ---------------------------------------------------------------------------
-
 pub struct XdebugEvalTool;
 
 #[derive(Deserialize)]
@@ -584,12 +557,6 @@ impl Tool for XdebugEvalTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// xdebug_run
-// ---------------------------------------------------------------------------
-
-/// Location, call stack and locals of a paused session (one report the agent
-/// can act on without three more calls).
 async fn pause_report(root: &Path, s: &DebugSession) -> String {
     let mut text = describe(root, &s.info());
     if let Ok(frames) = s.stack().await {

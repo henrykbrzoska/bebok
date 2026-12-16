@@ -19,8 +19,6 @@ pub fn open_db_at(path: &std::path::Path) -> Result<Connection, String> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let conn = Connection::open(path).map_err(|e| e.to_string())?;
-    // Several connections (scheduler tick, HTTP routes, batch store) write to
-    // the same file; wait for locks instead of failing with SQLITE_BUSY.
     conn.busy_timeout(std::time::Duration::from_secs(5))
         .map_err(|e| e.to_string())?;
     conn.pragma_update(None, "journal_mode", "WAL")
@@ -36,12 +34,9 @@ pub fn open_memory() -> Result<Connection, String> {
     Ok(conn)
 }
 
-/// Schema version this build expects. Bump it and add a `MIGRATION_Vn` block
-/// when the schema changes; never edit an applied migration.
 const SCHEMA_VERSION: i64 = 4;
 
 fn init_db(conn: &Connection) -> Result<(), String> {
-    // Required for `ON DELETE CASCADE` (batch_items -> batches).
     conn.pragma_update(None, "foreign_keys", "ON")
         .map_err(|e| e.to_string())?;
     conn.execute_batch(
@@ -69,14 +64,10 @@ fn init_db(conn: &Connection) -> Result<(), String> {
     if current < 2 {
         apply_migration(conn, 2, MIGRATION_V2)?;
     }
-    // V1 is replayed on every open: all of its statements are `IF NOT EXISTS`,
-    // so this fills in tables added to an older V1 database. V2 is not
-    // replayed (its statements are plain CREATEs, applied exactly once above).
     conn.execute_batch(MIGRATION_V1)
         .map_err(|e| e.to_string())?;
     conn.execute_batch(crate::config::store_ddl::MIGRATION_CONFIG)
         .map_err(|e| e.to_string())?;
-    // V3 needs `config_kv`, so it runs after the config DDL above.
     if current < 3 {
         apply_migration_fn(conn, 3, migrate_v3)?;
     }
@@ -86,8 +77,6 @@ fn init_db(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-/// [`apply_migration`] for a step written in Rust: `step` runs inside the
-/// same transaction that records `version`.
 fn apply_migration_fn(
     conn: &Connection,
     version: i64,
@@ -103,13 +92,6 @@ fn apply_migration_fn(
     tx.commit().map_err(|e| e.to_string())
 }
 
-/// v3: providers are global-only, and the legacy config-file tables go.
-///
-/// 1. `providers` / `api_key` of every `project:*` scope are folded into the
-///    `global` scope ([`fold_project_providers`]), then deleted from the
-///    projects.
-/// 2. `config_docs`, `config_import_state`, `config_secrets` and
-///    `config_meta` (JSONC round-trip + file import bookkeeping) are dropped.
 fn migrate_v3(conn: &Connection) -> Result<(), String> {
     fold_project_providers(conn)?;
     conn.execute(
@@ -126,12 +108,6 @@ fn migrate_v3(conn: &Connection) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-/// Merge every project's `providers` (by `name`) and top-level `api_key` into
-/// the `global` scope, recording each change in `config_history`.
-///
-/// An existing global entry wins; its empty fields (`endpoint`, `api_key`,
-/// `models`, `extra`) are filled from the project. Project-only providers are
-/// appended. A project `api_key` is copied only when global has none.
 fn fold_project_providers(conn: &Connection) -> Result<(), String> {
     use serde_json::Value;
 
@@ -244,7 +220,6 @@ fn fold_project_providers(conn: &Connection) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
     }
-    // The project rows are deleted by the caller; record that too.
     for (scope, key, text) in &rows {
         conn.execute(
             "INSERT INTO config_history (scope, key, old_value, new_value, ts)
@@ -256,13 +231,6 @@ fn fold_project_providers(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-/// v4: model selection is global-only too (`model`, `models`, `fleet`,
-/// `delegation`).
-///
-/// Every project value is folded into the `global` scope, then deleted from
-/// the projects (both recorded in `config_history`). An existing global value
-/// wins; otherwise the most recently updated project value is taken. `models`
-/// and `delegation` merge per key (global first, then newest project first).
 fn migrate_v4(conn: &Connection) -> Result<(), String> {
     use serde_json::Value;
 
@@ -371,9 +339,6 @@ fn apply_migration(conn: &Connection, version: i64, sql: &str) -> Result<(), Str
     tx.commit().map_err(|e| e.to_string())
 }
 
-/// v1: projects, explorer workspace, session digests, schedules, batches,
-/// LLM call log, permission log. All statements must stay idempotent
-/// (`IF NOT EXISTS`), see `init_db`.
 const MIGRATION_V1: &str = r#"
         CREATE TABLE IF NOT EXISTS projects (
             id TEXT PRIMARY KEY,
@@ -459,11 +424,6 @@ const MIGRATION_V1: &str = r#"
             ON permission_log (ts);
 "#;
 
-/// v2: sessions and transcript messages in SQLite, with an FTS5 index over
-/// `messages.text_extract`. The FTS table is external-content: its rows are
-/// kept in sync by the three triggers below, so every write to `messages`
-/// must go through SQL (never bypass the triggers). Applied exactly once,
-/// inside a transaction, by `init_db`.
 const MIGRATION_V2: &str = r#"
         CREATE TABLE sessions (
             id TEXT PRIMARY KEY,
@@ -512,9 +472,6 @@ const MIGRATION_V2: &str = r#"
         END;
 "#;
 
-/// Reserved `sessions.id` holding the JSON-to-SQLite import marker. It is a
-/// real row so the marker survives restarts in the same table, but it is
-/// never listed, searched or returned as a session.
 const IMPORT_SENTINEL_ID: &str = "__import__";
 
 /// One row of `sessions`.
@@ -584,7 +541,6 @@ fn message_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DbMessageRow> {
 
 /// Insert or update a session by id. Every column is overwritten, including
 /// `deleted_at`, so callers that re-save a deleted session must pass it
-/// through deliberately. Rejects the reserved import sentinel id.
 pub fn upsert_session(conn: &Connection, s: &DbSessionRow) -> Result<(), String> {
     if s.id == IMPORT_SENTINEL_ID {
         return Err(format!("session id '{IMPORT_SENTINEL_ID}' is reserved"));
@@ -623,9 +579,6 @@ pub fn upsert_session(conn: &Connection, s: &DbSessionRow) -> Result<(), String>
 }
 
 /// Insert a message, or replace the text/JSON of an existing `(session_id, idx)`.
-/// Uses `ON CONFLICT DO UPDATE` rather than `INSERT OR REPLACE`: REPLACE
-/// deletes the old row without firing `messages_ad`, which would leave stale
-/// FTS entries behind.
 pub fn insert_message(conn: &Connection, m: &DbMessageRow) -> Result<(), String> {
     conn.execute(
         "INSERT INTO messages (session_id, idx, created_at, role, message_json, text_extract)
@@ -664,7 +617,6 @@ pub fn delete_messages_from(
 
 /// Soft-delete a session by stamping `deleted_at`. Messages are kept so the
 /// transcript can still be exported or restored. Returns rows changed (0 when
-/// the session does not exist).
 pub fn mark_session_deleted(conn: &Connection, id: &str, now_ms: i64) -> Result<usize, String> {
     conn.execute(
         "UPDATE sessions SET deleted_at = ?2 WHERE id = ?1",
@@ -730,10 +682,6 @@ pub fn load_transcript_db(
 }
 
 /// Full-text search over live sessions' messages, best match first.
-///
-/// `query` is free text: each whitespace-separated token is quoted as an FTS5
-/// phrase, so punctuation cannot produce a syntax error and the tokens are
-/// ANDed. An empty or blank query returns no hits.
 pub fn search_messages_fts(
     conn: &Connection,
     query: &str,
@@ -855,8 +803,6 @@ pub fn insert_permission_log(conn: &Connection, entry: &PermissionLog<'_>) -> Re
     Ok(conn.last_insert_rowid())
 }
 
-// Explorer workspace helpers
-
 pub fn get_workspace(project_dir: &str) -> Option<String> {
     let conn = open_db().ok()?;
     let mut stmt = conn
@@ -898,8 +844,6 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bebok.db");
         {
-            // Simulate a database created before llm_calls/permission_log existed:
-            // version 1 recorded, but the new tables absent.
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
                 "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
@@ -912,7 +856,6 @@ mod tests {
         let conn = open_db_at(&path).unwrap();
         assert!(table_exists(&conn, "llm_calls"));
         assert!(table_exists(&conn, "permission_log"));
-        // Reopening again must stay a no-op.
         drop(conn);
         let conn = open_db_at(&path).unwrap();
         assert!(table_exists(&conn, "permission_log"));
@@ -1057,7 +1000,6 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bebok.db");
         {
-            // A database as shipped with schema version 1, holding a project row.
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
                 "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);",
@@ -1092,7 +1034,6 @@ mod tests {
             .unwrap();
         assert_eq!(projects, 1);
         drop(conn);
-        // Reopening must not re-apply V2 (would fail: table exists).
         let conn = open_db_at(&path).unwrap();
         let versions: i64 = conn
             .query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))
@@ -1108,7 +1049,6 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bebok.db");
         {
-            // A v2 database: legacy config tables + providers in two projects.
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
                 "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);",
@@ -1136,18 +1076,22 @@ mod tests {
             put(
                 "global",
                 "providers",
-                serde_json::json!([{ "name": "zai", "kind": "openai", "endpoint": "https://g/v1" }]),
+                serde_json::json!([{ "name": "openrouter", "kind": "openai", "endpoint": "https://g/v1" }]),
             );
             put(
                 "project:/a",
                 "providers",
                 serde_json::json!([
-                    { "name": "zai", "kind": "openai", "endpoint": "https://a/v1",
-                      "api_key": "zai-key", "models": ["glm-5"] },
+                    { "name": "openrouter", "kind": "openai", "endpoint": "https://a/v1",
+                      "api_key": "or-key", "models": ["glm-5"] },
                     { "name": "local", "kind": "openai", "endpoint": "http://localhost:1/v1" }
                 ]),
             );
-            put("project:/a", "model", serde_json::json!("zai/glm-5"));
+            put(
+                "project:/a",
+                "model",
+                serde_json::json!("openrouter/z-ai/glm-5"),
+            );
             put("project:/b", "api_key", serde_json::json!("top-key"));
         }
 
@@ -1172,17 +1116,16 @@ mod tests {
         let providers = get("global", "providers").unwrap();
         let providers = providers.as_array().unwrap();
         assert_eq!(providers.len(), 2);
-        assert_eq!(providers[0]["name"], "zai");
+        assert_eq!(providers[0]["name"], "openrouter");
         assert_eq!(providers[0]["endpoint"], "https://g/v1", "global wins");
-        assert_eq!(providers[0]["api_key"], "zai-key", "empty field filled");
+        assert_eq!(providers[0]["api_key"], "or-key", "empty field filled");
         assert_eq!(providers[0]["models"][0], "glm-5");
         assert_eq!(providers[1]["name"], "local", "project-only appended");
         assert_eq!(get("global", "api_key").unwrap(), "top-key");
         assert!(get("project:/a", "providers").is_none());
         assert!(get("project:/b", "api_key").is_none());
-        // v4 then folds the project model into global.
         assert!(get("project:/a", "model").is_none());
-        assert_eq!(get("global", "model").unwrap(), "zai/glm-5");
+        assert_eq!(get("global", "model").unwrap(), "openrouter/z-ai/glm-5");
         drop(conn);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1295,7 +1238,6 @@ mod tests {
         assert_eq!(texts, vec!["first", "second"]);
         assert_eq!(transcript[0].role, "user");
 
-        // Upsert updates in place; insert_message on the same idx replaces it.
         let mut changed = session("s1", "/p", 200);
         changed.title = "renamed".into();
         upsert_session(&conn, &changed).unwrap();
@@ -1330,7 +1272,6 @@ mod tests {
             .map(|s| s.id)
             .collect();
         assert_eq!(ids, vec!["old"]);
-        // Soft-deleted rows stay readable by id, with the stamp set.
         let deleted = get_session_meta(&conn, "new").unwrap().unwrap();
         assert_eq!(deleted.deleted_at, Some(50));
     }
@@ -1362,7 +1303,6 @@ mod tests {
         assert_eq!(hits[0].idx, 0);
         assert!(hits[0].snippet.contains("<b>scheduler</b>"));
 
-        // Update replaces the indexed text.
         insert_message(&conn, &message("s1", 0, "rewrote the batcher")).unwrap();
         assert!(
             search_messages_fts(&conn, "scheduler", 10)
@@ -1371,7 +1311,6 @@ mod tests {
         );
         assert_eq!(search_messages_fts(&conn, "batcher", 10).unwrap().len(), 1);
 
-        // Truncation removes the entry from the index.
         delete_messages_from(&conn, "s1", 0).unwrap();
         assert!(
             search_messages_fts(&conn, "batcher", 10)
@@ -1379,7 +1318,6 @@ mod tests {
                 .is_empty()
         );
 
-        // Non-matching and punctuation-heavy queries must not error.
         assert!(search_messages_fts(&conn, "zzzz", 10).unwrap().is_empty());
         assert!(
             search_messages_fts(&conn, "  \"unbalanced( ", 10)
@@ -1403,7 +1341,6 @@ mod tests {
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].session_id, "s2");
 
-        // Hard delete cascades to messages; the delete trigger clears FTS.
         conn.execute("DELETE FROM sessions WHERE id = 's2'", [])
             .unwrap();
         assert!(search_messages_fts(&conn, "needle", 10).unwrap().is_empty());
@@ -1412,7 +1349,7 @@ mod tests {
                 r.get(0)
             })
             .unwrap();
-        assert_eq!(fts_rows, 1); // only s1's message remains indexed
+        assert_eq!(fts_rows, 1);
     }
 
     #[test]
@@ -1421,11 +1358,9 @@ mod tests {
         assert!(!import_done(&conn).unwrap());
         set_import_done(&conn, 1000).unwrap();
         assert!(import_done(&conn).unwrap());
-        // Idempotent.
         set_import_done(&conn, 2000).unwrap();
         assert!(import_done(&conn).unwrap());
 
-        // Sentinel never shows up as a session or in listings.
         assert!(
             get_session_meta(&conn, IMPORT_SENTINEL_ID)
                 .unwrap()
@@ -1433,7 +1368,6 @@ mod tests {
         );
         assert!(list_session_metas_for_dir(&conn, "").unwrap().is_empty());
 
-        // Callers cannot overwrite the sentinel through the session API.
         let err = upsert_session(&conn, &session(IMPORT_SENTINEL_ID, "", 1)).unwrap_err();
         assert!(err.contains("reserved"));
     }

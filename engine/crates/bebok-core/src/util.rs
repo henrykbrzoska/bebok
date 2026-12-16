@@ -62,8 +62,6 @@ mod path_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let normalized = normalize_path(&dir);
         assert!(!normalized.starts_with(r"\\?\"), "{normalized}");
-        // CI's Windows TEMP may use an 8.3 path (RUNNER~1), while
-        // canonicalize expands it to the long spelling (runneradmin).
         assert_eq!(
             std::fs::canonicalize(&normalized).unwrap(),
             std::fs::canonicalize(&dir).unwrap()
@@ -130,20 +128,13 @@ pub async fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
     .map_err(|e| std::io::Error::other(e.to_string()))?
 }
 
-// ---------------------------------------------------------------------------
-// Tool output compression
-// ---------------------------------------------------------------------------
-
-/// Strip ANSI escape codes (SGR sequences) from `text`.
-/// Handles `\x1b[...m`, `\x1b[...~`, OSC sequences, and single-char escapes.
 fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\x1b' {
             if chars.peek() == Some(&'[') {
-                // CSI: ESC [ ... final_byte (0x40–0x7E)
-                chars.next(); // consume '['
+                chars.next();
                 while let Some(&ch) = chars.peek() {
                     chars.next();
                     if ('@'..='~').contains(&ch) {
@@ -151,15 +142,13 @@ fn strip_ansi(text: &str) -> String {
                     }
                 }
             } else if chars.peek() == Some(&']') {
-                // OSC: ESC ] ... BEL or ESC \
-                chars.next(); // consume ']'
+                chars.next();
                 for ch in chars.by_ref() {
                     if ch == '\x07' || ch == '\x1b' {
                         break;
                     }
                 }
             }
-            // Single-char escape: already consumed by the outer next().
         } else {
             out.push(c);
         }
@@ -167,9 +156,6 @@ fn strip_ansi(text: &str) -> String {
     out
 }
 
-/// Collapse runs of 3+ blank lines to at most 2. Strips trailing whitespace
-/// from each line. The intent is to compress noisy terminal output while
-/// preserving single blank line separations that the model uses for structure.
 fn collapse_whitespace(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut blank_run: u32 = 0;
@@ -186,7 +172,6 @@ fn collapse_whitespace(text: &str) -> String {
             out.push('\n');
         }
     }
-    // Remove trailing blank lines.
     while out.ends_with('\n') {
         out.pop();
     }
@@ -195,10 +180,6 @@ fn collapse_whitespace(text: &str) -> String {
 
 /// Compress tool output before it enters the transcript: strip ANSI codes,
 /// collapse excessive whitespace. This is applied once at capture time so the
-/// saved transcript is always compact.
-///
-/// This function does NOT truncate — `truncate_output` handles size limiting
-/// separately (call compress first, then truncate).
 pub fn compress_tool_output(text: &str) -> String {
     let stripped = strip_ansi(text);
     collapse_whitespace(&stripped)
@@ -209,19 +190,9 @@ pub const SECRET_PLACEHOLDER: &str = "[REDACTED SECRET]";
 
 /// Scrub secrets from tool output before it enters the transcript (and from
 /// there, the next LLM request). Masks:
-/// - `"api_key": "<value>"` / `'api_key': '<value>'` / `api_key=<value>`
-///   JSON-ish assignments (value replaced, key kept for context),
-/// - bare tokens starting with known vendor prefixes (`sk-or-v1-`,
-///   `sk-ant-`, `sk-`, `xoxb-`, `xoxp-`, `ghp_`, `gho_`, `github_pat_`,
-///   `AKIA`, `AIza`, `xai-`).
-///
-/// Runs on the compressed text in `exec.rs` before `mark_tool_completed`, so
-/// neither the persisted transcript nor the model ever sees the raw value.
 pub fn scrub_secrets(text: &str) -> String {
     let mut out = text.to_string();
 
-    // 1. JSON-ish `"api_key": "value"` / `'api_key': 'value'` / `api_key=value`.
-    //    Keep the key, replace the value.
     let assignment = regex::Regex::new(
         r#"(?i)("api_key"|'api_key'|\bapi_key)\s*[:=]\s*("([^"\\]|\\.)*"|'[^']*'|[^\s,}\]]+)"#,
     );
@@ -242,7 +213,6 @@ pub fn scrub_secrets(text: &str) -> String {
             .into_owned();
     }
 
-    // 2. Bare tokens with known vendor prefixes.
     let token = regex::Regex::new(
         r"(sk-or-v1-[A-Za-z0-9_-]+|sk-ant-[A-Za-z0-9_-]+|xox[bpas]-[A-Za-z0-9-]+|ghp_[A-Za-z0-9]+|gho_[A-Za-z0-9]+|github_pat_[A-Za-z0-9_]+|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xai-[A-Za-z0-9_-]+|\bsk-[A-Za-z0-9_-]{8,})",
     );
@@ -255,11 +225,6 @@ pub fn scrub_secrets(text: &str) -> String {
 
 /// Stricter scrub for text that leaves the host (session sharing: guest file
 /// reads, diffs, chat). On top of [`scrub_secrets`] it masks:
-/// - any `<name>=<value>` / `<name>: <value>` assignment whose name contains
-///   `password`, `passwd`, `secret`, `token`, `private_key`, `access_key`,
-///   `client_secret` or `api_key` (value replaced, name kept),
-/// - `Bearer <token>` / `Basic <token>` credentials,
-/// - PEM private-key blocks.
 pub fn scrub_secrets_strict(text: &str) -> String {
     let mut out = scrub_secrets(text);
     if let Ok(re) = regex::Regex::new(
@@ -294,17 +259,8 @@ pub fn scrub_secrets_strict(text: &str) -> String {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Tool output truncation (smart head+tail)
-// ---------------------------------------------------------------------------
-
 /// Truncate a tool output to `max` bytes, preserving the head (for context)
 /// and the tail (where results usually live), with a summary marker in
-/// between.
-///
-/// For short outputs (< 10 lines), uses a 30%/70% head/tail split on the
-/// whole text. For multi-line output, keeps the first 20 lines and as many
-/// tail lines as fit in the remaining budget.
 pub fn truncate_output(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_string();
@@ -314,7 +270,6 @@ pub fn truncate_output(text: &str, max: usize) -> String {
     let line_count = lines.len();
     let dropped_bytes = text.len().saturating_sub(max) + 128;
 
-    // For short outputs (< 10 lines), use simple head+tail on the whole text.
     if line_count < 10 {
         let head_budget = (max * 30) / 100;
         let tail_budget = max.saturating_sub(head_budget + 128);
@@ -334,7 +289,6 @@ pub fn truncate_output(text: &str, max: usize) -> String {
         );
     }
 
-    // Multi-line: keep first 20 lines + last N lines.
     let head_lines: usize = 20.min(line_count / 3);
     let marker = format!("...[{line_count} lines total, {dropped_bytes} bytes truncated]...");
 
@@ -366,15 +320,6 @@ pub fn truncate_chars(s: &str, max_bytes: usize) -> &str {
 }
 
 /// Compute the effective tool output cap for a given conversation position.
-///
-/// Early in a conversation (few messages), outputs are kept at full size since
-/// they're actively useful. As the conversation grows, old tool outputs get
-/// pruned anyway, so new outputs can be smaller without loss:
-///
-/// - 0-4 messages:  cap = configured tool_output_cap (full)
-/// - 5-15 messages: cap = min(configured, 24 KiB)
-/// - 16-30 messages: cap = min(configured, 16 KiB)
-/// - 31+ messages:  cap = min(configured, 8 KiB)
 #[deprecated(
     note = "Phase 4: persist path now uses static tool_output_cap; prune_for_budget handles request-time shrinking"
 )]
@@ -400,8 +345,6 @@ mod tests {
 
     #[test]
     fn truncate_preserves_head_tail() {
-        // Build a multi-line text over 300 bytes so the 200-byte cap triggers
-        // the multi-line path (>= 10 lines).
         let lines: Vec<String> = (0..15)
             .map(|i| format!("line-{:02} some filler text to make it longer", i))
             .collect();
@@ -423,9 +366,6 @@ mod tests {
         assert_eq!(dynamic_output_cap(32768, 40), 8192);
     }
 
-    /// Phase 4 regression: the persist pipeline (compress → truncate) must
-    /// produce identical output regardless of conversation length. Shrinking
-    /// based on message count is now reserved for request-time pruning only.
     #[test]
     fn persist_output_invariant_to_message_count() {
         let raw = "normal text \x1b[31mwith\x1b[0m ANSI\n\n\n\n\nand blank lines\nresult: 42\n";
@@ -434,23 +374,16 @@ mod tests {
         let text_short = truncate_output(&compressed, cap);
         let text_long = truncate_output(&compressed, cap);
 
-        // The persist path now uses the static cap directly; assert
-        // identity regardless of what "message count" would have been.
         assert_eq!(
             text_short, text_long,
             "persisted tool output must be identical regardless of conversation position"
         );
-        // Verify the output is the compressed text (under the cap, no truncation).
         assert_eq!(text_short, compressed);
     }
 
-    /// Explicitly show that the old dynamic_output_cap would have shrunk the
-    /// cap at high message counts, while the current static cap does not.
     #[test]
     fn static_cap_does_not_shrink_with_conversation_length() {
-        let configured_cap = 32 * 1024; // 32 KiB
-        // Build a tool output that fits the static cap but exceeds what
-        // dynamic_output_cap(32768, 40) would allow (= 8 KiB).
+        let configured_cap = 32 * 1024;
         let long_output = "x".repeat(16 * 1024);
         let compressed = compress_tool_output(&long_output);
 
@@ -458,7 +391,6 @@ mod tests {
         #[allow(deprecated)]
         let old_result = truncate_output(&compressed, dynamic_output_cap(configured_cap, 40));
 
-        // Static cap keeps full output; old dynamic cap would have truncated.
         assert_eq!(persist_result, long_output);
         assert!(old_result.len() < long_output.len());
     }

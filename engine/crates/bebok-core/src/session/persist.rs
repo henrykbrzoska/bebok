@@ -62,19 +62,12 @@ pub fn index_path(instance: &Path) -> PathBuf {
     sessions_dir(instance).join("index.jsonl")
 }
 
-// ---------------------------------------------------------------------------
-// SQLite mirror plumbing
-// ---------------------------------------------------------------------------
-
-/// Where the mirror of one session directory lives.
 struct MirrorTarget {
     db_path: PathBuf,
     instance_hash: String,
     session_id: String,
 }
 
-/// Map `<root>/instances/<hash>/sessions/<id>` to its database and keys.
-/// Returns `None` for directories outside that layout (no mirror is written).
 fn mirror_target(session_dir: &Path) -> Option<MirrorTarget> {
     let session_id = session_dir.file_name()?.to_str()?.to_string();
     let sessions = session_dir.parent()?;
@@ -95,9 +88,6 @@ fn mirror_target(session_dir: &Path) -> Option<MirrorTarget> {
     })
 }
 
-/// Run `f` on the cached connection for `db_path`. The database is opened
-/// and migrated once per process; the cache lock serialises writers, so `f`
-/// must stay short and must not call `with_conn` itself.
 pub(crate) fn with_conn<T>(
     db_path: &Path,
     f: impl FnOnce(&Connection) -> Result<T, String>,
@@ -117,7 +107,6 @@ pub(crate) fn with_conn<T>(
     f(conn)
 }
 
-/// Best-effort mirror write: off the async runtime, failures only logged.
 async fn mirror<F>(db_path: PathBuf, what: &'static str, write: F)
 where
     F: FnOnce(&Connection) -> Result<(), String> + Send + 'static,
@@ -166,10 +155,6 @@ fn session_row(instance_hash: &str, session: &Session) -> Result<DbSessionRow, S
         deleted_at: None,
     })
 }
-
-// ---------------------------------------------------------------------------
-// Writes (file first, then the mirror)
-// ---------------------------------------------------------------------------
 
 /// Write one message file atomically (1 file = 1 message, all parts), then
 /// mirror it into `messages`.
@@ -246,18 +231,12 @@ pub async fn append_index_event(instance: &Path, op: &str, session: &Session) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Reads
-// ---------------------------------------------------------------------------
-
 /// Load one message file (used by the transcript endpoint and repair).
 pub fn load_message(path: &Path) -> Option<Message> {
     let text = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
 }
 
-/// `msg-*.json` files of a session in index order, stopping at the first gap
-/// (the same rule `InstanceStore::open_session` uses).
 fn load_transcript_files(dir: &Path) -> Vec<Message> {
     let mut messages = Vec::new();
     while let Some(m) = load_message(&message_path(dir, messages.len())) {
@@ -266,7 +245,6 @@ fn load_transcript_files(dir: &Path) -> Vec<Message> {
     messages
 }
 
-/// Number of consecutive `msg-*.json` files, without parsing them.
 fn message_file_count(dir: &Path) -> usize {
     let mut count = 0;
     while message_path(dir, count).exists() {
@@ -276,10 +254,6 @@ fn message_file_count(dir: &Path) -> usize {
 }
 
 /// Transcript of one session directory, DB-first with a files fallback.
-///
-/// The mirror is used only when its row count equals the number of message
-/// files. A mirror write that failed leaves a gap, and serving the shorter
-/// DB transcript would silently lose messages; the files then answer.
 pub fn load_transcript_merged(dir: &Path) -> Vec<Message> {
     if let Some(target) = mirror_target(dir) {
         let id = target.session_id;
@@ -353,17 +327,7 @@ pub fn load_live_transcripts(root: &Path) -> Result<LiveTranscripts, String> {
     })
 }
 
-// ---------------------------------------------------------------------------
-// One-shot import
-// ---------------------------------------------------------------------------
-
 /// Import every JSON session under `<root>/instances` into the mirror, once.
-///
-/// Idempotent: returns immediately once the sentinel row exists. Each session
-/// is written in its own transaction (upserts plus removal of rows past the
-/// file transcript), so an interrupted import repeats harmlessly. The
-/// sentinel is set only when every session was written; otherwise the next
-/// start retries. Returns `Ok(true)` when the import is complete.
 pub fn import_sessions_once(root: &Path) -> Result<bool, String> {
     with_conn(&root.join("bebok.db"), |conn| {
         if db::import_done(conn)? {
@@ -390,7 +354,6 @@ pub fn import_sessions_once(root: &Path) -> Result<bool, String> {
     })
 }
 
-/// Every `<root>/instances/<hash>/sessions/<id>` directory, with its hash.
 fn session_dirs(root: &Path) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     let Ok(instances) = std::fs::read_dir(root.join("instances")) else {
@@ -411,8 +374,6 @@ fn session_dirs(root: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// Import one session directory. `Ok(false)` when its metadata is unreadable
-/// (skipped, as `repair` does); `Err` only for database failures.
 fn import_one(conn: &Connection, instance_hash: &str, dir: &Path) -> Result<bool, String> {
     let Some(session) = std::fs::read_to_string(session_meta_path(dir))
         .ok()
@@ -432,15 +393,7 @@ fn import_one(conn: &Connection, instance_hash: &str, dir: &Path) -> Result<bool
     Ok(true)
 }
 
-// ---------------------------------------------------------------------------
-// Repair
-// ---------------------------------------------------------------------------
-
 /// Repair pass: remove stale tmp files and collect valid session metadata.
-///
-/// A crash mid-write leaves `*.tmp-*` files behind (the rename never happens),
-/// so they are safe to delete. `msg-*.json` files are atomic by construction;
-/// unreadable ones are skipped when loading transcripts.
 pub fn repair(root: &Path) -> Vec<Session> {
     let mut sessions = Vec::new();
     let instances = root.join("instances");
@@ -456,13 +409,11 @@ pub fn repair(root: &Path) -> Vec<Session> {
         for entry in session_entries.flatten() {
             let path = entry.path();
             if !path.is_dir() {
-                // Stale tmp file in sessions dir; clean up.
                 if path.extension().map(|e| e == "tmp").unwrap_or(false) {
                     let _ = std::fs::remove_file(&path);
                 }
                 continue;
             }
-            // Remove stale tmp files inside the session dir.
             if let Ok(files) = std::fs::read_dir(&path) {
                 for f in files.flatten() {
                     let fp = f.path();
@@ -478,7 +429,6 @@ pub fn repair(root: &Path) -> Vec<Session> {
                     }
                 }
             }
-            // Load metadata; reject invalid (crash-corrupted) sessions.
             let meta_path = session_meta_path(&path);
             if let Some(session) = std::fs::read_to_string(&meta_path)
                 .ok()
@@ -501,7 +451,6 @@ mod tests {
         std::env::temp_dir().join(format!("bebok-persist-{}", Uuid::new_v4()))
     }
 
-    /// A session directory inside the real layout, plus its session.
     fn new_session(root: &Path, directory: &str) -> (Session, PathBuf) {
         let session = Session::new(directory, "code");
         let dir = session_dir(&instance_dir(root, directory), session.id);
@@ -527,8 +476,6 @@ mod tests {
         m
     }
 
-    /// Write session + messages as plain files, bypassing the mirror (what
-    /// an engine from before the SQLite change left on disk).
     fn write_files_only(root: &Path, directory: &str, messages: &[Message]) -> Session {
         let (session, dir) = new_session(root, directory);
         std::fs::write(
@@ -565,7 +512,6 @@ mod tests {
         assert_eq!(rows[1].role, "assistant");
         assert_eq!(rows[1].text_extract, "hi there");
 
-        // Mirror and files agree message for message.
         let merged = load_transcript_merged(&dir);
         let from_files = load_transcript_files(&dir);
         assert_eq!(merged.len(), 2);
@@ -585,7 +531,6 @@ mod tests {
             .await
             .unwrap();
 
-        // The file is changed behind the mirror's back: the DB row still wins.
         std::fs::write(
             message_path(&dir, 0),
             serde_json::to_vec(&Message::user("tampered")).unwrap(),
@@ -594,7 +539,6 @@ mod tests {
         let merged = load_transcript_merged(&dir);
         assert_eq!(merged[0].text_content(), "hello");
 
-        // A session the mirror never saw is served from its files.
         let files_only = write_files_only(&root, "/p/three", &[Message::user("from disk")]);
         let dir3 = session_dir(&instance_dir(&root, "/p/three"), files_only.id);
         assert!(mirror_session(&root, &files_only.id.to_string()).is_none());
@@ -612,7 +556,6 @@ mod tests {
         persist_message(&dir, 0, &Message::user("first"))
             .await
             .unwrap();
-        // A file-only message 1 the mirror never received (failed write).
         std::fs::write(
             message_path(&dir, 1),
             serde_json::to_vec(&Message::user("second")).unwrap(),
@@ -637,11 +580,9 @@ mod tests {
             assert_eq!(mirror_messages(&root, &id).len(), expected);
         }
 
-        // A second run changes nothing.
         assert!(import_sessions_once(&root).unwrap());
         assert_eq!(mirror_messages(&root, &a.id.to_string()).len(), 2);
 
-        // After the sentinel, files written outside the mirror are not picked up.
         let late = write_files_only(&root, "/p/late", &[Message::user("late")]);
         assert!(import_sessions_once(&root).unwrap());
         assert!(mirror_session(&root, &late.id.to_string()).is_none());
@@ -658,7 +599,6 @@ mod tests {
                 .await
                 .unwrap();
         }
-        // Truncated on disk without the mirror seeing it.
         std::fs::remove_file(message_path(&dir, 1)).unwrap();
         std::fs::remove_file(message_path(&dir, 2)).unwrap();
         let id = session.id.to_string();

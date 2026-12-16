@@ -1,7 +1,3 @@
-//! InstanceStore facade: instance cache + open/list/meta.
-//! Lifecycle (fork/compact/truncate/export/…) lives in `lifecycle.rs`
-//! as a Repository next to `context.rs`.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,12 +19,8 @@ use crate::session::persist::{self, data_root};
 use crate::session::{Part, Session, ToolState};
 use crate::util::normalize_path;
 
-/// Instance key for hub-mode sessions that arrive with an empty directory.
-/// Sessions under this key live in `<data_dir>/global/` (pathguard confines
-/// writes to that sandbox).
 const GLOBAL_INSTANCE_KEY: &str = "__global__";
 
-/// Normalize a directory string, preserving the global key literally.
 fn normalize_directory(directory: &str) -> String {
     if directory == GLOBAL_INSTANCE_KEY {
         GLOBAL_INSTANCE_KEY.to_string()
@@ -43,25 +35,15 @@ pub struct InstanceStore {
     pub(crate) bus: EventBus,
     pub(crate) instances: RwLock<HashMap<String, Arc<Instance>>>,
     pub(crate) sessions: RwLock<HashMap<Uuid, Arc<SessionState>>>,
-    /// Metadata of every known session (startup scan + created).
     pub(crate) meta: RwLock<HashMap<Uuid, Session>>,
-    /// Weak self-reference, set once via `Arc::new_cyclic`. Lets the per-instance
-    /// `task` tool reach the store (child sessions, bus) without an ownership
-    /// cycle (store -> instance -> tools -> task tool -> store).
     pub(crate) self_weak: std::sync::OnceLock<Weak<InstanceStore>>,
 }
 
 impl InstanceStore {
-    /// Create the shared store and run the startup repair pass.
-    ///
-    /// Returns an `Arc` (built with `Arc::new_cyclic`) so the store can give the
-    /// per-instance `task` tool a `Weak<InstanceStore>` back-reference without
-    /// creating an ownership cycle.
     pub fn new() -> Arc<Self> {
         Self::with_data_dir(data_root())
     }
 
-    /// Create the shared store rooted at a custom data directory.
     pub fn with_data_dir(data_dir: PathBuf) -> Arc<Self> {
         Arc::new_cyclic(|weak| {
             let store = Self::build_with(data_dir);
@@ -70,18 +52,12 @@ impl InstanceStore {
         })
     }
 
-    /// Path of the config database (`bebok.db`) belonging to this store's data
-    /// dir. Every config read/write of an instance goes through it, so a store
-    /// built with `with_data_dir` never touches the developer's real config.
     pub fn config_db_path(&self) -> PathBuf {
         self.data_dir.join("bebok.db")
     }
 
-    /// Build the store value (shared constructors wrap it in `Arc`).
     fn build_with(data_dir: PathBuf) -> Self {
         let from_files = persist::repair(&data_dir);
-        // One-shot backfill of the SQLite mirror. Once it is complete the
-        // mirror is the metadata source; files only answer if it cannot be read.
         let imported = match persist::import_sessions_once(&data_dir) {
             Ok(done) => done,
             Err(e) => {
@@ -125,24 +101,10 @@ impl InstanceStore {
         &self.data_dir
     }
 
-    /// TOR B plugin declarations: list `<root>/.bebok/plugins/*.json` for a
-    /// directory (sorted by name; `installed` derived from the slot dir).
-    /// Broken declaration files are skipped, never fatal.
     pub fn list_declared_plugins(&self, root: &Path) -> Vec<crate::plugin_decl::DeclaredPlugin> {
         crate::plugin_decl::list_declared(root)
     }
 
-    /// Install a plugin slot from the central registry. The name must be
-    /// listed in the registry catalogue (fetched + cached) — anything else
-    /// is a `BadRequest` (no arbitrary URLs, only public repos), as is a
-    /// former plugin that is now built in (`bebok-index`). Creates the
-    /// declaration file (`enabled: true`) and publishes `plugin.changed`
-    /// (`installed`). Idempotent: an existing declaration is kept (its
-    /// `enabled` switch is preserved); a missing slot dir is installed.
-    ///
-    /// When the registry entry carries `asset_url`, the installer downloads
-    /// the pre-built archive, verifies `asset_sha256`, and unpacks it
-    /// instead of cloning the git repo.
     pub async fn install_plugin(
         &self,
         instance: &Arc<Instance>,
@@ -180,11 +142,9 @@ impl InstanceStore {
         let slot = crate::plugin_decl::install_dir(root, name);
         if !slot.is_dir() {
             if entry.asset_url.is_some() {
-                // Download + verify + unpack path.
                 self.download_install_slot(&slot, entry, &instance.directory, name)
                     .await?;
             } else {
-                // Fallback: git clone path.
                 Self::clone_plugin_slot(&slot, &entry.url).await?;
             }
             let manifest = crate::plugin_registry::read_manifest(&slot)?;
@@ -219,9 +179,6 @@ impl InstanceStore {
             decl
         };
         crate::git::ensure_plugin_slots_ignored(root)?;
-        // `is_dir` (not `exists`): a stray file at the slot path must not
-        // count as an installed plugin (consistent with `slot_state` and
-        // the update route's 503 check).
         let installed = crate::plugin_decl::install_dir(root, name).is_dir();
         let decl_out = crate::DeclaredPlugin::with_state(root, decl, installed);
         self.bus.publish(crate::event::Event::plugin_changed(
@@ -232,8 +189,6 @@ impl InstanceStore {
         Ok(decl_out)
     }
 
-    /// Download + verify + unpack a plugin from an asset URL into the slot.
-    /// On any error, both staging and slot dirs are cleaned up.
     async fn download_install_slot(
         &self,
         slot: &std::path::Path,
@@ -245,19 +200,16 @@ impl InstanceStore {
         let asset_sha256 = entry.asset_sha256.as_ref().expect("checked by caller");
         let staging = slot.with_extension("staging");
 
-        // Clean up on error (helper closure).
         let cleanup = |staging: &Path, slot: &Path| {
             let _ = std::fs::remove_dir_all(staging);
             let _ = std::fs::remove_dir_all(slot);
         };
 
-        // Ensure staging dir exists and is clean.
         if staging.exists() {
             let _ = std::fs::remove_dir_all(&staging);
         }
         std::fs::create_dir_all(&staging).map_err(CoreError::Io)?;
 
-        // Determine archive kind from URL.
         let kind = crate::plugin_download::kind_from_url(asset_url).ok_or_else(|| {
             cleanup(&staging, slot);
             CoreError::BadRequest(format!(
@@ -265,7 +217,6 @@ impl InstanceStore {
             ))
         })?;
 
-        // Download.
         let archive_name = match kind {
             crate::plugin_download::ArchiveKind::Zip => format!("{name}.zip"),
             crate::plugin_download::ArchiveKind::TarGz => format!("{name}.tar.gz"),
@@ -285,7 +236,6 @@ impl InstanceStore {
             return Err(e);
         }
 
-        // Verify SHA-256.
         self.bus
             .publish(crate::event::Event::plugin_install_progress(
                 directory,
@@ -298,7 +248,6 @@ impl InstanceStore {
             return Err(e);
         }
 
-        // Unpack into staging.
         self.bus
             .publish(crate::event::Event::plugin_install_progress(
                 directory,
@@ -313,7 +262,6 @@ impl InstanceStore {
             return Err(e);
         }
 
-        // Atomic rename staging/name → slot.
         self.bus
             .publish(crate::event::Event::plugin_install_progress(
                 directory,
@@ -329,22 +277,16 @@ impl InstanceStore {
             return Err(CoreError::Io(e));
         }
 
-        // Clean up staging dir (downloaded archive no longer needed).
         let _ = std::fs::remove_dir_all(&staging);
 
         Ok(())
     }
 
-    /// Remove the existing slot and re-install from the registry entry.
-    /// Used by the `POST /plugins/{name}/update` route.
-    /// The route handler rejects a running plugin subprocess (409) and a
-    /// slot with a missing binary (503); here we just re-install.
     pub async fn update_plugin(
         &self,
         instance: &Arc<Instance>,
         name: &str,
     ) -> Result<crate::DeclaredPlugin> {
-        // Validate name.
         if name.trim().is_empty()
             || name.contains(['/', '\\', '.'])
             || name.contains("..")
@@ -358,28 +300,19 @@ impl InstanceStore {
         let slot = crate::plugin_decl::install_dir(root, name);
         let path = crate::plugin_decl::decl_path(root, name);
 
-        // Declaration must exist (404 if not).
         if !path.is_file() {
             return Err(CoreError::BadRequest(format!(
                 "plugin '{name}' is not declared (install it first)"
             )));
         }
 
-        // The 503 `binary_missing` check lives in the route handler
-        // (shared `plugin_decl::slot_state` logic); here we just re-install.
-
-        // Remove the old slot.
         if slot.is_dir() {
             std::fs::remove_dir_all(&slot).map_err(CoreError::Io)?;
         }
 
-        // Re-install from registry.
         self.install_plugin(instance, name).await
     }
 
-    /// Clone a plugin repo into its slot dir and check out the latest tag.
-    /// A failed clone/checkout removes the partial dir and surfaces a
-    /// `BadRequest` (user-facing: bad network or bad repo).
     async fn clone_plugin_slot(slot: &Path, url: &str) -> Result<()> {
         let parent = slot
             .parent()
@@ -389,7 +322,6 @@ impl InstanceStore {
             let _ = std::fs::remove_dir_all(slot);
         }
         let slot_str = slot.to_string_lossy().to_string();
-        // Shallow clone of the default branch, then pin the latest tag.
         let clone = crate::git::run(parent, &["clone", "--depth", "1", url, &slot_str])
             .await
             .filter(|o| o.success)
@@ -415,10 +347,6 @@ impl InstanceStore {
         Ok(())
     }
 
-    /// TOR B: flip the `enabled` switch of a declared plugin
-    /// (read-modify-write of `<root>/.bebok/plugins/<name>.json`) and publish
-    /// `plugin.changed` (`enabled` / `disabled`). Errors with
-    /// `BadRequest` when the declaration does not exist.
     pub fn set_plugin_enabled(
         &self,
         instance: &Arc<Instance>,
@@ -434,14 +362,7 @@ impl InstanceStore {
         Ok(out)
     }
 
-    /// Get or lazily create the instance for a directory.
-    ///
-    /// An empty or whitespace-only `directory` resolves to the *global*
-    /// instance: `directory = "__global__"`, `root = data_dir/global/`.
-    /// This lets hub-mode sessions (`--global`) run with full tools in a
-    /// sandbox isolated from any project on disk.
     pub async fn get_or_create_instance(&self, directory: &str) -> Result<Arc<Instance>> {
-        // Hub global instance: empty directory → sandboxed root.
         let (normalized, root) = if directory.trim().is_empty() {
             let root = self.data_dir.join("global");
             (GLOBAL_INSTANCE_KEY.to_string(), root)
@@ -454,7 +375,6 @@ impl InstanceStore {
             return Ok(inst.clone());
         }
 
-        // Ensure the project directory exists (tools write relative to root).
         if !root.exists() {
             tokio::fs::create_dir_all(&root)
                 .await
@@ -472,7 +392,6 @@ impl InstanceStore {
         let tools = Arc::new(ToolRegistry::new(builtin_tools()));
         let permission = Arc::new(PermissionEngine::load_at(&db, &root));
         if normalized == GLOBAL_INSTANCE_KEY {
-            // Hub mode: YOLO is never allowed, mutating tools always Ask.
             permission.set_global_mode();
         }
         permission.set_yolo(config.read().unwrap().yolo);
@@ -498,7 +417,6 @@ impl InstanceStore {
             symbols: Arc::new(crate::agent::symbol_index::SymbolIndex::new()),
         });
 
-        // Insert under the write lock (double-check to avoid a race).
         {
             let mut instances = self.instances.write().await;
             if let Some(inst) = instances.get(&normalized) {
@@ -507,9 +425,6 @@ impl InstanceStore {
             instances.insert(normalized.clone(), instance.clone());
         }
 
-        // Announce the new instance on the `instance.created` hook.
-        // Never fails instance creation: plugin errors are logged and
-        // skipped inside `run_hook`.
         {
             let mut payload = crate::plugin::InstanceCreatedHook {
                 directory: normalized.clone(),
@@ -519,30 +434,16 @@ impl InstanceStore {
                 .await;
         }
 
-        // Register the sub-agent `task` tool. It needs the store back-reference
-        // (set once via `Arc::new_cyclic`); a plain (non-shared) store skips it.
         if let Some(weak) = self.self_weak.get() {
             register_delegation_tools(&instance, weak);
-            // Blocking multiple-choice question to the human (main thread
-            // only; withheld from sub-agents in `request.rs`).
             instance
                 .tools
                 .register_tool(Arc::new(crate::agent::AskUserTool::new(weak.clone())));
-            // Session-sharing collaboration tools (file locks, negotiation,
-            // chat). Always registered; `request.rs` advertises them only
-            // while the session has a guest.
             for tool in crate::share::collab::ShareTool::all(weak.clone()) {
                 instance.tools.register_tool(tool);
             }
-            // Built-in code-index tools: gated on code_index.enabled (and the
-            // BEBOK_NO_INDEX kill-switch).
             sync_code_index_tools(&instance, &instance.config_snapshot());
-            // Xdebug debugger: hand the section to the manager and register
-            // the `xdebug_*` tools while `xdebug.enabled`.
             sync_xdebug(&instance, &instance.config_snapshot());
-            // In-process code-graph tools: gated on code_graph.enabled and on
-            // `tool_config` (an explicitly disabled dynamic tool is never
-            // registered at all).
             let tool_cfg =
                 crate::tool_config::ToolConfigMap::parse(&instance.config_snapshot().tool_config);
             if instance.config_snapshot().code_graph.enabled {
@@ -562,7 +463,6 @@ impl InstanceStore {
                         .register_tool(Arc::new(crate::agent::CodeGraphImpact));
                 }
             }
-            // AST-aware structural search (opt-in per project).
             if instance.config_snapshot().ast_search.enabled && tool_cfg.is_enabled("code_ast") {
                 instance
                     .tools
@@ -570,17 +470,11 @@ impl InstanceStore {
                         instance.db.clone(),
                     )));
             }
-            // Remote-server access (on by default; off hides the built-in so
-            // neither the tool nor its schema reaches a request). The full
-            // `tool_config` state is re-derived after MCP tools are registered
-            // (`apply_tool_config`), which also re-applies `ssh.enabled`.
             instance
                 .tools
                 .set_builtin_enabled("ssh", instance.config_snapshot().ssh.enabled);
         }
 
-        // Async side effects: connect enabled MCP servers and register their
-        // tools, then start the agent hot-reload watcher.
         let specs = McpServerSpec::parse_all(&instance.config_snapshot().mcp);
         let runtimes = Runtimes::from_config(&instance.config_snapshot().runtimes);
         let mcp_tools = instance.mcp.sync(&specs, &runtimes).await;
@@ -588,17 +482,10 @@ impl InstanceStore {
         apply_tool_config(&instance);
 
         let _ = spawn_agent_watcher(root.clone(), instance.agents.clone(), self.bus.clone());
-        // NOTE: the watcher JoinHandle is intentionally detached (engine
-        // "hot reload" semantics: one watcher per instance for the process
-        // lifetime). In tests set `BEBOK_NO_WATCH=1` to skip spawning it —
-        // otherwise every test instance leaks a task + inotify FD and the
-        // runtime never goes idle.
 
         Ok(instance)
     }
 
-    /// Reload every open instance (e.g. after a `global` scope change, which
-    /// every project inherits). Failures are logged, never fatal.
     pub async fn reload_all_instances(&self) {
         let directories: Vec<String> = self
             .instances
@@ -614,8 +501,6 @@ impl InstanceStore {
         }
     }
 
-    /// Reload the resolved config for a directory after `PUT /config` (or an
-    /// external edit), recompile the permission engine, and re-sync MCP servers.
     pub async fn reload_instance(&self, directory: &str) -> Result<Arc<Instance>> {
         let instance = self.get_or_create_instance(directory).await?;
 
@@ -625,8 +510,6 @@ impl InstanceStore {
         });
         let collab_was_on = instance.collab_enabled();
         *instance.config.write().unwrap() = config.clone();
-        // Session sharing cz. 2 switched off: free every lock of the project
-        // and abort open negotiations, so nothing is left blocking.
         if collab_was_on && !crate::share::collab::enabled(&config.share) {
             let dir = &instance.directory;
             let (locks, talks) = crate::share::collab::shutdown(&self.bus(), dir);
@@ -634,8 +517,6 @@ impl InstanceStore {
                 "share: collaboration off for {dir}: released {locks} lock(s), aborted {talks} negotiation(s)"
             );
         }
-        // Long-lived CLIs were started with the old config: retire them (a
-        // running turn finishes first) so the next turn starts from the new one.
         bebok_cli_agents::session_pool::global()
             .close_root(&instance.root)
             .await;
@@ -646,8 +527,6 @@ impl InstanceStore {
             .set_browser_auto(config.frontend_verify().auto_allows_browser());
         configure_browser(&instance.root, &config);
 
-        // AST search tool: register/unregister based on config toggle (and on
-        // `tool_config`, which may explicitly disable it).
         let tool_cfg = crate::tool_config::ToolConfigMap::parse(&config.tool_config);
         if config.ast_search.enabled && tool_cfg.is_enabled("code_ast") {
             instance
@@ -659,19 +538,14 @@ impl InstanceStore {
             instance.tools.unregister_tool("code_ast");
         }
 
-        // SSH tool: on by default, hidden from requests when disabled.
-        // (`apply_tool_config` below re-derives the full disabled state.)
         instance
             .tools
             .set_builtin_enabled("ssh", config.ssh.enabled);
 
-        // Code index tools: register/unregister based on config toggle.
         sync_code_index_tools(&instance, &config);
 
-        // Xdebug: re-apply the section (restarts / stops the listener).
         sync_xdebug(&instance, &config);
 
-        // Code graph tools: register/unregister based on config toggle.
         if config.code_graph.enabled {
             if tool_cfg.is_enabled("code_graph_depends") {
                 instance
@@ -704,14 +578,8 @@ impl InstanceStore {
         let runtimes = Runtimes::from_config(&config.runtimes);
         let mcp_tools = instance.mcp.sync(&specs, &runtimes).await;
         instance.tools.set_mcp_tools(mcp_tools);
-        // Per-tool enable/disable + custom descriptions (global + project,
-        // project wins per tool). Re-derived from scratch so a tool removed
-        // from the map becomes visible again.
         apply_tool_config(&instance);
 
-        // A CLI profile embeds config-derived settings (permissions, prompt,
-        // MCP list), so a config change must invalidate its cached hash and
-        // force a regeneration on the next CLI turn.
         bebok_cli_agents::invalidate_profile_cache();
 
         self.bus.publish(crate::event::Event::new(
@@ -723,7 +591,6 @@ impl InstanceStore {
         Ok(instance)
     }
 
-    /// Create a new session for a directory.
     pub async fn create_session(
         &self,
         directory: &str,
@@ -738,13 +605,6 @@ impl InstanceStore {
         self.spawn_session(&instance, session).await
     }
 
-    /// Create a session bound to a fresh git worktree of `root` (WP-GIT /
-    /// F6-15): runs `git worktree add <root>/.bebok/worktrees/<branch>
-    /// [<base>]`, then creates the session with the worktree path as its
-    /// directory like any other session. Returns the session and the
-    /// worktree path (unnormalised; `session.directory()` is the normalised
-    /// form). Session-creation internals are untouched - only the directory
-    /// string differs.
     pub async fn create_worktree_session(
         &self,
         root: &str,
@@ -762,7 +622,6 @@ impl InstanceStore {
         Ok((session, path))
     }
 
-    /// Resolve the most recent session for a directory (for `continueLast`).
     pub async fn continue_last_session(
         &self,
         directory: &str,
@@ -774,7 +633,6 @@ impl InstanceStore {
         Ok(Some(self.open_session(last.id).await?))
     }
 
-    /// Look up a session, loading its transcript from disk on first access.
     pub async fn open_session(&self, id: Uuid) -> Result<Arc<SessionState>> {
         if let Some(state) = self.sessions.read().await.get(&id) {
             return Ok(state.clone());
@@ -797,7 +655,6 @@ impl InstanceStore {
                 .with_live_config(instance.config.clone()),
         );
 
-        // Load the transcript (msg-000000.json, msg-000001.json, ...).
         let mut messages = Vec::new();
         loop {
             let path = persist::message_path(state.disk_dir(), messages.len());
@@ -806,11 +663,6 @@ impl InstanceStore {
                 None => break,
             }
         }
-        // Repair interrupted tool calls left behind by a crash or engine
-        // restart. Tool parts stuck in `Running` or `Pending` are dead —
-        // no active turn will resume them — so transition them to `Error`
-        // to unblock future prompts (without this the model sees an
-        // orphaned tool call and returns 400 Missing tool response).
         let mut repaired = false;
         for msg in &mut messages {
             if msg.role != crate::session::Role::Assistant {
@@ -835,7 +687,6 @@ impl InstanceStore {
             }
         }
 
-        // Persist repaired messages so the fix survives future opens.
         if repaired {
             for (i, msg) in messages.iter().enumerate() {
                 if let Err(e) = persist::persist_message(state.disk_dir(), i, msg).await {
@@ -852,11 +703,6 @@ impl InstanceStore {
         Ok(state)
     }
 
-    /// Create an isolated child session for a delegated sub-agent.
-    ///
-    /// The child is registered like any other session (it shows up in the GUI
-    /// and its permission prompts can be answered) and tagged `parent` so the
-    /// lineage is visible. Used by the `task` tool.
     pub async fn create_subagent_session(
         &self,
         parent: &SessionState,
@@ -875,12 +721,6 @@ impl InstanceStore {
         self.spawn_session(&instance, session).await
     }
 
-    /// List session metadata for a directory. The startup scan supplies closed
-    /// sessions; open sessions contribute their current title, usage and time.
-    ///
-    /// Sessions running in one of the directory's git worktrees
-    /// (`<directory>/.bebok/worktrees/<branch>`, WP-GIT) are listed with the
-    /// project they belong to, so they show up in its sidebar and Start list.
     pub async fn list_sessions(&self, directory: &str) -> Vec<Session> {
         let normalized = normalize_directory(directory);
         let root = Path::new(&normalized);
@@ -895,10 +735,6 @@ impl InstanceStore {
             })
             .cloned()
             .collect();
-        // The startup/creation index is not rewritten after every turn. Take
-        // live snapshots without holding the map lock across an await, or the
-        // sidebar would keep showing the original title and zero usage until
-        // the engine restarts.
         let live = {
             let states = self.sessions.read().await;
             sessions
@@ -915,7 +751,6 @@ impl InstanceStore {
         sessions
     }
 
-    /// Fetch metadata for one session.
     pub async fn session_meta(&self, id: Uuid) -> Result<Session> {
         if let Some(state) = self.sessions.read().await.get(&id) {
             return Ok(state.meta_snapshot().await);
@@ -928,10 +763,6 @@ impl InstanceStore {
             .ok_or_else(|| CoreError::SessionNotFound(id.to_string()))
     }
 
-    /// F9-6: every session spawned (directly or transitively) by `id`, in
-    /// creation order, breadth-first: `task`/`fleet` children first, then
-    /// their children. Walks persisted `parent` links, so finished children
-    /// are included. Bounded (depth 16) against corrupt cycles.
     pub async fn descendant_sessions(&self, id: Uuid) -> Vec<crate::session::Session> {
         let Ok(root) = self.session_meta(id).await else {
             return Vec::new();
@@ -961,8 +792,6 @@ impl InstanceStore {
         out
     }
 
-    /// Return unresolved permission requests for all live sessions in a directory,
-    /// including delegated child sessions whose asks appear in the parent UI.
     pub async fn pending_permissions(&self, directory: &str) -> Vec<serde_json::Value> {
         let normalized = normalize_directory(directory);
         let sessions: Vec<Arc<SessionState>> = self
@@ -984,11 +813,6 @@ impl InstanceStore {
         asks
     }
 
-    /// F9-5: after an "always allow" answer wrote `rule`, answer every other
-    /// pending ask in the directory that the new rule now covers (a sibling
-    /// sub-agent waiting on the same tool must not prompt again). Returns the
-    /// number of asks resolved. `except` is the request that was answered by
-    /// hand and is skipped.
     pub async fn resolve_pending_matching(
         &self,
         directory: &str,
@@ -1044,8 +868,6 @@ impl Default for InstanceStore {
     }
 }
 
-/// WP-BROWSER2 (F7-6): hand the instance's `browser` config section to the
-/// browser driver (display mode + window position; applied at the next launch).
 fn configure_browser(root: &Path, cfg: &config::ResolvedConfig) {
     bebok_tools::browser::configure(
         root,
@@ -1053,8 +875,6 @@ fn configure_browser(root: &Path, cfg: &config::ResolvedConfig) {
     );
 }
 
-/// Apply the `xdebug` section to the debugger manager and (un)register the
-/// `xdebug_*` agent tools with it.
 fn sync_xdebug(instance: &Instance, config: &crate::config::ResolvedConfig) {
     let cfg = crate::xdebug::XdebugConfig::resolve(&instance.root, &config.xdebug);
     let enabled = cfg.enabled;
@@ -1070,10 +890,6 @@ fn sync_xdebug(instance: &Instance, config: &crate::config::ResolvedConfig) {
     }
 }
 
-/// Register the built-in code-index tools while `code_index.enabled` (and no
-/// `BEBOK_NO_INDEX=1`); otherwise unregister them and stop the project's
-/// index backend. Per-tool `tool_config` switches are applied afterwards by
-/// [`apply_tool_config`].
 fn sync_code_index_tools(instance: &Instance, config: &crate::config::ResolvedConfig) {
     let settings = crate::code_index::IndexSettings::from_config(config);
     if settings.enabled {
@@ -1091,14 +907,6 @@ fn sync_code_index_tools(instance: &Instance, config: &crate::config::ResolvedCo
 }
 
 /// Re-derive the registry's per-tool state from the resolved config:
-/// disabled set (from `ssh.enabled` plus `tool_config.<name>.enabled`) and
-/// description overrides (`tool_config.<name>.description`).
-///
-/// Rebuilt from scratch every time so a tool removed from `tool_config`
-/// becomes visible again. A disabled tool is hidden from every registry
-/// lookup, so its schema never reaches a model request; a description
-/// override is applied by wrapping the tool (execution/parameters unchanged).
-/// Names of the delegation tools [`register_delegation_tools`] installs.
 pub const DELEGATION_TOOL_NAMES: &[&str] = &[
     "task",
     "fleet",
@@ -1108,23 +916,17 @@ pub const DELEGATION_TOOL_NAMES: &[&str] = &[
     "task_report",
 ];
 
-/// Register the sub-agent `task` tool, the orchestrator-only `fleet` tool and
-/// the supervision tools. They need the store back-reference, so a plain
-/// (non-shared) store never has them.
 fn register_delegation_tools(instance: &Instance, weak: &Weak<InstanceStore>) {
     instance
         .tools
         .register_tool(Arc::new(crate::agent::task_tool::TaskTool::new(
             weak.clone(),
         )));
-    // Orchestrator-only parallel `fleet` tool (withheld from other agents in
-    // `request.rs`; same back-reference reasoning).
     instance
         .tools
         .register_tool(Arc::new(crate::agent::fleet_tool::FleetTool::new(
             weak.clone(),
         )));
-    // WP-DELEGATION: supervision tools for background children.
     instance
         .tools
         .register_tool(Arc::new(crate::agent::TaskStatusTool::new(weak.clone())));
@@ -1134,19 +936,12 @@ fn register_delegation_tools(instance: &Instance, weak: &Weak<InstanceStore>) {
     instance
         .tools
         .register_tool(Arc::new(crate::agent::TaskCancelTool::new(weak.clone())));
-    // Read-out of a child's work (work log + changed files + last output) —
-    // the follow-up to `task_cancel` for aborted children.
     instance
         .tools
         .register_tool(Arc::new(crate::agent::TaskReportTool::new(weak.clone())));
 }
 
 impl InstanceStore {
-    /// Fleet revive: re-install the delegation tools of `instance` when any of
-    /// them went missing from the registry (a tool switched off on purpose
-    /// through `tool_config` stays off). Returns whether anything was
-    /// re-registered; `false` too for a plain store without the shared
-    /// back-reference, which can never carry them.
     pub fn ensure_delegation_tools(&self, instance: &Instance) -> bool {
         let Some(weak) = self.self_weak.get() else {
             return false;
@@ -1160,8 +955,6 @@ impl InstanceStore {
         missing
     }
 
-    /// Whether this store can run delegation tools at all (built with the
-    /// shared back-reference).
     pub fn supports_delegation(&self) -> bool {
         self.self_weak.get().is_some()
     }
@@ -1172,7 +965,6 @@ fn apply_tool_config(instance: &Instance) {
     let tools = &instance.tools;
     tools.clear_disabled();
     tools.clear_description_overrides();
-    // `ssh.enabled` is the original dedicated toggle; keep it working.
     tools.set_builtin_enabled("ssh", cfg.ssh.enabled);
     let map = crate::tool_config::ToolConfigMap::parse(&cfg.tool_config);
     if map.is_empty() {
@@ -1184,14 +976,6 @@ fn apply_tool_config(instance: &Instance) {
     }
 }
 
-/// WP-BROWSER2 (F7-6): every streamed browser frame becomes a `browser.frame`
-/// event on the bus (`properties` = the frame: url, title, media_type, data,
-/// width, height, seq, headed). The client's viewer window renders them; the
-/// chat view ignores the type.
-/// Persistent SSH sessions (`ssh` tool): a password prompt raised while a
-/// tool call is blocked becomes an `ssh.prompt` event; the client answers it
-/// with `POST /ssh/prompt/{requestID}` and the secret goes straight to the
-/// `ssh` process, never into the transcript.
 fn install_ssh_prompt_sink(bus: EventBus) {
     bebok_tools::SshRegistry::global().set_prompt_sink(Arc::new(
         move |prompt: bebok_tools::SshPrompt| {
@@ -1248,9 +1032,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(base);
     }
 
-    /// WP-GIT / F6-15: a worktree session is a real `git worktree` on disk,
-    /// its directory is the worktree path, and it is listed under the project
-    /// root it belongs to. Deleting the session leaves the worktree alone.
     #[tokio::test]
     async fn worktree_session_creates_a_git_worktree_and_lists_under_the_root() {
         if !crate::git::git_available().await {
@@ -1287,8 +1068,6 @@ mod tests {
             path.join(".git").exists(),
             "a real worktree has a .git link file"
         );
-        // CI's Windows TEMP may use an 8.3 path (RUNNER~1) while the store
-        // canonicalizes the root (runneradmin): compare canonical forms.
         assert_eq!(
             std::fs::canonicalize(&path).unwrap(),
             std::fs::canonicalize(
@@ -1302,14 +1081,11 @@ mod tests {
         let info = crate::git::worktree_info(std::path::Path::new(session.directory())).unwrap();
         assert_eq!(info.branch, "bebok/session-abc");
 
-        // Listed under the project root (and under its own directory).
         let listed = store.list_sessions(project.to_str().unwrap()).await;
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, session.id());
         assert_eq!(store.list_sessions(session.directory()).await.len(), 1);
 
-        // A second, plain session in the root is listed too; the worktree
-        // session is not listed under an unrelated directory.
         store
             .create_session(project.to_str().unwrap(), "code", None)
             .await
@@ -1327,7 +1103,6 @@ mod tests {
                 .is_empty()
         );
 
-        // Deleting the session never removes the worktree by itself.
         let meta = store.delete_session(session.id()).await.unwrap();
         assert_eq!(meta.directory, session.directory());
         assert!(
@@ -1390,11 +1165,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// F9-5 integration: the parent answers "always allow this tool" for a
-    /// `write_file` ask -> the project rule is `write_file(*)`, the shared
-    /// permission engine auto-allows the child's *next* write to a different
-    /// path, and a sibling child's ask already pending for the same tool is
-    /// settled without another prompt.
     #[tokio::test]
     async fn always_allow_on_parent_auto_allows_child_requests() {
         use crate::permission::Verdict;
@@ -1414,12 +1184,8 @@ mod tests {
             .unwrap();
         let instance = store.get_or_create_instance(dir).await.unwrap();
         let engine = instance.permission.clone();
-        // Hermetic: the instance loads the real global config, which may set
-        // `yolo` (auto-allow everything) on a dev machine. Force it off so
-        // the default `Ask` for mutating tools is what we exercise here.
         engine.set_yolo(false);
 
-        // Child A asks for one path: default `Ask`, suggested rule is the TOOL.
         let first = engine.evaluate(
             None,
             "write_file",
@@ -1430,7 +1196,6 @@ mod tests {
         assert_eq!(first.pattern, "write_file(apps/api/src/orders.ts)");
         assert_eq!(first.suggested_rule, "write_file(*)");
 
-        // Child B is already waiting on its own write_file ask.
         let (sender_b, receiver_b) = tokio::sync::oneshot::channel();
         child_b
             .register_permission_request(
@@ -1444,7 +1209,6 @@ mod tests {
                 }),
             )
             .await;
-        // ...and so is a bash ask that the write_file rule must NOT cover.
         let (sender_c, mut receiver_c) = tokio::sync::oneshot::channel();
         child_b
             .register_permission_request(
@@ -1459,10 +1223,7 @@ mod tests {
             )
             .await;
 
-        // The user clicks "Always allow this tool" on child A's ask (what the
-        // gate does with the answer) ...
         engine.always_allow(&first.suggested_rule).unwrap();
-        // ... and the route settles the siblings the new rule covers.
         let settled = store
             .resolve_pending_matching(dir, &first.suggested_rule, "ask-a")
             .await;
@@ -1471,8 +1232,6 @@ mod tests {
         assert!(answer.allow && !answer.always);
         assert!(receiver_c.try_recv().is_err(), "bash ask stays pending");
 
-        // Every later write_file in ANY session of the directory is allowed
-        // (child A's next path, the parent's own edit) without a prompt.
         for (session, path) in [
             (&child_a, "apps/api/src/orders.spec.ts"),
             (&parent, "README.md"),
@@ -1487,7 +1246,6 @@ mod tests {
             assert_eq!(eval.verdict, Verdict::Allow, "{path}");
             assert_eq!(eval.pattern, "write_file(*)");
         }
-        // The rule is persisted at project level, not per path.
         let rules = crate::permission::store::read_rules_at(
             &store.config_db_path(),
             &crate::config::store::project_scope(&project),
@@ -1501,8 +1259,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Hub global instance: empty directory → `__global__` key, root at
-    /// `data_dir/global/`, full tools available.
     #[tokio::test]
     async fn empty_directory_resolves_to_global_instance() {
         let base = std::env::temp_dir().join(format!("bebok-global-{}", uuid::Uuid::new_v4()));
@@ -1524,26 +1280,21 @@ mod tests {
             "data_dir/global/ must be created on first access"
         );
 
-        // A session can be created and opened under the global instance.
         let session = store.create_session("", "code", None).await.unwrap();
         assert_eq!(session.directory(), "__global__");
         let listed = store.list_sessions("__global__").await;
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, session.id());
 
-        // A second call with empty directory returns the cached instance.
         let again = store.get_or_create_instance("").await.unwrap();
         assert!(std::sync::Arc::ptr_eq(&instance, &again));
 
-        // Whitespace-only is also treated as empty (global).
         let ws = store.get_or_create_instance("   ").await.unwrap();
         assert!(std::sync::Arc::ptr_eq(&instance, &ws));
 
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// The global sandbox rejects path escapes: `../x` does not leave
-    /// `data_dir/global/`.
     #[tokio::test]
     async fn global_instance_rejects_path_escape() {
         let base =
@@ -1552,7 +1303,6 @@ mod tests {
         let store = InstanceStore::with_data_dir(data.clone());
         let instance = store.get_or_create_instance("").await.unwrap();
 
-        // pathguard: `../x` resolves outside data_dir/global/ → rejected.
         let result = bebok_tools::resolve_in_root(&instance.root, "../x");
         assert!(result.is_err(), "../x must be rejected in global sandbox");
         assert!(
@@ -1560,7 +1310,6 @@ mod tests {
             "error must mention escape"
         );
 
-        // A file inside the sandbox is accepted (directory must exist).
         tokio::fs::create_dir_all(instance.root.join("sub"))
             .await
             .unwrap();
@@ -1572,9 +1321,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// `ssh` tool gating follows `ssh.enabled`: on by default, dropped from
-    /// the registry (and therefore from every request) when a project or the
-    /// global config disables it.
     #[tokio::test]
     async fn ssh_tool_follows_the_config_toggle() {
         let base = std::env::temp_dir().join(format!("bebok-ssh-gate-{}", uuid::Uuid::new_v4()));
@@ -1585,7 +1331,6 @@ mod tests {
             inst.tools.names().iter().any(|n| n == "ssh")
         };
 
-        // Default config: ssh tool present.
         let instance = store
             .get_or_create_instance(project.to_str().unwrap())
             .await
@@ -1595,7 +1340,6 @@ mod tests {
             "ssh tool missing from the default config"
         );
 
-        // Disable in the project config and reload.
         crate::config::store::write_delta_at(
             &store.config_db_path(),
             &crate::config::store::project_scope(&project),
@@ -1609,7 +1353,6 @@ mod tests {
             .unwrap();
         assert!(!has_ssh(&reloaded), "ssh tool registered while disabled");
 
-        // A bare bool disables it too, and re-enabling brings it back.
         crate::config::store::write_delta_at(
             &store.config_db_path(),
             &crate::config::store::project_scope(&project),
@@ -1638,9 +1381,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// `code_graph` tool gating follows `code_graph.enabled`: disabled by
-    /// default (no tools), and `reload_instance` registers them after the
-    /// project config enables the feature (same pattern as `code_ast`).
     #[tokio::test]
     async fn code_graph_tools_follow_the_config_toggle() {
         let base = std::env::temp_dir().join(format!("bebok-cg-gate-{}", uuid::Uuid::new_v4()));
@@ -1650,7 +1390,6 @@ mod tests {
 
         let names = |inst: &std::sync::Arc<crate::store::instance::Instance>| inst.tools.names();
 
-        // Default config: code_graph disabled -> no graph tools.
         let instance = store
             .get_or_create_instance(project.to_str().unwrap())
             .await
@@ -1667,7 +1406,6 @@ mod tests {
             );
         }
 
-        // Enable in the project config and reload.
         crate::config::store::write_delta_at(
             &store.config_db_path(),
             &crate::config::store::project_scope(&project),
@@ -1691,7 +1429,6 @@ mod tests {
             );
         }
 
-        // Disable again -> tools are unregistered.
         crate::config::store::write_delta_at(
             &store.config_db_path(),
             &crate::config::store::project_scope(&project),
@@ -1725,7 +1462,6 @@ mod tests {
         std::fs::create_dir_all(&project).unwrap();
         let data = base.join("data");
         let (id, meta_file) = {
-            // First start: the (empty) import runs and records its sentinel.
             let store = InstanceStore::with_data_dir(data.clone());
             let s = store
                 .create_session(project.to_str().unwrap(), "code", None)
@@ -1737,7 +1473,6 @@ mod tests {
                 crate::session::persist::session_meta_path(s.disk_dir()),
             )
         };
-        // Damage the metadata file: the mirror must still seed the session.
         std::fs::write(&meta_file, b"{broken").unwrap();
 
         let store = InstanceStore::with_data_dir(data);

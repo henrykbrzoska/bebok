@@ -1,37 +1,18 @@
-//! `bebok-jev` permission auto-decider bridge.
-//!
-//! When the permission gate says "Ask", the gate calls
-//! [`query_jev_plugin`] before showing the user popup. This lazily
-//! registers the `bebok-jev` dynamic plugin from its on-disk declaration +
-//! slot dir and
-//! invokes its `decide` action with the [`PermissionAskHook`] JSON.
-//!
-//! Contract: the plugin answers `{"decision": "allow"|"deny"}` when
-//! confident, `{"decision": null}` (or any error / timeout / missing
-//! binary) when uncertain — every failure mode falls through to the user
-//! popup, never blocks.
-
 use crate::plugin::PermissionAskHook;
 
 /// Plugin id (also the slot dir name).
 pub const JEV_PLUGIN_NAME: &str = "bebok-jev";
 
 /// Ask the `bebok-jev` plugin for an override decision.
-/// Returns `Some("allow"|"deny")` on a confident answer, `None` when the
-/// popup should be shown (disabled / undeclared / slot missing / uncertain
-/// / error / timeout).
 pub async fn query_jev_plugin(
     state: &crate::store::SessionState,
     ask: &PermissionAskHook,
 ) -> Option<String> {
     use std::path::Path;
     let root = Path::new(state.directory());
-    // Fail closed like the rest of the stack: a broken declaration counts
-    // as disabled.
     if crate::plugin_decl::is_disabled(root, JEV_PLUGIN_NAME) {
         return None;
     }
-    // No declaration at all → nothing to register from.
     if !crate::plugin_decl::decl_path(root, JEV_PLUGIN_NAME).is_file() {
         return None;
     }

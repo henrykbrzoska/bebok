@@ -1,15 +1,3 @@
-//! Sub-agent model resolution: which model a delegated child runs on.
-//!
-//! Precedence: `"heavy"` means the parent's own model; otherwise
-//! `models.<child-agent>` when set wins over any per-call request; otherwise
-//! the per-call model (`task` `model` / fleet `member.model`) when set;
-//! otherwise the parent's effective model.
-//!
-//! Invariant: the returned model is always one listed in the resolved config
-//! (`providers[].models`). A `requested` model not present in config is
-//! ignored as if not requested — so the orchestrator can never inject a
-//! model that isn't configured. If `xiaomi` is in config, it is allowed.
-
 use crate::config::ResolvedConfig;
 
 /// The `task` `model` argument value that means "use the parent's model".
@@ -17,7 +5,6 @@ pub const HEAVY: &str = "heavy";
 
 /// The model a sub-agent gets. `cfg` is the full resolved config — it is
 /// used to check `is_model_available` so only models present in
-/// `providers[].models` are ever returned.
 pub fn resolve_subagent_model(
     cfg: &ResolvedConfig,
     parent_model: &str,
@@ -38,9 +25,6 @@ pub fn resolve_subagent_model(
     };
     let fallback = || {
         if fleet_enabled {
-            // Sub-agents must come from the fleet roster. Prefer a member
-            // whose agent matches the child (an `ask` task must not inherit
-            // a `code` member's model); otherwise take the first usable one.
             let by_agent = cfg
                 .fleet_members()
                 .iter()
@@ -57,14 +41,12 @@ pub fn resolve_subagent_model(
                     return fm;
                 }
             }
-            // No usable fleet model — fall back to global but warn.
             tracing::warn!(
                 "resolve_subagent_model: fleet enabled but no usable fleet model; falling back to '{}'",
                 cfg.model
             );
             return cfg.model.clone();
         }
-        // Fleet disabled: prefer parent when available, otherwise global.
         if is_available(parent_model) {
             parent_model.trim().to_string()
         } else if !parent_model.trim().is_empty() {
@@ -148,14 +130,6 @@ pub fn resolve_subagent_model(
 
 /// Models a `child_agent` sub-agent may run on, in preference order, so
 /// sibling children can be spread over different models instead of all
-/// landing on `chosen` (the [`resolve_subagent_model`] result).
-///
-/// Order: `chosen`, the per-call `requested` model (when usable), then — with
-/// the fleet on — roster members of the same agent, then the rest of the
-/// roster; with the fleet off, `models.<child_agent>`, the other configured
-/// `models.*` values and the global model. Only available (and, with the
-/// fleet on, rostered) models are listed; duplicates are dropped.
-/// `"heavy"` pins the parent's model: only `chosen` is returned.
 pub fn subagent_model_candidates(
     cfg: &ResolvedConfig,
     chosen: &str,
@@ -168,9 +142,6 @@ pub fn subagent_model_candidates(
         return vec![chosen.to_string()];
     }
     let fleet_enabled = cfg.is_fleet_enabled() && !cfg.fleet_members().is_empty();
-    // With the fleet on, roster membership is the usability gate: the roster
-    // is an explicit user choice and `providers[].models` lists go stale, so
-    // a rostered model qualifies even when missing from the provider list.
     let usable = |m: &str| {
         if fleet_enabled {
             cfg.is_model_in_fleet(m)
@@ -259,17 +230,14 @@ mod tests {
             "ask" => "x/cp".to_string(),
             _ => String::new(),
         };
-        // `models.<child>` wins over the parent model.
         assert_eq!(
             resolve_subagent_model(&cfg, "x/parent", "ask", inherit, None),
             "x/cp"
         );
-        // Empty `models.<child>` falls back to the parent model.
         assert_eq!(
             resolve_subagent_model(&cfg, "x/parent", "code", |_| String::new(), None),
             "x/parent"
         );
-        // `heavy` -> the parent's model.
         assert_eq!(
             resolve_subagent_model(
                 &cfg,
@@ -280,7 +248,6 @@ mod tests {
             ),
             "anthropic/claude-opus-5"
         );
-        // Explicit per-call request wins only when models.<agent> is empty and available.
         assert_eq!(
             resolve_subagent_model(
                 &cfg,
@@ -291,12 +258,10 @@ mod tests {
             ),
             "openai/o3"
         );
-        // When models.<agent> is set and available, it wins over the per-call request.
         assert_eq!(
             resolve_subagent_model(&cfg, "x/parent", "ask", inherit, Some("openai/o3")),
             "x/cp"
         );
-        // Empty/blank requests are ignored.
         assert_eq!(
             resolve_subagent_model(&cfg, "x/parent", "ask", inherit, Some("  ")),
             "x/cp"
@@ -305,13 +270,11 @@ mod tests {
 
     #[test]
     fn unavailable_model_is_ignored() {
-        // Only openai/o3 is available; xiaomi not in config.
         let cfg = test_cfg(
             providers_with(&[("openai", &["o3"]), ("x", &["parent"])]),
             serde_json::json!({}),
             "x/parent",
         );
-        // Requested model not in config -> fallback to parent.
         assert_eq!(
             resolve_subagent_model(
                 &cfg,
@@ -332,7 +295,6 @@ mod tests {
             ),
             "x/parent"
         );
-        // Unknown provider -> fallback.
         assert_eq!(
             resolve_subagent_model(
                 &cfg,
@@ -352,7 +314,6 @@ mod tests {
             serde_json::json!({}),
             "openai/o3",
         );
-        // parent xiaomi not in config -> global model
         assert_eq!(
             resolve_subagent_model(
                 &cfg,
@@ -367,7 +328,6 @@ mod tests {
 
     #[test]
     fn fleet_roster_gates_subagent_model() {
-        // Fleet enabled with one member: only that model is allowed.
         let mut cfg = test_cfg(
             providers_with(&[("openai", &["o3", "o4"]), ("x", &["parent"])]),
             serde_json::json!({}),
@@ -379,7 +339,6 @@ mod tests {
             agent: "code".into(),
             model: "openai/o3".into(),
         }];
-        // Requested model not in fleet -> fallback to fleet model.
         assert_eq!(
             resolve_subagent_model(
                 &cfg,
@@ -390,7 +349,6 @@ mod tests {
             ),
             "openai/o3"
         );
-        // Requested model in fleet -> allowed.
         assert_eq!(
             resolve_subagent_model(
                 &cfg,
@@ -401,12 +359,10 @@ mod tests {
             ),
             "openai/o3"
         );
-        // No requested model -> fallback is fleet member, not parent.
         assert_eq!(
             resolve_subagent_model(&cfg, "x/parent", "code", |_| String::new(), None),
             "openai/o3"
         );
-        // models.<agent> outside fleet -> ignored, falls back to fleet.
         assert_eq!(
             resolve_subagent_model(&cfg, "x/parent", "code", |_| "openai/o4".into(), None),
             "openai/o3"
@@ -415,8 +371,6 @@ mod tests {
 
     #[test]
     fn fleet_fallback_prefers_matching_agent() {
-        // models.ask points at a model that is not in providers, so the
-        // fallback must pick the ask member's model, not the first member.
         let mut cfg = test_cfg(
             providers_with(&[
                 ("openai", &["o3"]),
@@ -443,7 +397,6 @@ mod tests {
             resolve_subagent_model(&cfg, "x/parent", "ask", |_| "missing/gone".into(), None),
             "askprov/ask-model"
         );
-        // No ask member at all -> first usable member (documented fallback).
         cfg.fleet.members.remove(1);
         assert_eq!(
             resolve_subagent_model(&cfg, "x/parent", "ask", |_| "missing/gone".into(), None),
@@ -474,7 +427,6 @@ mod tests {
             subagent_model_candidates(&cfg, "a/m1", "ask", None),
             vec!["a/m1", "a/m2", "a/m3"]
         );
-        // `heavy` pins the parent's model.
         assert_eq!(
             subagent_model_candidates(&cfg, "x/parent", "ask", Some("heavy")),
             vec!["x/parent"]
@@ -488,7 +440,6 @@ mod tests {
             serde_json::json!({}),
             "x/parent",
         );
-        // Fleet disabled (default) -> any available model passes.
         assert_eq!(
             resolve_subagent_model(
                 &cfg,

@@ -8,23 +8,12 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-// ---------------------------------------------------------------------------
-// Graph construction (bonus — not spec-mandated but already present)
-// ---------------------------------------------------------------------------
-
-/// Maximum number of `.rs` files to scan before stopping.
 const MAX_FILES: usize = 5000;
 
 /// Build a dependency graph by scanning `.rs` files under `root`.
-///
-/// This is a **stub** implementation: it creates a `ModuleNode` for every
-/// `.rs` file discovered (up to [`MAX_FILES`]) and a `DepEdge` for each `use`
-/// statement whose target maps to a known file.  It is intentionally simple —
-/// a proper AST parse can be layered on later.
 pub fn build_graph(root: &Path) -> DependencyGraph {
     let start = Instant::now();
 
-    // Collect all .rs files.
     let mut rs_files: Vec<PathBuf> = Vec::new();
     collect_rs_files(root, &mut rs_files, &mut HashSet::new());
     rs_files.sort();
@@ -32,7 +21,6 @@ pub fn build_graph(root: &Path) -> DependencyGraph {
         rs_files.truncate(MAX_FILES);
     }
 
-    // Map relative-path → ModuleId.
     let mut id_map: HashMap<String, ModuleId> = HashMap::new();
     for f in &rs_files {
         let rel = f
@@ -50,7 +38,6 @@ pub fn build_graph(root: &Path) -> DependencyGraph {
         );
     }
 
-    // Build nodes.
     let modules: Vec<ModuleNode> = rs_files
         .iter()
         .filter_map(|f| {
@@ -66,12 +53,11 @@ pub fn build_graph(root: &Path) -> DependencyGraph {
             Some(ModuleNode {
                 id,
                 lines,
-                exports: Vec::new(), // stub — full export extraction is future work
+                exports: Vec::new(),
             })
         })
         .collect();
 
-    // Build edges by scanning for `use` statements.
     let mut edges: Vec<DepEdge> = Vec::new();
     for f in &rs_files {
         let from_rel = f
@@ -92,7 +78,6 @@ pub fn build_graph(root: &Path) -> DependencyGraph {
                         .trim_start_matches("use ")
                         .trim_end_matches(';')
                         .trim();
-                    // Try to resolve the first two segments to a file path.
                     if let Some(target_rel) = resolve_use_to_file(path_part, root, &id_map)
                         && let Some(to_id) = id_map.get(&target_rel)
                     {
@@ -128,7 +113,6 @@ pub fn build_graph(root: &Path) -> DependencyGraph {
     }
 }
 
-/// Recursively collect `.rs` files, skipping common non-source dirs.
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>, visited: &mut HashSet<PathBuf>) {
     let canonical = match std::fs::canonicalize(dir) {
         Ok(p) => p,
@@ -155,7 +139,6 @@ fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>, visited: &mut HashSet<Pa
     }
 }
 
-/// Try to map a `use` path (e.g. `crate::foo::bar`) to a relative file path.
 fn resolve_use_to_file(
     use_path: &str,
     _root: &Path,
@@ -166,22 +149,17 @@ fn resolve_use_to_file(
         return None;
     }
 
-    // Build candidate file paths.
     let mut candidates: Vec<String> = Vec::new();
 
-    // Absolute crate path: skip the first segment if it's `crate`, `self`, `super`.
     let start_idx = match segments[0] {
         "crate" | "self" | "super" => 1,
         _ => 0,
     };
 
-    // <segments.join("/")>.rs
     let as_file: String = segments[start_idx..].join("/");
     candidates.push(format!("{as_file}.rs"));
-    // <segments.join("/")>/mod.rs
     candidates.push(format!("{as_file}/mod.rs"));
 
-    // Also try just the first two segments (common pattern).
     if segments.len() > 2 {
         let partial: String =
             segments[start_idx..std::cmp::min(start_idx + 2, segments.len())].join("/");
@@ -193,7 +171,6 @@ fn resolve_use_to_file(
         if id_map.contains_key(c.as_str()) {
             return Some(c.clone());
         }
-        // Also check with crate-name prefix.
         for rel in id_map.keys() {
             if rel == c || rel.ends_with(&format!("/{c}")) {
                 return Some(rel.clone());
@@ -203,15 +180,10 @@ fn resolve_use_to_file(
     None
 }
 
-/// Heuristic: if the first segment is not our own crate name, treat as external.
 fn is_external_use(use_path: &str, own_crate: &str) -> bool {
     let first = use_path.split("::").next().unwrap_or("");
     first != "crate" && first != "self" && first != "super" && first != own_crate
 }
-
-// ---------------------------------------------------------------------------
-// Spec-mandated API
-// ---------------------------------------------------------------------------
 
 /// Return the canonical file path for the code graph JSON of a given project root.
 pub fn graph_file_path(root: &Path) -> PathBuf {
@@ -225,7 +197,6 @@ pub fn save_graph(root: &Path, g: &DependencyGraph) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(g).map_err(|e| format!("serde: {e}"))?;
-    // Atomic write: tmp file + rename.
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, &json).map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
@@ -233,7 +204,6 @@ pub fn save_graph(root: &Path, g: &DependencyGraph) -> Result<(), String> {
 }
 
 /// Load the dependency graph from the canonical path for `root`.
-/// Returns `None` if the file does not exist or fails to parse.
 pub fn load_graph(root: &Path) -> Option<DependencyGraph> {
     let path = graph_file_path(root);
     let data = std::fs::read_to_string(&path).ok()?;
@@ -250,16 +220,13 @@ pub fn depended_by<'a>(g: &'a DependencyGraph, module: &str) -> Vec<&'a DepEdge>
     g.edges.iter().filter(|e| e.to.path == module).collect()
 }
 
-/// Maximum depth for impact analysis (hard cap).
 const IMPACT_DEPTH_LIMIT: usize = 10;
 
 /// Compute the impact of changing `target`: BFS through reverse edges (incoming)
 /// up to `max_depth` hops (capped at 10).  Returns which modules are affected
-/// at each depth and a critical-path chain.
 pub fn impact_analysis(g: &DependencyGraph, target: &str, max_depth: usize) -> ImpactResult {
     let depth_limit = max_depth.min(IMPACT_DEPTH_LIMIT);
 
-    // Build reverse adjacency: module → list of modules that import it.
     let mut incoming: HashMap<&str, Vec<&str>> = HashMap::new();
     for e in &g.edges {
         incoming
@@ -283,7 +250,6 @@ pub fn impact_analysis(g: &DependencyGraph, target: &str, max_depth: usize) -> I
             by_depth[depth].push(node.to_string());
         }
 
-        // Stop expanding beyond max_depth.
         if depth >= depth_limit {
             continue;
         }
@@ -299,7 +265,6 @@ pub fn impact_analysis(g: &DependencyGraph, target: &str, max_depth: usize) -> I
 
     let total_affected: usize = by_depth.iter().map(|v| v.len()).sum();
 
-    // Critical path: longest chain from target outward through reverse edges.
     let critical_path = compute_critical_path(g, target, &incoming);
 
     ImpactResult {
@@ -310,13 +275,11 @@ pub fn impact_analysis(g: &DependencyGraph, target: &str, max_depth: usize) -> I
     }
 }
 
-/// Longest path from `target` outward through incoming edges (max blast-radius chain).
 fn compute_critical_path<'a>(
     _g: &'a DependencyGraph,
     target: &str,
     incoming: &HashMap<&'a str, Vec<&'a str>>,
 ) -> Vec<String> {
-    // DFS with memoization (longest path in a DAG, cycles broken by visited set).
     fn longest_path<'a>(
         node: &'a str,
         incoming: &HashMap<&'a str, Vec<&'a str>>,
@@ -350,15 +313,8 @@ fn compute_critical_path<'a>(
     longest_path(target, incoming, &mut memo, &mut visited)
 }
 
-// ---------------------------------------------------------------------------
-// Cycle detection (DFS-based SCC — Tarjan's algorithm)
-// ---------------------------------------------------------------------------
-
 /// Find all strongly connected components (cycles) in the graph.
-/// Returns a list of SCCs, each represented as a sorted list of module paths.
-/// SCCs of size > 1 contain actual cycles; size == 1 means a self-loop.
 pub fn find_cycles(graph: &DependencyGraph) -> Vec<Vec<String>> {
-    // Build outgoing adjacency from the edges list.
     let mut adj: HashMap<&str, Vec<&str>> = HashMap::new();
     for e in &graph.edges {
         adj.entry(e.from.path.as_str())
@@ -368,7 +324,6 @@ pub fn find_cycles(graph: &DependencyGraph) -> Vec<Vec<String>> {
 
     let all_paths: Vec<String> = graph.modules.iter().map(|m| m.id.path.clone()).collect();
 
-    // Tarjan state bundled so the recursive helper stays under the arg limit.
     struct TarjanState<'a> {
         adj: &'a HashMap<&'a str, Vec<&'a str>>,
         index: u32,
@@ -386,7 +341,6 @@ pub fn find_cycles(graph: &DependencyGraph) -> Vec<Vec<String>> {
         st.stack.push(v.to_string());
         st.on_stack.insert(v.to_string());
 
-        // Clone the neighbour list: recursion borrows `st` mutably.
         let neighbours: Vec<String> = st
             .adj
             .get(v)
@@ -405,7 +359,6 @@ pub fn find_cycles(graph: &DependencyGraph) -> Vec<Vec<String>> {
             }
         }
 
-        // If v is a root node, pop the SCC.
         let low_v = *st.lowlinks.get(v).unwrap();
         let idx_v = *st.indices.get(v).unwrap();
         if low_v == idx_v {
@@ -441,7 +394,6 @@ pub fn find_cycles(graph: &DependencyGraph) -> Vec<Vec<String>> {
     }
     let sccs = st.sccs;
 
-    // Return SCCs of size > 1 (actual cycles) or size 1 with a self-loop.
     let mut cycles: Vec<Vec<String>> = Vec::new();
     for scc in sccs {
         if scc.len() > 1 {
@@ -458,18 +410,11 @@ pub fn find_cycles(graph: &DependencyGraph) -> Vec<Vec<String>> {
     cycles
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn sample_graph() -> DependencyGraph {
-        // a -> b -> c   (linear chain)
-        // a -> d        (branch)
-        // d -> b        (cross edge, no cycle)
         let modules = vec![
             ModuleNode {
                 id: ModuleId {
@@ -566,7 +511,6 @@ mod tests {
         let targets: Vec<&str> = edges.iter().map(|e| e.to.path.as_str()).collect();
         assert!(targets.contains(&"b.rs"));
         assert!(targets.contains(&"d.rs"));
-        // Each edge must be a &DepEdge
         for e in &edges {
             assert_eq!(e.from.path, "a.rs");
             assert!(e.kind == DepKind::Use || e.kind == DepKind::UseExternal);
@@ -589,13 +533,10 @@ mod tests {
     #[test]
     fn impact_analysis_covers_all_dependents() {
         let g = sample_graph();
-        // Changing c should affect b (depth 1), then a and d (depth 2).
         let result = impact_analysis(&g, "c.rs", 10);
         assert_eq!(result.target, "c.rs");
         assert!(result.total_affected >= 2);
-        // Depth 1 should have b.
         assert!(result.by_depth[1].contains(&"b.rs".to_string()));
-        // Depth 2 should have a and d.
         assert!(result.by_depth[2].contains(&"a.rs".to_string()));
         assert!(result.by_depth[2].contains(&"d.rs".to_string()));
     }
@@ -603,11 +544,9 @@ mod tests {
     #[test]
     fn impact_analysis_respects_max_depth() {
         let g = sample_graph();
-        // Depth 1: only b, not a or d.
         let result = impact_analysis(&g, "c.rs", 1);
         assert_eq!(result.total_affected, 1);
         assert!(result.by_depth[1].contains(&"b.rs".to_string()));
-        // Depth 2+ should be empty since we capped at 1.
         assert!(result.by_depth.len() <= 2);
         let beyond: usize = result.by_depth.iter().skip(2).map(|v| v.len()).sum();
         assert_eq!(beyond, 0);
@@ -716,7 +655,6 @@ mod tests {
         assert_eq!(loaded.modules.len(), g.modules.len());
         assert_eq!(loaded.edges.len(), g.edges.len());
 
-        // Clean up.
         fs::remove_dir_all(&root).ok();
     }
 
@@ -724,9 +662,6 @@ mod tests {
     fn save_graph_returns_error_string() {
         use std::fs;
 
-        // Platform-independent failure: use a regular FILE as the root, so
-        // create_dir_all(<file>/.bebok) fails on both Linux and Windows
-        // (a path component is a file, not a directory).
         let dir = std::env::temp_dir().join(format!("bebok-cg-bad-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let blocker = dir.join("blocker");
@@ -738,7 +673,6 @@ mod tests {
         let err = result.unwrap_err();
         assert!(!err.is_empty());
 
-        // Clean up.
         fs::remove_dir_all(&dir).ok();
     }
 }

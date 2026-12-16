@@ -1,12 +1,3 @@
-//! ngrok tunnel exposing the local share listener on a public `https://*.ngrok.io`
-//! (or custom-domain) URL.
-//!
-//! The backend is the official `ngrok` crate (ngrok-rust SDK): a `Session`
-//! with `http_endpoint().listen_and_forward(...)` — no external binary, no
-//! download. The credential is `share.ngrok_authtoken` (global scope) with
-//! `NGROK_AUTHTOKEN` env as fallback; a free token comes from the ngrok
-//! dashboard (https://dashboard.ngrok.com/get-started/your-authtoken).
-
 use std::time::Duration;
 
 use ngrok::config::ForwarderBuilder;
@@ -81,7 +72,6 @@ pub struct CfTunnel {
 }
 
 impl CfTunnel {
-    /// Tunnel that could not be started; carries the reason for the UI.
     pub fn failed(error: impl Into<String>) -> Self {
         let (_tx, rx) = watch::channel(TunnelStatus::failed(error));
         Self {
@@ -90,9 +80,6 @@ impl CfTunnel {
         }
     }
 
-    /// Connect an ngrok session and forward `http://127.0.0.1:<port>`.
-    /// Returns immediately in the `starting` state; use
-    /// [`CfTunnel::wait_ready`] to wait for the URL.
     pub fn launch(token: String, port: u16) -> Self {
         let (tx, rx) = watch::channel(TunnelStatus::starting());
         let cancel = CancellationToken::new();
@@ -104,9 +91,6 @@ impl CfTunnel {
         }
     }
 
-    /// Wait until the tunnel leaves `starting` (up, failed or closed) and
-    /// return the resulting status. The runner guarantees that this resolves
-    /// within [`URL_TIMEOUT`] (plus session-connect time).
     pub async fn wait_ready(&mut self) -> TunnelStatus {
         let _ = self
             .updates
@@ -127,7 +111,6 @@ impl CfTunnel {
         self.updates.borrow().url.clone()
     }
 
-    /// Close the ngrok session. The state becomes `closed`.
     pub fn close(&self) {
         self.cancel.cancel();
     }
@@ -139,8 +122,6 @@ impl Drop for CfTunnel {
     }
 }
 
-/// Owns the ngrok session: connects, opens the HTTP endpoint, publishes the
-/// URL, and closes everything on cancel.
 async fn run_session(
     token: String,
     target: String,
@@ -186,7 +167,6 @@ async fn run_session(
         s.url = Some(public);
         s.error = None;
     });
-    // Hold the tunnel until cancelled; dropping it closes the public URL.
     let _ = cancel.cancelled().await;
     let id = tunnel.id().to_string();
     drop(tunnel);
@@ -205,8 +185,6 @@ pub fn missing_token_status() -> TunnelStatus {
 mod tests {
     use super::*;
 
-    /// One test for everything touching `NGROK_AUTHTOKEN`: two tests that
-    /// set and remove it raced when cargo ran them in parallel.
     #[test]
     fn token_resolution_from_config_and_env() {
         // SAFETY: the only test in this crate that touches this variable.

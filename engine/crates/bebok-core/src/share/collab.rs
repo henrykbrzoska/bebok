@@ -1,18 +1,3 @@
-//! Collaboration in a shared session (session sharing cz.2): the lock gate
-//! every file-mutating tool passes, the agent tools (`file_lock`,
-//! `file_unlock`, `file_locks`, `share_negotiate`, `share_message`), conflict
-//! negotiation on top of the `ask_user` pending registry, and the presence
-//! snapshot.
-//!
-//! The gate ([`before_tool`] / [`after_tool`]) runs for the host's turns
-//! (`agent/exec.rs`, right after the `before.tool` plugin veto) and for guest
-//! tool calls (`POST /s/api/mcp`), so both sides obey the same locks. It is a
-//! no-op unless a guest is admitted to a session of the project directory.
-//! The host's `bash` bypasses it, just as it bypasses change tracking.
-//!
-//! Lives in `bebok-core` (not `bebok-tools`) because it needs the store, the
-//! event bus and the share registry.
-
 use std::sync::{Arc, Weak};
 use std::time::Duration as StdDuration;
 
@@ -47,17 +32,12 @@ pub const SHARE_TOOLS: &[&str] = &[
     SHARE_MESSAGE,
 ];
 
-/// How often an unanswered `share.conflict.asked` is re-published.
 const CONFLICT_REPUBLISH: StdDuration = StdDuration::from_secs(5);
-/// A guest's negotiation runs inside one HTTP tool call (330 s client
-/// timeout), so it never waits longer than this.
 const GUEST_MAX_NEGOTIATION_SECS: u64 = 300;
-/// Longest preview diff in a conflict question.
 const MAX_CONFLICT_DIFF: usize = 20 * 1024;
 
 /// The one switch for all of session sharing cz. 2: sharing itself is on
 /// and `share.guest_policy.enabled` is set. Every collaboration code path
-/// checks this first; when false, nothing here runs.
 pub fn enabled(cfg: &ShareConfig) -> bool {
     cfg.enabled && cfg.guest_policy.enabled
 }
@@ -143,7 +123,6 @@ pub fn publish_lock(
 
 /// The lock gate, before a tool runs. `Err` carries the structured tool
 /// error (`{locked: true, ...}` or `{stale: true, ...}`). On success the
-/// written files get a turn lock (`auto_lock_on_write`).
 pub fn before_tool(
     bus: &EventBus,
     cfg: &ShareConfig,
@@ -239,7 +218,6 @@ pub fn release_party_locks(bus: &EventBus, directory: &str, session_id: &str, pa
     }
 }
 
-/// Open negotiations: request id -> directory key (for [`shutdown`]).
 fn negotiations() -> std::sync::MutexGuard<'static, std::collections::HashMap<String, String>> {
     static OPEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
         std::sync::OnceLock::new();
@@ -250,8 +228,6 @@ fn negotiations() -> std::sync::MutexGuard<'static, std::collections::HashMap<St
 
 /// Collaboration was switched off for `directory` (`PUT /config`): release
 /// every lock (announced as `unlocked`) and abort the open negotiations
-/// (each publishes `share.conflict.resolved` with `aborted`). Returns how
-/// many locks and negotiations were ended.
 pub fn shutdown(bus: &EventBus, directory: &str) -> (usize, usize) {
     let released = locks::for_directory(directory).release_all();
     for lock in &released {
@@ -273,7 +249,6 @@ pub fn shutdown(bus: &EventBus, directory: &str) -> (usize, usize) {
         .map(|(id, _)| id.clone())
         .collect();
     for id in &ids {
-        // Dropping the sender wakes `negotiate` with an abort.
         question_tool::drop_pending(id);
     }
     (released.len(), ids.len())
@@ -303,10 +278,6 @@ pub fn presence(session: &SessionState) -> Value {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Agent tools
-// ---------------------------------------------------------------------------
-
 /// One collaboration tool, run on behalf of the host's agent. Guests' calls
 /// reach [`run_share_tool`] directly from `POST /s/api/mcp`.
 pub struct ShareTool {
@@ -315,7 +286,6 @@ pub struct ShareTool {
 }
 
 impl ShareTool {
-    /// All collaboration tools, ready to register.
     pub fn all(store: Weak<InstanceStore>) -> Vec<Arc<dyn Tool>> {
         SHARE_TOOLS
             .iter()
@@ -495,7 +465,6 @@ pub async fn run_share_tool(
     ToolOutput::new(value.to_string(), name.to_string())
 }
 
-/// The `path` argument, normalised; guests may not name protected paths.
 fn target_path(args: &Value, party: &Party) -> Result<String, String> {
     let raw = args
         .get("path")
@@ -610,12 +579,6 @@ pub fn publish_chat(bus: &EventBus, directory: &str, message: &chat::ChatMessage
     ));
 }
 
-// ---------------------------------------------------------------------------
-// Negotiation
-// ---------------------------------------------------------------------------
-
-/// A validated `proposed_patch`: the tool + input that applies it and the
-/// resulting file content (for the preview diff).
 struct Patch {
     tool: &'static str,
     input: Value,
@@ -738,7 +701,6 @@ async fn negotiate(
         d
     });
 
-    // Who answers: the lock holder; otherwise the other side.
     let sid = session.id().to_string();
     let reg = locks::for_directory(&directory);
     let holder = reg.get(&rel).filter(|l| l.owner.key() != party.key());
@@ -926,8 +888,6 @@ async fn negotiate(
     }
 }
 
-/// Apply an accepted patch as `party` (lock bypass is the point: the holder
-/// agreed), with change tracking so it can be reverted like any edit.
 async fn apply_patch(
     store: &InstanceStore,
     session: &Arc<SessionState>,
@@ -1051,7 +1011,6 @@ mod tests {
                 None,
             )
             .unwrap();
-        // No guest is admitted to any session of `dir`, so nothing is enforced.
         assert!(
             before_tool(
                 &bus,
@@ -1075,7 +1034,6 @@ mod tests {
         cfg
     }
 
-    /// An admitted guest of a fresh temp project; revoke the invite after.
     fn shared_project() -> (std::path::PathBuf, String, crate::share::Invite, Party) {
         let base = std::env::temp_dir().join(format!("collab-{}", Uuid::new_v4()));
         std::fs::create_dir_all(&base).unwrap();
@@ -1115,7 +1073,6 @@ mod tests {
             .acquire(&ala, "s-host", "a.rs", LockKind::Manual, "", None)
             .unwrap();
         let input = json!({"path": "a.rs"});
-        // The guest's lock is not enforced and no turn lock is taken.
         before_tool(
             &bus,
             &cfg,
@@ -1161,8 +1118,6 @@ mod tests {
         }
     }
 
-    /// `PUT /config` -> `reload_instance`: the switch flips live (no restart)
-    /// and switching it off frees the project's locks.
     #[tokio::test]
     async fn toggling_the_switch_at_runtime_frees_locks() {
         let base = std::env::temp_dir().join(format!("collab-reload-{}", Uuid::new_v4()));
@@ -1195,8 +1150,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// With a guest admitted, the collaboration tools and the prompt section
-    /// reach the model only while the switch is on.
     #[tokio::test]
     async fn request_carries_collab_only_when_switched_on() {
         let base = std::env::temp_dir().join(format!("collab-req-{}", Uuid::new_v4()));
@@ -1261,7 +1214,6 @@ mod tests {
         let registry = &ShareManager::global().registry;
         let input = json!({"path": "src/x.rs"});
 
-        // The host's first write takes a turn lock and announces it.
         before_tool(
             &bus,
             &cfg,
@@ -1276,17 +1228,14 @@ mod tests {
         assert_eq!(ev.kind, "share.lock.changed");
         assert_eq!(ev.properties["action"], "locked");
 
-        // The guest is refused with a structured error.
         let refused =
             before_tool(&bus, &cfg, &dir, "s-host", &ala, "edit_file", &input).unwrap_err();
         assert_eq!(refused["locked"], true);
         assert_eq!(refused["by"], "host");
 
-        // The host's turn ends: the lock goes, the guest may write.
         release_turn_locks(&bus, &dir, "s-host");
         before_tool(&bus, &cfg, &dir, "s-host", &ala, "edit_file", &input).unwrap();
 
-        // Stale check: the host read the file, the guest changed it since.
         std::fs::create_dir_all(base.join("src")).unwrap();
         std::fs::write(base.join("src/y.rs"), "one\n").unwrap();
         let y = json!({"path": "src/y.rs"});

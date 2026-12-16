@@ -1,8 +1,3 @@
-//! DBGp wire format (https://xdebug.org/docs/dbgp).
-//!
-//! Engine -> IDE: `<length>\0<xml>\0`. IDE -> engine:
-//! `command -i <transaction id> [args] [-- base64(data)]\0`.
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use serde::Serialize;
@@ -10,7 +5,6 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 
 use super::xml::{self, Element};
 
-/// Upper bound for one packet (a huge `max_data` string still fits).
 const MAX_PACKET: usize = 64 * 1024 * 1024;
 
 /// Read one packet; `Ok(None)` on a clean EOF.
@@ -23,7 +17,7 @@ pub async fn read_packet<R: AsyncBufRead + Unpin>(r: &mut R) -> std::io::Result<
     if len_buf.last() == Some(&0) {
         len_buf.pop();
     } else {
-        return Ok(None); // EOF in the middle of the length
+        return Ok(None);
     }
     let len: usize = std::str::from_utf8(&len_buf)
         .ok()
@@ -32,8 +26,7 @@ pub async fn read_packet<R: AsyncBufRead + Unpin>(r: &mut R) -> std::io::Result<
         .ok_or_else(|| std::io::Error::other("invalid DBGp packet length"))?;
     let mut body = vec![0u8; len + 1];
     r.read_exact(&mut body).await?;
-    body.pop(); // trailing NUL
-    // Xdebug declares iso-8859-1 but sends UTF-8 in practice (values are base64).
+    body.pop();
     let text = String::from_utf8_lossy(&body);
     xml::parse(&text)
         .map(Some)
@@ -106,10 +99,8 @@ pub struct Property {
     pub classname: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub facet: Option<String>,
-    /// Scalar value (absent for arrays/objects).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<String>,
-    /// Full byte size of a string (value may be truncated to `max_data`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<u64>,
     pub has_children: bool,

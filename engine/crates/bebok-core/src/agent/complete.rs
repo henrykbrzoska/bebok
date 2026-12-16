@@ -1,27 +1,3 @@
-//! Editor completion without AI (`POST /fs/complete`, Explorer editor).
-//!
-//! Ranked identifiers for the caret position, from the **unsaved buffer**
-//! (tree-sitter) and the project symbol index ([`super::symbol_index`]):
-//!
-//! 1. `local`   — variables and parameters declared before the caret in the
-//!    enclosing function (or at file level);
-//! 2. `file`    — definitions of the file being edited;
-//! 3. `project` — indexed definitions of the other project files of the
-//!    same language family (no TS symbols in a `.rs` file);
-//! 4. `keyword` — static per-language keyword list.
-//!
-//! Items are matched fuzzily against the identifier before the caret (Lapce
-//! style: `gtUsr` finds `getUser`, see [`fuzzy_score`]), ranked by score, then
-//! source, then length, deduplicated by label (the best source wins) and
-//! capped by `limit`. After `.`, `->` or `::` ([`member_trigger`]) locals and
-//! keywords are dropped and an empty prefix lists the candidates at once.
-//!
-//! Purely syntactic: the scope is the nearest enclosing function (block
-//! scoping is ignored) and there is no type inference, so member completion
-//! offers member-shaped symbols ([`member_ok`]) of the file (first) and the
-//! project, not of the receiver's type.
-//! `offset` is a UTF-8 byte offset into `text`.
-
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::path::Path;
@@ -40,11 +16,8 @@ const MAX_LIMIT: usize = 200;
 /// Request body of `POST /fs/complete?directory=`.
 #[derive(Debug, Deserialize)]
 pub struct CompleteRequest {
-    /// Project-relative path of the buffer (picks the language).
     pub path: String,
-    /// Unsaved buffer content.
     pub text: String,
-    /// UTF-8 byte offset of the caret in `text`.
     pub offset: usize,
     #[serde(default)]
     pub limit: Option<usize>,
@@ -54,20 +27,15 @@ pub struct CompleteRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CompleteItem {
     pub label: String,
-    /// `variable`, `parameter`, `function`, `class`, `interface`, `enum`,
-    /// `type`, `constant`, `property`, `module`, `symbol`, `keyword`.
     pub kind: String,
-    /// Tree-sitter node kind for symbols.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub line: Option<usize>,
-    /// Definition line (signature) for symbols, shown in the detail panel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snippet: Option<String>,
-    /// `local` | `file` | `project` | `keyword`.
     pub source: &'static str,
 }
 
@@ -85,7 +53,6 @@ impl CompleteItem {
     }
 }
 
-/// Rank of a source when two items score the same (best first).
 fn source_rank(source: &str) -> u8 {
     match source {
         "local" => 0,
@@ -103,7 +70,6 @@ pub fn member_trigger(text: &str, start: usize) -> Option<&'static str> {
     } else if head.ends_with("::") {
         Some("::")
     } else if head.ends_with('.') && !head.ends_with("..") {
-        // `1.` is a number literal, not a member access.
         let before = head[..head.len() - 1].chars().next_back();
         before
             .filter(|c| c.is_alphanumeric() || matches!(c, '_' | ')' | ']' | '$'))
@@ -129,8 +95,6 @@ fn is_boundary(prev: char, cur: char) -> bool {
 
 /// Fuzzy score of `query` (already lowercase, no `$`) against `label`, in the
 /// spirit of Lapce / fzf: every query char must appear in order; matches at
-/// the start, on word boundaries (`snake_case`, `camelCase`) and in runs
-/// score more, gaps cost. `None` when `query` is not a subsequence.
 pub fn fuzzy_score(query: &[char], label: &str) -> Option<i32> {
     let chars: Vec<char> = label.trim_start_matches('$').chars().collect();
     let (n, m) = (query.len(), chars.len());
@@ -159,9 +123,6 @@ pub fn fuzzy_score(query: &[char], label: &str) -> Option<i32> {
             *slot = Some(16 + bonus(j) - (j as i32).min(5));
         }
     }
-    // O(n·m): a gap of `g` chars costs `2 + min(g, 8)`, so every match at
-    // least `FAR` positions back costs the same and is folded into a running
-    // maximum (`far`); only the last few positions are looked at one by one.
     const FAR: usize = 9;
     let mut cur: Vec<Option<i32>> = vec![None; m];
     for &q in &query[1..] {
@@ -197,7 +158,6 @@ pub fn fuzzy_score(query: &[char], label: &str) -> Option<i32> {
 
 #[derive(Debug, Serialize)]
 pub struct CompleteResponse {
-    /// Identifier typed before the caret (PHP keeps the `$`).
     pub prefix: String,
     pub items: Vec<CompleteItem>,
 }
@@ -218,9 +178,6 @@ pub fn prefix_at(text: &str, offset: usize, php: bool) -> String {
     head[start..].to_string()
 }
 
-/// Can a symbol (tree-sitter definition kind `ts`, definition line
-/// `snippet`) follow the member operator `member` in `lang`? Syntactic only:
-/// the receiver's type is unknown, so this filters by symbol shape.
 fn member_ok(lang: Lang, member: Option<&str>, ts: &str, snippet: &str) -> bool {
     let Some(op) = member else {
         return true;
@@ -230,33 +187,23 @@ fn member_ok(lang: Lang, member: Option<&str>, ts: &str, snippet: &str) -> bool 
         .split(|c: char| !c.is_alphanumeric())
         .any(|w| w == "static");
     match (lang, op) {
-        // `x.` → fields and methods (a receiver: `self` on the definition line,
-        // or a signature that continues on the next lines).
         (Lang::Rust, ".") => {
             kind == "property"
                 || (kind == "function" && (snippet.contains("self") || !snippet.contains(')')))
         }
-        // `Type::` / `module::` → associated items, variants, nested items.
         (Lang::Rust, _) => kind != "property",
         (Lang::Php, "->") => matches!(kind, "function" | "property") && !is_static,
-        // `Foo::` → static members, constants, enum cases; any method for
-        // `parent::` / `self::` calls.
         (Lang::Php, _) => match kind {
             "function" | "constant" | "enum" => true,
             "property" => is_static,
             _ => false,
         },
-        // `pkg.` / `module.` also reach types.
         (Lang::Go | Lang::Python, _) => kind != "module",
         _ => matches!(kind, "function" | "property" | "constant" | "symbol"),
     }
 }
 
 /// Ranked completion for one caret position.
-///
-/// Never walks the project: a due index refresh is only scheduled
-/// ([`SymbolIndex::refresh_in_background`]); until the first walk finishes
-/// the answer has locals, file symbols and keywords only.
 pub fn complete(root: &Path, index: &Arc<SymbolIndex>, req: &CompleteRequest) -> CompleteResponse {
     let started = Instant::now();
     let limit = req.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
@@ -275,7 +222,6 @@ pub fn complete(root: &Path, index: &Arc<SymbolIndex>, req: &CompleteRequest) ->
 
     index.refresh_in_background(root);
 
-    // Buffer: one (cached) parse for both locals and file symbols.
     let mut cands: Vec<CompleteItem> = Vec::new();
     if let Some(lang) = lang
         && let Some((tree, symbols)) = index.buffer(lang, &rel, text)
@@ -303,7 +249,6 @@ pub fn complete(root: &Path, index: &Arc<SymbolIndex>, req: &CompleteRequest) ->
         .filter_map(|c| fuzzy_score(&query, &c.label).map(|s| (s, c)))
         .collect();
 
-    // Project: only the bucket of the file's language family.
     let mut scanned = 0usize;
     if let Some(lang) = lang
         && let Some(bucket) = index.bucket(lang.family())
@@ -325,8 +270,6 @@ pub fn complete(root: &Path, index: &Arc<SymbolIndex>, req: &CompleteRequest) ->
                 }
             }
         }
-        // Top-K without sorting everything; room for labels deduplicated
-        // against the buffer's own items.
         let keep = limit * 2;
         let by_rank = |(sa, a): &(i32, &SymbolHit), (sb, b): &(i32, &SymbolHit)| {
             sb.cmp(sa)
@@ -343,7 +286,6 @@ pub fn complete(root: &Path, index: &Arc<SymbolIndex>, req: &CompleteRequest) ->
         );
     }
 
-    // After a member operator the open file's own members come first.
     let member_mode = member.is_some();
     scored.sort_by(|(sa, a), (sb, b)| {
         let src = source_rank(a.source).cmp(&source_rank(b.source));
@@ -388,7 +330,6 @@ fn symbol_item(h: &SymbolHit, source: &'static str) -> CompleteItem {
     }
 }
 
-/// Map a tree-sitter definition node kind to a coarse item kind.
 fn symbol_kind(ts: &str) -> &'static str {
     if ts.contains("function") || ts.contains("method") || ts == "func_literal" {
         "function"
@@ -411,7 +352,6 @@ fn symbol_kind(ts: &str) -> &'static str {
     }
 }
 
-/// Nodes that open a new local scope (the function a declaration belongs to).
 fn scope_kinds(lang: Lang) -> &'static [&'static str] {
     match lang {
         Lang::Rust => &["function_item", "closure_expression"],
@@ -433,8 +373,6 @@ fn scope_kinds(lang: Lang) -> &'static [&'static str] {
     }
 }
 
-/// Local declaration patterns; `@name` is the identifier. Each pattern is
-/// dropped when the grammar does not know it (a grammar bump degrades).
 fn local_patterns(lang: Lang) -> &'static [&'static str] {
     match lang {
         Lang::Rust => &[
@@ -467,8 +405,6 @@ fn local_patterns(lang: Lang) -> &'static [&'static str] {
     }
 }
 
-/// Lazily compiled, process-wide locals query per language (compiling it
-/// costs more than running it, so not per keystroke).
 fn local_query_for(lang: Lang) -> Option<&'static Query> {
     static CELLS: [OnceLock<Option<Query>>; 7] = [const { OnceLock::new() }; 7];
     let i = match lang {
@@ -497,8 +433,6 @@ fn local_query(lang: Lang) -> Option<Query> {
     Query::new(&language, &source).ok()
 }
 
-/// Innermost enclosing scope node of `node` (`None` = file level) and whether
-/// the declaration sits in a parameter list.
 fn scope_of<'t>(node: Node<'t>, scopes: &[&str]) -> (Option<Node<'t>>, bool) {
     let mut is_param = false;
     let mut cur = node.parent();
@@ -514,8 +448,6 @@ fn scope_of<'t>(node: Node<'t>, scopes: &[&str]) -> (Option<Node<'t>>, bool) {
     (None, is_param)
 }
 
-/// Locals and parameters visible at `offset`: declared before it, inside the
-/// enclosing scope (or at file level). Returns `(name, "variable"|"parameter")`.
 fn visible_locals(
     lang: Lang,
     tree: &Tree,
@@ -536,7 +468,6 @@ fn visible_locals(
     while let Some(m) = matches.next() {
         for c in m.captures.iter().filter(|c| c.index == name_idx) {
             let node = c.node;
-            // Not yet declared at the caret; this also skips the word being typed.
             if node.end_byte() >= offset {
                 continue;
             }
@@ -691,7 +622,6 @@ fn keywords(lang: Lang) -> &'static [&'static str] {
 mod tests {
     use super::*;
 
-    /// Local names visible right after the first occurrence of `marker`.
     fn locals(lang: Lang, text: &str, marker: &str) -> Vec<String> {
         let at = text.find(marker).expect("marker in source") + marker.len();
         let tree = super::super::goto_definition::parse(lang, text).unwrap();
@@ -703,9 +633,6 @@ mod tests {
         names
     }
 
-    /// Parameters plus the bindings declared *before* the caret in the same
-    /// function, for every supported language in one table - the per-language
-    /// syntax is the only thing that differs, so one case each is enough.
     #[test]
     fn params_and_earlier_bindings_are_visible_in_every_language() {
         for (lang, src, want) in [
@@ -739,8 +666,6 @@ mod tests {
         }
     }
 
-    /// The scope rule the completion list depends on: a binding declared
-    /// after the caret is not in scope yet.
     #[test]
     fn declarations_after_the_caret_are_not_visible() {
         let src = "fn main() {\n    XX\n    let after = 1;\n}\n";
@@ -802,12 +727,10 @@ mod tests {
         );
         let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
         assert!(labels.contains(&"field") && labels.contains(&"get"));
-        // Free functions and associated functions without `self` are not members.
         assert!(!labels.contains(&"helper") && !labels.contains(&"new"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Blocking project scan until the index is built.
     fn built(root: &Path) -> Arc<SymbolIndex> {
         let idx = Arc::new(SymbolIndex::new());
         idx.refresh(root);
@@ -853,7 +776,6 @@ mod tests {
         let root = std::env::temp_dir().join(format!("bebok-complete-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let idx = Arc::new(SymbolIndex::new());
-        // Hold a walk "in progress": a blocking refresh would hang here.
         let walk = idx.clone();
         let (hold_tx, hold_rx) = std::sync::mpsc::channel::<()>();
         let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
@@ -893,7 +815,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The pre-1.16.1 O(n·m²) scorer, kept to prove the O(n·m) one equal.
     fn fuzzy_score_reference(query: &[char], label: &str) -> Option<i32> {
         let chars: Vec<char> = label.trim_start_matches('$').chars().collect();
         let (n, m) = (query.len(), chars.len());

@@ -1,24 +1,8 @@
-//! Single-pass Rust source parser for the code graph.
-//!
-//! Parses `mod` declarations, `use` statements, and public export names
-//! without a full AST — fast enough for thousands of files.
-
 use std::path::Path;
 
 use super::{DepEdge, DepKind, ModuleId, ModuleNode};
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
-
 /// Parse a Rust source file's text content into a module node + dependency edges.
-///
-/// This is a single-pass, line-oriented parser that:
-/// - strips `//` and `/* */` comments (state machine respecting string literals)
-/// - detects `mod <name>;` (ModDecl) and `mod <name> {` (ModInline) declarations
-/// - detects `use` statements including braced forms and `as` aliases
-/// - heuristic: skips `#[cfg(test)]` mod blocks
-/// - counts lines and collects `pub fn`, `pub struct`, `pub enum`, `pub trait` names
 pub fn parse_file_content(
     text: &str,
     rel_path: &str,
@@ -29,15 +13,10 @@ pub fn parse_file_content(
 
     let mut exports: Vec<String> = Vec::new();
     let mut edges: Vec<DepEdge> = Vec::new();
-    // Outstanding open braces of a #[cfg(test)] mod block being skipped.
     let mut skip_cfg_test_braces: usize = 0;
-    // Set when a bare `#[cfg(test)]` line was seen and the following
-    // `mod ...` line must be skipped instead of parsed.
     let mut cfg_test_pending = false;
 
-    // We need to track brace depth for cfg(test) skip and inline mods.
     let mut brace_depth: usize = 0;
-    // For `mod name { ... }` — track what depth the brace opened at.
     let mut inline_mod_depth: Option<(String, usize)> = None;
 
     let from_id = ModuleId {
@@ -50,37 +29,29 @@ pub fn parse_file_content(
         let opens = trimmed.chars().filter(|&c| c == '{').count();
         let closes = trimmed.chars().filter(|&c| c == '}').count();
 
-        // Inside a #[cfg(test)] mod block: count braces, skip everything.
         if skip_cfg_test_braces > 0 || (cfg_test_pending && opens > 0) {
             cfg_test_pending = false;
-            // The `{` on the `mod ... {` line opens the block; every further
-            // `{` nests deeper, every `}` closes one level.
             let opened = skip_cfg_test_braces + opens;
             skip_cfg_test_braces = opened.saturating_sub(closes);
             continue;
         }
 
-        // Bare `#[cfg(test)]` on its own line: the following mod line is skipped.
         if trimmed == "#[cfg(test)]" {
             cfg_test_pending = true;
             continue;
         }
 
-        // `#[cfg(test)] mod ...` on one line.
         if trimmed.starts_with("#[cfg(test)]") {
             cfg_test_pending = false;
             if opens > 0 {
-                // Inline `#[cfg(test)] mod tests { ...`: skip until braces balance.
                 skip_cfg_test_braces = opens - closes.min(opens);
                 if skip_cfg_test_braces == 0 && closes == 0 {
                     skip_cfg_test_braces = 1;
                 }
             }
-            // `#[cfg(test)] mod name;` (no braces): just skip the line.
             continue;
         }
 
-        // A pending cfg(test) followed by a non-mod line: clear the flag.
         if cfg_test_pending && !trimmed.starts_with("mod ") && !trimmed.starts_with("pub ") {
             cfg_test_pending = false;
         }
@@ -95,15 +66,12 @@ pub fn parse_file_content(
             continue;
         }
 
-        // Track brace depth for inline mod blocks (report ModInline edge when we see it).
         if inline_mod_depth.is_some() {
-            // We already emitted the edge; track braces to know when we leave.
             for ch in trimmed.chars() {
                 match ch {
                     '{' => brace_depth += 1,
                     '}' => {
                         if brace_depth == 0 {
-                            // Done with this inline mod.
                             inline_mod_depth = None;
                         } else {
                             brace_depth -= 1;
@@ -119,18 +87,15 @@ pub fn parse_file_content(
             continue;
         }
 
-        // --- Collect public exports ---
         if let Some(name) = extract_pub_export(trimmed) {
             exports.push(name);
         }
 
-        // --- mod declarations ---
         if let Some(mod_edge) = try_parse_mod(trimmed, &from_id) {
             edges.push(mod_edge);
             continue;
         }
 
-        // --- use declarations ---
         if let Some(mut use_edges) = try_parse_use(trimmed, &from_id, crate_name) {
             edges.append(&mut use_edges);
             continue;
@@ -158,12 +123,6 @@ pub fn parse_file(
     Ok(parse_file_content(&content, rel_path, crate_name))
 }
 
-// ---------------------------------------------------------------------------
-// Comment stripping (state machine)
-// ---------------------------------------------------------------------------
-
-/// Strip `//` line comments and `/* */` block comments from source text,
-/// respecting string literals and character literals.
 fn strip_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -196,21 +155,18 @@ fn strip_comments(text: &str) -> String {
             out.push(ch);
             continue;
         }
-        // Not inside a literal.
         if ch == '/' {
             match chars.peek() {
                 Some('/') => {
-                    // Line comment — skip until end of line.
                     for c in chars.by_ref() {
                         if c == '\n' {
-                            out.push('\n'); // preserve line count
+                            out.push('\n');
                             break;
                         }
                     }
                 }
                 Some('*') => {
-                    chars.next(); // consume '*'
-                    // Block comment — skip until closing `*/`.
+                    chars.next();
                     let mut depth = 1u32;
                     let mut prev = '*';
                     for c in chars.by_ref() {
@@ -236,19 +192,10 @@ fn strip_comments(text: &str) -> String {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Line parsing helpers
-// ---------------------------------------------------------------------------
-
-/// Try to parse a `mod` declaration from a trimmed line.
-/// Returns `Some(DepEdge)` if the line is a mod declaration.
 fn try_parse_mod(line: &str, from_id: &ModuleId) -> Option<DepEdge> {
-    // Match: [pub] [pub(crate)] mod <name> [;|{...]
     let rest = strip_mod_prefix(line)?;
-    // Strip trailing `;` or anything after the name + optional `{`.
     let rest = rest.trim_end_matches(';').trim();
     let name = rest.split_whitespace().next()?;
-    // Reject if name looks wrong (include `{` check since inline mods have it).
     let name = name.trim_end_matches('{');
     if !is_valid_ident(name) {
         return None;
@@ -274,13 +221,10 @@ fn try_parse_mod(line: &str, from_id: &ModuleId) -> Option<DepEdge> {
     })
 }
 
-/// Strip leading `pub`, `pub(crate)`, `pub(super)`, `pub(in path)` and `mod` keyword.
-/// Returns the rest of the line after `mod `.
 fn strip_mod_prefix(line: &str) -> Option<&str> {
     let line = line.trim_start();
     let line = if let Some(r) = line.strip_prefix("pub") {
         let r = r.trim_start();
-        // pub(crate), pub(super), pub(in path)
         if r.starts_with('(') {
             let end = r.find(')')?;
             r[end + 1..].trim_start()
@@ -294,16 +238,11 @@ fn strip_mod_prefix(line: &str) -> Option<&str> {
     Some(line)
 }
 
-/// Compute the child module path given a parent's rel_path and child name.
-/// For `ModDecl` (`mod foo;`), the path is `parent_dir/foo.rs` or `parent_dir/foo/mod.rs`.
-/// For `ModInline`, the path is `parent_path::foo` (convention for inlines).
 fn compute_mod_path(parent_path: &str, child_name: &str, is_inline: bool) -> String {
     if is_inline {
-        // Inline: "parent::child" convention
         let parent = parent_path.trim_end_matches(".rs");
         format!("{parent}::{child_name}")
     } else {
-        // File-based: compute sibling path.
         if let Some(parent_dir) = parent_path.rsplit_once('/') {
             let dir = parent_dir.0;
             format!("{dir}/{child_name}.rs")
@@ -313,12 +252,6 @@ fn compute_mod_path(parent_path: &str, child_name: &str, is_inline: bool) -> Str
     }
 }
 
-// ---------------------------------------------------------------------------
-// Use parsing
-// ---------------------------------------------------------------------------
-
-/// Try to parse one or more `use` statements from a trimmed line.
-/// Handles: `use a::b;`, `pub use a::b;`, `use a::{B, C as D};`
 fn try_parse_use(line: &str, from_id: &ModuleId, crate_name: &str) -> Option<Vec<DepEdge>> {
     let line = if let Some(r) = line.strip_prefix("pub ") {
         r
@@ -353,12 +286,7 @@ fn try_parse_use(line: &str, from_id: &ModuleId, crate_name: &str) -> Option<Vec
 }
 
 /// Expand braced `use` statements.
-///
-/// `a::{B, C as D}` → `["a::B", "a::D"]`
-/// `a::b::c` → `["a::b::c"]`
-/// Handles nested braces by tracking depth.
 pub fn expand_braced_use(path: &str) -> Vec<String> {
-    // Find the first `{` at depth 0.
     let mut depth = 0usize;
     let mut brace_pos = None;
 
@@ -378,13 +306,11 @@ pub fn expand_braced_use(path: &str) -> Vec<String> {
                     let prefix = &path[..bp];
                     let inner = &path[bp + 1..i];
                     let suffix = &path[i + 1..];
-                    // Split inner by commas (respecting nested braces).
                     let items = split_braced_items(inner);
                     let mut result = Vec::new();
                     for item in items {
                         let item = item.trim();
                         let item_stripped = strip_use_alias(item);
-                        // Recurse for nested braces.
                         let expanded =
                             expand_braced_use(&format!("{prefix}{item_stripped}{suffix}"));
                         result.extend(expanded);
@@ -396,12 +322,10 @@ pub fn expand_braced_use(path: &str) -> Vec<String> {
         }
     }
 
-    // No braces — just a simple path (possibly with `as` alias).
     let stripped = strip_use_alias(path);
     vec![stripped.to_string()]
 }
 
-/// Split items inside braces by commas, respecting nested braces.
 fn split_braced_items(inner: &str) -> Vec<&str> {
     let mut items = Vec::new();
     let mut depth = 0usize;
@@ -422,8 +346,6 @@ fn split_braced_items(inner: &str) -> Vec<&str> {
     items
 }
 
-/// Strip `as <alias>` from a use item.
-/// `"Foo as Bar"` → `"Foo"`, `"Foo"` → `"Foo"`.
 fn strip_use_alias(item: &str) -> &str {
     if let Some(as_pos) = item.find(" as ") {
         item[..as_pos].trim()
@@ -433,15 +355,11 @@ fn strip_use_alias(item: &str) -> &str {
 }
 
 /// Resolve a `use` path to a file-path-like string.
-///
-/// Strips the first segment if it's `crate`, `self`, `super`, or the crate name.
-/// Converts `::` to `/`.
 pub fn resolve_use_path(path: &str) -> String {
     let resolved = strip_mod_prefix_use(path);
     resolved.replace("::", "/")
 }
 
-/// Strip leading `crate`, `self`, `super`, or crate-name prefix from a use path.
 fn strip_mod_prefix_use(path: &str) -> &str {
     let first = path.split("::").next().unwrap_or("");
     match first {
@@ -455,26 +373,15 @@ fn strip_mod_prefix_use(path: &str) -> &str {
                 path
             }
         }
-        _ => {
-            // Check if it's the crate name (caller should handle, but we keep it simple).
-            path
-        }
+        _ => path,
     }
 }
 
-/// Determine if a use path refers to an external crate.
-/// Works with unresolved `::`-separated paths.
 fn is_external_use(path: &str, crate_name: &str) -> bool {
     let first = path.split("::").next().unwrap_or("");
     first != "crate" && first != "self" && first != "super" && first != crate_name
 }
 
-// ---------------------------------------------------------------------------
-// Export extraction
-// ---------------------------------------------------------------------------
-
-/// If the line is a public export (pub fn/struct/enum/trait incl.
-/// pub(crate)/pub(super)/pub(in path) variants), return the name.
 fn extract_pub_export(line: &str) -> Option<String> {
     let line = line.strip_prefix("pub")?;
     let line = line
@@ -503,7 +410,6 @@ fn extract_pub_export(line: &str) -> Option<String> {
     None
 }
 
-/// Check if a string is a valid Rust identifier (simplified).
 fn is_valid_ident(s: &str) -> bool {
     !s.is_empty()
         && s.chars()
@@ -513,22 +419,13 @@ fn is_valid_ident(s: &str) -> bool {
         && s.chars().all(|c| c.is_alphanumeric() || c == '_')
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Every declaration form the parser understands, in one table: `mod`
-    /// (file and inline), `use` (plain, braced, nested, aliased,
-    /// crate-relative, external, `pub use`), and the comment / `cfg(test)`
-    /// cases that must produce no edge at all.
     #[test]
     fn declarations_become_edges() {
         for (text, rel, krate, want) in [
-            // `mod foo;` -> the sibling file, whatever the visibility.
             (
                 "mod foo;",
                 "src/lib.rs",
@@ -547,14 +444,12 @@ mod tests {
                 "c",
                 vec![(DepKind::ModDecl, "src/inner.rs")],
             ),
-            // An inline `mod` is a node inside the file, not a sibling file.
             (
                 "mod utils {\n    pub fn helper() {}\n}",
                 "src/lib.rs",
                 "my_crate",
                 vec![(DepKind::ModInline, "src/lib::utils")],
             ),
-            // `use`: crate-relative paths resolve to module paths.
             (
                 "use crate::foo;",
                 "src/main.rs",
@@ -585,7 +480,6 @@ mod tests {
                 "c",
                 vec![(DepKind::Use, "Bar"), (DepKind::Use, "Foo")],
             ),
-            // Anything not under `crate::` is an external dependency.
             (
                 "use serde::{Serialize, Deserialize};",
                 "src/main.rs",
@@ -604,7 +498,6 @@ mod tests {
                     (DepKind::UseExternal, "std/collections/HashSet"),
                 ],
             ),
-            // Several lines, and the two kinds side by side.
             (
                 "use crate::a;\nuse crate::b;\nuse crate::c;",
                 "src/main.rs",
@@ -621,7 +514,6 @@ mod tests {
                 "c",
                 vec![(DepKind::Use, "bar"), (DepKind::ModDecl, "src/foo.rs")],
             ),
-            // Commented-out and `cfg(test)` code must not become an edge.
             (
                 "// use crate::foo;\nuse crate::bar;",
                 "src/main.rs",
@@ -647,7 +539,6 @@ mod tests {
                 vec![],
             ),
             ("#[cfg(test)] mod tests;", "src/main.rs", "c", vec![]),
-            // A `//` inside a string literal is not a comment.
             (
                 r#"let s = "http://example.com";"#,
                 "src/main.rs",
@@ -665,8 +556,6 @@ mod tests {
         }
     }
 
-    /// `pub` items (incl. `pub(crate)`) are the module's exports; private
-    /// ones are not. Line counts come from `str::lines()`.
     #[test]
     fn exports_and_line_counts() {
         for (text, want_exports, want_lines) in [
@@ -682,7 +571,6 @@ mod tests {
             ),
             ("pub(crate) fn helper() {}", vec!["helper"], 1),
             ("fn private() {}\nstruct Internal;", vec![], 2),
-            // str::lines() ignores the trailing newline.
             ("line1\nline2\nline3\n", vec![], 3),
             ("", vec![], 0),
         ] {
@@ -692,7 +580,6 @@ mod tests {
         }
     }
 
-    /// The string helpers the two passes above are built from.
     #[test]
     fn path_helpers() {
         assert_eq!(expand_braced_use("a::{B, C}"), vec!["a::B", "a::C"]);
@@ -720,8 +607,6 @@ mod tests {
         assert_eq!(strip_mod_prefix("pub(crate) mod x;"), Some("x;"));
         assert_eq!(strip_mod_prefix("fn not_a_mod() {}"), None);
     }
-
-    // --- parse_file (disk) ---
 
     #[test]
     fn parse_file_reads_disk() {

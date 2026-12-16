@@ -42,27 +42,17 @@ pub const PLUGIN_MANIFEST_FILE: &str = "bebok-plugin.json";
 /// One registry entry (an installable plugin).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegistryPlugin {
-    /// Plugin id (also the slot dir name, e.g. `"bebok-jev"`).
     pub name: String,
-    /// `owner/repo` shorthand.
     #[serde(default)]
     pub repo: String,
-    /// Clone URL (`https://github.com/owner/repo`).
     #[serde(default)]
     pub url: String,
-    /// Human-readable blurb for the Settings list.
     #[serde(default)]
     pub description: String,
-    /// Latest version advertised by the registry catalogue (absent in older
-    /// `plugins.json` files). Plan B: lets the client show `v{version}`
-    /// even before install and compare against the installed manifest.
     #[serde(default)]
     pub version: Option<String>,
-    /// Optional pre-built archive URL (`https://…`, .zip or .tar.gz).
     #[serde(default)]
     pub asset_url: Option<String>,
-    /// Expected SHA-256 hex digest of the archive (64 hex chars, required
-    /// when `asset_url` is present).
     #[serde(default)]
     pub asset_sha256: Option<String>,
 }
@@ -74,20 +64,15 @@ pub struct PluginRegistryFile {
     pub plugins: Vec<RegistryPlugin>,
 }
 
-/// Returns true when `s` is exactly 64 lowercase hex characters (SHA-256).
 fn is_64_hex(s: &str) -> bool {
     s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 impl PluginRegistryFile {
-    /// Find an entry by plugin name.
     pub fn find(&self, name: &str) -> Option<&RegistryPlugin> {
         self.plugins.iter().find(|p| p.name == name)
     }
 
-    /// Validate entries: non-empty names, `owner/repo` shape, `https://`
-    /// URLs. Invalid entries are dropped by [`PluginRegistryFile::sane`];
-    /// this strict variant errors instead (used in tests).
     pub fn validate(&self) -> Result<()> {
         for p in &self.plugins {
             if p.name.trim().is_empty()
@@ -106,7 +91,6 @@ impl PluginRegistryFile {
                     p.url
                 )));
             }
-            // Validate optional asset fields.
             if let Some(ref asset_url) = p.asset_url {
                 if !asset_url.starts_with("https://") {
                     return Err(CoreError::BadRequest(format!(
@@ -133,9 +117,6 @@ impl PluginRegistryFile {
         Ok(())
     }
 
-    /// Lenient variant: keep only entries that pass [`Self::validate`]
-    /// field checks (single-entry granularity). One bad entry must not hide
-    /// the rest of the catalogue.
     pub fn sane(mut self) -> Self {
         self.plugins.retain(|p| {
             let single = Self {
@@ -150,40 +131,26 @@ impl PluginRegistryFile {
 /// The plugin's own manifest (`bebok-plugin.json` in the plugin repo root).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginManifest {
-    /// Must match the registry entry name and the slot dir.
     pub name: String,
-    /// Release version (matches the installed tag, e.g. `"1.6.0"`).
     #[serde(default)]
     pub version: String,
-    /// Minimum engine version that can host this plugin (semver-ish).
     #[serde(default)]
     pub min_engine_version: String,
-    /// Human-readable blurb.
     #[serde(default)]
     pub description: String,
-    /// Optional entrypoint command (e.g. `"bebok-jev --plugin-server"`).
-    /// When absent, the engine defaults to `<slot_dir>/<name> --plugin-server`.
-    /// Backward-compatible: old manifests without this field still work.
     #[serde(default)]
     pub entrypoint: Option<String>,
-    /// Platform-specific entrypoint override for Windows.
     #[serde(default)]
     pub entrypoint_windows: Option<String>,
-    /// Platform-specific entrypoint override for Unix.
     #[serde(default)]
     pub entrypoint_unix: Option<String>,
-    /// Prompt file bundled with the plugin (legacy manifest field, kept so
-    /// older manifests still parse; the engine no longer reads it).
     #[serde(default)]
     pub prompt_file: Option<String>,
-    /// Optional manifest of archive assets (JSON value).
     #[serde(default)]
     pub assets: Option<serde_json::Value>,
 }
 
 impl PluginManifest {
-    /// Validate: non-empty name + a parseable `min_engine_version` when
-    /// present (`major.minor.patch`, numbers only).
     pub fn validate(&self) -> Result<()> {
         if self.name.trim().is_empty() {
             return Err(CoreError::BadRequest(
@@ -206,8 +173,6 @@ impl PluginManifest {
         Ok(())
     }
 
-    /// True when `engine_version` (same `major.minor.patch` shape) satisfies
-    /// `min_engine_version`. Unparseable engine versions fail closed.
     pub fn engine_compatible(&self, engine_version: &str) -> bool {
         if self.min_engine_version.is_empty() {
             return true;
@@ -304,9 +269,6 @@ pub async fn fetch_registry(url: &str) -> Result<PluginRegistryFile> {
 
 /// Load the catalogue: fresh cache wins; otherwise fetch, persist the cache
 /// (best-effort — a read-only data dir still yields the fetched list), and
-/// fall back to a stale cache when the network fails. `Err` only when there
-/// is neither cache nor network (the caller may fall back to an empty
-/// catalogue).
 pub async fn load_registry(data_dir: &Path, url: &str) -> Result<PluginRegistryFile> {
     if cache_is_fresh(data_dir)
         && let Some(cached) = read_cached_registry(data_dir)
@@ -330,8 +292,6 @@ pub async fn load_registry(data_dir: &Path, url: &str) -> Result<PluginRegistryF
 
 /// Catalogue with availability: `load_registry`, falling back to an empty
 /// catalogue when offline with an empty cache. Never fails for network
-/// reasons. Entries for plugins that are now built into the engine
-/// ([`crate::plugin_decl::BUILTIN_PLUGINS`]) are dropped.
 pub async fn load_registry_or_fallback(data_dir: &Path, url: &str) -> PluginRegistryFile {
     let mut reg = match load_registry(data_dir, url).await {
         Ok(reg) => reg,
@@ -346,8 +306,6 @@ pub async fn load_registry_or_fallback(data_dir: &Path, url: &str) -> PluginRegi
 }
 
 /// Latest tag of a clone (newest version-sorted tag, `v`-prefix tolerated).
-/// `None` when the clone has no tags (caller clones the default branch) or
-/// git is unavailable.
 pub async fn latest_tag(clone_dir: &Path) -> Option<String> {
     let out = crate::git::run(clone_dir, &["tag", "--list", "--sort=-v:refname"]).await?;
     if !out.success {
@@ -380,8 +338,6 @@ mod tests {
         git_ok(dir, &["commit", "-q", "-m", "init"]).await;
     }
 
-    /// `latest_tag` (used by the install path to pin the checkout): newest
-    /// version-sorted tag wins; no tags -> `None`; non-repo -> `None`.
     #[tokio::test]
     async fn latest_tag_picks_newest_tag_and_none_without_tags() {
         if !crate::git::git_available().await {
@@ -399,7 +355,6 @@ mod tests {
         }
         assert_eq!(latest_tag(&repo).await.as_deref(), Some("v1.6.0"));
 
-        // Non-repo dir -> None, never an error.
         let plain = base.join("plain");
         std::fs::create_dir_all(&plain).unwrap();
         assert_eq!(latest_tag(&plain).await, None);
@@ -536,7 +491,6 @@ mod tests {
             ],
         };
         write_cached_registry(&data, &file).unwrap();
-        // Fresh cache: no network involved.
         let reg = load_registry_or_fallback(&data, "https://invalid.invalid/plugins.json").await;
         assert!(reg.find("bebok-index").is_none());
         assert!(reg.find("bebok-jev").is_some());

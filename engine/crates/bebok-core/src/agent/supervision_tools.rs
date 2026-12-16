@@ -1,22 +1,3 @@
-//! WP-DELEGATION (F8-2): supervision tools for the main thread.
-//!
-//! * `task_status` - list this session's child tasks: live ones with their
-//!   queue/run state, last tool, last assistant line and tokens; finished
-//!   ones with their outcome (and whether the result was collected yet).
-//! * `task_wait` - block (abortably, with a timeout) until any/all of the
-//!   selected background children finish, then return their reports. Results
-//!   are handed over once: a second `task_wait` for the same id says so.
-//! * `task_cancel` - cancel one child by task id or name. Only that child's
-//!   token is cancelled; the parent turn keeps going so the model can react.
-//! * `task_report` - read what a child actually DID: its tool-call work log,
-//!   the files it changed and its last output, straight from the child
-//!   transcript. This is the follow-up to `task_cancel`: an aborted child's
-//!   `TaskResult` carries no text (only `aborted` + error), so the partial
-//!   work has to be read out of the child session instead.
-//!
-//! All four are read-only for the permission gate (they never touch the
-//! workspace) and operate on the calling session only (`ctx.session_id`).
-
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -39,7 +20,6 @@ fn parse_uuid(s: &str) -> uuid::Uuid {
     uuid::Uuid::parse_str(s).unwrap_or_else(|_| uuid::Uuid::nil())
 }
 
-// `ToolOutput` is the tool-result envelope; the Err path is rare.
 #[allow(clippy::result_large_err)]
 async fn open_parent(
     store: &Weak<InstanceStore>,
@@ -97,7 +77,6 @@ pub async fn live_task_views(store: &InstanceStore, parent: &SessionState) -> Ve
 
 /// Marker appended to a live child line when the supervision detector has
 /// flagged it (`TaskProgress.verdict` is `looping` or `wandering`).
-/// Returns `None` for a healthy child.
 pub fn flag_marker(progress: &TaskProgress) -> Option<String> {
     match progress.verdict.as_str() {
         "looping" => Some("⚠ looping".to_string()),
@@ -155,9 +134,6 @@ pub fn render_status(live: &[LiveTaskView], finished: &[TaskResult]) -> String {
                 .as_deref()
                 .map(|e| format!(" · error: {e}"))
                 .unwrap_or_default();
-            // A non-completed child has no report text (`TaskResult.text` is
-            // only filled for `completed`) — point the model at the tool that
-            // reads the partial work out of the child transcript.
             let hint = if r.status == "completed" || !r.text.trim().is_empty() {
                 String::new()
             } else {
@@ -180,10 +156,6 @@ pub fn render_status(live: &[LiveTaskView], finished: &[TaskResult]) -> String {
     }
     lines.join("\n")
 }
-
-// ---------------------------------------------------------------------------
-// task_status
-// ---------------------------------------------------------------------------
 
 pub struct TaskStatusTool {
     store: Weak<InstanceStore>,
@@ -232,31 +204,20 @@ impl Tool for TaskStatusTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// task_wait
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize, Default)]
 struct WaitArgs {
-    /// Task ids (or names) to wait for; empty = every background child.
     #[serde(default, alias = "taskIDs", alias = "task_ids", alias = "tasks")]
     ids: Vec<String>,
-    /// `all` (default) or `any`.
     #[serde(default)]
     mode: Option<String>,
-    /// Seconds before giving up (default 600, max 3600).
     #[serde(default, alias = "timeout")]
     timeout_seconds: Option<u64>,
 }
 
-/// Which of the selected ids are still live / finished-uncollected.
 struct WaitSet {
-    /// Ids the caller asked for (or every known background child).
     wanted: Vec<String>,
 }
 
-/// Resolve the caller's ids/names to task ids against live + finished tasks.
-/// Unknown entries are kept verbatim so the report can name them.
 async fn resolve_wait_set(parent: &SessionState, ids: &[String]) -> WaitSet {
     let live = parent.child_tasks_snapshot().await;
     let finished = parent.task_results_snapshot().await;
@@ -297,11 +258,8 @@ async fn resolve_wait_set(parent: &SessionState, ids: &[String]) -> WaitSet {
 /// Wait outcome (pure part of `task_wait`, unit-tested).
 #[derive(Debug, PartialEq, Eq)]
 pub enum WaitVerdict {
-    /// Every wanted id has a result.
     Complete,
-    /// `any` mode and at least one finished.
     Partial,
-    /// Nothing usable yet.
     Keep,
 }
 
@@ -447,15 +405,11 @@ impl Tool for TaskWaitTool {
         let deadline = tokio::time::Instant::now() + timeout;
         let mut timed_out = false;
         loop {
-            // Arm the wake-up before inspecting, so a result that lands
-            // between the check and the await is not missed.
             let notified = parent.task_done_notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
 
             let finished = parent.task_results_snapshot().await;
-            // Already-collected results count as finished too (the caller
-            // gets a note instead of a second copy, and never blocks on them).
             let finished_ids: Vec<String> = finished.iter().map(|r| r.task_id.clone()).collect();
             let verdict = wait_verdict(&set.wanted, &finished_ids, any);
             let live = parent.child_tasks_snapshot().await;
@@ -516,13 +470,8 @@ impl Tool for TaskWaitTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// task_cancel
-// ---------------------------------------------------------------------------
-
 #[derive(Debug, Deserialize)]
 struct CancelArgs {
-    /// Task id or name.
     #[serde(alias = "taskID", alias = "task_id", alias = "name")]
     id: String,
     #[serde(default)]
@@ -630,10 +579,6 @@ impl Tool for TaskCancelTool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// task_report
-// ---------------------------------------------------------------------------
-
 /// Default cap on a rendered `task_report` (chars).
 pub const DEFAULT_REPORT_CHARS: usize = 8_000;
 /// Maximum cap on a rendered `task_report` (chars).
@@ -643,15 +588,12 @@ pub const REPORT_LOG_MAX: usize = 40;
 
 #[derive(Debug, Deserialize)]
 struct ReportArgs {
-    /// Task id or name (live or finished child).
     #[serde(alias = "taskID", alias = "task_id", alias = "name")]
     id: String,
-    /// Cap on the rendered report length in chars (default 8000, max 24000).
     #[serde(default)]
     max_chars: Option<usize>,
 }
 
-/// Truncate `s` to `max` chars, appending `…` when cut.
 fn clip(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         return s.to_string();
@@ -661,7 +603,6 @@ fn clip(s: &str, max: usize) -> String {
     out
 }
 
-/// One `- tool(args) → state` line of the work log.
 fn tool_log_line(name: &str, state: &ToolState) -> String {
     let label = match state {
         ToolState::Pending { .. } => "pending".to_string(),
@@ -687,15 +628,12 @@ pub struct ReportHeader {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub elapsed_ms: i64,
-    /// Whether the child is still live (report is a snapshot of a running child).
     pub live: bool,
-    /// `(path, added, removed)` per file the child changed.
     pub files: Vec<(String, i64, i64)>,
 }
 
 /// Render a child's work report: header (status/tokens/progress), the
 /// chronological tool-call log, the files it changed and its last output.
-/// Pure, so it is unit-testable; `max_chars` caps the whole report.
 pub fn render_child_report(h: &ReportHeader, messages: &[Message], max_chars: usize) -> String {
     let progress = summarize_progress(messages);
     let secs = (h.elapsed_ms / 1000).max(0);
@@ -729,7 +667,6 @@ pub fn render_child_report(h: &ReportHeader, messages: &[Message], max_chars: us
         progress.tool_calls, progress.steps
     ));
 
-    // Work log: every tool call the child made, oldest first, capped.
     let mut log: Vec<String> = Vec::new();
     for m in messages {
         for part in &m.parts {
@@ -762,8 +699,6 @@ pub fn render_child_report(h: &ReportHeader, messages: &[Message], max_chars: us
         }
     }
 
-    // Last output: the newest non-empty assistant text (an aborted child
-    // usually dies mid-tool, so skip tool-only messages).
     let last = messages
         .iter()
         .rev()
@@ -782,8 +717,6 @@ pub fn render_child_report(h: &ReportHeader, messages: &[Message], max_chars: us
     clip(&out, max_chars)
 }
 
-/// The child a report is about: still registered on the parent (live), or
-/// finished (its `TaskResult` recorded — including `aborted` ones).
 struct ReportTarget {
     task_id: String,
     child_session_id: String,
@@ -798,9 +731,6 @@ struct ReportTarget {
     live: bool,
 }
 
-/// Resolve a task id or name to a report target: live children first (a
-/// child is unregistered the moment it finishes), then finished results
-/// (latest match wins for duplicate names).
 async fn resolve_report_target(parent: &SessionState, id: &str) -> Option<ReportTarget> {
     if let Some(t) = parent.find_child_task(id).await {
         return Some(ReportTarget {
@@ -918,8 +848,6 @@ impl Tool for TaskReportTool {
         };
         let messages = child.messages_snapshot().await;
         let usage = child.meta_snapshot().await.usage;
-        // A finished result carries its recorded token counts; a live child
-        // is read straight off its own session meta.
         let (input_tokens, output_tokens) = if target.live {
             (usage.input_tokens, usage.output_tokens)
         } else {
@@ -1118,9 +1046,6 @@ mod tests {
         vec![m1, m2]
     }
 
-    /// The whole point of the tool: an aborted child's `TaskResult` has no
-    /// text, but the report must still show its work log, changed files and
-    /// last output.
     #[test]
     fn render_child_report_reads_partial_work_of_an_aborted_child() {
         let out = render_child_report(&report_header("aborted"), &report_messages(), 8_000);
@@ -1144,7 +1069,6 @@ mod tests {
 
     #[test]
     fn render_child_report_notes_empty_output_and_caps_length() {
-        // No assistant text at all (child died mid-tool).
         let messages: Vec<Message> = report_messages()
             .into_iter()
             .map(|mut m| {
@@ -1157,7 +1081,6 @@ mod tests {
             out.contains("(the child produced no assistant text before it ended)"),
             "{out}"
         );
-        // The cap bounds the whole report.
         let header = report_header("running");
         let messages = vec![Message::user("x".repeat(40_000))];
         let out = render_child_report(&header, &messages, 1_000);
@@ -1197,8 +1120,6 @@ mod tests {
             });
             messages.push(m2);
         }
-        // Recorded exactly the way `run_child` records an aborted child:
-        // status `aborted`, error set, empty text.
         parent
             .push_task_result(TaskResult {
                 task_id: "t1".into(),
@@ -1222,7 +1143,6 @@ mod tests {
             session_id: parent.id().to_string(),
             abort: CancellationToken::new(),
         };
-        // Resolvable by name as well as by task id.
         let out = tool.execute(ctx, json!({ "id": "fix-ci" })).await;
         assert!(out.text.contains("# fix-ci [code] aborted"), "{}", out.text);
         assert!(out.text.contains("- write_file("), "{}", out.text);
@@ -1232,7 +1152,6 @@ mod tests {
         assert_eq!(structured["status"], json!("aborted"));
         assert_eq!(structured["live"], json!(false));
 
-        // Unknown id → a helpful error, not a panic.
         let ctx = ToolCtx {
             root: project.clone(),
             session_id: parent.id().to_string(),

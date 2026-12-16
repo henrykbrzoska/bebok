@@ -1,9 +1,3 @@
-//! Fleet generation: use a configured LLM to plan a set of sub-agents for a
-//! directory, choosing models from the configured provider pool.
-//!
-//! The public entry point is [`generate_fleet`]. All types are designed so the
-//! server handler is a thin JSON-extract → call → JSON-response shim.
-
 use std::collections::{HashMap, HashSet};
 
 use futures::StreamExt;
@@ -13,17 +7,12 @@ use crate::config::FleetMember;
 use crate::config::ResolvedConfig;
 use crate::error::{CoreError, Result};
 
-// ── Public API ──────────────────────────────────────────────────────────────
-
 /// Options for fleet generation.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FleetGenOptions {
-    /// Minimum members per agent type (clamped to 1..=10, default 3).
     #[serde(default = "default_min_per_type")]
     pub min_per_type: usize,
-    /// Agent types to include (default: code, ask, plan, debug).
-    /// Must be subsets of {code, ask, plan, debug}; "orchestrator" is rejected.
     #[serde(default = "default_types")]
     pub types: Vec<String>,
 }
@@ -46,22 +35,14 @@ pub struct FleetGenResult {
     pub warning: Option<String>,
 }
 
-// ── Candidate pool ──────────────────────────────────────────────────────────
-
-/// A candidate model in the pool, with pricing for sorting.
 #[derive(Debug, Clone)]
 struct Candidate {
-    /// Full "provider/model" id (lowercase); the provider is the part before
-    /// the first `/`, so a separate provider field is not needed.
     model: String,
-    /// Blended price (input + output) per 1M tokens. `f64::MAX` when unknown.
     blended: f64,
 }
 
-/// All valid agent types we accept.
 const VALID_TYPES: &[&str] = &["code", "ask", "plan", "debug"];
 
-/// Agent-type descriptions for the LLM prompt.
 fn agent_description(ty: &str) -> &'static str {
     match ty {
         "code" => "code implementation and editing",
@@ -76,20 +57,9 @@ fn is_xiaomi_model(model: &str) -> bool {
     model.to_ascii_lowercase().contains("xiaomi")
 }
 
-/// Build the candidate pool from the resolved config.
-///
-/// Only models mentioned in config are considered: global `model`,
-/// all `models.*` values, and already-configured `fleet.members[].model`.
-/// Xiaomi models are always excluded. This prevents fleet generation from
-/// pulling in unrelated provider models (e.g. xiaomi) that would then
-/// override `models.code` via the member's `model` field.
 fn build_candidate_pool(cfg: &ResolvedConfig) -> Vec<Candidate> {
     let catalog = bebok_llm::ModelCatalog::global();
 
-    // Allowed models: every `models.<agent>` + existing fleet members.
-    // Global `model` is NOT used as allowlist — it's the default for the
-    // main turn, not a restriction for fleet generation. Only when the user
-    // explicitly configured `models.*` or `fleet.members` do we restrict.
     let mut allowed: HashSet<String> = HashSet::new();
     let mut has_explicit_models = false;
     if let Some(map) = cfg.models.as_object() {
@@ -115,9 +85,6 @@ fn build_candidate_pool(cfg: &ResolvedConfig) -> Vec<Candidate> {
         }
     }
 
-    // Only restrict when user explicitly configured models.* or fleet.members.
-    // Otherwise allow all provider models (except xiaomi) — keeps tests and
-    // default installs working.
     let use_allowlist = has_explicit_models && !allowed.is_empty();
 
     let providers = cfg.resolved_providers();
@@ -130,7 +97,6 @@ fn build_candidate_pool(cfg: &ResolvedConfig) -> Vec<Candidate> {
         }
         let provider_name = spec.name.to_ascii_lowercase();
 
-        // Union: spec.models (explicit) + catalog.provider_models(name)
         let mut model_ids: Vec<String> = Vec::new();
         for m in &spec.models {
             let full = if m.contains('/') {
@@ -173,16 +139,12 @@ fn build_candidate_pool(cfg: &ResolvedConfig) -> Vec<Candidate> {
         }
     }
 
-    // Stable alphabetical sort by model name for deterministic, provider-order-agnostic behavior.
     candidates.sort_by(|a, b| a.model.cmp(&b.model));
     candidates
 }
 
-// ── Fleet generation ────────────────────────────────────────────────────────
-
 /// Generate a fleet of sub-agents for the given config and options.
 pub async fn generate_fleet(cfg: &ResolvedConfig, opts: FleetGenOptions) -> Result<FleetGenResult> {
-    // Validate types.
     let mut types: Vec<String> = Vec::new();
     for t in &opts.types {
         let tl = t.to_ascii_lowercase();
@@ -199,18 +161,14 @@ pub async fn generate_fleet(cfg: &ResolvedConfig, opts: FleetGenOptions) -> Resu
         types = default_types();
     }
 
-    // Clamp min_per_type.
     let min_per_type = opts.min_per_type.clamp(1, 10);
 
-    // Build pool.
     let candidates = build_candidate_pool(cfg);
 
-    // Pick the first candidate from the pool (alphabetically first configured model with tools).
     let generation_model = candidates.first().map(|c| c.model.clone()).ok_or_else(|| {
         CoreError::BadRequest("no configured providers with usable models".into())
     })?;
 
-    // Try LLM generation.
     match try_llm_generate(cfg, &generation_model, &candidates, &types, min_per_type).await {
         Ok(result) => Ok(result),
         Err(reason) => Ok(deterministic_fallback(
@@ -223,8 +181,6 @@ pub async fn generate_fleet(cfg: &ResolvedConfig, opts: FleetGenOptions) -> Resu
     }
 }
 
-// ── LLM generation attempt ──────────────────────────────────────────────────
-
 async fn try_llm_generate(
     cfg: &ResolvedConfig,
     generation_model: &str,
@@ -232,13 +188,6 @@ async fn try_llm_generate(
     types: &[String],
     min_per_type: usize,
 ) -> Result<FleetGenResult> {
-    // Deliberately HTTP-only: fleet generation runs on `build_provider` (no
-    // project root), so a `kind: "cli"` model fails here with an explicit
-    // "CLI provider but no project root" error instead of quietly spawning an
-    // agentic CLI. Asking a CLI to emit a strict JSON fleet plan would burn a
-    // paid, tool-enabled turn per attempt and answer in prose half the time —
-    // and this path is on the fallback branch already, where a clear error is
-    // better than a slow surprise.
     let provider = crate::provider::build_provider(cfg, generation_model)?;
 
     let system = "You are a fleet planner for an AI agent system. You MUST respond \
@@ -267,14 +216,13 @@ async fn try_llm_generate(
     .map_err(CoreError::BadRequest)?
     .map_err(|e| CoreError::BadRequest(format!("LLM stream error: {e}")))?;
 
-    // Collect text from the stream.
     let mut text = String::new();
     tokio::pin!(stream);
     while let Some(ev) = stream.next().await {
         match ev {
             Ok(bebok_llm::StreamEvent::Text(t)) => text.push_str(&t),
             Ok(bebok_llm::StreamEvent::Done(_)) => break,
-            Ok(_) => {} // Thinking, ToolCall — ignore
+            Ok(_) => {}
             Err(e) => return Err(CoreError::BadRequest(format!("LLM stream error: {e}"))),
         }
     }
@@ -284,12 +232,10 @@ async fn try_llm_generate(
             .map_err(|e: String| CoreError::BadRequest(e));
     }
 
-    // Parse the response.
     let raw = parse_llm_json(&text)?;
     let parsed: ParsedFleet = serde_json::from_str(&raw)
         .map_err(|e| CoreError::BadRequest(format!("invalid fleet JSON from LLM: {e}")))?;
 
-    // Validate and repair.
     let (members, warning) = validate_and_repair(parsed.members, candidates, types, min_per_type);
 
     Ok(FleetGenResult {
@@ -299,8 +245,6 @@ async fn try_llm_generate(
         warning,
     })
 }
-
-// ── Prompt building ─────────────────────────────────────────────────────────
 
 fn build_user_prompt(candidates: &[Candidate], types: &[String], min_per_type: usize) -> String {
     let total_needed = types.len() * min_per_type;
@@ -338,8 +282,6 @@ fn build_user_prompt(candidates: &[Candidate], types: &[String], min_per_type: u
     prompt
 }
 
-// ── JSON parsing ────────────────────────────────────────────────────────────
-
 #[derive(Deserialize)]
 struct ParsedFleet {
     members: Vec<ParsedMember>,
@@ -352,13 +294,10 @@ struct ParsedMember {
     model: String,
 }
 
-/// Strip markdown fences and find the first `{` .. last `}` to extract the JSON object.
 fn parse_llm_json(text: &str) -> Result<String> {
-    // Strip ```json ... ``` fences.
     let stripped = strip_code_fences(text);
     let trimmed = stripped.trim();
 
-    // Find first '{' and last '}'.
     let start = trimmed
         .find('{')
         .ok_or_else(|| CoreError::BadRequest("LLM response contains no JSON object".to_string()))?;
@@ -369,9 +308,6 @@ fn parse_llm_json(text: &str) -> Result<String> {
     Ok(trimmed[start..=end].to_string())
 }
 
-/// Extract the JSON payload from a fenced code block, if present.
-/// ` ```json {...} ``` ` -> the inner `{...}`; text without fences is
-/// returned unchanged (the caller then locates the first `{` .. last `}`).
 fn strip_code_fences(text: &str) -> String {
     for open in ["```json", "```"] {
         if let Some(start) = text.find(open) {
@@ -384,9 +320,6 @@ fn strip_code_fences(text: &str) -> String {
     text.to_string()
 }
 
-// ── Validation & repair ─────────────────────────────────────────────────────
-
-/// Validate parsed members and repair issues. Returns (members, optional warning).
 fn validate_and_repair(
     parsed: Vec<ParsedMember>,
     candidates: &[Candidate],
@@ -400,30 +333,25 @@ fn validate_and_repair(
     let mut used_names: HashSet<String> = HashSet::new();
     let mut used_models_per_type: HashMap<String, HashSet<String>> = HashMap::new();
 
-    // First pass: validate and keep good entries.
     for (idx, pm) in parsed.into_iter().enumerate() {
-        // Agent type must be valid.
         let agent = pm.agent.to_ascii_lowercase();
         if !valid_type_set.contains(agent.as_str()) {
-            continue; // skip invalid agent type
+            continue;
         }
 
-        // Model must be in the pool.
         let model_str = match normalize_model(&pm.model, candidates) {
             Some(m) => m,
-            None => continue, // skip unknown model
+            None => continue,
         };
 
         if !candidate_models.contains(model_str.as_str()) {
             continue;
         }
 
-        // Name must be non-empty and unique.
         let mut name = pm.name.trim().to_string();
         if name.is_empty() {
             name = format!("{agent}-{}", used_names.len() + idx + 1);
         }
-        // Deduplicate names.
         let original_name = name.clone();
         let mut suffix = 2u32;
         while used_names.contains(&name) {
@@ -432,8 +360,6 @@ fn validate_and_repair(
         }
         used_names.insert(name.clone());
 
-        // Within a type, prefer distinct models: if this model is already
-        // used for this type, swap to the first unused model from the pool.
         let models_this_type = used_models_per_type.entry(agent.clone()).or_default();
         if models_this_type.contains(&model_str) {
             if let Some(swap) = candidates
@@ -466,8 +392,7 @@ fn validate_and_repair(
         });
     }
 
-    // Second pass: fill shortfalls per type with first available models from pool.
-    let all_models: Vec<&Candidate> = candidates.iter().collect(); // already sorted by name.
+    let all_models: Vec<&Candidate> = candidates.iter().collect();
 
     for ty in types {
         let current_count = members.iter().filter(|m| m.agent == *ty).count();
@@ -479,7 +404,6 @@ fn validate_and_repair(
         let mut round_robin_idx = 0;
 
         for _ in current_count..min_per_type {
-            // Find next unused model (or allow reuse with warning).
             let chosen = loop {
                 if round_robin_idx < all_models.len() {
                     let c = all_models[round_robin_idx];
@@ -488,7 +412,6 @@ fn validate_and_repair(
                         break c.model.clone();
                     }
                 } else {
-                    // All models used in this type — allow reuse.
                     let idx = (round_robin_idx - all_models.len()) % all_models.len();
                     warnings.push(format!(
                         "only {} distinct models available; some members share a model",
@@ -500,7 +423,6 @@ fn validate_and_repair(
 
             used_this_type.insert(chosen.clone());
 
-            // Generate unique name.
             let name = loop {
                 let candidate_name = format!("{}-{}-{}", ty, "gen", members.len() + 1);
                 if !used_names.contains(&candidate_name) {
@@ -517,7 +439,6 @@ fn validate_and_repair(
         }
     }
 
-    // Sort by agent type then name.
     members.sort_by(|a, b| a.agent.cmp(&b.agent).then_with(|| a.name.cmp(&b.name)));
 
     let warning = if warnings.is_empty() {
@@ -529,16 +450,13 @@ fn validate_and_repair(
     (members, warning)
 }
 
-/// Try to normalize a model string to "provider/model" form, resolving bare model IDs.
 fn normalize_model(raw: &str, candidates: &[Candidate]) -> Option<String> {
     let lower = raw.to_ascii_lowercase().trim().to_string();
 
-    // Already in provider/model form?
     if lower.contains('/') && candidates.iter().any(|c| c.model == lower) {
         return Some(lower);
     }
 
-    // Bare model id — check if unique in the pool.
     let matches: Vec<&Candidate> = candidates
         .iter()
         .filter(|c| {
@@ -554,9 +472,6 @@ fn normalize_model(raw: &str, candidates: &[Candidate]) -> Option<String> {
     None
 }
 
-// ── Deterministic fallback ──────────────────────────────────────────────────
-
-/// Build a deterministic fleet when LLM generation fails.
 fn deterministic_fallback(
     candidates: &[Candidate],
     types: &[String],
@@ -568,9 +483,6 @@ fn deterministic_fallback(
     let mut used_names: HashSet<String> = HashSet::new();
 
     for ty in types {
-        // Round-robin over the pool starting at this type's offset, so each
-        // type begins on a different model (first for code, second for ask,
-        // ...). Cycles when min_per_type exceeds the pool.
         let type_idx = types.iter().position(|t| t == ty).unwrap_or(0);
         let mut round_robin_idx = type_idx % candidates.len().max(1);
         let mut type_count = 0;
@@ -609,13 +521,10 @@ fn deterministic_fallback(
     }
 }
 
-// ── Tests ───────────────────────────────────────────────────────────────────
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Helper: build a fake ResolvedConfig with given provider specs.
     fn fake_config(providers: Vec<bebok_llm::ProviderSpec>) -> ResolvedConfig {
         ResolvedConfig {
             providers,
@@ -623,7 +532,6 @@ mod tests {
         }
     }
 
-    /// Helper: a ProviderSpec with known models and a fake key.
     fn fake_spec(
         name: &str,
         kind: bebok_llm::ProviderKind,
@@ -639,18 +547,15 @@ mod tests {
         }
     }
 
-    // ── Pool building tests ──────────────────────────────────────────────
-
     #[test]
     fn pool_includes_configured_providers_only() {
         let cfg = fake_config(vec![
             fake_spec("openai", bebok_llm::ProviderKind::Openai, vec!["gpt-4.1"]),
-            // No key for anthropic → not configured.
             bebok_llm::ProviderSpec {
                 name: "anthropic".into(),
                 kind: bebok_llm::ProviderKind::Anthropic,
                 endpoint: None,
-                api_key: None, // no env var set either
+                api_key: None,
                 models: vec!["claude-sonnet-4-5".into()],
                 extra: Default::default(),
             },
@@ -661,8 +566,6 @@ mod tests {
             "openai should be in pool"
         );
     }
-
-    // ── JSON parsing tests ───────────────────────────────────────────────
 
     #[test]
     fn parse_json_with_fences() {
@@ -686,8 +589,6 @@ Hope this helps!"#;
         let parsed: ParsedFleet = serde_json::from_str(&result).unwrap();
         assert_eq!(parsed.members[0].agent, "plan");
     }
-
-    // ── Validation & repair tests ────────────────────────────────────────
 
     fn make_candidates() -> Vec<Candidate> {
         vec![
@@ -732,7 +633,6 @@ Hope this helps!"#;
             agent: "code".into(),
             model: "nonexistent/fake-model".into(),
         }];
-        // Single type in scope: unknown model rejected, backfill gives 3 code.
         let types = vec!["code".into()];
         let (members, _) = validate_and_repair(parsed, &make_candidates(), &types, 3);
         assert_eq!(members.len(), 3, "backfill should produce 3 code members");
@@ -799,7 +699,6 @@ Hope this helps!"#;
         let types = vec!["code".into()];
         let (members, _) = validate_and_repair(parsed, &make_candidates(), &types, 3);
         let models: Vec<&str> = members.iter().map(|m| m.model.as_str()).collect();
-        // At least one should be swapped to a different model.
         let unique_models: HashSet<&str> = models.iter().copied().collect();
         assert!(
             unique_models.len() > 1,
@@ -820,8 +719,6 @@ Hope this helps!"#;
         assert!(members.iter().all(|m| m.agent == "code"));
     }
 
-    // ── Deterministic fallback tests ─────────────────────────────────────
-
     #[test]
     fn fallback_meets_min_per_type() {
         let candidates = make_candidates();
@@ -835,8 +732,6 @@ Hope this helps!"#;
             assert!(count >= 3, "type {ty}: expected >= 3, got {count}");
         }
     }
-
-    // ── FleetGenOptions defaults ─────────────────────────────────────────
 
     #[test]
     fn orchestrator_type_rejected() {
@@ -853,8 +748,6 @@ Hope this helps!"#;
         let result = rt.block_on(generate_fleet(&cfg, opts));
         assert!(result.is_err(), "orchestrator type should be rejected");
     }
-
-    // ── normalize_model ──────────────────────────────────────────────────
 
     #[test]
     fn normalize_bare_model_unique() {
@@ -888,6 +781,4 @@ Hope this helps!"#;
         ];
         assert_eq!(normalize_model("chat", &candidates), None);
     }
-
-    // ── strip_code_fences ────────────────────────────────────────────────
 }

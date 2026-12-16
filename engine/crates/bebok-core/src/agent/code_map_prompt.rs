@@ -1,22 +1,3 @@
-//! "Project code map" system-prompt section.
-//!
-//! Answers "what is where" for the model up front: instead of a
-//! `list_dir` / `tree` / `glob` walk at the start of every conversation, the
-//! engine injects a pre-computed, hierarchical directory -> one-sentence
-//! description map (max `code_map.max_depth` levels deep) trimmed to
-//! `code_map.max_tokens` tokens.
-//!
-//! Off by default (`code_map.enabled = false` returns `None` on the first
-//! line — zero I/O, zero prompt tokens). When on, the section reads the
-//! `<project>/.bebok/code-map.json` cache; a missing or stale (> 24 h) cache
-//! is regenerated on the fly and written back (lazy refresh — option A of
-//! the plan; an `after.file_write` rescan plugin is a possible follow-up).
-//!
-//! Kept in its own file so the prompt assemblers (`services/turn.rs`,
-//! `agent/task_tool.rs`, `agent/fleet_tool.rs`) each add exactly one line
-//! and concurrent work on those assemblers stays conflict-free — the same
-//! shape as `verify_prompt.rs` / `build_test_prompt.rs`.
-
 use std::path::Path;
 
 use crate::config::ResolvedConfig;
@@ -49,28 +30,23 @@ pub fn code_map_section_for_transport(
     ) {
         return None;
     }
-    // 1. Toggle: disabled -> None, no work at all (no I/O, no cache write).
     if !cfg.code_map.enabled {
         return None;
     }
 
     let cache_file = code_map_gen::cache_path(root);
 
-    // 2. Cached map, else 3. generate on the fly (lazy: first conversation).
     let cache = match code_map_gen::read_cache(&cache_file) {
         Some(c) if !code_map_gen::is_stale(&c) => c,
         _ => {
             let cache = code_map_gen::generate_code_map(root, &cfg.code_map)?;
             if let Err(e) = code_map_gen::write_cache(&cache_file, &cache) {
-                // A read-only project still gets a (transient) section.
                 tracing::debug!("code map cache not written: {e}");
             }
             cache
         }
     };
 
-    // Config overrides win over the cached descriptions too, so a config
-    // edit lands without waiting for the 24 h staleness window.
     Some(render_section(
         &cache,
         &cfg.code_map.overrides,
@@ -79,9 +55,6 @@ pub fn code_map_section_for_transport(
     ))
 }
 
-/// Render one cache with the *current* config applied (overrides win over
-/// the cached descriptions too, so a config edit lands without waiting for
-/// the 24 h staleness window) and `<project-root>` substituted.
 fn render_section(
     cache: &CodeMapCache,
     overrides: &std::collections::HashMap<String, String>,
@@ -138,7 +111,6 @@ mod tests {
             section.contains("\n- client/ → Angular client"),
             "{section}"
         );
-        // The cache was written back for the next conversation.
         assert!(code_map_gen::cache_path(&root).is_file());
         let _ = std::fs::remove_dir_all(&root);
     }

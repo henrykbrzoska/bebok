@@ -1,11 +1,3 @@
-﻿//! Request builder (Builder): transcript -> provider `ChatRequest`.
-//!
-//! `RequestBuilder::build` is the single assembly point for prompt +
-//! transcript + tool defs + budget pruning. Config/plugin prompt overrides
-//! (editable prompts) hook in here: they transform the assembled `system`
-//! text / messages before the request is returned, without touching the
-//! persisted transcript.
-
 use std::collections::HashSet;
 
 use bebok_llm::{
@@ -22,7 +14,6 @@ use crate::util::scrub_secrets;
 
 /// Delegation tool sets: the orchestrator owns fleet fan-out plus the
 /// supervision tools (including `task_report`, the read-out of a child's
-/// work after an abort). These names are withheld from every other agent.
 pub const ORCHESTRATOR_DELEGATION_TOOLS: &[&str] = &[
     "fleet",
     "task_status",
@@ -40,14 +31,6 @@ pub fn is_delegation_tool(name: &str) -> bool {
 
 /// Presets that own delegation and therefore see the delegation tools
 /// (`task` here, plus [`ORCHESTRATOR_DELEGATION_TOOLS`] for the orchestrator)
-/// and the delegation prompt section: the orchestrator (fleet fan-out +
-/// supervision) and `hub` (the multi-project operator whose only write path is
-/// delegating a `code` subtask).
-///
-/// Every other preset runs as a worker: it gets no `task`/`fleet`/supervision
-/// tools and no delegation text, so a plain coding or debugging session is
-/// never nudged into fanning out. Sub-agents of any parent are always workers,
-/// whatever preset they were spawned with.
 pub const DELEGATING_AGENTS: &[&str] = &[super::delegation_policy::FLEET_AGENT, "hub"];
 
 /// System-prompt section while the session is shared with a guest.
@@ -97,14 +80,11 @@ impl<'a> RequestBuilder<'a> {
         self
     }
 
-    /// Builder-style override for sampling params (orchestrator `task`
-    /// override / per-agent config resolution happens at the call site).
     pub fn with_sampling(mut self, sampling: Sampling) -> Self {
         self.sampling = sampling;
         self
     }
 
-    /// Build the provider request from the session transcript.
     pub async fn build(&self) -> Result<ChatRequest> {
         let messages = self.state.messages_snapshot().await;
         let mut chat: Vec<ChatMessage> = Vec::new();
@@ -126,8 +106,6 @@ impl<'a> RequestBuilder<'a> {
                         .into_iter()
                         .map(|(media_type, data, _name)| ContentPart::Image { media_type, data })
                         .collect();
-                    // A user message may carry tool results produced right before
-                    // it in the same turn; normally results are attached below.
                     chat.push(ChatMessage {
                         role: ChatRole::User,
                         content: text,
@@ -233,30 +211,11 @@ impl<'a> RequestBuilder<'a> {
             return Err(CoreError::Other("empty conversation".to_string()));
         }
 
-        // --- Lazy tool definitions (token saving #7) ---
-        // Count which tools the model has actually called in this session. Tools
-        // that have never been called get a short stub description; tools that
-        // were used get the full description. This saves ~100-300 tokens per tool
-        // for unused tools (e.g. fs_tree, fs_file, debug_log, mcp list are
-        // rarely needed in a simple code-editing session).
         let used_tools = collect_used_tools(&messages);
-        // Delegation is a coordinator capability: the orchestrator (fleet
-        // fan-out + supervision) and `hub` (delegation-only operator) own it;
-        // a sub-agent spawned by `task`/`fleet` never has it â€” a worker that
-        // could fan out further is exactly the recursive-delegation failure
-        // mode. Fork/compact sessions keep `parent` for genealogy but are NOT
-        // sub-agents (`Session::subagent` is only set by
-        // `create_subagent_session`), so they keep their delegation tools.
-        // Every other preset sees no delegation tool at all, so nothing in
-        // its request advertises fan-out it cannot do.
         let is_subagent = self.state.meta_snapshot().await.subagent;
         let is_cli = self.transport.is_cli();
-        // A CLI with Bebok's MCP bridge can call `fleet` / `task` / `task_*`:
-        // the bridge forwards those calls into this session. Without the
-        // bridge they stay withheld.
         let cli_can_delegate = !is_cli || self.transport.bebok_tools();
         let session_id = self.state.id().to_string();
-        // Master switch first; the guest lookup only runs when it is on.
         let shared = self.state.collab_enabled()
             && crate::share::ShareManager::global()
                 .registry
@@ -269,17 +228,9 @@ impl<'a> RequestBuilder<'a> {
             .list()
             .iter()
             .filter(|t| {
-                // The `fleet` fan-out tool is orchestrator-only: withheld from
-                // every other agent so parallel fleets are never user-triggered
-                // or spawned by a sub-agent. The prompt section follows the
-                // same constant (`delegation_policy::FLEET_AGENT`), so it only
-                // advertises the tool to agents that actually have it.
                 if t.name() == "fleet" && self.agent.name != super::delegation_policy::FLEET_AGENT {
                     return false;
                 }
-                // `ask_user` blocks on a human: only the main-thread session
-                // advertises it. A sub-agent has nobody to answer, and its
-                // answers would land in the parent's transcript, not the user's.
                 if t.name() == super::question_tool::QUESTION_TOOL
                     && super::question_tool::withheld_from(is_subagent)
                 {
@@ -289,9 +240,6 @@ impl<'a> RequestBuilder<'a> {
                 {
                     return false;
                 }
-                // Collaboration tools exist only while a guest is in the
-                // session (a sub-agent may use the lock tools, not the
-                // negotiation that blocks on a human).
                 if crate::share::collab::is_share_tool(t.name())
                     && (!shared
                         || (is_subagent && t.name() == crate::share::collab::SHARE_NEGOTIATE))
@@ -307,7 +255,6 @@ impl<'a> RequestBuilder<'a> {
                     description: if used {
                         t.description().to_string()
                     } else {
-                        // Short stub: just name + one-liner.
                         let desc = t.description();
                         let short: String = desc.chars().take(80).collect();
                         format!("{short} [available; call to use]")
@@ -317,18 +264,9 @@ impl<'a> RequestBuilder<'a> {
             })
             .collect();
 
-        // Context management (Â§3.9): if the transcript exceeds the token budget,
-        // prune old tool outputs down to a compact digest (non-destructive: the
-        // full history stays on disk).
         let budget = self.state.config_snapshot().context_budget;
 
-        // `ask_user` guidance: appended only when the tool survived the filter
-        // above, so the prompt never describes a tool the request lacks.
         // CLI safety net: assemble_prompt already strips the preset for a CLI
-        // turn that cannot call Bebok tools. A CLI that mounts the bridge
-        // keeps the delegation text (tool names are rewritten to
-        // `mcp__bebok__*` by `qualify_tool_refs`). Idempotent, and a no-op
-        // for prompts without delegation text.
         let mut system = if is_cli && !delegation_owner {
             super::preset::strip_delegation_for_cli(&self.agent.prompt)
         } else {
@@ -352,10 +290,6 @@ impl<'a> RequestBuilder<'a> {
 
         let mut chat = prune_for_budget(chat, &system, budget);
 
-        // Secret scrub (second layer): the persisted transcript of older
-        // sessions may already contain API keys (written before exec-time
-        // scrubbing existed). Mask them here so they never reach the model.
-        // Non-destructive: the on-disk transcript is untouched.
         scrub_request_messages(&mut chat);
 
         Ok(ChatRequest {
@@ -369,12 +303,6 @@ impl<'a> RequestBuilder<'a> {
         })
     }
 
-    /// Fire the `before.request` plugin hook and apply the (possibly mutated)
-    /// system prompt back. Only the system prompt is applied back (messages
-    /// stay canonical on disk). When the built-in code index is enabled
-    /// (`code_index.enabled`), an "Agent index" section is appended so every
-    /// prompt (user sessions and delegated sub-agents) instructs the model to
-    /// query the code index before falling back to `grep` / `glob`.
     pub async fn apply_request_hook(&self, req: &mut ChatRequest) {
         let hooks = PluginHost::global();
         if hooks.has_plugins().await {
@@ -387,8 +315,6 @@ impl<'a> RequestBuilder<'a> {
             req.system = payload.system;
         }
 
-        // Central enforcement: inject the code-index section when the index
-        // is enabled for this project.
         let root = std::path::Path::new(self.state.directory());
         if let Some(section) = super::index_section_for_transport(root, self.transport) {
             if !req.system.is_empty() {
@@ -414,9 +340,6 @@ pub async fn build_request(
         .await
 }
 
-/// Collect the set of tool names that have been used in the session.
-/// Used for lazy tool definitions: previously-used tools get full descriptions,
-/// unused tools get short stubs.
 fn collect_used_tools(messages: &[crate::session::Message]) -> HashSet<String> {
     let mut used = HashSet::new();
     for msg in messages {
@@ -431,10 +354,6 @@ fn collect_used_tools(messages: &[crate::session::Message]) -> HashSet<String> {
 
 /// Replace old tool results with a compact digest (oldest first) until the
 /// built request fits the token budget. Never mutates the persisted transcript.
-///
-/// Instead of bare `[truncated]`, uses `summarize_tool_output` to preserve
-/// the first/last lines and error markers so the model retains context about
-/// what each tool returned.
 pub fn prune_for_budget(
     mut chat: Vec<ChatMessage>,
     system: &str,
@@ -445,8 +364,7 @@ pub fn prune_for_budget(
         return chat;
     }
 
-    // Collect indices of tool results that can be pruned (oldest first).
-    let mut candidates: Vec<(usize, usize)> = Vec::new(); // (message_idx, result_idx)
+    let mut candidates: Vec<(usize, usize)> = Vec::new();
     for (i, msg) in chat.iter().enumerate() {
         for (j, tr) in msg.tool_results.iter().enumerate() {
             if tr.content != "[truncated]" {
@@ -462,7 +380,6 @@ pub fn prune_for_budget(
         let old_content = &chat[i].tool_results[j].content;
         let before_tokens = crate::context::estimate_tokens(old_content);
 
-        // Produce a compact digest that preserves semantic context.
         let tool_name = extract_tool_name(&chat, i, &chat[i].tool_results[j].tool_use_id);
         let digest = crate::context::summarize_tool_output(&tool_name, old_content);
         let after_tokens = crate::context::estimate_tokens(&digest);
@@ -471,11 +388,6 @@ pub fn prune_for_budget(
         tokens = tokens.saturating_sub(before_tokens) + after_tokens;
     }
 
-    // Images are the single most expensive entries (flat IMAGE_TOKENS_PER_IMAGE
-    // each) and used to be unprunable, so an image-heavy transcript could blow
-    // the budget forever. Prune oldest-first, replacing each image with a text
-    // marker: the model is told an image was dropped, nothing vanishes silently,
-    // and the newest attachment survives whenever the budget allows.
     let image_candidates: Vec<(usize, usize)> = chat
         .iter()
         .enumerate()
@@ -505,13 +417,6 @@ pub fn prune_for_budget(
 
 /// Mask secrets in an already-built request (in place). Covers message
 /// content, tool results, tool-call inputs and text content parts â€” every
-/// string field that can carry transcript text into the model. Images are
-/// binary and skipped.
-///
-/// This is the second scrub layer (the first runs in `exec.rs` at capture
-/// time): it protects sessions whose persisted transcript already contains
-/// secrets written before capture-time scrubbing existed. Non-destructive â€”
-/// the on-disk transcript is untouched.
 pub fn scrub_request_messages(chat: &mut [ChatMessage]) {
     for msg in chat.iter_mut() {
         msg.content = scrub_secrets(&msg.content);
@@ -529,7 +434,6 @@ pub fn scrub_request_messages(chat: &mut [ChatMessage]) {
     }
 }
 
-/// Recursively scrub string values inside a tool-call input JSON value.
 fn scrub_json_value(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::String(s) => {
@@ -549,9 +453,7 @@ fn scrub_json_value(value: &mut serde_json::Value) {
     }
 }
 
-/// Find the tool name for a given tool_use_id in the chat history.
 fn extract_tool_name(chat: &[ChatMessage], result_msg_idx: usize, tool_use_id: &str) -> String {
-    // The tool call is in the assistant message *before* the results message.
     for i in (0..=result_msg_idx).rev() {
         for tc in &chat[i].tool_calls {
             if tc.id == tool_use_id {
@@ -562,7 +464,6 @@ fn extract_tool_name(chat: &[ChatMessage], result_msg_idx: usize, tool_use_id: &
     "unknown".to_string()
 }
 
-/// Convert a provider message into the (lightweight) plugin request view.
 pub(crate) fn hook_request_message(m: &ChatMessage) -> RequestMessage {
     RequestMessage {
         role: m.role.as_str().to_string(),
@@ -626,8 +527,6 @@ mod image_tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// WP-BROWSER: an image attached to a tool result (screenshot) rides in
-    /// the synthetic tool-results user turn, so the model actually sees it.
     #[tokio::test]
     async fn builder_delivers_tool_result_images_with_tool_results() {
         let base = std::env::temp_dir().join(format!("bebok-tool-img-{}", uuid::Uuid::new_v4()));
@@ -665,7 +564,6 @@ mod image_tests {
         let (_s, agent, tools) = test_state(&store, &session);
         let builder = RequestBuilder::new(&session, &agent, &tools, "m", 128, Thinking::Off);
         let req = builder.build().await.unwrap();
-        // user, assistant(tool_use), user(tool_result + image)
         assert_eq!(req.messages.len(), 3);
         let results = &req.messages[2];
         assert_eq!(results.tool_results.len(), 1);
@@ -677,14 +575,12 @@ mod image_tests {
                 data: "aGVsbG8=".to_string()
             }]
         );
-        // The assistant turn itself carries no image (models never emit them).
         assert!(req.messages[1].content_parts.is_empty());
         let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
     fn prune_replaces_oldest_images_with_marker_until_under_budget() {
-        // 4 images * 1000 tokens = 4000 > 2500 budget: at least 2 are pruned.
         let msgs: Vec<ChatMessage> = (0..4)
             .map(|_| ChatMessage {
                 role: ChatRole::User,
@@ -714,7 +610,6 @@ mod image_tests {
             crate::context::estimate_chat(&out, "") <= 2500,
             "pruning must bring the request back under budget"
         );
-        // Oldest first: the last message keeps its image.
         assert!(matches!(
             out.last().unwrap().content_parts[0],
             ContentPart::Image { .. }
@@ -723,8 +618,6 @@ mod image_tests {
 
     #[test]
     fn prune_breaks_down_an_image_only_transcript() {
-        // Even an oversized image-only transcript converges (no infinite loop,
-        // no silent drop): every image becomes a text marker.
         let msgs: Vec<ChatMessage> = (0..10)
             .map(|_| ChatMessage {
                 role: ChatRole::User,
@@ -748,9 +641,6 @@ mod image_tests {
         );
     }
 
-    /// End-to-end without a provider: a session transcript holding a PNG and a
-    /// JPEG, built into a ChatRequest, must reach BOTH provider wire formats
-    /// with the image payloads intact (covers repro hops 3 -> 6 together).
     #[tokio::test]
     async fn session_images_reach_both_provider_wire_formats() {
         use crate::agent::images::fixtures::{JPEG_MIN, PNG_1X1};
@@ -786,9 +676,7 @@ mod image_tests {
         let req = builder.build().await.unwrap();
         assert_eq!(req.messages[0].content_parts.len(), 2);
 
-        // OpenAI Chat Completions shape: text + two image_url data URLs.
         let openai = bebok_llm::to_openai_messages(&req.messages, &req.system);
-        // The system message comes first when the agent prompt is non-empty.
         let openai_user = openai
             .iter()
             .find(|m| m["role"] == "user")
@@ -802,7 +690,6 @@ mod image_tests {
         assert_eq!(urls[0], format!("data:image/png;base64,{PNG_1X1}"));
         assert_eq!(urls[1], format!("data:image/jpeg;base64,{JPEG_MIN}"));
 
-        // Anthropic Messages shape: two image blocks followed by the text block.
         let anthropic = bebok_llm::to_anthropic_messages(&req.messages);
         let blocks = anthropic[0]["content"].as_array().unwrap();
         let types: Vec<&str> = blocks.iter().filter_map(|b| b["type"].as_str()).collect();
@@ -815,11 +702,6 @@ mod image_tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// Manual-preview guard (krok 6): the full assembly path â€” built request
-    /// + `apply_request_hook` â€” carries exactly one section of each kind and
-    /// never a hard-coded absolute project root. Simulates a `code` agent
-    /// with `verify.frontend=auto`, `verify.buildTest=auto` and the built-in
-    /// code index on (the default).
     #[tokio::test]
     async fn assembled_request_hook_carries_exactly_one_section_of_each_kind() {
         let base = std::env::temp_dir().join(format!("bebok-hook-{}", uuid::Uuid::new_v4()));
@@ -834,7 +716,6 @@ mod image_tests {
 
         let cfg = crate::config::ResolvedConfig::default();
         let mut agent = Agent::code();
-        // Same order as `services/turn.rs::assemble_prompt` (dynamic parts only).
         agent.prompt = format!("{}\n\n{}", agent.prompt, super::super::host_os_note());
         if let Some(section) = super::super::verification_section(&cfg, &agent) {
             agent.prompt = format!("{}\n\n{section}", agent.prompt);
@@ -849,10 +730,6 @@ mod image_tests {
             agent.prompt = format!("{}\n\n{section}", agent.prompt);
         }
 
-        // NB: keep the assembled `agent` above â€” `test_state` would shadow it
-        // with a fresh `Agent::code()` and drop every appended section.
-        // Register `ask_user` so the question section is advertised for this
-        // main-thread request (the section follows the tool, not the preset).
         let ask_user: std::sync::Arc<dyn bebok_tools::Tool> = std::sync::Arc::new(
             crate::agent::question_tool::AskUserTool::new(std::sync::Weak::new()),
         );
@@ -875,9 +752,6 @@ mod image_tests {
                 "exactly one {name:?} section, got: {system}"
             );
         }
-        // The section substitutes the *normalized* session directory
-        // (canonicalized: Windows CI temp paths carry 8.3 components like
-        // `RUNNER~1` that expand under `canonicalize`), not the raw path.
         let root = crate::util::normalize_path(&project);
         assert!(
             system.contains(&root),
@@ -887,7 +761,6 @@ mod image_tests {
             !system.contains("/home/rajner/bebok"),
             "no hard-coded project root: {system}"
         );
-        // Order: the index section lands last, after the delegation note.
         let host = system.find("Host OS: ").unwrap();
         let verification = system.find("Verification capabilities").unwrap();
         let build_test = system.find("Build & test policy").unwrap();
@@ -957,11 +830,8 @@ mod image_tests {
 
     #[test]
     fn transport_cli_without_bebok_tools_omits_delegation_and_index() {
-        // CLI without bebok_tools must not advertise delegation tools.
-        // This is the RequestBuilder-level guard (turn.rs also gates prompt sections).
         let rt = std::env::temp_dir().join(format!("bebok-rt-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&rt).unwrap();
-        // Use a minimal check: delegation_owner is false for CLI.
         let transport = bebok_llm::Transport::AgenticCli {
             bebok_tools: false,
             native_tools: true,

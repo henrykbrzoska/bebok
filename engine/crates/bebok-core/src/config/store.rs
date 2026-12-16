@@ -1,16 +1,3 @@
-//! Config storage: the SQLite database is the single source of truth.
-//!
-//! Layers live in `config_kv` as one row per top-level key, per scope:
-//! - `global`             — the global layer,
-//! - `project:<dir>`      — that project's layer.
-//!
-//! `config_history` records every key change. An empty database simply
-//! resolves to [`ResolvedConfig::default`].
-//!
-//! Provider configuration (`providers`, top-level `api_key`) and model
-//! selection (`model`, `models`, `fleet`, `delegation`) are global-only: they
-//! are read from the `global` scope and ignored in project scopes.
-
 use rusqlite::Connection;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -31,12 +18,6 @@ pub fn bebok_db_path() -> PathBuf {
 pub const GLOBAL_SCOPE: &str = "global";
 
 /// DB scope key of a project config layer: `project:<directory>`.
-///
-/// The directory is canonicalized first: on Windows `temp_dir()` (and other
-/// callers) may hand out 8.3 short names (`RUNNER~1`) while the instance
-/// store works with the canonical root (`runneradmin`). Without this, writes
-/// and reads land in different scopes and config toggles silently stop
-/// working (ssh/code_graph gates, always-allow rules).
 pub fn project_scope(directory: &Path) -> String {
     if let Ok(canon) = std::fs::canonicalize(directory) {
         return format!("project:{}", canon.to_string_lossy());
@@ -49,7 +30,6 @@ pub fn open_config_db() -> Result<Connection, String> {
     crate::db::open_db_at(&bebok_db_path())
 }
 
-/// Read every key of one scope as a JSON object, over an open connection.
 fn read_scope_conn(conn: &Connection, scope: &str) -> Option<serde_json::Map<String, Value>> {
     let mut stmt = conn
         .prepare("SELECT key, value_json FROM config_kv WHERE scope=?1")
@@ -84,10 +64,6 @@ pub fn read_scope_db(scope: &str) -> Option<serde_json::Map<String, Value>> {
 }
 
 /// Resolve the configuration of `directory` from the database at `db_path`:
-/// defaults -> `global` scope -> `project:<directory>` scope.
-///
-/// A missing database or a scope with no rows contributes nothing, so an
-/// empty DB resolves to the defaults. This never touches a config file.
 pub fn load_scoped(db_path: &Path, directory: &Path) -> Result<ResolvedConfig, String> {
     let mut cfg = ResolvedConfig::default();
     if db_path.exists() {
@@ -240,19 +216,27 @@ mod tests {
     fn global_then_project_scopes_layer() {
         let (base, db) = temp_db("layers");
         let project = base.join("project");
-        write_delta_at(&db, GLOBAL_SCOPE, &json!({ "model": "zai/glm-4.5" })).unwrap();
+        write_delta_at(
+            &db,
+            GLOBAL_SCOPE,
+            &json!({ "model": "openrouter/z-ai/glm-4.5" }),
+        )
+        .unwrap();
         let cfg = load_scoped(&db, &project).unwrap();
-        assert_eq!(cfg.model, "zai/glm-4.5");
+        assert_eq!(cfg.model, "openrouter/z-ai/glm-4.5");
 
         write_delta_at(
             &db,
             &project_scope(&project),
-            &json!({ "model": "zai/glm-4.6" }),
+            &json!({ "model": "openrouter/z-ai/glm-4.6" }),
         )
         .unwrap();
         let cfg = load_scoped(&db, &project).unwrap();
-        assert_eq!(cfg.model, "zai/glm-4.5", "a project model is ignored");
-        assert_eq!(cfg.provider, "zai");
+        assert_eq!(
+            cfg.model, "openrouter/z-ai/glm-4.5",
+            "a project model is ignored"
+        );
+        assert_eq!(cfg.provider, "openrouter");
         let _ = std::fs::remove_dir_all(&base);
     }
 

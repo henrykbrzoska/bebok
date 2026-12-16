@@ -1,16 +1,3 @@
-//! Go-to-definition for the Explorer editor (Ctrl/Cmd+click on a symbol).
-//!
-//! Purely syntactic, PhpStorm-style "jump to declaration": the clicked
-//! identifier is looked up among tree-sitter *definition* nodes (functions,
-//! methods, classes, structs, interfaces, traits, enums, types, consts …)
-//! across the project files of the same language family. No type
-//! inference, so an overloaded name can return several hits — the client
-//! shows a picker in that case.
-//!
-//! Supported: Rust, TypeScript/TSX, JavaScript, PHP, Go and Python. Files are
-//! walked gitignore-aware; a cheap `contains(symbol)` pre-filter keeps the
-//! parse count to the handful of files that can possibly match.
-
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -19,15 +6,10 @@ use tree_sitter::{Language, Parser, Query, QueryCursor, StreamingIterator, Tree}
 /// One definition site.
 #[derive(Debug, Clone, serde::Serialize, PartialEq, Eq)]
 pub struct DefinitionHit {
-    /// Project-relative path with `/` separators.
     pub path: String,
-    /// 1-based line of the definition's name.
     pub line: usize,
-    /// 1-based column of the definition's name.
     pub column: usize,
-    /// Tree-sitter node kind of the definition (`function_item`, `class_declaration`, …).
     pub kind: String,
-    /// The source line holding the name, trimmed.
     pub snippet: String,
 }
 
@@ -36,11 +18,8 @@ pub struct DefinitionHit {
 pub struct DefinitionResponse {
     pub symbol: String,
     pub results: Vec<DefinitionHit>,
-    /// Files parsed (after the text pre-filter).
     pub parsed_files: usize,
-    /// True when the file cap, time budget or `limit` cut the search short.
     pub truncated: bool,
-    /// The caret sits on the declaration itself (the client offers usages).
     pub on_declaration: bool,
 }
 
@@ -55,7 +34,6 @@ pub(crate) enum Lang {
     Python,
 }
 
-/// Group of languages whose files reference each other (see [`Lang::family`]).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum LangFamily {
     Rust,
@@ -79,7 +57,6 @@ impl Lang {
         })
     }
 
-    /// Extensions searched when the clicked file is in this language.
     fn family_exts(self) -> &'static [&'static str] {
         match self {
             Lang::Rust => &["rs"],
@@ -92,8 +69,6 @@ impl Lang {
         }
     }
 
-    /// Language family: files of one family see each other's symbols
-    /// (TS / TSX / JS share one family, like [`Self::family_exts`]).
     pub(crate) fn family(self) -> LangFamily {
         match self {
             Lang::Rust => LangFamily::Rust,
@@ -104,7 +79,6 @@ impl Lang {
         }
     }
 
-    /// Language of a project-relative path, by extension.
     pub(crate) fn from_path(rel: &str) -> Option<Self> {
         let ext = Path::new(rel).extension()?.to_str()?.to_ascii_lowercase();
         Self::from_ext(&ext)
@@ -122,9 +96,6 @@ impl Lang {
         }
     }
 
-    /// Definition patterns: `@name` is the identifier, `@def` the declaration.
-    /// Each pattern is compiled on its own and dropped when the grammar does
-    /// not know a node/field, so a grammar bump degrades instead of breaking.
     fn patterns(self) -> &'static [&'static str] {
         match self {
             Lang::Rust => &[
@@ -158,7 +129,6 @@ impl Lang {
                 "(public_field_definition name: (_) @name) @def",
                 "(field_definition property: (_) @name) @def",
                 "(property_signature name: (_) @name) @def",
-                // Top-level / exported `const x = …` (locals would only add noise).
                 "(program (lexical_declaration (variable_declarator name: (identifier) @name) @def))",
                 "(program (variable_declaration (variable_declarator name: (identifier) @name) @def))",
                 "(export_statement (lexical_declaration (variable_declarator name: (identifier) @name) @def))",
@@ -195,7 +165,6 @@ impl Lang {
     }
 }
 
-/// A compiled definition query plus the indexes of its two captures.
 struct DefQuery {
     query: Query,
     name_idx: u32,
@@ -224,7 +193,6 @@ fn build_query(lang: Lang) -> Option<DefQuery> {
     })
 }
 
-/// Lazily compiled, process-wide query per language.
 fn query_for(lang: Lang) -> Option<&'static DefQuery> {
     static RUST: OnceLock<Option<DefQuery>> = OnceLock::new();
     static TS: OnceLock<Option<DefQuery>> = OnceLock::new();
@@ -245,7 +213,6 @@ fn query_for(lang: Lang) -> Option<&'static DefQuery> {
     cell.get_or_init(|| build_query(lang)).as_ref()
 }
 
-/// Definitions of `symbol` inside one source text.
 fn definitions_in(lang: Lang, content: &str, symbol: &str) -> Vec<(usize, usize, String, String)> {
     definitions_matching(lang, content, &|name| name == symbol)
         .into_iter()
@@ -253,7 +220,6 @@ fn definitions_in(lang: Lang, content: &str, symbol: &str) -> Vec<(usize, usize,
         .collect()
 }
 
-/// Definitions whose name satisfies `accept`, as `(name, line, column, kind, snippet)`.
 fn definitions_matching(
     lang: Lang,
     content: &str,
@@ -268,14 +234,12 @@ fn definitions_matching(
     definitions_in_tree(lang, &tree, content, accept)
 }
 
-/// Parse `content` with the grammar of `lang`.
 pub(crate) fn parse(lang: Lang, content: &str) -> Option<Tree> {
     let mut parser = Parser::new();
     parser.set_language(&lang.language()).ok()?;
     parser.parse(content, None)
 }
 
-/// [`definitions_matching`] over an already parsed `tree` of `content`.
 fn definitions_in_tree(
     lang: Lang,
     tree: &Tree,
@@ -346,7 +310,6 @@ pub fn is_valid_symbol(symbol: &str) -> bool {
         && !symbol.chars().next().is_some_and(|c| c.is_ascii_digit())
 }
 
-/// Length of the common directory prefix of two `/`-separated paths.
 fn shared_dirs(a: &str, b: &str) -> usize {
     a.split('/')
         .zip(b.split('/'))
@@ -354,10 +317,8 @@ fn shared_dirs(a: &str, b: &str) -> usize {
         .count()
 }
 
-/// Child directories scanned per ancestor by [`resolve_hints_near`].
 const NEAR_CHILD_CAP: usize = 200;
 
-/// `dir/segs…` matched case-insensitively (`bss/return` → `Bss/Return`).
 fn resolve_ci(dir: &Path, segs: &[&str]) -> Option<PathBuf> {
     let mut cur = dir.to_path_buf();
     for seg in segs {
@@ -376,9 +337,6 @@ fn resolve_ci(dir: &Path, segs: &[&str]) -> Option<PathBuf> {
     cur.is_file().then_some(cur)
 }
 
-/// Existing files matching the file `hints`, looked up in the ancestors of
-/// `from` and their direct children (source roots such as `src/`, `lib/`),
-/// nearest ancestor first; stops at the first ancestor with a match.
 fn resolve_hints_near(root: &Path, from: &str, hints: &[String]) -> Vec<String> {
     let files: Vec<Vec<&str>> = hints
         .iter()
@@ -428,20 +386,13 @@ fn resolve_hints_near(root: &Path, from: &str, hints: &[String]) -> Vec<String> 
 /// Extra input for [`find_definitions_in`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct DefinitionContext<'a> {
-    /// Unsaved buffer of the clicked file (`from`): locals, imports and
-    /// same-file definitions are read from it instead of the disk copy.
     pub text: Option<&'a str>,
-    /// UTF-8 byte offset of the caret in `text`.
     pub offset: Option<usize>,
-    /// Files a full-text index ranked for the symbol (searched early).
     pub priority: &'a [String],
 }
 
-/// Most paths collected by the walk (the read budget is `max_files`).
 const WALK_CAP: usize = 500_000;
-/// Stop reading once something was found and this much time went by.
 const SOFT_BUDGET: std::time::Duration = std::time::Duration::from_millis(1_500);
-/// Hard stop for one lookup.
 const HARD_BUDGET: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// Find the definitions of `symbol` (no buffer context).
@@ -463,14 +414,6 @@ pub fn find_definitions(
 }
 
 /// Find the definitions of `symbol`.
-///
-/// `from` is the project-relative file the click happened in: it picks the
-/// language family (all supported families when absent / unknown). With a
-/// buffer + caret in `ctx`, a local binding in scope wins outright, the caret
-/// on a declaration reports `on_declaration`, and a bare identifier defined
-/// in the same file resolves there. Otherwise files are ranked: import /
-/// class-name path hints → a file named after the symbol → index hits →
-/// nearest directory → path order. `max_files` bounds the files *read*.
 pub fn find_definitions_in(
     root: &Path,
     from: Option<&str>,
@@ -480,7 +423,6 @@ pub fn find_definitions_in(
     max_files: usize,
 ) -> DefinitionResponse {
     let started = std::time::Instant::now();
-    // PHP `$var` / `$this->x`: definitions carry the bare name.
     let symbol = symbol.trim_start_matches('$');
     let mut resp = DefinitionResponse {
         symbol: symbol.to_string(),
@@ -502,7 +444,6 @@ pub fn find_definitions_in(
         None => source_exts(),
     };
 
-    // 1. The buffer: locals, declaration under the caret, imports, same file.
     let mut lookup = symbol.to_string();
     let mut hints: Vec<String> = Vec::new();
     let mut buffer_done = false;
@@ -548,8 +489,6 @@ pub fn find_definitions_in(
                 snippet,
             });
         }
-        // `foo()` / `Foo` defined right here: no need to look further
-        // (member access `x.foo` may still mean another class's `foo`).
         if !resp.results.is_empty() && (!info.member || info.self_member) {
             return resp;
         }
@@ -560,7 +499,6 @@ pub fn find_definitions_in(
     }
     let lookup = lookup.as_str();
 
-    // 2. Fast path: resolve file hints next to the clicked file (no walk).
     if let Some(from) = from.as_deref() {
         let near = resolve_hints_near(root, from, &hints);
         for rel in &near {
@@ -591,7 +529,6 @@ pub fn find_definitions_in(
         if !resp.results.is_empty() {
             return resp;
         }
-        // `$this->foo()` not defined here: walk up the `extends` chain.
         if self_member
             && from_lang == Some(Lang::Php)
             && let Some(text) = ctx.text
@@ -630,7 +567,6 @@ pub fn find_definitions_in(
         }
     }
 
-    // 3. The project.
     let (mut files, walk_truncated) = source_files(root, &exts, WALK_CAP);
     resp.truncated = walk_truncated;
     let priority: std::collections::HashSet<&str> =
@@ -671,7 +607,6 @@ pub fn find_definitions_in(
         if buffer_done && from.as_deref() == Some(rel.as_str()) {
             continue;
         }
-        // A hit in a hinted file (import / class path) is the answer.
         if best_tier == Some(1) && *tier > 1 {
             break;
         }
@@ -714,8 +649,6 @@ pub fn find_definitions_in(
             }
         }
     }
-    // The hinted class exists in several copies (deploy snapshots, backups):
-    // keep the copy closest to the clicked file instead of a picker.
     if best_tier == Some(1)
         && let Some(from) = from.as_deref()
     {
@@ -734,8 +667,6 @@ pub fn find_definitions_in(
         resp.results
             .retain(|h| hinted(&h.path) && shared_dirs(from, &h.path) == best);
     }
-    // Nothing defines it, but an import pointed at an existing module file
-    // (`import * as m`, default export under another name): open that file.
     if resp.results.is_empty()
         && let Some((_, _, rel)) = ranked.iter().find(|(t, _, r)| {
             t.0 == 1
@@ -755,8 +686,6 @@ pub fn find_definitions_in(
     resp
 }
 
-/// Gitignore-aware walk for source files with one of `exts`, as
-/// `(absolute, project-relative with '/')`; `true` when `max_files` cut it.
 pub(crate) fn source_files(
     root: &Path,
     exts: &[&str],
@@ -798,7 +727,6 @@ pub(crate) fn source_files(
     (files, false)
 }
 
-/// Extensions of every language that has definition queries.
 pub(crate) fn source_exts() -> Vec<&'static str> {
     [Lang::Rust, Lang::Ts, Lang::Php, Lang::Go, Lang::Python]
         .iter()
@@ -806,8 +734,6 @@ pub(crate) fn source_exts() -> Vec<&'static str> {
         .collect()
 }
 
-/// Every definition in `content` (`rel` picks the grammar and fills `path`).
-/// Used for the file being edited (unsaved buffer) and by the project symbol index.
 pub(crate) fn symbols_in_file(rel: &str, content: &str) -> Vec<SymbolHit> {
     let ext = Path::new(rel)
         .extension()
@@ -823,7 +749,6 @@ pub(crate) fn symbols_in_file(rel: &str, content: &str) -> Vec<SymbolHit> {
     }
 }
 
-/// Every definition of an already parsed buffer (`tree` of `content`).
 pub(crate) fn symbols_in_tree(lang: Lang, tree: &Tree, rel: &str, content: &str) -> Vec<SymbolHit> {
     definitions_in_tree(lang, tree, content, &|_| true)
         .into_iter()
@@ -850,10 +775,6 @@ pub struct SymbolHit {
 }
 
 /// Project-wide symbol search (Find in Files dialog, "Symbols" tab):
-/// every definition whose name contains `query` (case-insensitive) across
-/// all supported languages. Ranking: exact name → prefix → substring, then
-/// shorter names, then path. `scopes` (project-relative dirs / files) narrows
-/// the search; empty = the whole project.
 pub fn find_symbols(
     root: &Path,
     query: &str,
@@ -897,7 +818,6 @@ pub fn find_symbols(
                 snippet,
             });
         }
-        // Hard stop so a one-letter query cannot balloon the response.
         if out.len() >= limit * 20 {
             break;
         }
@@ -927,7 +847,6 @@ pub fn find_symbols(
 mod tests {
     use super::*;
 
-    /// Self-cleaning scratch project root.
     struct TempDir(PathBuf);
     impl TempDir {
         fn new() -> Self {
@@ -959,8 +878,6 @@ mod tests {
             .collect()
     }
 
-    /// Two rules that hold for every language, pinned on Rust: the clicked
-    /// file is searched first, and a call site is not a definition.
     #[test]
     fn same_file_wins_and_call_sites_are_not_definitions() {
         let dir = TempDir::new();
@@ -984,10 +901,6 @@ mod tests {
         assert_eq!(hits(dir.path(), "src/a.rs", "main").len(), 1);
     }
 
-    /// One mixed-language project instead of one project per language: each
-    /// language's query must find its own definition kinds (PHP class +
-    /// method, TS interface + const across the TS/JS family, Go type + func
-    /// + method). `every_language_query_compiles` covers the rest.
     #[test]
     fn finds_definitions_in_every_language() {
         let dir = TempDir::new();
@@ -1022,7 +935,6 @@ mod tests {
             "package main\nfunc main() { store.New().Get() }\n",
         );
         for (from, symbol, want) in [
-            // PHP: the class and one of its methods.
             (
                 "src/Controller.php",
                 "UserService",
@@ -1033,11 +945,9 @@ mod tests {
                 "find",
                 ("src/Service/UserService.php", 4),
             ),
-            // TS/JS are one family: a `.ts` file resolves into a `.js` one.
             ("app/main.ts", "slugify", ("lib/util.js", 1)),
             ("app/main.ts", "Opts", ("app/main.ts", 2)),
             ("app/main.ts", "LIMIT", ("app/main.ts", 3)),
-            // Go: type, method, constructor.
             ("cmd/main.go", "Store", ("pkg/store/store.go", 3)),
             ("cmd/main.go", "Get", ("pkg/store/store.go", 5)),
             ("cmd/main.go", "New", ("pkg/store/store.go", 7)),

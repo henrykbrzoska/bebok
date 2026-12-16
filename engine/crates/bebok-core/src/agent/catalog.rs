@@ -1,5 +1,3 @@
-//! Agent catalog: built-ins + file presets + hot-reload watcher.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,7 +19,6 @@ pub struct AgentInfo {
 
 /// A resolved catalog of agents for one instance: built-ins + file presets
 /// from `~/.config/bebok/agent/*.md` and `<project>/.bebok/agent/*.md`
-/// (project overrides global, both override built-ins by name).
 #[derive(Debug, Clone, Default)]
 pub struct AgentCatalog {
     builtins: Vec<Agent>,
@@ -29,7 +26,6 @@ pub struct AgentCatalog {
 }
 
 impl AgentCatalog {
-    /// Load built-ins + file presets for a project directory.
     pub fn load(project: &Path) -> Self {
         let mut catalog = Self {
             builtins: Agent::builtins(),
@@ -57,7 +53,6 @@ impl AgentCatalog {
         }
     }
 
-    /// Resolve an agent by name. Unknown names fall back to `code`.
     pub fn resolve(&self, name: &str) -> Agent {
         if let Some(a) = self.custom.get(name) {
             return a.clone();
@@ -73,7 +68,6 @@ impl AgentCatalog {
         self.custom.contains_key(name) || self.builtins.iter().any(|a| a.name == name)
     }
 
-    /// All agents (custom first, then built-ins), as GUI summaries.
     pub fn list(&self) -> Vec<AgentInfo> {
         let mut out: Vec<AgentInfo> = self
             .custom
@@ -87,7 +81,6 @@ impl AgentCatalog {
             })
             .collect();
         for a in &self.builtins {
-            // A custom file can shadow a built-in name.
             if self.custom.contains_key(&a.name) {
                 continue;
             }
@@ -105,10 +98,6 @@ impl AgentCatalog {
 
 /// Spawn a filesystem watcher that reloads the agent catalog and emits
 /// `agent.list.changed` whenever an agent file changes (debounced).
-///
-/// Watches `~/.config/bebok/agent` and `<project>/.bebok/agent`. The returned
-/// task lives for the process lifetime (matching the engine's "hot reload"
-/// semantics); it keeps the `notify` watcher alive internally.
 pub fn spawn_agent_watcher(
     project: PathBuf,
     catalog: Arc<std::sync::RwLock<AgentCatalog>>,
@@ -118,7 +107,6 @@ pub fn spawn_agent_watcher(
 
     let global_dir = dirs::config_dir().map(|d| d.join("bebok").join("agent"));
     let project_dir = project.join(".bebok").join("agent");
-    // The project agent dir is created eagerly so it can be watched.
     if !project_dir.exists() {
         std::fs::create_dir_all(&project_dir)?;
     }
@@ -148,7 +136,6 @@ pub fn spawn_agent_watcher(
             if rx.recv().await.is_none() {
                 break;
             }
-            // Debounce a burst of editor saves into a single reload.
             loop {
                 tokio::select! {
                     _ = rx.recv() => continue,

@@ -1,16 +1,3 @@
-//! Host-environment notes injected into an agent's system prompt.
-//!
-//! The agent presets are platform-agnostic but the `bash` tool is not: it runs
-//! `cmd /C` on Windows and a POSIX `sh -c` on macOS/Linux. Telling the model
-//! *which* host it is on is what makes it emit the right syntax.
-//!
-//! This lives in one place on purpose. Prompt assembly happens on three paths
-//! (`services/turn.rs` for user sessions, `agent/task_tool.rs` and
-//! `agent/fleet_tool.rs` for delegated sub-agents) and they used to drift:
-//! sub-agents were never told the host OS, so on Windows they wrote POSIX
-//! pipelines that `cmd /C` could not run and the delegated `task` failed
-//! while the same work succeeded on Linux.
-
 /// Map a Bebok tool name to the name the model should call for `transport`.
 pub fn tool_ref(name: &str, transport: bebok_llm::Transport) -> String {
     match transport {
@@ -27,16 +14,6 @@ pub fn tool_ref(name: &str, transport: bebok_llm::Transport) -> String {
 
 /// Tools that need an LLM session and are never served by `bebok-server mcp`,
 /// so a CLI agent cannot call them under any name.
-/// Rewrite backticked Bebok tool names in prompt text (`` `read_file` ``,
-/// `` `code_index_search(query)` ``) to the name the model has to call for
-/// `transport`.
-///
-/// Prompt text names tools bare. Over HTTP that is the real name; inside an
-/// agentic CLI the same tools exist only as `mcp__bebok__<name>`, and Claude
-/// Code even defers MCP tools behind its tool search, so a bare `read_file`
-/// matches nothing the model can see and it falls back to its native
-/// Read / Grep / Bash. Only names in `known` are touched; anything else
-/// (file names, flags, the CLI's own tools) stays verbatim.
 pub fn qualify_tool_refs<S: AsRef<str>>(
     text: &str,
     known: &[S],
@@ -87,7 +64,6 @@ pub fn host_os_label() -> &'static str {
 
 /// System-prompt note naming the host OS and the shell dialect the `bash` tool
 /// will therefore use. Append this to every assembled prompt — including
-/// delegated sub-agents.
 pub fn host_os_note() -> String {
     host_os_note_for_transport(bebok_llm::Transport::Http)
 }

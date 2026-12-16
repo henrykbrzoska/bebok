@@ -1,7 +1,3 @@
-//! Provider-model persistence: upsert fetched models into the `providers`
-//! list of the `global` config scope in `bebok.db`. Providers are global-only:
-//! one provider configuration is shared by every project.
-
 use std::path::Path;
 
 use bebok_llm::ProviderKind;
@@ -31,9 +27,6 @@ pub fn save_provider_models_global_at(
     config_store::write_delta_at(db_path, GLOBAL_SCOPE, &delta)
 }
 
-/// Read the `providers` array of `scope` and upsert `models` into the matching
-/// provider (or append it, preserving kind/endpoint/api_key). Returns a config
-/// `{ "providers": [...] }` delta.
 fn upsert_provider_models_in(
     db_path: &Path,
     scope: &str,
@@ -50,7 +43,6 @@ fn upsert_provider_models_in(
     ))
 }
 
-/// Same as [`upsert_provider_models_in`] against the default database.
 fn upsert_provider_models(
     scope: &str,
     name: &str,
@@ -66,7 +58,6 @@ fn upsert_provider_models(
     ))
 }
 
-/// Pure upsert over the current `providers` value (no I/O).
 fn upsert_providers_value(
     current: Option<&serde_json::Value>,
     name: &str,
@@ -88,8 +79,6 @@ fn upsert_providers_value(
         Some(existing) => {
             existing.models = models.to_vec();
         }
-        // A new entry carries no credential: the key comes from the config
-        // entry the user already has, an env var or the top-level api_key.
         None => providers.push(ProviderSpec {
             name: name.to_string(),
             kind,
@@ -119,12 +108,12 @@ mod tests {
     #[test]
     fn global_upsert_appends_a_provider_without_a_key() {
         let (base, _dir, db) = tmp("global");
-        save_provider_models_global_at(&db, "zai", ProviderKind::Openai, &["glm-5".into()])
+        save_provider_models_global_at(&db, "openrouter", ProviderKind::Openai, &["glm-5".into()])
             .unwrap();
         let obj = config_store::read_scope_at(&db, GLOBAL_SCOPE).unwrap();
         let providers = obj["providers"].as_array().unwrap();
         assert_eq!(providers.len(), 1);
-        assert_eq!(providers[0]["name"], "zai");
+        assert_eq!(providers[0]["name"], "openrouter");
         assert_eq!(providers[0]["models"][0], "glm-5");
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -136,13 +125,14 @@ mod tests {
             &db,
             GLOBAL_SCOPE,
             &json!({ "providers": [
-                { "name": "zai", "kind": "openai", "endpoint": "https://x/v1",
+                { "name": "openrouter", "kind": "openai", "endpoint": "https://x/v1",
                   "api_key": "real-key", "models": ["old"] }
             ] }),
         )
         .unwrap();
 
-        save_provider_models_global_at(&db, "zai", ProviderKind::Openai, &["new".into()]).unwrap();
+        save_provider_models_global_at(&db, "openrouter", ProviderKind::Openai, &["new".into()])
+            .unwrap();
 
         let obj = config_store::read_scope_at(&db, GLOBAL_SCOPE).unwrap();
         let providers = obj["providers"].as_array().unwrap();

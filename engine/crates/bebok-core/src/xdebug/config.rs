@@ -34,15 +34,10 @@ pub const DEFAULT_PORT: u16 = 9003;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct XdebugConfig {
-    /// Master toggle: listener + agent tools exist only when true.
     pub enabled: bool,
-    /// DBGp port to listen on (Xdebug 3 default 9003).
     pub port: u16,
-    /// Bind address; `0.0.0.0` so Docker containers (ddev) can reach it.
     pub bind: String,
-    /// Stop on the first line of every new debug session.
     pub break_at_first_line: bool,
-    /// Accept only sessions with this IDE key (empty = any).
     pub idekey: String,
     pub max_children: u32,
     pub max_data: u32,
@@ -70,21 +65,16 @@ impl Default for XdebugConfig {
 #[serde(default)]
 pub struct XdebugServer {
     pub name: String,
-    /// Informational (the site URL); shown in the UI.
     pub host: String,
     pub mappings: Vec<PathMapping>,
     pub tunnel: Option<SshTunnel>,
-    /// Value of the server's `xdebug.trigger_value` (empty = any). Sent as
-    /// the trigger cookie when Bebok runs a request against this `host`.
     pub trigger_value: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PathMapping {
-    /// Absolute path on the server (`/var/www/html`).
     pub remote: String,
-    /// Project-relative (or absolute) local path (`.`, `web`).
     pub local: String,
 }
 
@@ -92,15 +82,10 @@ pub struct PathMapping {
 #[serde(default)]
 pub struct SshTunnel {
     pub enabled: bool,
-    /// `user@host` (or a `~/.ssh/config` alias).
     pub target: String,
-    /// Port Xdebug connects to on the remote host.
     pub remote_port: u16,
-    /// SSH port (default: ssh's own default / config).
     pub ssh_port: Option<u16>,
-    /// Private key file (`-i`).
     pub identity_file: Option<String>,
-    /// Extra `ssh` arguments placed before the target.
     pub extra_args: Vec<String>,
 }
 
@@ -118,8 +103,6 @@ impl Default for SshTunnel {
 }
 
 impl XdebugConfig {
-    /// Parse the raw `xdebug` section; a bare bool toggles `enabled`.
-    /// An invalid section falls back to the defaults (with a warning).
     pub fn from_value(v: &Value) -> Self {
         match v {
             Value::Null => Self::default(),
@@ -136,12 +119,6 @@ impl XdebugConfig {
 }
 
 impl XdebugConfig {
-    /// The config the engine actually runs with for `root`:
-    /// - a PHP project (see [`is_php_project`]) without an explicit `enabled`
-    ///   gets Xdebug on, so breakpoints and the agent tools work out of the box;
-    /// - a ddev project gets an implicit `ddev` server (`/var/www/html` -> `.`)
-    ///   after the configured ones, so a wrong or missing mapping still
-    ///   resolves (server selection prefers mappings whose local file exists).
     pub fn resolve(root: &Path, v: &Value) -> Self {
         let mut cfg = Self::from_value(v);
         let explicit = v.is_boolean() || v.get("enabled").is_some_and(Value::is_boolean);
@@ -201,10 +178,6 @@ pub fn is_php_project(root: &Path) -> bool {
         })
 }
 
-// ---------------------------------------------------------------------------
-// URIs
-// ---------------------------------------------------------------------------
-
 /// `file:///var/www/a%20b.php` -> `/var/www/a b.php`;
 /// `file:///C:/x.php` -> `C:/x.php`. Non-file URIs (`dbgp://...`) come back as is.
 pub fn uri_to_path(uri: &str) -> String {
@@ -212,7 +185,6 @@ pub fn uri_to_path(uri: &str) -> String {
         return uri.to_string();
     };
     let decoded = percent_decode(rest);
-    // `/C:/x` -> `C:/x` (Windows drive paths).
     let b = decoded.as_bytes();
     if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
         return decoded[1..].to_string();
@@ -267,11 +239,6 @@ fn percent_encode(s: &str) -> String {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Mapping
-// ---------------------------------------------------------------------------
-
-/// Normalise to `/`-separated, no trailing slash (except the root itself).
 fn norm(p: &str) -> String {
     let s = p.replace('\\', "/");
     let trimmed = s.trim_end_matches('/');
@@ -282,7 +249,6 @@ fn norm(p: &str) -> String {
     }
 }
 
-/// `rest` of `path` after `prefix` on a component boundary.
 fn strip_component_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
     if prefix == "/" {
         return path.strip_prefix('/');
@@ -295,7 +261,6 @@ fn strip_component_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
     }
 }
 
-/// Lexically clean a path (`a/./b/../c` -> `a/c`) without touching the disk.
 fn clean(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for c in p.components() {
@@ -314,7 +279,6 @@ fn clean(p: &Path) -> PathBuf {
 #[derive(Debug, Clone)]
 pub struct Mapper {
     root: PathBuf,
-    /// `(remote prefix, local absolute prefix as /-string)`.
     pairs: Vec<(String, String)>,
 }
 
@@ -339,7 +303,6 @@ impl Mapper {
         }
     }
 
-    /// Mapper without mappings: server paths are local paths (PHP on this machine).
     pub fn identity(root: &Path) -> Self {
         Self::new(root, &[])
     }
@@ -348,8 +311,6 @@ impl Mapper {
         !self.pairs.is_empty()
     }
 
-    /// Server path -> local absolute path (longest matching prefix wins);
-    /// `None` when no mapping covers it and it is not a local path already.
     pub fn to_local(&self, remote: &str) -> Option<PathBuf> {
         let remote = norm(remote);
         let best = self
@@ -372,7 +333,6 @@ impl Mapper {
         None
     }
 
-    /// Local absolute path -> server path (longest matching local prefix).
     pub fn to_remote(&self, local: &Path) -> String {
         let local = norm(&clean(local).to_string_lossy());
         let best = self
@@ -388,19 +348,16 @@ impl Mapper {
         }
     }
 
-    /// Project-relative `/` path for a local absolute path (None outside the project).
     pub fn relative(&self, local: &Path) -> Option<String> {
         let rel = clean(local).strip_prefix(&self.root).ok()?.to_path_buf();
         Some(rel.to_string_lossy().replace('\\', "/"))
     }
 
-    /// Server URI -> project-relative path, if it maps into the project.
     pub fn uri_to_relative(&self, uri: &str) -> Option<String> {
         self.to_local(&uri_to_path(uri))
             .and_then(|p| self.relative(&p))
     }
 
-    /// Project-relative path -> server URI.
     pub fn relative_to_uri(&self, rel: &str) -> String {
         let local = clean(&self.root.join(rel));
         path_to_uri(&self.to_remote(&local))
@@ -409,7 +366,6 @@ impl Mapper {
 
 /// Pick the server whose mappings cover the session's entry file. Several
 /// matches (one checkout served by ddev *and* a remote box) are resolved by
-/// preferring the one whose mapped local file exists.
 pub fn select_server<'a>(
     root: &Path,
     servers: &'a [XdebugServer],
@@ -440,8 +396,6 @@ pub fn select_server<'a>(
 
 /// Server for a connection whose entry file says nothing (`dbgp://stdin`
 /// from `php -r`, an eval'd script): a loopback peer came in through an SSH
-/// reverse tunnel, so the (first) tunnelled server; otherwise the only
-/// configured server with mappings, if there is exactly one.
 pub fn fallback_server<'a>(servers: &'a [XdebugServer], peer: &str) -> Option<&'a XdebugServer> {
     let loopback = peer
         .parse::<std::net::SocketAddr>()
@@ -508,7 +462,6 @@ mod tests {
             m.relative_to_uri("src/A.php"),
             "file:///var/www/html/src/A.php"
         );
-        // Component boundary: /var/www/html2 is not under /var/www/html.
         assert_eq!(m.uri_to_relative("file:///var/www/html2/a.php"), None);
     }
 

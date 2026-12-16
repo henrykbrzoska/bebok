@@ -1,11 +1,3 @@
-//! "Module dependency graph" system-prompt section.
-//!
-//! When `code_graph.enabled`, the engine injects a compact summary of the
-//! project module graph (module count, edge count, build time) plus usage
-//! hints for the `code_graph_depends` / `code_graph_dependents` /
-//! `code_graph_impact` tools, so the model knows the graph exists and how
-//! to query it. Off by default (`None` on the first line — zero I/O).
-
 use std::path::Path;
 
 use crate::code_graph;
@@ -81,7 +73,6 @@ mod tests {
             },
             ..Default::default()
         };
-        // A minimal cached graph (the section only reads counts + built_at).
         let graph = serde_json::json!({
             "version": 1,
             "modules": [{"id": {"path": "a.rs", "crate_name": "a"}, "lines": 1, "exports": []}],

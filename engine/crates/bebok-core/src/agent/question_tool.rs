@@ -1,18 +1,3 @@
-//! `ask_user` tool: a blocking, multiple-choice question to the human.
-//!
-//! The model calls `ask_user` when a request is ambiguous and a wrong guess
-//! would cost real work. The call suspends the turn (no polling): the tool
-//! registers a oneshot under a fresh request id, publishes `question.asked`,
-//! and waits for `POST /session/{id}/question/{requestID}` (or the turn's
-//! abort token, or [`QUESTION_TIMEOUT`]). The answers become the tool output.
-//!
-//! The pending registry is process-wide (like `SshRegistry`) rather than on
-//! `SessionState`, so the route can answer without touching the store.
-//!
-//! Lives in `bebok-core` (not `bebok-tools`) for the same reason as the code
-//! index tools: it needs `InstanceStore` for the event bus and session state,
-//! and `core -> tools -> mcp -> core` must not cycle.
-
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
@@ -36,9 +21,6 @@ pub const QUESTION_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 /// How often a still-unanswered `question.asked` is re-published while the
 /// turn waits. Clients de-duplicate by `requestID`, so this only ever adds a
-/// repeat delivery - never a second popup - and a client that missed the
-/// first event (lagged SSE stream, reconnect, page opened late) still gets
-/// the prompt instead of leaving the agent blocked until the timeout.
 pub const QUESTION_REPUBLISH: Duration = Duration::from_secs(3);
 
 /// Maximum questions per `ask_user` call.
@@ -49,14 +31,9 @@ pub const MAX_OPTIONS: usize = 4;
 
 /// Sub-agents never receive `ask_user`: a child has no human in front of it
 /// (its answers would land in the orchestrator's transcript, not the user's).
-/// Only the main-thread session advertises the tool.
 pub fn withheld_from(is_subagent: bool) -> bool {
     is_subagent
 }
-
-// ---------------------------------------------------------------------------
-// Arguments
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct QuestionOption {
@@ -67,10 +44,8 @@ pub struct QuestionOption {
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct Question {
-    /// Stable key; the answer object is keyed by it.
     pub id: String,
     pub question: String,
-    /// Short label shown as a chip (optional).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub header: Option<String>,
     pub options: Vec<QuestionOption>,
@@ -85,11 +60,6 @@ struct QuestionArgs {
 
 /// Validate and parse the tool arguments. Rejects anything the UI could not
 /// render: empty ids/text, duplicate ids, too many questions, or an option
-/// count outside `MIN_OPTIONS..=MAX_OPTIONS`.
-///
-/// Tolerates `questions` arriving as a JSON-encoded string (some models
-/// serialise the array instead of passing it directly): the string is parsed
-/// first, so the call still reaches the user instead of failing the turn.
 pub fn parse_questions(args: Value) -> Result<Vec<Question>, String> {
     let questions_value = match args.get("questions") {
         Some(Value::String(s)) => serde_json::from_str::<Vec<Question>>(s).map_err(|e| {
@@ -156,15 +126,10 @@ pub fn parse_answers(value: &Value) -> Result<Map<String, Value>, String> {
     Ok(obj.clone())
 }
 
-// ---------------------------------------------------------------------------
-// Pending registry (process-wide)
-// ---------------------------------------------------------------------------
-
 pub(crate) type Answers = Map<String, Value>;
 
 /// Who may answer a pending question. `ask_user` always asks the host's
 /// human; `share_negotiate` (session sharing) asks the other side, which may
-/// be a guest (`Guest(None)` = any guest of the session).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Audience {
     Host,
@@ -185,13 +150,10 @@ impl Audience {
 struct PendingQuestion {
     session_id: String,
     sender: oneshot::Sender<Answers>,
-    /// `{requestID, sessionID, messageIndex, questions}` as published.
     properties: Value,
     audience: Audience,
 }
 
-/// Register a pending question for another tool (`share_negotiate`). The
-/// receiver yields the answers; drop the entry with [`drop_pending`].
 pub(crate) fn register_pending(
     request_id: &str,
     session_id: &str,
@@ -211,7 +173,6 @@ pub(crate) fn register_pending(
     rx
 }
 
-/// Remove a pending entry (timeout / abort); a delivered answer already did.
 pub(crate) fn drop_pending(request_id: &str) {
     registry().remove(request_id);
 }
@@ -229,10 +190,7 @@ pub fn pending_conflicts(session_id: &str, who: &Audience) -> Vec<Value> {
 /// Why an answer was refused.
 #[derive(Debug, PartialEq, Eq)]
 pub enum AnswerError {
-    /// No such pending question for this session (already answered, timed
-    /// out, aborted, or the id belongs to another session).
     NotFound,
-    /// The answer body does not match the question.
     Invalid(String),
 }
 
@@ -297,14 +255,9 @@ pub fn answer_question_as(
     let Some(entry) = pending.remove(request_id) else {
         return Err(AnswerError::NotFound);
     };
-    // The receiver is gone when the turn already ended; the answer is dropped.
     let _ = entry.sender.send(answers);
     Ok(())
 }
-
-// ---------------------------------------------------------------------------
-// Tool
-// ---------------------------------------------------------------------------
 
 /// The `ask_user` tool. Holds a weak store reference (the store owns the
 /// instance, whose registry owns this tool) for the event bus and session.
@@ -394,8 +347,6 @@ impl Tool for AskUserTool {
         })
     }
 
-    /// Read-only: asking changes no project state, so it never raises a
-    /// permission popup (the question popup is its own consent surface).
     fn is_read_only(&self) -> bool {
         true
     }
@@ -415,8 +366,6 @@ impl Tool for AskUserTool {
             },
             Err(_) => return error_output("ask_user: invalid session id"),
         };
-        // The assistant message this call belongs to is the last one written
-        // before tools run, so the UI can attach the question to it.
         let message_index = session.messages_snapshot().await.len().saturating_sub(1);
 
         let request_id = Uuid::new_v4().to_string();
@@ -446,17 +395,9 @@ impl Tool for AskUserTool {
         };
         ask(&bus);
 
-        // The question is the one event a turn *blocks* on, so a single lost
-        // delivery used to strand the agent: `GET /event` silently skips
-        // events when its broadcast subscriber lags (a long streaming answer
-        // easily produces more than the 1024-event buffer), and a client that
-        // reconnects mid-question has no way to learn it was asked. Repeating
-        // the same `question.asked` every few seconds is idempotent - clients
-        // key pending prompts by `requestID` and ignore the repeats - and it
-        // makes a missed event self-healing instead of a 15-minute deadlock.
         let mut republish = tokio::time::interval(QUESTION_REPUBLISH);
         republish.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        republish.tick().await; // the first tick is immediate; already sent above
+        republish.tick().await;
 
         let outcome = {
             let mut timeout = std::pin::pin!(tokio::time::sleep(QUESTION_TIMEOUT));
@@ -475,8 +416,6 @@ impl Tool for AskUserTool {
                 }
             }
         };
-        // Drop the entry if still pending (timeout / abort); a delivered
-        // answer has already removed it.
         registry().remove(&request_id);
 
         let (label, answers) = match &outcome {

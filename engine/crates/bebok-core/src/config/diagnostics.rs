@@ -1,6 +1,3 @@
-//! Diagnostics writers: unknown-tool notes, LLM errors and global
-//! runtimes auto-detection.
-
 use std::path::Path;
 
 use serde_json::Value;
@@ -10,8 +7,6 @@ use super::writer::write_global_delta;
 
 /// Record that the model called a tool which is not registered (a hallucinated
 /// or not-yet-implemented tool). Appends the name, de-duplicated, to the
-/// project config's top-level `unknown_tools` array so the set can be reviewed
-/// and implemented later. Best-effort: never fails the turn, only logs.
 pub fn record_unknown_tool(directory: &Path, tool_name: &str) {
     record_unknown_tool_at(&config_store::bebok_db_path(), directory, tool_name);
 }
@@ -45,9 +40,6 @@ pub fn record_unknown_tool_at(db_path: &Path, directory: &Path, tool_name: &str)
 
 /// Record a failed LLM request (provider error) for a model into the project
 /// config's `llm_errors` map (`{ "<model>": ["<error>", ...] }`), de-duplicated
-/// per model. Collects recurring provider problems (e.g. a model that reports
-/// it does not support tool use) so handling can be added later. Best-effort:
-/// never changes control flow, only logs on failure.
 pub fn record_llm_error(directory: &Path, model: &str, message: &str) {
     record_llm_error_at(&config_store::bebok_db_path(), directory, model, message);
 }
@@ -57,7 +49,6 @@ pub fn record_llm_error_at(db_path: &Path, directory: &Path, model: &str, messag
     if model.trim().is_empty() || message.trim().is_empty() {
         return;
     }
-    // Error bodies can be large (provider metadata); keep a bounded prefix.
     const MAX_LEN: usize = 400;
     const MAX_PER_MODEL: usize = 20;
     let message: String = message.chars().take(MAX_LEN).collect();
@@ -94,7 +85,6 @@ pub fn record_llm_error_at(db_path: &Path, directory: &Path, model: &str, messag
 
 /// At engine startup: if the global config has no `runtimes` (or all values
 /// empty), auto-detect the absolute executable paths and persist them. This is
-/// idempotent and never overwrites a value the user has already set.
 pub fn ensure_global_runtimes() {
     if let Some(v) = config_store::read_scope_db(GLOBAL_SCOPE)
         && let Some(rt) = v.get("runtimes").and_then(|r| r.as_object())
@@ -126,7 +116,6 @@ mod tests {
         let db = base.join("bebok.db");
         let scope = project_scope(&project_dir);
 
-        // Fresh scope: records the first unknown tool.
         config_store::write_delta_at(
             &db,
             &scope,
@@ -136,7 +125,6 @@ mod tests {
         let obj = read_scope_at(&db, &scope).unwrap();
         assert_eq!(obj["unknown_tools"].as_array().unwrap().len(), 1);
 
-        // A second name appends.
         config_store::write_delta_at(
             &db,
             &scope,
@@ -159,7 +147,6 @@ mod tests {
         let db = base.join("bebok.db");
         let scope = project_scope(&project_dir);
 
-        // Mirror the writer: one entry per distinct message, per model.
         let mut errors = serde_json::Map::new();
         let list = vec![serde_json::json!("http error 404: no tool support")];
         errors.insert("openrouter/x".into(), serde_json::Value::Array(list));
@@ -179,8 +166,6 @@ mod tests {
         std::fs::remove_dir_all(&base).ok();
     }
 
-    /// `ensure_global_runtimes` treats a non-empty `runtimes` map as "already
-    /// detected" and must not overwrite it.
     #[test]
     fn runtimes_are_only_detected_when_empty() {
         let base = std::env::temp_dir().join(format!("bebok-rt-{}", uuid::Uuid::new_v4()));

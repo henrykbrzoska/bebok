@@ -1,10 +1,3 @@
-//! Event observers: `emit_message` / `emit_part` / `emit_session` +
-//! `title_from`.
-//!
-//! The turn loop never touches the bus directly for transcript updates; it
-//! calls these Observer helpers, which fan events out to SSE clients and
-//! registered plugins.
-
 use crate::event::{Event, EventBus};
 use crate::session::Session;
 use crate::store::SessionState;

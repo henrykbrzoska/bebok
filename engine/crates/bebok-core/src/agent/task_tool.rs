@@ -1,37 +1,3 @@
-//! `task` tool: delegate a self-contained subtask to a sub-agent.
-//!
-//! The orchestrator preset (and any other agent) can call `task` to run
-//! another preset — `plan`, `code`, `debug`, `ask`, or any file-based agent —
-//! in an *isolated context*: the sub-agent gets a fresh child session (its own
-//! transcript), runs its own turn loop with the same tool registry and
-//! permission engine, and returns only its final text as the tool output. The
-//! parent transcript stays clean (no sub-agent tool chatter).
-//!
-//! Child sessions are registered in the store (with `parent` set), so the GUI
-//! can show them and answer any permission prompts they raise. Mutating tool
-//! calls made *inside* a sub-turn still go through the permission gate — the
-//! `task` call itself is read-only (it only spawns), so delegation is not
-//! itself an approval prompt.
-//!
-//! Recursion is bounded by [`TaskTool::MAX_DEPTH`]: a sub-agent that delegates
-//! to a sub-agent is refused past the limit.
-//!
-//! ## Task lifecycle events
-//!
-//! When a child is spawned, a `task.started` SSE event is emitted with
-//! `{ taskID, description, childSessionID }`. When it finishes (or is aborted),
-//! a `task.ended` event is emitted with `{ taskID, status: "completed"|"aborted"|"error", error? }`.
-//!
-//! ## Abort propagation
-//!
-//! The parent's abort token cascades downward to all children via tokio's
-//! `CancellationToken` tree, so cancelling the parent turn stops every child.
-//! When a single child is aborted externally (via
-//! `POST /session/{id}/task/{taskID}/abort`), the route handler also cancels
-//! the parent's abort token, stopping the entire orchestrator turn. If the
-//! child is aborted, the `task` tool returns a descriptive error so the
-//! orchestrator knows *which* task was cancelled.
-
 use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
@@ -52,9 +18,6 @@ pub const MAX_TASK_DEPTH: usize = 3;
 
 /// The `task` tool. One instance is registered per directory `Instance`.
 pub struct TaskTool {
-    /// Weak back-reference to the store. Deliberately weak: the store owns the
-    /// instance, the instance's tool registry owns this tool, so a strong
-    /// reference here would leak the whole graph.
     store: Weak<InstanceStore>,
     max_depth: usize,
 }
@@ -70,35 +33,16 @@ impl TaskTool {
 
 #[derive(Debug, Deserialize)]
 struct TaskArgs {
-    /// The self-contained instruction for the sub-agent.
     prompt: String,
-    /// Agent preset to use (defaults to `code`; unknown names fall back too).
     #[serde(default)]
     agent: Option<String>,
-    /// Optional model override for the sub-agent: `"heavy"` lifts this
-    /// subtask onto the parent's own model.
     #[serde(default)]
     model: Option<String>,
-    /// Optional sampling override for the sub-agent (any subset of
-    /// `temperature`, `top_p`, `frequency_penalty`, `presence_penalty`,
-    /// `seed`, `top_k`). Raise temperature for exploration/architecture,
-    /// lower it (0.1–0.2) for repetitive mechanical work. Unset fields fall
-    /// back to `sampling.<agent>` / global `sampling` config, then the
-    /// hardcoded per-agent default.
     #[serde(default)]
     sampling: Option<SamplingArgs>,
-    /// Short, kebab-case name for this subtask (e.g. `auth-flow-audit`).
-    /// Engine guarantees uniqueness within the session; if omitted or taken
-    /// the engine assigns `<agent>-<n>`.
     #[serde(default)]
     name: Option<String>,
-    /// Optional image attachments for the sub-agent (raw base64, max 5,
-    /// png/jpeg/webp/gif, max 5 MB each). Forwards parent images the
-    /// sub-agent needs.
     images: Option<Vec<AgentImageInput>>,
-    /// WP-DELEGATION: `true` returns immediately with the task id; collect
-    /// the result later with `task_wait`. `false` (default) blocks until the
-    /// sub-agent finishes and returns its report directly.
     #[serde(default)]
     background: bool,
 }
@@ -143,7 +87,6 @@ impl SamplingArgs {
 
 /// Resolve the effective sampling for a sub-agent: hardcoded per-agent
 /// default → global `sampling` config → `sampling.<agent>` config →
-/// explicit per-call override (each layer wins per-field).
 pub fn resolve_subagent_sampling(
     cfg: &ResolvedConfig,
     agent_name: &str,
@@ -229,9 +172,6 @@ impl Tool for TaskTool {
         })
     }
 
-    /// The `task` tool only spawns a sub-turn; every effect the sub-agent makes
-    /// goes through the same permission gate. Marking it read-only means the
-    /// delegation itself is not an extra approval prompt.
     fn is_read_only(&self) -> bool {
         true
     }
@@ -254,8 +194,6 @@ impl Tool for TaskTool {
             return ToolOutput::new("task: engine store is gone", "task");
         };
 
-        // Nesting guard: depth is derived from the session's parent chain, so
-        // siblings running concurrently never count against it.
         let parent_uuid = parse_uuid(&ctx.session_id);
         if delegation_depth(&store, parent_uuid).await >= self.max_depth {
             return ToolOutput::new(
@@ -283,7 +221,6 @@ impl Tool for TaskTool {
         let mut agent = instance.resolve_agent(&agent_name);
         let cfg = instance.config_snapshot();
 
-        // Fresh child session for the sub-agent (isolated transcript).
         let parent = match store.open_session(parent_uuid).await {
             Ok(p) => p,
             Err(_) => {
@@ -291,13 +228,6 @@ impl Tool for TaskTool {
             }
         };
 
-        // The sub-agent model must come from the fleet roster when fleet is
-        // enabled (otherwise any configured model). A per-call `model`
-        // outside the fleet roster is rejected with a clear error so the
-        // orchestrator learns the allowed roster. `model: "heavy"` lifts a
-        // heavy part onto the parent's own model (mapped to fleet fallback
-        // inside `resolve_subagent_model`). A live child with the same
-        // prompt+agent refuses the duplicate (collect it with `task_wait`).
         let parent_model = crate::store::parent_model_for_delegation(
             &parent.meta_snapshot().await,
             &instance,
@@ -312,8 +242,6 @@ impl Tool for TaskTool {
                 "task",
             );
         }
-        // Fleet gate: reject a `task` model outside the roster before
-        // resolving, so the error is actionable (lists the roster).
         if let Some(req) = args
             .model
             .as_deref()
@@ -352,9 +280,6 @@ impl Tool for TaskTool {
             |a| cfg.model_for(a),
             args.model.as_deref(),
         );
-        // Spread siblings: when other models are configured, a second `ask`
-        // (etc.) child goes to the least-used one instead of repeating the
-        // same model (ties keep the resolved model first).
         let candidates = crate::agent::model_policy::subagent_model_candidates(
             &cfg,
             &model,
@@ -364,8 +289,6 @@ impl Tool for TaskTool {
         let model = parent
             .pick_subagent_model(&agent_name, &candidates)
             .unwrap_or(model);
-        // Sampling follows the same override chain: per-agent default →
-        // config → explicit per-call `sampling` (per-field merge).
         let call_sampling = args.sampling.map(|s| {
             if s.is_empty() {
                 bebok_llm::Sampling::default()
@@ -375,12 +298,8 @@ impl Tool for TaskTool {
         });
         let sampling = resolve_subagent_sampling(&cfg, &agent_name, call_sampling);
 
-        // Ground the sub-agent in AGENTS.md + enabled skills (same as the
-        // server's prompt assembly, minus the parent-only context notes).
         assemble_prompt(&instance, &mut agent, &cfg);
 
-        // A CLI provider is built later, once the child session exists, so its
-        // hook environment carries a token scoped to that session.
         let provider = match child_provider_with_catalog(
             &cfg,
             &model,
@@ -397,7 +316,6 @@ impl Tool for TaskTool {
             }
         };
 
-        // Allocate a unique human-readable name for this subtask.
         let name = parent
             .allocate_child_name(args.name.as_deref(), &agent.name)
             .await;
@@ -431,9 +349,6 @@ impl Tool for TaskTool {
         let queued = prepared.info.status == "queued";
 
         if args.background {
-            // Detach: the child runs on its own; `task_wait` collects it. The
-            // strong store reference keeps the engine graph alive for the
-            // child's lifetime.
             let keep_store: Arc<InstanceStore> = store.clone();
             tokio::spawn(async move {
                 let _ = run_child(prepared).await;
@@ -462,10 +377,6 @@ impl Tool for TaskTool {
 
         let outcome = run_child(prepared).await;
 
-        // If the child was aborted, the abort token was already cancelled.
-        // The parent turn loop will pick this up and break out, persisting
-        // a "Turn aborted" message. We return an error here so the tool
-        // output clearly tells the orchestrator which task was cancelled.
         if outcome.status == "aborted" {
             return ToolOutput::new(
                 format!(
@@ -493,7 +404,6 @@ impl Tool for TaskTool {
             "childSessionID": child_session_id,
             "tokens": { "input": outcome.input_tokens, "output": outcome.output_tokens },
         });
-        // The sub-agent's final assistant text is the delegation result.
         if outcome.text.trim().is_empty() {
             let mut out = ToolOutput::new(
                 format!("task [{agent_name}] (taskID={task_id}): sub-agent produced no output"),
@@ -508,12 +418,10 @@ impl Tool for TaskTool {
     }
 }
 
-/// Best-effort parse of the parent session id (a UUID string in `ToolCtx`).
 fn parse_uuid(s: &str) -> uuid::Uuid {
     uuid::Uuid::parse_str(s).unwrap_or_else(|_| uuid::Uuid::nil())
 }
 
-/// Assemble AGENTS.md + enabled skills into the sub-agent's system prompt.
 fn assemble_prompt(
     instance: &crate::store::Instance,
     agent: &mut super::preset::Agent,
@@ -526,29 +434,19 @@ fn assemble_prompt(
         agent.prompt = format!("{}\n\n{instructions}", agent.prompt);
     }
 
-    // Sub-agents need the host-OS/shell note too: without it they emit POSIX
-    // pipelines on Windows that `cmd /C` cannot run, so the delegated task
-    // fails on Windows but succeeds on Linux.
     agent.prompt = format!("{}\n\n{}", agent.prompt, super::prompt_env::host_os_note());
-    // WP-AUTOVERIFY (F8-1): browser + dev-server capabilities and the
-    // `verify.frontend` policy (skipped for presets without browser tools).
     if let Some(section) = super::verify_prompt::verification_section(cfg, agent) {
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
-    // `verify.buildTest` policy: same order as the main thread
-    // (`services/turn.rs::assemble_prompt`).
     if let Some(section) = super::build_test_prompt::build_test_section(cfg) {
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
-    // Pre-computed code map (`code_map.enabled`): sub-agents get the same
-    // "what is where" orientation as the main thread.
     if let Some(section) = super::code_map_prompt::code_map_section(&instance.root, cfg) {
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
     if let Some(section) = super::code_graph_prompt::code_graph_section(&instance.root, cfg) {
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
-    // WP-DELEGATION: a worker's brief, not the main thread's policy.
     agent.prompt = format!(
         "{}\n\n{}",
         agent.prompt,
@@ -562,7 +460,6 @@ mod tests {
 
     #[test]
     fn task_images_validated_not_appended_raw() {
-        // 6 images -> clear error, no panic.
         let many: Vec<AgentImageInput> = (0..6)
             .map(|_| AgentImageInput {
                 media_type: "image/png".into(),
@@ -572,7 +469,6 @@ mod tests {
             .collect();
         let err = validate_agent_images(many).unwrap_err();
         assert!(err.contains("max 5 images"), "{err}");
-        // bad MIME -> clear error.
         let bad = vec![AgentImageInput {
             media_type: "image/tiff".into(),
             data: PNG_1X1.into(),

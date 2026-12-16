@@ -1,19 +1,9 @@
-//! Minimal XML reader for DBGp packets.
-//!
-//! Xdebug answers every command with a small, well-formed XML document
-//! (`<response>`, `<init>`, `<stream>`, `<notify>`). This parser covers what
-//! those documents use - elements, attributes, text, CDATA, comments,
-//! processing instructions and the predefined / numeric entities - and
-//! nothing else (no DTDs, no namespaces resolution: names keep their prefix,
-//! lookups compare the local part).
-
 /// One parsed element.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Element {
     pub name: String,
     pub attrs: Vec<(String, String)>,
     pub children: Vec<Element>,
-    /// Concatenated text + CDATA content (entities already decoded).
     pub text: String,
 }
 
@@ -23,12 +13,10 @@ pub fn local_name(name: &str) -> &str {
 }
 
 impl Element {
-    /// Local element name (prefix stripped).
     pub fn local(&self) -> &str {
         local_name(&self.name)
     }
 
-    /// Attribute by exact name, falling back to the local part.
     pub fn attr(&self, key: &str) -> Option<&str> {
         self.attrs
             .iter()
@@ -37,12 +25,10 @@ impl Element {
             .map(|(_, v)| v.as_str())
     }
 
-    /// First child with the given local name.
     pub fn child(&self, name: &str) -> Option<&Element> {
         self.children.iter().find(|c| c.local() == name)
     }
 
-    /// All children with the given local name.
     pub fn children_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Element> + 'a {
         self.children.iter().filter(move |c| c.local() == name)
     }
@@ -72,7 +58,6 @@ impl<'a> Parser<'a> {
         self.i += r.len() - trimmed.len();
     }
 
-    /// Skip whitespace, `<?...?>`, comments and `<!DOCTYPE ...>` before the root.
     fn skip_misc(&mut self) {
         loop {
             self.skip_ws();
@@ -118,7 +103,6 @@ impl<'a> Parser<'a> {
             name: name.to_string(),
             ..Element::default()
         };
-        // Attributes.
         loop {
             self.skip_ws();
             let r = self.rest();
@@ -160,7 +144,6 @@ impl<'a> Parser<'a> {
             el.attrs.push((key.to_string(), unescape(&r[..end])));
             self.i += end + 1;
         }
-        // Content.
         loop {
             let r = self.rest();
             if r.is_empty() {
