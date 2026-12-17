@@ -15,6 +15,7 @@ import { EngineEvent, PermissionAsked } from '../../core/engine.dtos';
 import { EventsStore } from '../../core/events.store';
 import { prettyJson } from '../../core/format';
 import { I18nService } from '../../i18n/i18n.service';
+import { isCapacitorShell } from '../../core/transport.strategy';
 import { ToastStore } from '../toast/toast.store';
 
 export interface PendingAsk {
@@ -66,6 +67,7 @@ let dialogSeq = 0;
     @if (asks().length > 0) {
       <div
         class="perm"
+        [class.sheet]="mobile"
         role="dialog"
         aria-modal="true"
         [attr.aria-labelledby]="titleId"
@@ -132,6 +134,26 @@ let dialogSeq = 0;
   styles: `
     :host {
       display: block;
+    }
+
+    /* Capacitor (mobile): bottom sheet pinned above the tab bar and safe area. */
+    .perm.sheet {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 1000;
+      margin: 0;
+      max-height: 70dvh;
+      overflow-y: auto;
+      border-radius: var(--radius-panel) var(--radius-panel) 0 0;
+      box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.25);
+      padding-bottom: calc(var(--space-14) + env(safe-area-inset-bottom, 0px));
+    }
+
+    .perm.sheet .perm-actions button {
+      min-height: 44px;
+      flex: 1 1 0;
     }
 
     .perm {
@@ -268,6 +290,9 @@ let dialogSeq = 0;
   `,
 })
 export class PermissionPopup implements OnDestroy {
+  /** Capacitor (mobile) shell renders the prompt as a bottom sheet. */
+  readonly mobile = isCapacitorShell();
+
   private readonly engine = inject(EngineClient);
   private readonly events = inject(EventsStore);
   private readonly i18n = inject(I18nService);

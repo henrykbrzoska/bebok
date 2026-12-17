@@ -14,12 +14,14 @@ import { BranchBadge } from '../../ui/new-session-dialog/branch-badge';
 import { NewSessionDialogStore } from '../../ui/new-session-dialog/new-session-dialog.store';
 import { ProjectSessionsStore } from '../../ui/shell/project-sessions.store';
 import { StatusDot, type StatusTone } from '../../ui/status-dot/status-dot';
+import { QrScanner } from '../../ui/qr-scanner/qr-scanner';
+import { toDataURL } from 'qrcode';
 
 export type ConnectionPhase = 'connecting' | 'live' | 'error';
 
 @Component({
   selector: 'app-start',
-  imports: [FormsModule, RouterLink, StatusDot, BranchBadge],
+  imports: [FormsModule, RouterLink, StatusDot, BranchBadge, QrScanner],
   templateUrl: './start.html',
   styleUrl: './start.css',
 })
@@ -65,6 +67,33 @@ export class StartView implements OnInit, OnDestroy {
     this.showEngineUrl.update((v) => !v);
   }
   readonly engineUrl = computed(() => this.engine.engineUrlWithToken());
+
+  /** "Show QR to pair a phone": the QR is rendered on demand, never persisted. */
+  readonly qrOpen = signal(false);
+  readonly qrDataUrl = signal<string | null>(null);
+
+  /**
+   * Toggle the pairing QR. Payload is the client link `…/?engine=<url-encoded
+   * engine URL with its token>`; the scanner (and `?engine=` bootstrap) unwraps it.
+   */
+  async toggleQr(): Promise<void> {
+    if (this.qrOpen()) {
+      this.qrOpen.set(false);
+      return;
+    }
+    const engineUrl = this.engine.engineUrlWithToken();
+    if (!engineUrl) {
+      this.error.set(this.t('start.qrUnavailable'));
+      return;
+    }
+    const payload = `${window.location.origin}/?engine=${encodeURIComponent(engineUrl)}`;
+    try {
+      this.qrDataUrl.set(await toDataURL(payload, { margin: 1, width: 240 }));
+      this.qrOpen.set(true);
+    } catch (err) {
+      this.error.set(this.describe(err));
+    }
+  }
   private deleteTimer: ReturnType<typeof setTimeout> | null = null;
 
   readonly phase = computed<ConnectionPhase>(() => {

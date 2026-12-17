@@ -137,3 +137,72 @@
   border: 1px solid currentColor;
   border-radius: 4px;
 }
+
+/* ---- Narrow viewport: bottom sheet ---------------------------------------
+   The component sits inside the chat toolbar (and the session dialog), whose
+   scroll/overflow context clipped the absolute dropdown. `position: fixed`
+   escapes that context without a portal; the panel is anchored to the
+   viewport bottom instead of the trigger. Desktop (>700px) keeps the
+   absolute dropdown above unchanged. */
+.ms-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.ms-sheet {
+  position: fixed;
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  max-height: 70vh;
+  z-index: 901;
+  border-radius: 16px 16px 0 0;
+  border-bottom: none;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.5);
+}
+
+.ms-sheet .ms-search {
+  /* 16px stops the mobile browser from zooming on focus. */
+  margin: 12px 12px 8px;
+  padding: 10px 12px;
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.ms-sheet .ms-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  overscroll-behavior: contain;
+  padding-bottom: 8px;
+}
+
+.ms-sheet .ms-group {
+  padding: 8px 16px 4px;
+  font-size: var(--fs-12, 12px);
+  background: var(--surface, var(--bg));
+}
+
+.ms-sheet .ms-option {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 16px 10px 24px;
+  font-size: 14px;
+}
+
+.ms-sheet .ms-default {
+  padding-left: 16px;
+}
+
+.ms-sheet .ms-empty {
+  padding: 12px 16px;
+  font-size: 14px;
+}

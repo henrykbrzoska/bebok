@@ -17,6 +17,7 @@ import { Subscription } from 'rxjs';
 import { EngineClient } from '../../core/engine-client.service';
 import type { CompactPreviewResponse } from '../../core/engine.dtos';
 import { selectableModels } from '../../core/model-list';
+import { isCapacitorShell } from '../../core/transport.strategy';
 import {
   ActiveTask,
   AgentInfo,
@@ -228,6 +229,7 @@ function persistDrafts(drafts: Record<string, string>): void {
   ],
   templateUrl: './chat.html',
   styleUrl: './chat.css',
+  host: { '(document:keydown.escape)': 'onEscapeKey()' },
 })
 export class ChatView implements OnInit, OnDestroy {
   private readonly engine = inject(EngineClient);
@@ -254,6 +256,31 @@ export class ChatView implements OnInit, OnDestroy {
   readonly workingDirectory = computed(() => this.directory() ?? '');
   readonly messages = signal<Message[]>([]);
   readonly loading = signal(true);
+  /** Capacitor (mobile) shell: compact toolbar, camera button, Stop in the composer. */
+  readonly mobile = isCapacitorShell();
+  /**
+   * Narrow viewport (≤700px): one-line toolbar (agent + model + options
+   * button) with the remaining controls in a bottom sheet. A reactive
+   * `matchMedia` instead of a one-shot `isCapacitorShell()` read, because the
+   * narrow layout must also apply to a phone-sized browser window / DevTools
+   * (360–430px) and follow rotation; the Capacitor webview is narrow too, so
+   * both are covered. The `mobile` flag keeps driving Capacitor-only
+   * affordances (camera button, Stop-in-composer) unchanged.
+   */
+  private readonly narrowQuery =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 700px)')
+      : null;
+  readonly narrow = signal(this.narrowQuery?.matches ?? false);
+  private readonly onNarrowViewport = (event: MediaQueryListEvent): void => {
+    this.narrow.set(event.matches);
+    if (!event.matches) {
+      this.optionsOpen.set(false);
+    }
+  };
+
+  /** Mobile "Session options" bottom sheet (thinking, context, Compact, Share, Abort). */
+  readonly optionsOpen = signal(false);
   readonly error = signal<string | null>(null);
   readonly running = signal(false);
   readonly sending = signal(false);
@@ -410,6 +437,9 @@ export class ChatView implements OnInit, OnDestroy {
 
   constructor() {
     this.unsubscribeEvents = this.events.onEvent((ev) => this.handleEvent(ev));
+    this.narrowQuery?.addEventListener('change', this.onNarrowViewport);
+    // The command palette asks for a compaction of the open session (it has no
+    // access to this view's confirmation dialog, so it dispatches an event).
     window.addEventListener(COMPACT_REQUESTED_EVENT, this.onCompactRequested);
 
     effect(() => this.sessionStore.meta.set(this.meta()));
@@ -543,6 +573,7 @@ export class ChatView implements OnInit, OnDestroy {
   };
 
   ngOnDestroy(): void {
+    this.narrowQuery?.removeEventListener('change', this.onNarrowViewport);
     window.removeEventListener(COMPACT_REQUESTED_EVENT, this.onCompactRequested);
     this.compactConfirm()?.close();
     this.sessionStore.clear();
@@ -1241,6 +1272,22 @@ export class ChatView implements OnInit, OnDestroy {
       return;
     }
     this.shareOpen.set(true);
+  }
+
+  /** Mobile "Session options" bottom sheet open/close. */
+  openSessionOptions(): void {
+    this.optionsOpen.set(true);
+  }
+
+  closeSessionOptions(): void {
+    this.optionsOpen.set(false);
+  }
+
+  /** Escape closes the options sheet (the model picker handles its own). */
+  onEscapeKey(): void {
+    if (this.optionsOpen()) {
+      this.closeSessionOptions();
+    }
   }
 
   closeShare(): void {

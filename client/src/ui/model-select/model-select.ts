@@ -1,5 +1,5 @@
 
-import { ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, model, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, computed, effect, ElementRef, inject, input, model, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import { I18nService } from '../../i18n/i18n.service';
@@ -60,11 +60,29 @@ export function groupModelOptions(models: readonly string[]): ModelGroup[] {
   styleUrl: './model-select.css',
   host: { '(document:click)': 'onDocumentClick($event)', '(document:keydown)': 'onDocumentKeydown($event)' },
 })
-export class ModelSelect {
+export class ModelSelect implements OnDestroy {
   private readonly el = inject(ElementRef<HTMLElement>);
   private readonly i18n = inject(I18nService);
   readonly t = this.i18n.t.bind(this.i18n);
 
+  /**
+   * Narrow viewport (≤700px, same breakpoint as the chat's mobile toolbar):
+   * the panel renders as a fixed bottom sheet with a backdrop instead of an
+   * absolute dropdown, so a scrolling/overflow parent cannot clip it.
+   */
+  private readonly narrowQuery =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 700px)')
+      : null;
+  readonly narrow = signal(this.narrowQuery?.matches ?? false);
+  private readonly onNarrowChange = (event: MediaQueryListEvent): void => {
+    this.narrow.set(event.matches);
+    if (!event.matches) {
+      this.open.set(false);
+    }
+  };
+
+  /** Full `provider/model` ids to offer. */
   readonly models = input.required<string[]>();
   readonly value = model<string>('');
   readonly defaultLabel = input.required<string>();
@@ -94,11 +112,17 @@ export class ModelSelect {
   readonly displayTitle = computed(() => this.value() || this.defaultLabel());
 
   constructor() {
+    this.narrowQuery?.addEventListener('change', this.onNarrowChange);
+    // A new filter (or reopen) invalidates the keyboard highlight.
     effect(() => {
       this.filter();
       this.open();
       this.highlight.set(0);
     });
+  }
+
+  ngOnDestroy(): void {
+    this.narrowQuery?.removeEventListener('change', this.onNarrowChange);
   }
 
   toggle(event: Event): void {
@@ -109,8 +133,32 @@ export class ModelSelect {
     this.open.update((o) => !o);
     if (this.open()) {
       this.filter.set('');
-      setTimeout(() => this.searchInput()?.nativeElement.focus(), 0);
+      // The panel renders on the next change-detection pass; focus afterwards.
+      this.focusAndRevealSelected();
     }
+  }
+
+  /** Close the panel (backdrop tap, Escape). */
+  close(): void {
+    this.open.set(false);
+  }
+
+  /**
+   * Focus the search box (auto-focus on open) and scroll the currently
+   * selected option into view so a long, grouped list opens at the choice.
+   */
+  private focusAndRevealSelected(): void {
+    setTimeout(() => {
+      try {
+        this.searchInput()?.nativeElement.focus({ preventScroll: true });
+      } catch {
+        this.searchInput()?.nativeElement.focus();
+      }
+      const selected = this.el.nativeElement.querySelector('.ms-option.selected');
+      if (selected && typeof selected.scrollIntoView === 'function') {
+        selected.scrollIntoView({ block: 'nearest' });
+      }
+    }, 0);
   }
 
   pick(id: string): void {

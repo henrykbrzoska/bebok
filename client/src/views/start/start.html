@@ -67,6 +67,25 @@
     </div>
   </div>
 
+  @if (!isTauri() && !fixedProfile()) {
+    <div class="qr-block">
+      <button type="button" class="link-btn" data-testid="start-qr-toggle" (click)="toggleQr()">
+        {{ qrOpen() ? t('start.qrHide') : t('start.qrShow') }}
+      </button>
+      @if (qrOpen() && qrDataUrl()) {
+        <img
+          class="qr-image"
+          data-testid="start-qr-image"
+          style="width: 200px; height: 200px"
+          [src]="qrDataUrl()"
+          [alt]="t('start.qrShow')"
+        />
+        <p class="card-hint">{{ t('start.qrHint') }}</p>
+      }
+    </div>
+    <app-qr-scanner (paired)="connect()" />
+  }
+
   @if (connected()) {
     <div class="card directory-card">
       <h2>{{ t('start.projectDir') }}</h2>

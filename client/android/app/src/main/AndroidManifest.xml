@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- usesCleartextTraffic: the remote engine on the LAN / Tailscale speaks
+         plain http:// - the WebView (capacitor.config.ts: cleartext + the http
+         androidScheme) must be allowed to reach it. Without this Android 9+
+         blocks every request with "Failed to fetch". -->
     <application
+        android:usesCleartextTraffic="true"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -33,9 +38,20 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
+
+        <!-- WP-3: foreground service keeping the SSE stream alive with the screen off. -->
+        <service
+            android:name=".ConnectionService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
     </application>
 
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- WP-3: local notifications (permission asks + silent background updates). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- WP-3: "Bebok connected" foreground service (Android 14+ dataSync type). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 </manifest>

@@ -5,6 +5,7 @@ import { formatMs } from '../../../core/format';
 import { I18nService } from '../../../i18n/i18n.service';
 import { ToolSafetyStore } from '../../../core/tool-safety.store';
 import { UiPrefsStore } from '../../../core/ui-prefs.store';
+import { isCapacitorShell } from '../../../core/transport.strategy';
 import {
   GroupRow,
   RenderedPart,
@@ -194,7 +195,10 @@ export class ToolRunRowComponent {
       prev && prev.source.id === src.id && prev.source.expand === src.expand ? prev.value : null,
   });
 
-  readonly open = computed(() => this.openOverride() ?? this.prefs.expandToolCallsByDefault());
+  /** Collapsed by default on the phone (compact transcript). */
+  readonly open = computed(
+    () => this.openOverride() ?? (!isCapacitorShell() && this.prefs.expandToolCallsByDefault()),
+  );
 
   toggle(): void {
     this.openOverride.set(!this.open());

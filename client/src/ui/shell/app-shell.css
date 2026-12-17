@@ -36,3 +36,22 @@
   overflow-y: auto;
   position: relative;
 }
+
+/* Capacitor (mobile) shell: no sidebar/drawer; the tab bar sits at the bottom
+   of a column layout. dvh follows the visible viewport when the keyboard opens. */
+.shell.mobile {
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.shell.mobile .main {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+
+.shell.mobile .content {
+  overflow: hidden;
+}

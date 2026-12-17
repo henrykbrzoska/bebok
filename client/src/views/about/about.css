@@ -32,3 +32,32 @@
   color: var(--text-muted);
   font-size: var(--fs-12-5);
 }
+
+.about-apk {
+  margin-top: 2rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid currentColor;
+  opacity: 0.9;
+  text-align: center;
+}
+
+.about-apk-title {
+  margin: 0 0 0.75rem;
+  font-size: 1.1rem;
+}
+
+.about-apk-qr {
+  display: block;
+  margin: 0 auto 0.5rem;
+  background: #fff;
+  padding: 0.5rem;
+  border-radius: 6px;
+}
+
+.about-apk-hint {
+  margin: 0.5rem 0;
+}
+
+.about-apk-link {
+  word-break: break-all;
+}

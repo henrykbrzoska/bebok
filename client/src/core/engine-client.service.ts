@@ -244,6 +244,22 @@ export class EngineClient {
     this.connection.set(this.transport.adoptRemote(conn));
   }
 
+  /**
+   * Drop the cached connection so the next `connect()` resolves it again. Used
+   * after a dropped stream: the embedded (Capacitor) engine may need relaunching
+   * and a changed address is picked up from storage.
+   */
+  forgetConnection(): void {
+    this.connection.set(null);
+  }
+
+  /**
+   * Recover from a rejected token. Browser/remote mode: `rawUrl` is the new
+   * `BEBOK_READY http://host:port/?token=…` line (a plain URL keeps the saved
+   * token). Desktop shell: re-reads the sidecar's current address. Resolves
+   * once a probe gets through; rejects (leaving `unauthorized` set) when the
+   * engine still answers 401 or is unreachable.
+   */
   async reconnect(rawUrl?: string): Promise<void> {
     if (rawUrl !== undefined) {
       const normalized = rawUrl.trim().replace(/\/+$/, '');

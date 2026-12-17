@@ -4,6 +4,7 @@ import { Injectable, inject, signal } from '@angular/core';
 import { authFetch } from './auth.interceptor';
 import { EngineClient } from './engine-client.service';
 import { EngineEvent } from './engine.dtos';
+import { isCapacitorShell } from './transport.strategy';
 
 /** `error` (F0-1) is the explicit "we tried and could not reach the engine" */
 export type SseState = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'error' | 'unauthorized';
@@ -13,6 +14,15 @@ const MAX_RECONNECT_DELAY_MS = 30_000;
 
 type Listener = (event: EngineEvent) => void;
 
+/**
+ * Event families the phone never renders: the agent browser frame stream and
+ * the terminal (PTY). Dropped before fan-out in the Capacitor shell so the
+ * chat does not wake up for them (they are desktop-only screens).
+ */
+function isDesktopOnlyEvent(type: string): boolean {
+  return type === 'browser.frame' || type === 'browser.closed' || type.startsWith('pty.');
+}
+
 @Injectable({ providedIn: 'root' })
 export class EventsStore {
   private readonly engine = inject(EngineClient);
@@ -21,14 +31,29 @@ export class EventsStore {
   readonly reconnectVersion = signal(0);
 
   private listeners = new Set<Listener>();
+  /** Fixed for the page lifetime; drops desktop-only families on mobile. */
+  private readonly mobileShell = isCapacitorShell();
   private started = false;
   private stopped = false;
   private running = false;
   private controller: AbortController | null = null;
   private everLive = false;
   private currentDelay = BASE_RECONNECT_DELAY_MS;
+  /** Resolves the current backoff sleep early (see `retryNow`). */
+  private wake: (() => void) | null = null;
+  /**
+   * Tab became visible: retry at once. While the loop is sleeping in backoff it
+   * is "running", so the sleep itself is cut short instead of starting a second loop.
+   */
   private readonly onVisibilityChange = (): void => {
-    if (!this.stopped && document.visibilityState === 'visible' && !this.running) {
+    if (this.stopped || document.visibilityState !== 'visible') {
+      return;
+    }
+    if (this.running) {
+      this.retryNow();
+    } else {
+      this.started = true;
+      this.running = true;
       void this.run();
     }
   };
@@ -38,6 +63,22 @@ export class EventsStore {
     return () => this.listeners.delete(listener);
   }
 
+  /**
+   * Fan out an event synthesised on the client (WP-3: a notification action
+   * resolved a permission while the SSE frame may not have arrived yet). Same
+   * delivery path as a real SSE event, so views update immediately.
+   */
+  publishLocal(event: EngineEvent): void {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(event);
+      } catch (err) {
+        console.error('events.store listener failed', err);
+      }
+    }
+  }
+
+  /** Ensure the event stream is open (idempotent across views). */
   start(): void {
     if (this.started || this.running) {
       return;
@@ -55,10 +96,21 @@ export class EventsStore {
     this.controller?.abort();
     this.controller = null;
     this.currentDelay = BASE_RECONNECT_DELAY_MS;
+    this.wake?.();
     this.state.set('idle');
     this.unregisterVisibilityListener();
   }
 
+  /**
+   * Skip the rest of the backoff and try again now (banner "Retry now", tab
+   * became visible). Resets the delay so a failing engine is not hammered later.
+   */
+  retryNow(): void {
+    this.currentDelay = BASE_RECONNECT_DELAY_MS;
+    this.wake?.();
+  }
+
+  /** Reconnect after a config change: stop, drop credentials, start fresh. */
   restart(): void {
     this.stop();
     this.started = false;
@@ -73,7 +125,14 @@ export class EventsStore {
         this.state.set('connecting');
         try {
           connection = await this.engine.connect();
-        } catch (err) {
+        } catch {
+          // The user disconnected on purpose: stay down until they reconnect.
+          if (this.engine.isDisconnected()) {
+            this.state.set('idle');
+            this.started = false;
+            break;
+          }
+          // Never reached the engine at all -> surface an error, keep retrying.
           this.state.set(this.everLive ? 'reconnecting' : 'error');
           await this.backoffSleep();
           continue;
@@ -104,10 +163,19 @@ export class EventsStore {
         this.everLive = true;
         this.reconnectVersion.update((v) => v + 1);
         await this.readStream(res.body, controller.signal);
+
+        // Stream ended cleanly (server restarted/closed) -> reconnect.
+        if (!this.stopped) {
+          this.engine.forgetConnection();
+          this.state.set('reconnecting');
+        }
       } catch (err) {
         if (this.stopped || controller.signal.aborted) {
           break;
         }
+        // Re-resolve the engine on the next attempt (embedded engine relaunch,
+        // address changed in another tab).
+        this.engine.forgetConnection();
         this.state.set(this.everLive ? 'reconnecting' : 'error');
       } finally {
         this.controller = null;
@@ -166,6 +234,9 @@ export class EventsStore {
     } catch {
       return;
     }
+    if (this.mobileShell && isDesktopOnlyEvent(event.type)) {
+      return;
+    }
     for (const listener of [...this.listeners]) {
       try {
         listener(event);
@@ -175,14 +246,22 @@ export class EventsStore {
     }
   }
 
+  /**
+   * Exponential backoff: 1.5 s → 30 s, reset on live. The sleep can be cut
+   * short by `retryNow()` / `stop()` through `wake`.
+   */
   private backoffSleep(): Promise<void> {
     const delay = this.currentDelay;
     this.currentDelay = Math.min(this.currentDelay * 2, MAX_RECONNECT_DELAY_MS);
-    return this.sleep(delay);
-  }
-
-  private sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+    return new Promise((resolve) => {
+      const finish = (): void => {
+        clearTimeout(timer);
+        this.wake = null;
+        resolve();
+      };
+      const timer = setTimeout(finish, delay);
+      this.wake = finish;
+    });
   }
 
   private registerVisibilityListener(): void {

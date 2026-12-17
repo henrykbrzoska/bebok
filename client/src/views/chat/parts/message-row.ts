@@ -3,6 +3,7 @@ import { Component, DestroyRef, computed, inject, input, linkedSignal, output, s
 import { Message, Part, SafetyResolver, ToolStateKind } from '../../../core/engine.dtos';
 import { ToolSafetyStore } from '../../../core/tool-safety.store';
 import { UiPrefsStore } from '../../../core/ui-prefs.store';
+import { isCapacitorShell } from '../../../core/transport.strategy';
 import { I18nService } from '../../../i18n/i18n.service';
 import { formatMs } from '../../../core/format';
 import { ContextMenuDirective } from '../../../ui/context-menu/context-menu.directive';
@@ -377,8 +378,9 @@ export class MessageRowComponent {
     computation: () => ({}),
   });
 
+  /** Tool groups start collapsed on the phone (compact transcript). */
   groupOpen(key: number): boolean {
-    return this.groupOverrides()[key] ?? this.prefs.expandToolCallsByDefault();
+    return this.groupOverrides()[key] ?? (!isCapacitorShell() && this.prefs.expandToolCallsByDefault());
   }
 
   toggleGroup(key: number): void {
