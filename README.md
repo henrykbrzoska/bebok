@@ -24,7 +24,8 @@ What you get in one window:
 - **Any model** - 12 built-in HTTP providers (OpenAI, Anthropic, xAI,
   DeepSeek, Google, Mistral, Groq, Qwen, OpenRouter, OpenCode Zen, Ollama,
   GitHub Copilot) plus agentic CLIs as providers: Claude Code, OpenAI Codex
-  CLI, Grok Build and GitHub Copilot CLI, all driven through Bebok's own tools.
+  CLI, Grok Build, GitHub Copilot CLI and WorkBuddy Code, all driven through
+  Bebok's own tools.
 - **An IDE around it** - Explorer with editor, fuzzy autocomplete, git gutter,
   blame, Find in Files, PDF/Office viewer and an Xdebug debugger; a full Git
   panel; engine-owned terminals; change tracking with diff and revert.
@@ -174,7 +175,8 @@ yet and nothing is released.
 - Any agentic CLI can be a provider: pick a `kind: "cli"` entry
   named `<backend>-cli` (`claude-cli/sonnet`, `codex-cli/<model>`, `copilot-cli/auto`)
   and the turn - or a delegated sub-agent - is driven by that CLI instead of an
-  HTTP API. Backends: Claude Code, OpenAI Codex CLI, Grok Build, GitHub Copilot CLI.
+  HTTP API. Backends: Claude Code, OpenAI Codex CLI, Grok Build, GitHub Copilot
+  CLI, WorkBuddy Code.
 - Settings > Providers detects installed CLI agents (binary path, version,
   one-click "Add as provider"); "Test" runs the CLI and checks every
   requirement for Bebok's tools (flags or version, and that `bebok-server mcp`

@@ -72,52 +72,364 @@ const WRITE_TOOLS: [&str; 9] = [
     "TodoWrite",
 ];
 
+/// A CLI that speaks the Claude Code dialect (`stream-json`, the same flags,
+/// hooks, settings and MCP config). WorkBuddy Code (`codebuddy`) is a fork of
+/// Claude Code and shares every code path; only the identity, binary names,
+/// default models and config-dir env var differ.
+pub(crate) struct ClaudeFamily {
+    pub id: &'static str,
+    pub label: &'static str,
+    /// Bare program name used in argv diagnostics and error messages.
+    pub cli_name: &'static str,
+    pub binary_names: &'static [&'static str],
+    pub env_override: &'static str,
+    /// Env var that relocates the CLI's own config directory (`isolated` mode).
+    pub config_dir_env: &'static str,
+    pub default_models: &'static [&'static str],
+    pub tui_probe: bool,
+    /// Whether Bebok's appended system prompt may travel on argv
+    /// (`--append-system-prompt[-file]`). `false` means a backend that lacks
+    /// the file variant must carry it in the stdin payload instead, because a
+    /// real system prompt does not fit Windows' command-line limit.
+    pub system_prompt_on_argv: bool,
+}
+
+pub(crate) const CLAUDE: ClaudeFamily = ClaudeFamily {
+    id: "claude",
+    label: "Claude Code",
+    cli_name: "claude",
+    binary_names: &["claude"],
+    env_override: "BEBOK_CLAUDE_BIN",
+    config_dir_env: "CLAUDE_CONFIG_DIR",
+    default_models: &["opus", "sonnet", "haiku"],
+    tui_probe: true,
+    system_prompt_on_argv: true,
+};
+
 pub struct ClaudeBackend;
 
-impl CliBackend for ClaudeBackend {
-    fn id(&self) -> &'static str {
-        "claude"
+pub(crate) fn capabilities(_family: &ClaudeFamily) -> CliCapabilities {
+    CliCapabilities {
+        streaming: true,
+        resume: true,
+        system_prompt: true,
+        tool_events: true,
+        usage: true,
+        images: true,
+        mcp: true,
+        permission_hooks: true,
+    }
+}
+
+pub(crate) fn bebok_tools_readiness(family: &ClaudeFamily, probe: &CliProbe) -> ToolReadiness {
+    let help_answered = !probe.features().help.is_empty();
+    let missing = |flag: &str| {
+        let why = if help_answered {
+            "its --help does not list it"
+        } else {
+            "its --help did not answer"
+        };
+        ToolReadiness::Missing(format!(
+            "{} does not advertise {flag} ({why}); Bebok tools need {} with {flag}, so update {}",
+            family.cli_name, family.label, family.label
+        ))
+    };
+    if !probe.has("--mcp-config") {
+        return missing("--mcp-config");
+    }
+    if !probe.has("--settings") {
+        return missing("--settings");
+    }
+    let strict = if probe.has("--strict-mcp-config") {
+        "listed"
+    } else {
+        "missing (the user's own MCP servers would load next to Bebok's)"
+    };
+    ToolReadiness::Ready(format!(
+        "--mcp-config and --settings listed; --strict-mcp-config {strict}"
+    ))
+}
+
+pub(crate) fn build_command(
+    family: &ClaudeFamily,
+    spec: &CliSpec,
+    req: &CliRequest,
+    probe: &CliProbe,
+    scratch: &mut TurnScratch,
+) -> Result<(String, Vec<String>), CliError> {
+    let stdin_input = supports_stream_input(probe);
+
+    let mut args: Vec<String> = vec![
+        "-p".to_string(),
+        "--output-format".to_string(),
+        "stream-json".to_string(),
+        "--verbose".to_string(),
+    ];
+
+    if stdin_input {
+        args.push("--input-format".to_string());
+        args.push("stream-json".to_string());
+    }
+    if probe.has("--include-partial-messages") {
+        args.push("--include-partial-messages".to_string());
     }
 
-    fn label(&self) -> &'static str {
-        "Claude Code"
+    if let Some(model) = non_empty(req.model.as_deref()) {
+        args.push("--model".to_string());
+        args.push(model.to_string());
     }
 
-    fn capabilities(&self) -> CliCapabilities {
-        CliCapabilities {
-            streaming: true,
-            resume: true,
-            system_prompt: true,
-            tool_events: true,
-            usage: true,
-            images: true,
-            mcp: true,
-            permission_hooks: true,
+    let mut argv_bytes = 0usize;
+    let project_append = read_project_layer(&req.cwd, family.id, "system.append.md")?;
+    let bebok_mcp = bebok_mcp_mounted(spec, probe);
+    let system = turn_system(req.system.as_deref(), project_append.as_deref(), bebok_mcp);
+    let profile_owns_system = system_file_flag(family, spec, probe)?.is_some();
+    let system_via_stdin =
+        !profile_owns_system && !family.system_prompt_on_argv && supports_stream_input(probe);
+    if capabilities(family).system_prompt
+        && !profile_owns_system
+        && !system_via_stdin
+        && let Some(system) = system.as_deref()
+    {
+        if supports_system_prompt_file(probe) {
+            let path = scratch.write_file("system-prompt.txt", system)?;
+            args.push("--append-system-prompt-file".to_string());
+            args.push(path.to_string_lossy().into_owned());
+        } else {
+            argv_bytes += system.len();
+            args.push("--append-system-prompt".to_string());
+            args.push(system.to_string());
         }
     }
 
+    if let Some(turns) = req.max_turns {
+        args.push("--max-turns".to_string());
+        args.push(turns.to_string());
+    }
+
+    if let Some(key) = non_empty(req.resume_key.as_deref())
+        && probe.has("--resume")
+    {
+        args.push("--resume".to_string());
+        args.push(key.to_string());
+    }
+
+    // SECURITY. A CLI edits files without going through Bebok's permission
+    if req.write {
+        args.push("--permission-mode".to_string());
+        args.push("acceptEdits".to_string());
+        args.push("--allowedTools".to_string());
+        if bebok_mcp {
+            args.push(BEBOK_MCP_ALLOW.to_string());
+            args.push("TodoWrite".to_string());
+        } else {
+            args.extend(WRITE_TOOLS.iter().map(|t| (*t).to_string()));
+        }
+    } else {
+        args.push("--permission-mode".to_string());
+        args.push("plan".to_string());
+        if bebok_mcp {
+            args.push("--allowedTools".to_string());
+            args.push(BEBOK_MCP_ALLOW.to_string());
+        }
+        args.push("--disallowedTools".to_string());
+        args.extend(MUTATING_TOOLS.iter().map(|t| (*t).to_string()));
+        if bebok_mcp {
+            args.extend(NATIVE_READ_TOOLS.iter().map(|t| (*t).to_string()));
+        }
+    }
+    if req.write && bebok_mcp {
+        args.push("--disallowedTools".to_string());
+        args.extend(NATIVE_READ_TOOLS.iter().map(|t| (*t).to_string()));
+        args.extend(NATIVE_WRITE_TOOLS.iter().map(|t| (*t).to_string()));
+    }
+
+    args.extend(spec.args.iter().cloned());
+
+    if !stdin_input {
+        argv_bytes += req.prompt.len();
+    }
+    if argv_bytes > ARGV_TEXT_BUDGET {
+        let reason = if stdin_input {
+            format!(
+                "the system prompt is too large, and the installed {} has no --append-system-prompt-file",
+                family.cli_name
+            )
+        } else {
+            format!(
+                "the installed {} does not accept --input-format stream-json, so the transcript has to go on the command line",
+                family.cli_name
+            )
+        };
+        return Err(CliError::Config(format!(
+            "{argv_bytes} bytes of prompt do not fit on the command line (limit {ARGV_TEXT_BUDGET}): {reason}"
+        )));
+    }
+
+    if !stdin_input {
+        args.push("--".to_string());
+        args.push(req.prompt.clone());
+    }
+
+    Ok((family.cli_name.to_string(), args))
+}
+
+pub(crate) fn parse_line(
+    family: &ClaudeFamily,
+    line: &str,
+    st: &mut CliStreamState,
+) -> Result<Option<CliEvent>, CliError> {
+    let line = line.trim();
+    if line.is_empty() {
+        return Ok(None);
+    }
+
+    let value: Value = match serde_json::from_str(line) {
+        Ok(v) => v,
+        Err(err) => {
+            tracing::debug!(error = %err, cli = family.cli_name, "skipping non-JSON stdout line");
+            return Ok(None);
+        }
+    };
+    if value.as_object().is_none() {
+        tracing::debug!(cli = family.cli_name, "skipping non-object stdout line");
+        return Ok(None);
+    }
+
+    let kind = value
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+
+    match kind {
+        "system" => {
+            let subtype = value
+                .get("subtype")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            if subtype != "init" {
+                tracing::debug!(subtype, cli = family.cli_name, "ignoring system event");
+                return Ok(None);
+            }
+            let Some(session_id) = non_empty(value.get("session_id").and_then(Value::as_str))
+            else {
+                tracing::debug!(cli = family.cli_name, "init event without session_id");
+                return Ok(None);
+            };
+            st.session_key = Some(session_id.to_string());
+            Ok(Some(CliEvent::SessionKey(session_id.to_string())))
+        }
+
+        "assistant" => Ok(assistant_event(&value, st)),
+
+        "stream_event" => Ok(stream_event(&value, st)),
+
+        "user" => {
+            if let Some(arr) = value.pointer("/message/content").and_then(Value::as_array) {
+                for block in arr {
+                    if block.get("type").and_then(Value::as_str) != Some("tool_result") {
+                        continue;
+                    }
+                    if let Some(tid) = block.get("tool_use_id").and_then(Value::as_str)
+                        && let Some((name, input)) = st.pending_tools.remove(tid)
+                    {
+                        let output = tool_result_block_text(block);
+                        let is_error = block
+                            .get("is_error")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        return Ok(Some(CliEvent::ExternalTool {
+                            id: tid.to_string(),
+                            name,
+                            input,
+                            output,
+                            is_error,
+                        }));
+                    }
+                }
+            }
+            let detail = tool_result_text(value.pointer("/message/content"));
+            if detail.is_empty() {
+                return Ok(None);
+            }
+            Ok(Some(CliEvent::ToolActivity {
+                name: "tool_result".to_string(),
+                detail,
+            }))
+        }
+
+        "result" => {
+            if let Some(session_id) = non_empty(value.get("session_id").and_then(Value::as_str)) {
+                st.session_key = Some(session_id.to_string());
+            }
+            let usage = value.get("usage");
+            let number = |key: &str| usage.and_then(|u| u.get(key)).and_then(Value::as_u64);
+
+            let denied = permission_denials(&value);
+            if !denied.is_empty() {
+                st.pending.push_back(CliEvent::Thinking(format!(
+                    "⚠ CLI agent could not run: {}",
+                    denied.join(", ")
+                )));
+            }
+            st.failure = run_failure(family, &value);
+
+            Ok(Some(CliEvent::Usage(bebok_llm::Usage {
+                input_tokens: number("input_tokens").unwrap_or(0),
+                output_tokens: number("output_tokens").unwrap_or(0),
+                cost: value.get("total_cost_usd").and_then(Value::as_f64),
+                cache_read_input_tokens: number("cache_read_input_tokens"),
+                cache_creation_input_tokens: number("cache_creation_input_tokens"),
+                context_tokens: st.context_tokens,
+            })))
+        }
+
+        other => {
+            tracing::debug!(
+                kind = other,
+                cli = family.cli_name,
+                "ignoring unknown event type"
+            );
+            Ok(None)
+        }
+    }
+}
+
+impl CliBackend for ClaudeBackend {
+    fn id(&self) -> &'static str {
+        CLAUDE.id
+    }
+
+    fn label(&self) -> &'static str {
+        CLAUDE.label
+    }
+
+    fn capabilities(&self) -> CliCapabilities {
+        capabilities(&CLAUDE)
+    }
+
     fn default_models(&self) -> Vec<String> {
-        vec![
-            "opus".to_string(),
-            "sonnet".to_string(),
-            "haiku".to_string(),
-        ]
+        CLAUDE
+            .default_models
+            .iter()
+            .map(|m| (*m).to_string())
+            .collect()
     }
 
     fn binary_names(&self) -> &'static [&'static str] {
-        &["claude"]
+        CLAUDE.binary_names
     }
 
     #[cfg(not(target_os = "android"))]
     fn tui_model_probe(&self) -> Option<crate::tui_probe::TuiModelProbe> {
-        Some(crate::tui_probe::TuiModelProbe {
+        CLAUDE.tui_probe.then(|| crate::tui_probe::TuiModelProbe {
             parse: Some(crate::tui_probe::screens::parse_model_picker),
             ..crate::tui_probe::TuiModelProbe::claude()
         })
     }
 
     fn env_override(&self) -> &'static str {
-        "BEBOK_CLAUDE_BIN"
+        CLAUDE.env_override
     }
 
     fn profile_writer(&self) -> Option<&dyn ProfileWriter> {
@@ -129,31 +441,7 @@ impl CliBackend for ClaudeBackend {
     }
 
     fn bebok_tools_readiness(&self, probe: &CliProbe) -> ToolReadiness {
-        let help_answered = !probe.features().help.is_empty();
-        let missing = |flag: &str| {
-            let why = if help_answered {
-                "its --help does not list it"
-            } else {
-                "its --help did not answer"
-            };
-            ToolReadiness::Missing(format!(
-                "claude does not advertise {flag} ({why}); Bebok tools need Claude Code with {flag}, so update Claude Code"
-            ))
-        };
-        if !probe.has("--mcp-config") {
-            return missing("--mcp-config");
-        }
-        if !probe.has("--settings") {
-            return missing("--settings");
-        }
-        let strict = if probe.has("--strict-mcp-config") {
-            "listed"
-        } else {
-            "missing (the user's own MCP servers would load next to Bebok's)"
-        };
-        ToolReadiness::Ready(format!(
-            "--mcp-config and --settings listed; --strict-mcp-config {strict}"
-        ))
+        bebok_tools_readiness(&CLAUDE, probe)
     }
 
     fn build_command(
@@ -163,112 +451,7 @@ impl CliBackend for ClaudeBackend {
         probe: &CliProbe,
         scratch: &mut TurnScratch,
     ) -> Result<(String, Vec<String>), CliError> {
-        let stdin_input = supports_stream_input(probe);
-
-        let mut args: Vec<String> = vec![
-            "-p".to_string(),
-            "--output-format".to_string(),
-            "stream-json".to_string(),
-            "--verbose".to_string(),
-        ];
-
-        if stdin_input {
-            args.push("--input-format".to_string());
-            args.push("stream-json".to_string());
-        }
-        if probe.has("--include-partial-messages") {
-            args.push("--include-partial-messages".to_string());
-        }
-
-        if let Some(model) = non_empty(req.model.as_deref()) {
-            args.push("--model".to_string());
-            args.push(model.to_string());
-        }
-
-        let mut argv_bytes = 0usize;
-        let project_append = read_project_layer(&req.cwd, self.id(), "system.append.md")?;
-        let bebok_mcp = bebok_mcp_mounted(spec, probe);
-        let system = turn_system(req.system.as_deref(), project_append.as_deref(), bebok_mcp);
-        let profile_owns_system = system_file_flag(spec, probe)?.is_some();
-        if self.capabilities().system_prompt
-            && !profile_owns_system
-            && let Some(system) = system.as_deref()
-        {
-            if supports_system_prompt_file(probe) {
-                let path = scratch.write_file("system-prompt.txt", system)?;
-                args.push("--append-system-prompt-file".to_string());
-                args.push(path.to_string_lossy().into_owned());
-            } else {
-                argv_bytes += system.len();
-                args.push("--append-system-prompt".to_string());
-                args.push(system.to_string());
-            }
-        }
-
-        if let Some(turns) = req.max_turns {
-            args.push("--max-turns".to_string());
-            args.push(turns.to_string());
-        }
-
-        if let Some(key) = non_empty(req.resume_key.as_deref())
-            && self.resume_flag_available(probe)
-        {
-            args.push("--resume".to_string());
-            args.push(key.to_string());
-        }
-
-        // SECURITY. A CLI edits files without going through Bebok's permission
-        if req.write {
-            args.push("--permission-mode".to_string());
-            args.push("acceptEdits".to_string());
-            args.push("--allowedTools".to_string());
-            if bebok_mcp {
-                args.push(BEBOK_MCP_ALLOW.to_string());
-                args.push("TodoWrite".to_string());
-            } else {
-                args.extend(WRITE_TOOLS.iter().map(|t| (*t).to_string()));
-            }
-        } else {
-            args.push("--permission-mode".to_string());
-            args.push("plan".to_string());
-            if bebok_mcp {
-                args.push("--allowedTools".to_string());
-                args.push(BEBOK_MCP_ALLOW.to_string());
-            }
-            args.push("--disallowedTools".to_string());
-            args.extend(MUTATING_TOOLS.iter().map(|t| (*t).to_string()));
-            if bebok_mcp {
-                args.extend(NATIVE_READ_TOOLS.iter().map(|t| (*t).to_string()));
-            }
-        }
-        if req.write && bebok_mcp {
-            args.push("--disallowedTools".to_string());
-            args.extend(NATIVE_READ_TOOLS.iter().map(|t| (*t).to_string()));
-            args.extend(NATIVE_WRITE_TOOLS.iter().map(|t| (*t).to_string()));
-        }
-
-        args.extend(spec.args.iter().cloned());
-
-        if !stdin_input {
-            argv_bytes += req.prompt.len();
-        }
-        if argv_bytes > ARGV_TEXT_BUDGET {
-            let reason = if stdin_input {
-                "the system prompt is too large, and the installed claude has no --append-system-prompt-file"
-            } else {
-                "the installed claude does not accept --input-format stream-json, so the transcript has to go on the command line"
-            };
-            return Err(CliError::Config(format!(
-                "{argv_bytes} bytes of prompt do not fit on the command line (limit {ARGV_TEXT_BUDGET}): {reason}"
-            )));
-        }
-
-        if !stdin_input {
-            args.push("--".to_string());
-            args.push(req.prompt.clone());
-        }
-
-        Ok(("claude".to_string(), args))
+        build_command(&CLAUDE, spec, req, probe, scratch)
     }
 
     fn stdin_payload(&self, req: &CliRequest, probe: &CliProbe) -> Option<Vec<u8>> {
@@ -363,117 +546,7 @@ impl CliBackend for ClaudeBackend {
         line: &str,
         st: &mut CliStreamState,
     ) -> Result<Option<CliEvent>, CliError> {
-        let line = line.trim();
-        if line.is_empty() {
-            return Ok(None);
-        }
-
-        let value: Value = match serde_json::from_str(line) {
-            Ok(v) => v,
-            Err(err) => {
-                tracing::debug!(error = %err, "claude: skipping non-JSON stdout line");
-                return Ok(None);
-            }
-        };
-        if value.as_object().is_none() {
-            tracing::debug!("claude: skipping non-object stdout line");
-            return Ok(None);
-        }
-
-        let kind = value
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-
-        match kind {
-            "system" => {
-                let subtype = value
-                    .get("subtype")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                if subtype != "init" {
-                    tracing::debug!(subtype, "claude: ignoring system event");
-                    return Ok(None);
-                }
-                let Some(session_id) = non_empty(value.get("session_id").and_then(Value::as_str))
-                else {
-                    tracing::debug!("claude: init event without session_id");
-                    return Ok(None);
-                };
-                st.session_key = Some(session_id.to_string());
-                Ok(Some(CliEvent::SessionKey(session_id.to_string())))
-            }
-
-            "assistant" => Ok(assistant_event(&value, st)),
-
-            "stream_event" => Ok(stream_event(&value, st)),
-
-            "user" => {
-                if let Some(arr) = value.pointer("/message/content").and_then(Value::as_array) {
-                    for block in arr {
-                        if block.get("type").and_then(Value::as_str) != Some("tool_result") {
-                            continue;
-                        }
-                        if let Some(tid) = block.get("tool_use_id").and_then(Value::as_str)
-                            && let Some((name, input)) = st.pending_tools.remove(tid)
-                        {
-                            let output = tool_result_block_text(block);
-                            let is_error = block
-                                .get("is_error")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false);
-                            return Ok(Some(CliEvent::ExternalTool {
-                                id: tid.to_string(),
-                                name,
-                                input,
-                                output,
-                                is_error,
-                            }));
-                        }
-                    }
-                }
-                let detail = tool_result_text(value.pointer("/message/content"));
-                if detail.is_empty() {
-                    return Ok(None);
-                }
-                Ok(Some(CliEvent::ToolActivity {
-                    name: "tool_result".to_string(),
-                    detail,
-                }))
-            }
-
-            "result" => {
-                if let Some(session_id) = non_empty(value.get("session_id").and_then(Value::as_str))
-                {
-                    st.session_key = Some(session_id.to_string());
-                }
-                let usage = value.get("usage");
-                let number = |key: &str| usage.and_then(|u| u.get(key)).and_then(Value::as_u64);
-
-                let denied = permission_denials(&value);
-                if !denied.is_empty() {
-                    st.pending.push_back(CliEvent::Thinking(format!(
-                        "⚠ CLI agent could not run: {}",
-                        denied.join(", ")
-                    )));
-                }
-                st.failure = run_failure(&value);
-
-                Ok(Some(CliEvent::Usage(bebok_llm::Usage {
-                    input_tokens: number("input_tokens").unwrap_or(0),
-                    output_tokens: number("output_tokens").unwrap_or(0),
-                    cost: value.get("total_cost_usd").and_then(Value::as_f64),
-                    cache_read_input_tokens: number("cache_read_input_tokens"),
-                    cache_creation_input_tokens: number("cache_creation_input_tokens"),
-                    context_tokens: st.context_tokens,
-                })))
-            }
-
-            other => {
-                tracing::debug!(kind = other, "claude: ignoring unknown event type");
-                Ok(None)
-            }
-        }
+        parse_line(&CLAUDE, line, st)
     }
 }
 
@@ -693,7 +766,7 @@ fn prompt_tokens(usage: &Value) -> Option<u64> {
     Some(input + cached("cache_read_input_tokens") + cached("cache_creation_input_tokens"))
 }
 
-fn prompt_block_json(block: &PromptBlock) -> Value {
+pub(crate) fn prompt_block_json(block: &PromptBlock) -> Value {
     match block {
         PromptBlock::Text(text) => json!({ "type": "text", "text": text }),
         PromptBlock::Image { media_type, data } => json!({
@@ -703,8 +776,36 @@ fn prompt_block_json(block: &PromptBlock) -> Value {
     }
 }
 
-fn supports_stream_input(probe: &CliProbe) -> bool {
+pub(crate) fn supports_stream_input(probe: &CliProbe) -> bool {
     probe.has("--input-format") && probe.mentions_ci("stream-json")
+}
+
+/// Whether the managed profile carries the system prompt as a file
+/// (`--append-system-prompt-file` / `--system-prompt-file`).
+pub(crate) fn profile_owns_system(
+    family: &ClaudeFamily,
+    spec: &CliSpec,
+    probe: &CliProbe,
+) -> Result<bool, CliError> {
+    Ok(system_file_flag(family, spec, probe)?.is_some())
+}
+
+/// The exact system prompt text a turn should append: the request's prompt
+/// plus the project layer and, when the Bebok MCP bridge is mounted, the tool
+/// preference. Mirrors what `build_command` would put on argv.
+pub(crate) fn appended_system(
+    family: &ClaudeFamily,
+    spec: &CliSpec,
+    req: &CliRequest,
+    probe: &CliProbe,
+) -> Result<Option<String>, CliError> {
+    let project_append = read_project_layer(&req.cwd, family.id, "system.append.md")?;
+    let bebok_mcp = bebok_mcp_mounted(spec, probe);
+    Ok(turn_system(
+        req.system.as_deref(),
+        project_append.as_deref(),
+        bebok_mcp,
+    ))
 }
 
 fn supports_system_prompt_file(probe: &CliProbe) -> bool {
@@ -715,19 +816,26 @@ fn supports_replace_file(probe: &CliProbe) -> bool {
     probe.has("--system-prompt-file") || probe.mentions("--system-prompt[-file]")
 }
 
-fn system_file_flag(spec: &CliSpec, probe: &CliProbe) -> Result<Option<&'static str>, CliError> {
+fn system_file_flag(
+    family: &ClaudeFamily,
+    spec: &CliSpec,
+    probe: &CliProbe,
+) -> Result<Option<&'static str>, CliError> {
     if spec.profile == ProfileMode::User {
         return Ok(None);
     }
     match spec.system_prompt_mode {
-        SystemPromptMode::Append => Ok(supports_system_prompt_file(probe)
-            .then_some("--append-system-prompt-file")),
-        SystemPromptMode::Replace if supports_replace_file(probe) => Ok(Some("--system-prompt-file")),
-        SystemPromptMode::Replace => Err(CliError::Config(
-            "extra.system_prompt_mode = \"replace\" needs a claude that accepts --system-prompt-file; \
-             this one does not (use \"append\")"
-                .into(),
-        )),
+        SystemPromptMode::Append => {
+            Ok(supports_system_prompt_file(probe).then_some("--append-system-prompt-file"))
+        }
+        SystemPromptMode::Replace if supports_replace_file(probe) => {
+            Ok(Some("--system-prompt-file"))
+        }
+        SystemPromptMode::Replace => Err(CliError::Config(format!(
+            "extra.system_prompt_mode = \"replace\" needs a {} that accepts --system-prompt-file; \
+             this one does not (use \"append\")",
+            family.cli_name
+        ))),
     }
 }
 
@@ -826,109 +934,117 @@ fn abs_path(dir: &Path, name: &str) -> String {
 
 impl ProfileWriter for ClaudeBackend {
     fn render(&self, input: &ProfileInput<'_>) -> Result<RenderedProfile, CliError> {
-        let ProfileInput {
-            spec,
-            req,
-            probe,
-            dir,
-        } = *input;
-        let project = req.cwd.as_path();
-        let mut out = RenderedProfile {
-            version: probe.features().version.clone(),
-            ..RenderedProfile::default()
-        };
-
-        let base = match spec.profile {
-            ProfileMode::User => json!({}),
-            ProfileMode::Bebok | ProfileMode::Isolated => {
-                managed_base(req.write, bebok_mcp_mounted(spec, probe))
-            }
-        };
-        let mut settings = base.clone();
-        if let Some(overrides) = &spec.profile_overrides {
-            deep_merge(&mut settings, overrides);
-        }
-        if let Some(text) = read_project_layer(project, self.id(), "settings.json")? {
-            let path = crate::profile::project_layer_path(project, self.id(), "settings.json");
-            deep_merge(&mut settings, &parse_settings_layer(&text, &path)?);
-        }
-        validate_settings(&base, &settings)?;
-
-        let managed = spec.profile != ProfileMode::User;
-        if !managed && settings == json!({}) {
-            return Ok(out);
-        }
-        if !probe.has("--settings") {
-            let why = if probe.features().help.is_empty() {
-                "its --help did not answer, so the feature probe is empty"
-            } else {
-                "its --help does not list it"
-            };
-            return Err(CliError::Config(format!(
-                "the CLI profile needs claude's --settings, and {why}; \
-                 update claude or set extra.profile to \"user\""
-            )));
-        }
-
-        out.files.push(ProfileFile {
-            name: "settings.json".into(),
-            contents: to_json_file(&settings)?,
-        });
-        out.args.push("--settings".into());
-        out.args.push(abs_path(dir, "settings.json"));
-        out.flags.push("--settings".into());
-
-        if !managed {
-            return Ok(out);
-        }
-
-        if spec.profile == ProfileMode::Bebok && probe.has("--setting-sources") {
-            out.args.push("--setting-sources".into());
-            out.args.push("user".into());
-            out.flags.push("--setting-sources".into());
-        }
-
-        if probe.has("--mcp-config") {
-            let servers = if spec.bebok_mcp_active_for(true) {
-                json!({ BEBOK_MCP_SERVER: bebok_mcp_server(project, req.write) })
-            } else {
-                json!({})
-            };
-            out.files.push(ProfileFile {
-                name: "mcp.json".into(),
-                contents: to_json_file(&json!({ "mcpServers": servers }))?,
-            });
-            out.args.push("--mcp-config".into());
-            out.args.push(abs_path(dir, "mcp.json"));
-            out.flags.push("--mcp-config".into());
-            if probe.has("--strict-mcp-config") {
-                out.args.push("--strict-mcp-config".into());
-                out.flags.push("--strict-mcp-config".into());
-            }
-        }
-
-        if let Some(flag) = system_file_flag(spec, probe)?
-            && let Some(text) = turn_system(
-                req.system.as_deref(),
-                read_project_layer(project, self.id(), "system.append.md")?.as_deref(),
-                bebok_mcp_mounted(spec, probe),
-            )
-        {
-            out.files.push(ProfileFile {
-                name: "system.md".into(),
-                contents: format!("{text}\n"),
-            });
-            out.args.push(flag.into());
-            out.args.push(abs_path(dir, "system.md"));
-            out.flags.push(flag.into());
-        }
-
-        if spec.profile == ProfileMode::Isolated {
-            out.env
-                .push(("CLAUDE_CONFIG_DIR".into(), dir.display().to_string()));
-        }
-        Ok(out)
+        render_profile(&CLAUDE, input)
     }
+}
+
+pub(crate) fn render_profile(
+    family: &ClaudeFamily,
+    input: &ProfileInput<'_>,
+) -> Result<RenderedProfile, CliError> {
+    let ProfileInput {
+        spec,
+        req,
+        probe,
+        dir,
+    } = *input;
+    let project = req.cwd.as_path();
+    let mut out = RenderedProfile {
+        version: probe.features().version.clone(),
+        ..RenderedProfile::default()
+    };
+
+    let base = match spec.profile {
+        ProfileMode::User => json!({}),
+        ProfileMode::Bebok | ProfileMode::Isolated => {
+            managed_base(req.write, bebok_mcp_mounted(spec, probe))
+        }
+    };
+    let mut settings = base.clone();
+    if let Some(overrides) = &spec.profile_overrides {
+        deep_merge(&mut settings, overrides);
+    }
+    if let Some(text) = read_project_layer(project, family.id, "settings.json")? {
+        let path = crate::profile::project_layer_path(project, family.id, "settings.json");
+        deep_merge(&mut settings, &parse_settings_layer(&text, &path)?);
+    }
+    validate_settings(&base, &settings)?;
+
+    let managed = spec.profile != ProfileMode::User;
+    if !managed && settings == json!({}) {
+        return Ok(out);
+    }
+    if !probe.has("--settings") {
+        let why = if probe.features().help.is_empty() {
+            "its --help did not answer, so the feature probe is empty"
+        } else {
+            "its --help does not list it"
+        };
+        return Err(CliError::Config(format!(
+            "the CLI profile needs {}'s --settings, and {why}; \
+             update {} or set extra.profile to \"user\"",
+            family.cli_name, family.cli_name
+        )));
+    }
+
+    out.files.push(ProfileFile {
+        name: "settings.json".into(),
+        contents: to_json_file(&settings)?,
+    });
+    out.args.push("--settings".into());
+    out.args.push(abs_path(dir, "settings.json"));
+    out.flags.push("--settings".into());
+
+    if !managed {
+        return Ok(out);
+    }
+
+    if spec.profile == ProfileMode::Bebok && probe.has("--setting-sources") {
+        out.args.push("--setting-sources".into());
+        out.args.push("user".into());
+        out.flags.push("--setting-sources".into());
+    }
+
+    if probe.has("--mcp-config") {
+        let servers = if spec.bebok_mcp_active_for(true) {
+            json!({ BEBOK_MCP_SERVER: bebok_mcp_server(project, req.write) })
+        } else {
+            json!({})
+        };
+        out.files.push(ProfileFile {
+            name: "mcp.json".into(),
+            contents: to_json_file(&json!({ "mcpServers": servers }))?,
+        });
+        out.args.push("--mcp-config".into());
+        out.args.push(abs_path(dir, "mcp.json"));
+        out.flags.push("--mcp-config".into());
+        if probe.has("--strict-mcp-config") {
+            out.args.push("--strict-mcp-config".into());
+            out.flags.push("--strict-mcp-config".into());
+        }
+    }
+
+    if let Some(flag) = system_file_flag(family, spec, probe)?
+        && let Some(text) = turn_system(
+            req.system.as_deref(),
+            read_project_layer(project, family.id, "system.append.md")?.as_deref(),
+            bebok_mcp_mounted(spec, probe),
+        )
+    {
+        out.files.push(ProfileFile {
+            name: "system.md".into(),
+            contents: format!("{text}\n"),
+        });
+        out.args.push(flag.into());
+        out.args.push(abs_path(dir, "system.md"));
+        out.flags.push(flag.into());
+    }
+
+    if spec.profile == ProfileMode::Isolated {
+        out.env
+            .push((family.config_dir_env.into(), dir.display().to_string()));
+    }
+    Ok(out)
 }
 
 fn permission_denials(value: &Value) -> Vec<String> {
@@ -944,7 +1060,7 @@ fn permission_denials(value: &Value) -> Vec<String> {
     names
 }
 
-fn run_failure(value: &Value) -> Option<String> {
+fn run_failure(family: &ClaudeFamily, value: &Value) -> Option<String> {
     let subtype = value
         .get("subtype")
         .and_then(Value::as_str)
@@ -957,10 +1073,10 @@ fn run_failure(value: &Value) -> Option<String> {
         return None;
     }
     if subtype == "error_max_turns" {
-        return Some(
-            "Claude Code stopped after reaching the turn limit (raise extra.max_turns in the CLI provider settings)"
-                .to_string(),
-        );
+        return Some(format!(
+            "{} stopped after reaching the turn limit (raise extra.max_turns in the CLI provider settings)",
+            family.label
+        ));
     }
     Some(
         match non_empty(value.get("result").and_then(Value::as_str)) {
@@ -982,8 +1098,8 @@ fn run_failure(value: &Value) -> Option<String> {
                     .filter(|s| !s.is_empty());
                 match errors {
                     Some(text) => text,
-                    None if subtype.is_empty() => "Claude Code reported an error".to_string(),
-                    None => format!("Claude Code reported an error ({subtype})"),
+                    None if subtype.is_empty() => format!("{} reported an error", family.label),
+                    None => format!("{} reported an error ({subtype})", family.label),
                 }
             }
         },

@@ -1,7 +1,7 @@
 # CLI agents
 
 Bebok can run a turn — or a delegated sub-agent — through an external agentic
-CLI instead of an HTTP API. Claude Code is the first backend, Grok Build the second, Codex CLI the third; the design makes
+CLI instead of an HTTP API. Claude Code is the first backend, Grok Build the second, Codex CLI the third, WorkBuddy Code the fourth; the design makes
 adding another one a single file.
 
 ## Why a separate crate
@@ -356,6 +356,38 @@ dialect, parsed by `CodexBackend::parse_line`:
 emitted and are refused in `extra.args`. Not yet checked against a live binary: the argv
 order of `exec … resume`, and the exact `item.*` field names (unknown fields degrade to
 empty strings, unknown item types to a generic tool row).
+
+## WorkBuddy Code backend
+
+`extra.backend: "workbuddy"` (provider `workbuddy-cli`, binary `codebuddy`, also
+installed as `cbc`; binary override `BEBOK_WORKBUDDY_BIN`). Install with
+`npm install -g @tencent-ai/codebuddy-code` and sign in once with `codebuddy`.
+
+WorkBuddy Code (formerly CodeBuddy Code) is a Claude Code fork: the headless
+flags, the `stream-json` dialect and the hook protocol are the same, so
+`backends/workbuddy.rs` delegates every code path to `backends/claude.rs` and
+only swaps the identity — id `workbuddy`, label `WorkBuddy Code`, the model
+list, and `CODEBUDDY_CONFIG_DIR` for `isolated` mode. Checked against
+`codebuddy --help` of 2.191.3: it lists `-p`, `--output-format` /
+`--input-format stream-json`, `--include-partial-messages`, `--model`,
+`--max-turns`, `--resume`, `--permission-mode`, `--allowedTools` /
+`--disallowedTools`, `--mcp-config`, `--strict-mcp-config`, `--settings`,
+`--setting-sources`, `--append-system-prompt`, `--system-prompt-file`, and
+`PreToolUse`/`PostToolUse`/`Stop` hooks with
+`hookSpecificOutput.permissionDecision`. So it gets the managed profile,
+permission hooks, MCP bridge, resume and persistent mode exactly like Claude
+Code.
+
+| | Claude | WorkBuddy Code |
+|---|---|---|
+| Binary / env override | `claude` / `BEBOK_CLAUDE_BIN` | `codebuddy` (or `cbc`) / `BEBOK_WORKBUDDY_BIN` |
+| Config dir (`isolated`) | `CLAUDE_CONFIG_DIR` | `CODEBUDDY_CONFIG_DIR` |
+| Append system prompt | `--append-system-prompt-file` when the probe lists it, else `--append-system-prompt` on argv | leading `<system_instructions>` text block of the `stream-json` user message on stdin (no `-file` variant, so never on argv — a large prompt would not fit Windows' command line) |
+| Models from the binary | `/model` TUI probe | no TUI probe; provider entry, then `default-model`, `deepseek-v4.1-flash`, `gpt-5.6-sol`, `gemini-3.5-flash`, `glm-5.3`, `kimi-k3`, `hy4-preview` |
+| Managed profile, hooks, MCP bridge, resume, persistent | yes | yes (same code path) |
+
+The default model list mirrors the `--model` choices printed by `codebuddy
+--help`; edit the provider entry's `models` if your account offers others.
 
 ## Parity matrix
 

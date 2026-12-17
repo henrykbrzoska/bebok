@@ -8,6 +8,7 @@ pub mod claude;
 pub mod codex;
 pub mod copilot;
 pub mod grok;
+pub mod workbuddy;
 
 /// Every registered backend, in a stable order (the settings card renders them
 /// in this order, so keep it alphabetical by id).
@@ -17,6 +18,7 @@ pub fn all_backends() -> Vec<Arc<dyn CliBackend>> {
         Arc::new(codex::CodexBackend),
         Arc::new(copilot::CopilotBackend),
         Arc::new(grok::GrokBackend),
+        Arc::new(workbuddy::WorkBuddyBackend),
     ]
 }
 
