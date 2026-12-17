@@ -9,5 +9,27 @@
     } @else {
       <app-markdown-view [source]="content()" />
     }
+
+    <aside class="about-apk" data-testid="about-apk">
+      <h2 class="about-apk-title">{{ t('about.apkTitle') }}</h2>
+      @if (qrDataUrl(); as qr) {
+        <img
+          class="about-apk-qr"
+          data-testid="about-apk-qr"
+          [src]="qr"
+          width="200"
+          height="200"
+          alt=""
+        />
+      }
+      <p class="about-apk-hint">{{ t('about.apkHint') }}</p>
+      <a
+        class="about-apk-link"
+        data-testid="about-apk-link"
+        [href]="releasesUrl"
+        target="_blank"
+        rel="noopener noreferrer"
+      >{{ releasesUrl }}</a>
+    </aside>
   </div>
 </section>

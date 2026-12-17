@@ -1,5 +1,5 @@
 
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 import { EngineClient } from '../../core/engine-client.service';
@@ -11,6 +11,14 @@ import { I18nService } from '../../i18n/i18n.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [FormsModule],
   template: `
+    @if (lost()) {
+      <div class="lost-bar" role="status" data-testid="reconnect-lost">
+        <span>{{ t('reconnect.lostTitle') }}</span>
+        <button type="button" class="lost-retry" data-testid="reconnect-retry-now" (click)="retryNow()">
+          {{ t('reconnect.retryNow') }}
+        </button>
+      </div>
+    }
     @if (engine.unauthorized()) {
       <div
         class="backdrop"
@@ -51,6 +59,28 @@ import { I18nService } from '../../i18n/i18n.service';
     }
   `,
   styles: `
+    .lost-bar {
+      position: fixed;
+      top: var(--space-12);
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 999;
+      display: flex;
+      align-items: center;
+      gap: var(--space-12);
+      background: var(--surface);
+      border: 1px solid var(--warning);
+      border-radius: var(--radius-control);
+      padding: var(--space-8) var(--space-14);
+      font-size: var(--fs-12-5);
+      color: var(--text);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    }
+    .lost-retry {
+      border-radius: var(--radius-control);
+      padding: var(--space-4) var(--space-10);
+      font-size: var(--fs-12-5);
+    }
     .backdrop {
       position: fixed;
       inset: 0;
@@ -128,9 +158,27 @@ export class ReconnectBanner {
   readonly t = this.i18n.t.bind(this.i18n);
 
   readonly isTauri = this.engine.isTauri;
+
+  /**
+   * A stream that was live has dropped and is retrying in the background. The
+   * blocking token prompt (401) and a deliberate disconnect take precedence.
+   */
+  readonly lost = computed(
+    () =>
+      this.events.state() === 'reconnecting' &&
+      !this.engine.unauthorized() &&
+      !this.engine.isDisconnected(),
+  );
+
+  /** The pasted `BEBOK_READY` line; prefilled with the last known address. */
   readonly address = signal(this.engine.remoteDefaults().baseUrl);
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
+
+  /** Skip the remaining backoff and try the engine again immediately. */
+  retryNow(): void {
+    this.events.retryNow();
+  }
 
   async reconnect(event?: Event): Promise<void> {
     event?.preventDefault();

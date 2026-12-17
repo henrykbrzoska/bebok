@@ -738,3 +738,216 @@ button.small {
   min-width: 0;
   margin: 0 var(--space-12);
 }
+
+/* ---- Capacitor (mobile) shell / narrow viewport -------------------------
+   ≤700px (`narrow`, matchMedia; also true in the Capacitor webview): the
+   toolbar is ONE fixed line - agent + model (ellipsis) + a "session options"
+   button - and the remaining controls (thinking, context meter, Compact,
+   Share, Abort) live in a bottom sheet. No horizontal scrolling, control
+   fields never shrink to zero, touch targets ≥44px. The composer clears the
+   home indicator (safe-area) and sits above the on-screen keyboard (the
+   shell is 100dvh, Android resizes the webview on keyboard open). */
+.chat.mobile {
+  height: 100%;
+  min-height: 0;
+}
+
+.chat.mobile .chat-col,
+.chat.mobile .chat-main {
+  min-height: 0;
+}
+
+.chat.mobile .session-toolbar,
+.chat.narrow .session-toolbar {
+  flex-wrap: nowrap;
+  overflow: visible;
+  gap: 6px;
+  padding: 6px 8px;
+  min-height: 56px;
+}
+
+.chat.narrow .session-toolbar .tb-field {
+  flex: 1 1 0;
+  min-width: 120px;
+  gap: 0;
+}
+
+.chat.narrow .session-toolbar .tb-label {
+  display: none;
+}
+
+.chat.narrow .session-toolbar .tb-select {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  min-height: 44px;
+  padding: 8px;
+  font-size: 16px;
+}
+
+.chat.narrow .session-toolbar app-model-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+.chat.mobile .session-toolbar .tb-share,
+.chat.mobile .session-toolbar .tb-abort {
+  display: none;
+}
+
+.chat.mobile .composer {
+  padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px));
+}
+
+.chat.mobile .composer-input {
+  /* 16px stops the browser from zooming the page on focus. */
+  font-size: 16px;
+  max-height: 40vh;
+}
+
+.chat.mobile .composer-actions {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chat.mobile .composer-actions button {
+  min-height: 44px;
+}
+
+/* "Session options" trigger shown in the narrow toolbar. */
+.tb-options {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  font-size: 20px;
+  line-height: 1;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control-sm);
+  cursor: pointer;
+}
+
+.tb-options:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+/* Narrow "Session options" bottom sheet (thinking, context, Compact, Share, Abort). */
+.session-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.session-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 901;
+  display: flex;
+  flex-direction: column;
+  max-height: 70vh;
+  background: var(--surface, var(--bg));
+  border-top: 1px solid var(--border);
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.5);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.sheet-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 6px 16px;
+}
+
+.sheet-title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sheet-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  font-size: 18px;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-control-sm);
+  cursor: pointer;
+}
+
+.sheet-close:hover {
+  color: var(--text);
+}
+
+.sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 16px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sheet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.sheet-label {
+  font-size: var(--fs-11);
+  text-transform: uppercase;
+  letter-spacing: var(--label-tracking);
+  color: var(--text-faint);
+}
+
+.sheet-select {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control-sm);
+  padding: 8px 10px;
+  min-height: 44px;
+  min-width: 140px;
+  max-width: 65%;
+  text-overflow: ellipsis;
+  outline: none;
+}
+
+.sheet-select:focus {
+  border-color: var(--accent);
+}
+
+.sheet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sheet-actions button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  margin-left: 0;
+}

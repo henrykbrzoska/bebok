@@ -38,6 +38,12 @@ npm run engine:clean               # cargo clean - wipe engine/target
 npm run check:windows              # compile + clippy the engine for x86_64-pc-windows-gnu (zig)
 npm run lint:cfg                   # same script, --check mode (cfg-only lint)
 npm run package:mcp                # dist/bebok-mcp-<ver>-<os>-<arch>.{zip,tar.gz}: release `bebok-server` + Claude Code installer
+npm run apk                        # Android debug APK: ng build + cap sync + gradlew assembleDebug (needs JDK 21)
+npm run apk:release                # Android release APK (signed only when ANDROID_KEYSTORE_PATH is set)
+npm run apk:install                # build the debug APK and install + launch it on the USB phone (adb)
+                                   # flags: --device <serial> --release --skip-build --no-launch
+npm run icons:android              # regenerate client/android launcher icons + splash logo
+                                   # from client/src-tauri/icons/icon.png (zero-dep PNG codec)
 npm run release:check              # readiness list (read-only); release -- X.Y.Z runs it first
 npm run release:status             # where an in-flight release PR / draft stands
 npm run release -- X.Y.Z           # guided release: changelog + bump + release/X.Y.Z PR (CI does the rest)
@@ -464,6 +470,17 @@ then live bytes; JSON control frames `resize` / `input`. PTY env is scrubbed of
 - The desktop sidecar listens on a random port (`--port 0`); `8787` applies only
   to a manually started engine. On Windows find it via `tasklist | findstr bebok`
   + `netstat -ano | findstr LISTENING`.
+- The Android build (`npm run apk*`) needs **JDK 21**: Capacitor 7 compiles its
+  Java sources with `sourceCompatibility 21`, and the Gradle wrapper pinned in
+  `client/android/gradle/wrapper` (8.11.1) cannot run on JDK 24+ ("Unsupported
+  class file major version"). `cmdApk` resolves the JDK exactly like `gradlew`
+  (ANDROID_JAVA_HOME → JAVA_HOME → `java` on PATH) and fails fast with that
+  message instead of letting Gradle die cryptically; `BEBOK_GRADLE` swaps the
+  Gradle executable (8.14+/9.x runs on a newer JDK, but AGP 8.7's
+  `lintVitalAnalyzeRelease` then fails parsing the JDK version string).
+  Release signing reads `ANDROID_KEYSTORE_PATH/PASSWORD`, `ANDROID_KEY_ALIAS`,
+  `ANDROID_KEY_PASSWORD` from the env only — no keystore in the repo; unset
+  `ANDROID_KEYSTORE_PATH` yields an unsigned APK.
 - `bash` on Windows runs `cmd /C`: no `head`/`grep`/`curl`; agents should use the
   native tools. Set `BEBOK_SHELL` to change the shell for both `bash` and the terminal.
 - Cancelling a delegated child aborts the whole parent turn; the orchestrator may

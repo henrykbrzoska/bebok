@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Android remote client (preview): an Android app connects to a Bebok engine
+  running on your computer. Scan the engine's QR code to pair, get a
+  notification when a turn finishes, and switch between Chat, Sessions and
+  Settings from a bottom tab bar. The `.apk` is attached to each GitHub Release.
+  Drop-down fields open the standard Android choice dialog, also on tablets
+  and foldables. The Bebok logo is now the Android launcher icon (and the
+  launch screen), regenerated from the desktop icon with
+  `npm run icons:android`.
+
+### Other
+
+- `npm run apk:install` builds the Android debug APK and installs it straight
+  onto a phone connected over USB (`adb`), then opens the app. `--skip-build`
+  reuses the last APK, `--device <serial>` picks between several phones,
+  `--release` installs the release build.
+
 ## 1.19.1 — 2026-12-16
 
 ### Other

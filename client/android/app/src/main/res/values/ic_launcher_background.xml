@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#FFFFFF</color>
+    <!-- Adaptive launcher icon background: the app's dark background colour,
+         so the orange Bebok logo sits on the same surface as in the app. -->
+    <color name="ic_launcher_background">#15161A</color>
 </resources>

@@ -55,6 +55,47 @@ export function stripBootstrapParam(href: string): string {
   return url.toString();
 }
 
+/**
+ * Turn a scanned QR payload or a typed/pasted line into an engine URL (with its
+ * `?token=` when present). Accepts the two shapes the client produces:
+ *   - a client link `…/?engine=<url-encoded engine url>` (the phone opens it, or
+ *     the scanner unwraps it - same contract as `?engine=` bootstrap), and
+ *   - a bare engine URL `http://host:port/?token=…` (`BEBOK_READY` line).
+ * Returns null when the text is not an http(s) URL.
+ */
+export function parsePairingPayload(raw: string): string | null {
+  const text = (raw ?? '').trim();
+  if (!text) {
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(text);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+  return readBootstrapEngine(parsed.search) ?? parsed.toString();
+}
+
+/**
+ * True inside the Capacitor (mobile) shell. Static for the lifetime of the
+ * page, so components read it once (`readonly mobile = isCapacitorShell()`)
+ * instead of injecting the transport (engine-client owns that instance).
+ */
+export function isCapacitorShell(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const ua = navigator.userAgent || '';
+  if (ua.includes('Capacitor')) {
+    return true;
+  }
+  return 'Capacitor' in window;
+}
+
 export class TransportStrategy {
   private readonly kind: PlatformKind;
   private readonly capacitor: boolean;
@@ -83,14 +124,7 @@ export class TransportStrategy {
   }
 
   private detectCapacitor(): boolean {
-    if (typeof window === 'undefined') {
-      return false;
-    }
-    const ua = navigator.userAgent || '';
-    if (ua.includes('Capacitor')) {
-      return true;
-    }
-    return 'Capacitor' in window;
+    return isCapacitorShell();
   }
 
   readProfile(): ConnectionProfile {

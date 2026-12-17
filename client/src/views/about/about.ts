@@ -1,6 +1,7 @@
 
 import { ChangeDetectionStrategy, Component, effect, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
+import { toDataURL } from 'qrcode';
 
 import { I18nService } from '../../i18n/i18n.service';
 import { MarkdownViewComponent } from '../../ui/markdown-view/markdown-view';
@@ -48,7 +49,21 @@ export class AboutView {
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
 
+  /**
+   * Android distribution: the signed `.apk` is attached to every GitHub
+   * Release, so the QR points at the releases page (the APK is not bundled
+   * in the web app or the Play Store listing).
+   */
+  readonly releasesUrl = 'https://github.com/henrykbrzoska/bebok/releases/latest';
+  readonly qrDataUrl = signal<string | null>(null);
+
   constructor() {
+    toDataURL(this.releasesUrl, { margin: 1, width: 200 })
+      .then((url) => this.qrDataUrl.set(url))
+      .catch(() => this.qrDataUrl.set(null));
+
+    // Re-fetch whenever the language changes (the footer/sidebar selector
+    // can be switched while this screen is open).
     effect(() => {
       const lang = this.i18n.lang();
       void this.load(lang);

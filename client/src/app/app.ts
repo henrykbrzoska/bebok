@@ -6,6 +6,8 @@ import { CustomCssService } from '../core/custom-css.service';
 import { DeepLinkService } from '../core/deep-link.service';
 import { EngineClient } from '../core/engine-client.service';
 import { EventsStore } from '../core/events.store';
+import { MobileNotificationsService } from '../core/mobile-notifications.service';
+import { installNativeSelect } from '../core/native-select';
 import { ToolSafetyStore } from '../core/tool-safety.store';
 import { UpdateStore } from '../core/update.store';
 import { AppShell } from '../ui/shell/app-shell';
@@ -24,6 +26,7 @@ export class App implements OnInit, OnDestroy {
   private readonly toolSafety = inject(ToolSafetyStore);
   private readonly updates = inject(UpdateStore);
   private readonly deepLinks = inject(DeepLinkService);
+  private readonly mobileNotifications = inject(MobileNotificationsService);
 
   readonly bare = signal(isBarePath(typeof window !== 'undefined' ? window.location.pathname : ''));
 
@@ -51,6 +54,12 @@ export class App implements OnInit, OnDestroy {
     if (!this.bare()) {
       this.updates.start();
       void this.deepLinks.start();
+      // WP-3: native permission/silent notifications + foreground service
+      // keeping the SSE stream alive with the screen off (Capacitor only;
+      // no-op in browser/desktop).
+      void this.mobileNotifications.start();
+      // Android: `<select>` always opens the native choice dialog.
+      installNativeSelect();
     }
   }
 
@@ -68,6 +77,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    void this.mobileNotifications.stop();
     this.updates.stop();
     this.unsubscribeEvents();
     this.subscription.unsubscribe();

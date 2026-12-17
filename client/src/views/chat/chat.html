@@ -1,86 +1,200 @@
-<div class="chat">
+<div class="chat" [class.mobile]="mobile" [class.narrow]="narrow()">
   <header class="session-toolbar">
     @if (agents().length > 0) {
-      <label class="tb-field">
+      <label class="tb-field tb-agent">
         <span class="tb-label">{{ t('chat.agent') }}</span>
-        <select class="tb-select" [ngModel]="selectedAgent()" (ngModelChange)="onAgentChange($event)">
+        <select
+          class="tb-select"
+          [ngModel]="selectedAgent()"
+          (ngModelChange)="onAgentChange($event)"
+          [attr.aria-label]="t('chat.agent')"
+        >
           @for (agent of agents(); track agent.name) {
             <option [value]="agent.name">{{ agent.name }}</option>
           }
         </select>
       </label>
-      <label class="tb-field">
+      <label class="tb-field tb-model">
         <span class="tb-label">{{ t('chat.model') }}</span>
         <app-model-select
           [models]="availableModels()"
           [(value)]="selectedModel"
           [defaultLabel]="t('settings.defaultOption')"
           buttonClass="tb-select"
+          testId="mobile-model-trigger"
         />
       </label>
     }
-    @if (effectiveModel().id) {
-      <span
-        class="tb-model-badge"
-        data-testid="effective-model"
-        [title]="t('chat.effectiveModel') + ': ' + effectiveModel().id"
-        [attr.aria-label]="t('chat.effectiveModel') + ': ' + effectiveModel().id"
-      >@if (effectiveModel().provider) {<span class="provider">{{ effectiveModel().provider }}</span> }{{ effectiveModel().model }}</span>
-    }
-    <label class="tb-field">
-      <span class="tb-label">{{ t('settings.thinking') }}</span>
-      <select class="tb-select" [ngModel]="thinking()" (ngModelChange)="onThinkingChange($event)">
-        <option value="off">{{ t('settings.thinkingOff') }}</option>
-        <option value="low">{{ t('settings.thinkingLow') }}</option>
-        <option value="medium">{{ t('settings.thinkingMedium') }}</option>
-        <option value="high">{{ t('settings.thinkingHigh') }}</option>
-        <option value="max">{{ t('settings.thinkingMax') }}</option>
-      </select>
-    </label>
+    @if (!narrow()) {
+      @if (effectiveModel().id) {
+        <span
+          class="tb-model-badge"
+          data-testid="effective-model"
+          [title]="t('chat.effectiveModel') + ': ' + effectiveModel().id"
+          [attr.aria-label]="t('chat.effectiveModel') + ': ' + effectiveModel().id"
+        >@if (effectiveModel().provider) {<span class="provider">{{ effectiveModel().provider }}</span> }{{ effectiveModel().model }}</span>
+      }
+      <label class="tb-field">
+        <span class="tb-label">{{ t('settings.thinking') }}</span>
+        <select
+          class="tb-select"
+          [ngModel]="thinking()"
+          (ngModelChange)="onThinkingChange($event)"
+          [attr.aria-label]="t('settings.thinking')"
+        >
+          <option value="off">{{ t('settings.thinkingOff') }}</option>
+          <option value="low">{{ t('settings.thinkingLow') }}</option>
+          <option value="medium">{{ t('settings.thinkingMedium') }}</option>
+          <option value="high">{{ t('settings.thinkingHigh') }}</option>
+          <option value="max">{{ t('settings.thinkingMax') }}</option>
+        </select>
+      </label>
 
-    @if (contextLabel()) {
-      <span
-        class="tb-context"
-        [class.warning]="contextLevel() === 'warning'"
-        [class.danger]="contextLevel() === 'danger'"
-        [title]="t('chat.contextTitle')"
-        [attr.aria-label]="t('chat.context') + ': ' + contextLabel()"
-        data-testid="context-meter"
-      >
-        <span class="tb-context-bar" aria-hidden="true">
-          <span class="tb-context-fill" [style.width.%]="contextFill()"></span>
+      @if (contextLabel()) {
+        <span
+          class="tb-context"
+          [class.warning]="contextLevel() === 'warning'"
+          [class.danger]="contextLevel() === 'danger'"
+          [title]="t('chat.contextTitle')"
+          [attr.aria-label]="t('chat.context') + ': ' + contextLabel()"
+          data-testid="context-meter"
+        >
+          <span class="tb-context-bar" aria-hidden="true">
+            <span class="tb-context-fill" [style.width.%]="contextFill()"></span>
+          </span>
+          <span class="tb-context-value">{{ contextLabel() }}</span>
         </span>
-        <span class="tb-context-value">{{ contextLabel() }}</span>
-      </span>
+      }
+
+      <button
+        class="tb-compact"
+        type="button"
+        data-testid="compact-now"
+        (click)="compactNow()"
+        [disabled]="!canCompact()"
+        [title]="canCompact() ? t('chat.compactTitle') : t('chat.compactIdle')"
+      >{{ compacting() ? t('chat.compacting') : t('chat.compact') }}</button>
+
+      <button
+        class="tb-share"
+        type="button"
+        data-testid="share-open"
+        (click)="openShare()"
+        [disabled]="!sessionID()"
+        [title]="t('share.openTitle')"
+      >{{ t('share.open') }}</button>
+
+      <button
+        class="tb-abort"
+        type="button"
+        data-testid="abort-turn"
+        (click)="abortTurn()"
+        [disabled]="!running() || aborting() || forceSending()"
+        [title]="running() ? t('chat.abort') : t('chat.abortIdle')"
+      >{{ aborting() ? t('chat.aborting') : t('chat.abort') }}</button>
+    } @else {
+      <button
+        class="tb-options"
+        type="button"
+        data-testid="mobile-session-options"
+        (click)="openSessionOptions()"
+        [title]="t('chat.sessionOptions')"
+        [attr.aria-label]="t('chat.sessionOptions')"
+        aria-haspopup="dialog"
+        [attr.aria-expanded]="optionsOpen()"
+      >&#8942;</button>
     }
-
-    <button
-      class="tb-compact"
-      type="button"
-      data-testid="compact-now"
-      (click)="compactNow()"
-      [disabled]="!canCompact()"
-      [title]="canCompact() ? t('chat.compactTitle') : t('chat.compactIdle')"
-    >{{ compacting() ? t('chat.compacting') : t('chat.compact') }}</button>
-
-    <button
-      class="tb-share"
-      type="button"
-      data-testid="share-open"
-      (click)="openShare()"
-      [disabled]="!sessionID()"
-      [title]="t('share.openTitle')"
-    >{{ t('share.open') }}</button>
-
-    <button
-      class="tb-abort"
-      type="button"
-      data-testid="abort-turn"
-      (click)="abortTurn()"
-      [disabled]="!running() || aborting() || forceSending()"
-      [title]="running() ? t('chat.abort') : t('chat.abortIdle')"
-    >{{ aborting() ? t('chat.aborting') : t('chat.abort') }}</button>
   </header>
+
+  @if (narrow() && optionsOpen()) {
+    <div
+      class="session-sheet-backdrop"
+      data-testid="mobile-session-backdrop"
+      aria-hidden="true"
+      (click)="closeSessionOptions()"
+    ></div>
+    <section
+      class="session-sheet"
+      data-testid="mobile-session-sheet"
+      role="dialog"
+      aria-modal="true"
+      [attr.aria-label]="t('chat.sessionOptions')"
+    >
+      <header class="sheet-head">
+        <span class="sheet-title">{{ t('chat.sessionOptions') }}</span>
+        <button
+          type="button"
+          class="sheet-close"
+          data-testid="mobile-session-close"
+          (click)="closeSessionOptions()"
+          [title]="t('chat.close')"
+          [attr.aria-label]="t('chat.close')"
+        >&times;</button>
+      </header>
+      <div class="sheet-body">
+        <div class="sheet-row">
+          <span class="sheet-label">{{ t('settings.thinking') }}</span>
+          <select
+            class="sheet-select"
+            data-testid="mobile-session-thinking"
+            [ngModel]="thinking()"
+            (ngModelChange)="onThinkingChange($event)"
+            [attr.aria-label]="t('settings.thinking')"
+          >
+            <option value="off">{{ t('settings.thinkingOff') }}</option>
+            <option value="low">{{ t('settings.thinkingLow') }}</option>
+            <option value="medium">{{ t('settings.thinkingMedium') }}</option>
+            <option value="high">{{ t('settings.thinkingHigh') }}</option>
+            <option value="max">{{ t('settings.thinkingMax') }}</option>
+          </select>
+        </div>
+        @if (contextLabel()) {
+          <div class="sheet-row">
+            <span class="sheet-label">{{ t('chat.context') }}</span>
+            <span
+              class="tb-context"
+              [class.warning]="contextLevel() === 'warning'"
+              [class.danger]="contextLevel() === 'danger'"
+              [title]="t('chat.contextTitle')"
+              [attr.aria-label]="t('chat.context') + ': ' + contextLabel()"
+              data-testid="context-meter"
+            >
+              <span class="tb-context-bar" aria-hidden="true">
+                <span class="tb-context-fill" [style.width.%]="contextFill()"></span>
+              </span>
+              <span class="tb-context-value">{{ contextLabel() }}</span>
+            </span>
+          </div>
+        }
+        <div class="sheet-actions">
+          <button
+            class="tb-compact"
+            type="button"
+            data-testid="compact-now"
+            (click)="compactNow(); closeSessionOptions()"
+            [disabled]="!canCompact()"
+            [title]="canCompact() ? t('chat.compactTitle') : t('chat.compactIdle')"
+          >{{ compacting() ? t('chat.compacting') : t('chat.compact') }}</button>
+          <button
+            class="tb-share"
+            type="button"
+            data-testid="share-open"
+            (click)="openShare(); closeSessionOptions()"
+            [disabled]="!sessionID()"
+            [title]="t('share.openTitle')"
+          >{{ t('share.open') }}</button>
+          <button
+            class="tb-abort"
+            type="button"
+            data-testid="abort-turn"
+            (click)="abortTurn(); closeSessionOptions()"
+            [disabled]="!running() || aborting() || forceSending()"
+            [title]="running() ? t('chat.abort') : t('chat.abortIdle')"
+          >{{ aborting() ? t('chat.aborting') : t('chat.abort') }}</button>
+        </div>
+      </div>
+    </section>
+  }
 
   <div class="chat-main">
     <div class="chat-col">
@@ -242,6 +356,14 @@
           hidden
           (change)="onFilesPicked($event)"
         />
+        <input
+          #cameraPicker
+          type="file"
+          accept="image/*"
+          capture="environment"
+          hidden
+          (change)="onFilesPicked($event)"
+        />
         @if (attachments().length > 0) {
           <div class="attach-count">{{ t('chat.attachReady', { n: attachCount() }) }}</div>
           <div class="attach-strip">
@@ -338,6 +460,17 @@
             [attr.aria-label]="t('chat.attachImage')"
             [disabled]="loading() || attachments().length >= 15"
           >📎</button>
+          @if (mobile) {
+            <button
+              class="icon-action"
+              type="button"
+              data-testid="mobile-camera"
+              (click)="cameraPicker.click()"
+              [title]="t('mobile.attachCamera')"
+              [attr.aria-label]="t('mobile.attachCamera')"
+              [disabled]="loading() || attachments().length >= 15"
+            >📷</button>
+          }
           <button
             class="icon-action mic"
             type="button"
@@ -355,6 +488,16 @@
               (click)="forceSend()"
               [disabled]="forceSending() || aborting()"
             >{{ forceSending() ? t('chat.forceSending') : t('chat.forceSend') }}</button>
+          }
+          @if (mobile && running()) {
+            <button
+              class="danger"
+              data-testid="mobile-stop"
+              (click)="abortTurn()"
+              [disabled]="aborting() || forceSending()"
+              [title]="t('chat.abort')"
+              [attr.aria-label]="t('chat.abort')"
+            >{{ aborting() ? t('chat.aborting') : t('chat.abort') }}</button>
           }
           <button
             class="primary send"

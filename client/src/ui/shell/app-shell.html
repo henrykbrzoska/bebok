@@ -1,5 +1,7 @@
-<div class="shell density-compact">
-  <app-sidebar />
+<div class="shell density-compact" [class.mobile]="mobile">
+  @if (!mobile) {
+    <app-sidebar />
+  }
 
   <div class="main">
     <app-topbar />
@@ -14,6 +16,15 @@
       }
     </div>
   </div>
+
+  @if (mobile) {
+    <app-mobile-tabs />
+    <!-- The "New session" dialog lives in the sidebar on desktop; mobile has
+         no sidebar, so the shell mounts its own copy (never both: the sidebar
+         is `@if (!mobile)`). Without this, "New session" on the start screen
+         opens a dialog nobody renders. -->
+    <app-new-session-dialog />
+  }
 
   <app-reconnect-banner />
   <app-update-banner />

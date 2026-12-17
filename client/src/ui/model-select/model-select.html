@@ -15,10 +15,24 @@
     <span class="ms-caret" aria-hidden="true">▾</span>
   </button>
   @if (open()) {
-    <div class="ms-panel" role="listbox">
+    @if (narrow()) {
+      <div
+        class="ms-backdrop"
+        data-testid="ms-backdrop"
+        aria-hidden="true"
+        (click)="close()"
+      ></div>
+    }
+    <div
+      class="ms-panel"
+      [class.ms-sheet]="narrow()"
+      role="listbox"
+      [attr.data-testid]="narrow() ? 'ms-sheet' : null"
+    >
       <input
         #search
         class="ms-search"
+        data-testid="ms-search"
         type="text"
         [ngModel]="filter()"
         (ngModelChange)="filter.set($event)"

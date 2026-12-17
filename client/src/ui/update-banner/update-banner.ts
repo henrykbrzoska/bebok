@@ -113,6 +113,15 @@ import { I18nService } from '../../i18n/i18n.service';
       font-size: var(--fs-12-5);
       color: var(--text);
     }
+    /* Mobile shell: pin the bar to the top instead of floating over the
+       composer / bottom tab bar, and keep it clear of the status bar. */
+    :host-context(.shell.mobile) .bar {
+      top: calc(env(safe-area-inset-top, 0px) + var(--space-8));
+      bottom: auto;
+      left: var(--space-8);
+      right: var(--space-8);
+      width: auto;
+    }
     .muted {
       color: var(--text-muted);
       font-size: var(--fs-11-5);
