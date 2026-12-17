@@ -43,6 +43,7 @@ pub mod tool;
 pub mod touch;
 pub mod tree;
 pub mod uniq;
+pub mod wait_for;
 pub mod wc;
 pub mod which;
 pub mod write_file;
@@ -97,6 +98,7 @@ pub fn builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(gzip::Gzip),
         Arc::new(bash::Bash),
         Arc::new(bash_kill::BashKill),
+        Arc::new(wait_for::WaitFor),
         Arc::new(ssh::SshTool),
     ];
     tools.extend(browser::tools());
