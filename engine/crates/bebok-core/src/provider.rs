@@ -92,6 +92,15 @@ pub fn build_provider_for(
     ctx: &ProviderCtx,
 ) -> Result<Arc<dyn Provider>, CoreError> {
     let name = provider_from_model(model);
+    if name == crate::local_model::LOCAL_PROVIDER {
+        if let Some(port) = crate::local_model::running_port_for_model(model) {
+            return bebok_llm::build_provider(&local_provider_spec(port), None)
+                .map_err(CoreError::ProviderConfig);
+        }
+        return Err(CoreError::ProviderConfig(format!(
+            "local model '{model}' is not running - start it in Settings -> Local models"
+        )));
+    }
     let spec = config
         .provider_spec(&name)
         .ok_or_else(|| CoreError::ProviderConfig(format!("unknown provider '{name}'")))?;
@@ -122,6 +131,17 @@ pub fn build_provider_for(
 
     let resolved_key = config.api_key.clone().filter(|s| !s.trim().is_empty());
     bebok_llm::build_provider(&spec, resolved_key).map_err(CoreError::ProviderConfig)
+}
+
+/// OpenAI-compatible spec for a managed local `llama-server` on `port`.
+pub fn local_provider_spec(port: u16) -> bebok_llm::ProviderSpec {
+    bebok_llm::ProviderSpec {
+        name: crate::local_model::LOCAL_PROVIDER.to_string(),
+        kind: ProviderKind::Openai,
+        endpoint: Some(format!("http://127.0.0.1:{port}/v1")),
+        api_key: Some("local".to_string()),
+        ..bebok_llm::ProviderSpec::default()
+    }
 }
 
 pub type ChildProviderFactory =
@@ -397,6 +417,40 @@ mod tests {
         assert!(matches!(ready, ChildProvider::Ready(_)));
         let (_, token) = ready.resolve("child-1").unwrap();
         assert!(token.is_none(), "HTTP providers have no hooks");
+    }
+
+    #[test]
+    fn local_model_builds_only_while_running() {
+        let cfg = ResolvedConfig::builder().build();
+        let model = "local/minicpm-v-4.7-1b";
+        let manager = crate::local_model::LocalModelManager::global();
+        manager.set_state(
+            None,
+            "minicpm-v-4.7-1b",
+            crate::local_model::ModelState::Running,
+            Some(18431),
+            None,
+        );
+        let built = build_provider_for(&cfg, model, &ProviderCtx::none());
+        manager.set_state(
+            None,
+            "minicpm-v-4.7-1b",
+            crate::local_model::ModelState::Stopped,
+            None,
+            None,
+        );
+        assert!(
+            built.is_ok(),
+            "running local model must build a provider: {:?}",
+            built.err()
+        );
+        let err = build_provider_for(&cfg, model, &ProviderCtx::none())
+            .err()
+            .expect("stopped local model must fail");
+        assert!(
+            err.to_string().contains("not running"),
+            "unexpected error: {err}"
+        );
     }
 
     #[test]

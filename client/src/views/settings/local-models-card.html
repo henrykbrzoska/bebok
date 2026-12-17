@@ -1,0 +1,208 @@
+<div class="card" data-testid="local-models-card">
+  <h3>{{ t('settings.localModelsTitle') }}</h3>
+  <p class="card-sub">{{ t('settings.localModelsHint') }}</p>
+
+  @if (loadError()) {
+    <div class="inline-error" data-testid="local-models-error">
+      {{ t('settings.localModelsLoadError', { msg: loadError() ?? '' }) }}
+    </div>
+  }
+
+  @if (models().length === 0) {
+    @if (!loading()) {
+      <div class="empty">{{ t('settings.localModelsEmpty') }}</div>
+    }
+  } @else {
+    <div class="lm-list">
+      @for (m of models(); track m.id) {
+        <div class="lm-row" [attr.data-testid]="'model-row-' + m.id">
+          <div class="lm-head">
+            <span
+              class="dot"
+              [class.ok]="m.state === 'running'"
+              [class.warn]="m.state === 'downloading' || m.state === 'starting'"
+              [class.err]="m.state === 'error'"
+              aria-hidden="true"
+            ></span>
+            <span class="lm-info">
+              <span class="lm-name">{{ m.name }}</span>
+              <span class="lm-model small faint mono">{{ m.model }}</span>
+            </span>
+            <span class="lm-meta small muted">
+              <span class="lm-badge" [attr.data-testid]="'model-state-' + m.id">
+                {{ stateLabel(m.state) }}
+              </span>
+              <span class="lm-size">{{ sizeText(m) }}</span>
+              @if (m.state === 'running' && m.port !== undefined) {
+                <span class="mono" [attr.data-testid]="'model-port-' + m.id">
+                  {{ t('settings.localModelsPort', { port: m.port }) }}
+                </span>
+              }
+            </span>
+          </div>
+
+          @if (m.state === 'downloading') {
+            <div
+              class="lm-progress"
+              [attr.data-testid]="'model-progress-' + m.id"
+              role="progressbar"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              [attr.aria-valuenow]="percent(m)"
+            >
+              <span class="lm-progress-fill" [style.width.%]="percent(m)"></span>
+            </div>
+          }
+
+          @if (m.state === 'error' && m.error) {
+            <div class="lm-error small" [attr.data-testid]="'model-error-' + m.id">
+              {{ m.error }}
+            </div>
+          }
+
+          <div class="lm-actions">
+            <button
+              type="button"
+              class="ghost"
+              [attr.data-testid]="'model-download-' + m.id"
+              [disabled]="!canDownload(m)"
+              (click)="download(m)"
+            >
+              {{ t('settings.localModelsDownload') }}
+            </button>
+            <button
+              type="button"
+              class="primary"
+              [attr.data-testid]="'model-start-' + m.id"
+              [disabled]="!canStart(m)"
+              (click)="start(m)"
+            >
+              {{
+                isStarting(m)
+                  ? t('settings.localModelsStarting')
+                  : t('settings.localModelsStart')
+              }}
+            </button>
+            <button
+              type="button"
+              class="ghost"
+              [attr.data-testid]="'model-stop-' + m.id"
+              [disabled]="!canStop(m)"
+              (click)="stop(m)"
+            >
+              {{ t('settings.localModelsStop') }}
+            </button>
+            <button
+              type="button"
+              class="ghost"
+              [attr.data-testid]="'model-delete-' + m.id"
+              [disabled]="!canDelete(m)"
+              (click)="remove(m)"
+            >
+              {{ t('settings.localModelsDelete') }}
+            </button>
+          </div>
+        </div>
+      }
+    </div>
+  }
+
+  <section class="cu-block" data-testid="computer-use-block">
+    <h4>{{ t('settings.computerUseTitle') }}</h4>
+    <p class="card-sub">{{ t('settings.computerUseHint') }}</p>
+
+    <label class="cu-toggle">
+      <input
+        type="checkbox"
+        data-testid="computer-use-toggle"
+        [checked]="computerUseEnabled()"
+        (change)="setComputerUseEnabled($any($event.target).checked)"
+      />
+      <span>{{ t('settings.computerUseEnable') }}</span>
+    </label>
+
+    <div class="cu-grid">
+      <label class="field cu-model-field">
+        <span class="micro-label">{{ t('settings.computerUseModel') }}</span>
+        <select
+          data-testid="computer-use-model"
+          [value]="computerUseModel()"
+          (change)="setComputerUseModel($any($event.target).value)"
+        >
+          <option value="" [selected]="computerUseModel() === ''">
+            {{ t('settings.computerUseModelNone') }}
+          </option>
+          @for (o of modelOptions(); track o.value) {
+            <option [value]="o.value" [selected]="o.value === computerUseModel()">
+              {{ o.label }}
+            </option>
+          }
+        </select>
+        @if (selectedModelState(); as st) {
+          <span class="small muted" data-testid="computer-use-model-state">
+            {{ t('settings.computerUseModelState', { state: stateLabel(st) }) }}
+          </span>
+        }
+        <span class="small faint">{{ t('settings.computerUseModelHint') }}</span>
+      </label>
+
+      <label class="field">
+        <span class="micro-label">{{ t('settings.computerUseMaxSteps') }}</span>
+        <input
+          type="number"
+          data-testid="computer-use-max-steps"
+          min="1"
+          [value]="computerUseMaxSteps()"
+          (change)="setComputerUseMaxSteps($any($event.target).valueAsNumber)"
+        />
+      </label>
+
+      <label class="field">
+        <span class="micro-label">{{ t('settings.computerUseDisplay') }}</span>
+        <input
+          type="number"
+          data-testid="computer-use-display"
+          min="0"
+          [value]="computerUseDisplay()"
+          (change)="setComputerUseDisplay($any($event.target).valueAsNumber)"
+        />
+      </label>
+    </div>
+
+    <div class="actions">
+      <button
+        type="button"
+        class="primary"
+        data-testid="computer-use-save"
+        [disabled]="computerUseSaving()"
+        (click)="saveComputerUse()"
+      >
+        {{ t('settings.computerUseSave') }}
+      </button>
+    </div>
+  </section>
+
+  <div class="lm-llama">
+    <label class="field">
+      <span class="micro-label">{{ t('settings.localModelsLlamaPath') }}</span>
+      <input
+        type="text"
+        data-testid="llama-server-path"
+        [value]="llamaServerPath()"
+        (change)="setLlamaServerPath($any($event.target).value)"
+      />
+      <span class="small faint">{{ t('settings.localModelsLlamaPathHint') }}</span>
+    </label>
+    <div class="actions">
+      <button
+        type="button"
+        class="ghost"
+        data-testid="llama-server-save"
+        [disabled]="llamaSaving()"
+        (click)="saveLlamaServerPath()"
+      >
+        {{ t('settings.localModelsLlamaSave') }}
+      </button>
+    </div>
+  </div>
+</div>

@@ -89,11 +89,16 @@ export function isCapacitorShell(): boolean {
   if (typeof window === 'undefined') {
     return false;
   }
-  const ua = navigator.userAgent || '';
-  if (ua.includes('Capacitor')) {
-    return true;
+  // Tauri desktop is never the mobile shell.
+  if ('__TAURI_INTERNALS__' in window) {
+    return false;
   }
-  return 'Capacitor' in window;
+  // `'Capacitor' in window` is NOT enough: importing `@capacitor/core` (any
+  // bundle that uses `registerPlugin`) installs a web `window.Capacitor` on
+  // every platform. Only a native Android/iOS bridge counts.
+  const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } })
+    .Capacitor;
+  return typeof cap?.isNativePlatform === 'function' && cap.isNativePlatform();
 }
 
 export class TransportStrategy {

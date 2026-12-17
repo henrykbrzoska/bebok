@@ -28,3 +28,11 @@ uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+# Computer-use tool: screen capture (xcap) and synthetic input (enigo).
+# Android has neither a desktop to capture nor a pointer to drive, so the
+# whole `computer` module is compiled out there (see `lib.rs`).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+enigo = "0.6"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+xcap = "0.10"

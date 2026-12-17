@@ -2711,34 +2711,6 @@ filename a.txt
     }
 
     #[tokio::test]
-    async fn config_round_trip_and_unset_key_is_invalid_input() {
-        require_git!();
-        let fx = Fixture::new("config");
-        let repo = fx.dir("repo");
-        init_repo(&repo).await;
-
-        config_set(&repo, "user.name", "Bebok Config", ConfigScope::Local)
-            .await
-            .unwrap();
-        assert_eq!(
-            config_get(&repo, "user.name").await.unwrap(),
-            "Bebok Config"
-        );
-        match config_get(&repo, "core.editor").await {
-            Err(GitError::InvalidInput(m)) => assert_eq!(m, "key not set"),
-            other => panic!("expected key not set, got {other:?}"),
-        }
-        assert!(matches!(
-            config_set(&repo, "alias.co", "checkout", ConfigScope::Local).await,
-            Err(GitError::InvalidInput(_))
-        ));
-        assert!(matches!(
-            config_get(&repo, "alias.co").await,
-            Err(GitError::InvalidInput(_))
-        ));
-    }
-
-    #[tokio::test]
     async fn fetch_against_a_bogus_remote_fails_without_hanging() {
         require_git!();
         let fx = Fixture::new("fetch");

@@ -41,6 +41,34 @@ impl Event {
         }))
     }
 
+    /// `model.download.progress`: bytes fetched so far for a local model.
+    pub fn model_download_progress(directory: &str, id: &str, downloaded: u64, total: u64) -> Self {
+        Self::new("model.download.progress", directory, "").with_properties(serde_json::json!({
+            "id": id,
+            "downloaded": downloaded,
+            "total": total,
+        }))
+    }
+
+    /// `model.state`: lifecycle change of a local model (`downloading`,
+    /// `downloaded`, `starting`, `running`, `stopped`, `error`, ...).
+    pub fn model_state(directory: &str, id: &str, state: &str, port: Option<u16>) -> Self {
+        let mut props = serde_json::json!({ "id": id, "state": state });
+        if let Some(port) = port {
+            props["port"] = serde_json::json!(port);
+        }
+        Self::new("model.state", directory, "").with_properties(props)
+    }
+
+    /// `computer.frame`: one screen frame of a computer-use session.
+    pub fn computer_frame(
+        directory: &str,
+        session_id: &str,
+        properties: serde_json::Value,
+    ) -> Self {
+        Self::new("computer.frame", directory, session_id).with_properties(properties)
+    }
+
     pub fn git_changed(
         directory: &str,
         op: &str,

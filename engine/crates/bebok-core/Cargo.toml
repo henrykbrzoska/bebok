@@ -48,5 +48,8 @@ chrono.workspace = true
 zip.workspace = true
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_JobObjects"] }

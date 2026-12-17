@@ -44,11 +44,19 @@ export class DrawerAutoReveal {
         return;
       }
       for (const part of message.parts) {
-        if (part.type !== 'tool' || !part.name.startsWith('browser_')) {
+        if (part.type !== 'tool') {
+          continue;
+        }
+        const panel = part.name.startsWith('browser_')
+          ? 'browser'
+          : part.name === 'computer'
+            ? 'screen'
+            : null;
+        if (!panel) {
           continue;
         }
         if (this.remember(`tool:${part.id}`)) {
-          this.prefs.revealRightDrawerPanel('browser', false);
+          this.prefs.revealRightDrawerPanel(panel, false);
           return;
         }
       }

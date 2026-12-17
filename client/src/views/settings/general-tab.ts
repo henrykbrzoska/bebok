@@ -16,6 +16,7 @@ import { ProjectsStore } from '../../core/projects.store';
 import { ToastStore } from '../../ui/toast/toast.store';
 import { SettingsStore } from './settings.store';
 import { CodeFeaturesCard } from './code-features-card';
+import { LocalModelsCard } from './local-models-card';
 import { XdebugCard } from './xdebug-card';
 import { ChatSessionStore } from '../chat/chat-session.store';
 
@@ -32,7 +33,7 @@ export interface PluginRow {
 
 @Component({
   selector: 'app-settings-general',
-  imports: [CodeFeaturesCard, XdebugCard],
+  imports: [CodeFeaturesCard, LocalModelsCard, XdebugCard],
   templateUrl: './general-tab.html',
   styleUrls: ['./settings-shared.css', './general-tab.css'],
 })

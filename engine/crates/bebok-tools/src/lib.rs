@@ -7,6 +7,8 @@ pub mod bash;
 pub mod bash_kill;
 pub mod browser;
 pub mod chmod;
+#[cfg(not(target_os = "android"))]
+pub mod computer;
 pub mod cp;
 pub mod diff;
 pub mod dirname;
@@ -47,6 +49,11 @@ pub mod wc;
 pub mod which;
 pub mod write_file;
 
+#[cfg(not(target_os = "android"))]
+pub use computer::{
+    ComputerTool, Frame as ComputerFrame, FrameSink as ComputerFrameSink,
+    set_frame_sink as set_computer_frame_sink,
+};
 pub use docker::{DockerStatus, check_docker};
 pub use explorer::FsEntry;
 pub use pathguard::resolve_in_root;

@@ -34,6 +34,7 @@ export interface RightDrawerPanels {
   changes: boolean;
   preview: boolean;
   browser: boolean;
+  screen: boolean;
   batch: boolean;
   git: boolean;
   debug: boolean;
@@ -47,6 +48,7 @@ const DEFAULT_PANELS: RightDrawerPanels = {
   changes: false,
   preview: false,
   browser: false,
+  screen: false,
   batch: false,
   git: false,
   debug: false,
@@ -62,6 +64,7 @@ export const RIGHT_DRAWER_PANEL_IDS: readonly RightDrawerPanelId[] = [
   'changes',
   'preview',
   'browser',
+  'screen',
   'batch',
   'git',
   'debug',
@@ -78,6 +81,7 @@ const DEFAULT_COLLAPSED: RightDrawerCollapsed = {
   changes: false,
   preview: false,
   browser: false,
+  screen: false,
   batch: false,
   git: false,
   debug: false,
@@ -148,6 +152,7 @@ function readPanels(): RightDrawerPanels {
       preview: typeof parsed['preview'] === 'boolean' ? parsed['preview'] : DEFAULT_PANELS.preview,
       browser:
         typeof parsed['browser'] === 'boolean' ? parsed['browser'] : DEFAULT_PANELS.browser,
+      screen: typeof parsed['screen'] === 'boolean' ? parsed['screen'] : DEFAULT_PANELS.screen,
       batch: typeof parsed['batch'] === 'boolean' ? parsed['batch'] : DEFAULT_PANELS.batch,
       git: typeof parsed['git'] === 'boolean' ? parsed['git'] : DEFAULT_PANELS.git,
       debug: typeof parsed['debug'] === 'boolean' ? parsed['debug'] : DEFAULT_PANELS.debug,

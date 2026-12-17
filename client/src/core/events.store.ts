@@ -20,7 +20,12 @@ type Listener = (event: EngineEvent) => void;
  * chat does not wake up for them (they are desktop-only screens).
  */
 function isDesktopOnlyEvent(type: string): boolean {
-  return type === 'browser.frame' || type === 'browser.closed' || type.startsWith('pty.');
+  return (
+    type === 'browser.frame' ||
+    type === 'browser.closed' ||
+    type.startsWith('pty.') ||
+    type === 'computer.frame'
+  );
 }
 
 @Injectable({ providedIn: 'root' })

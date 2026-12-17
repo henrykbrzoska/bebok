@@ -76,6 +76,7 @@ describe('ShellStore', () => {
       changes: false,
       preview: false,
       browser: false,
+      screen: false,
       batch: false,
       git: false,
       debug: false,

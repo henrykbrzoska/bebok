@@ -703,6 +703,63 @@ export interface FleetConfig {
   members: FleetMember[];
 }
 
+/** State of one on-device (llama-server) model. */
+export type LocalModelState =
+  | 'not_downloaded'
+  | 'downloading'
+  | 'downloaded'
+  | 'starting'
+  | 'running'
+  | 'stopped'
+  | 'error';
+
+/** One entry of `GET /local-models` (machine-global, no project scope). */
+export interface LocalModelInfo {
+  /** Manifest id, e.g. "minicpm-v-4.7-1b". */
+  id: string;
+  name: string;
+  /** Qualified model id, e.g. "local/minicpm-v-4.7-1b". */
+  model: string;
+  /** Total size in bytes. */
+  size: number;
+  /** Downloaded bytes (not a boolean). */
+  downloaded: number;
+  state: LocalModelState;
+  port?: number;
+  error?: string;
+}
+
+export interface LocalModelsResponse {
+  models: LocalModelInfo[];
+}
+
+/** `model.download.progress` event properties. */
+export interface ModelDownloadProgress {
+  id: string;
+  downloaded: number;
+  total: number;
+}
+
+/** `model.state` event properties (`port` only when running). */
+export interface ModelStateEvent {
+  id: string;
+  state: LocalModelState;
+  port?: number;
+}
+
+/** `local_models` config section (global only). */
+export interface LocalModelsConfig {
+  llama_server_path?: string;
+}
+
+/** `computer_use` config section (project-scoped). */
+export interface ComputerUseConfig {
+  enabled?: boolean;
+  model?: string;
+  max_steps?: number;
+  display?: number;
+}
+
 export interface ResolvedConfig {
   model: string;
   provider: string;
@@ -748,6 +805,8 @@ export interface ResolvedConfig {
   ssh?: {
     enabled?: boolean;
   };
+  computer_use?: ComputerUseConfig;
+  local_models?: LocalModelsConfig;
   xdebug?: XdebugConfigDto | boolean;
   share?: {
     enabled?: boolean;
@@ -821,6 +880,20 @@ export interface BrowserState {
   title: string;
   running: boolean;
   streaming: boolean;
+}
+
+/**
+ * One frame of the computer-use live screen stream (`computer.frame` SSE
+ * properties; `bebok-tools::computer::Frame`).
+ */
+export interface ComputerFrame {
+  sessionID: string;
+  directory: string;
+  media_type: string;
+  data: string;
+  width: number;
+  height: number;
+  seq: number;
 }
 
 /** One frame: `GET /session/{id}/browser/frame` and `browser.frame` SSE properties. */

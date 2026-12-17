@@ -21,6 +21,7 @@ import { ChangesPanel } from './panels/changes-panel';
 import { ExplorerPanel } from './panels/explorer-panel';
 import { GitPanel } from './panels/git-panel';
 import { PreviewPanel } from './panels/preview-panel';
+import { ScreenPanel } from './panels/screen-panel';
 import { SessionPanel } from './panels/session-panel';
 import { TerminalPanel } from './panels/terminal-panel';
 import { FleetIndicator, FleetStatusStore } from './fleet-status.store';
@@ -41,6 +42,7 @@ const REVEAL_SETTLE_MS = 2000;
     ChangesPanel,
     PreviewPanel,
     BrowserPanel,
+    ScreenPanel,
     BatchPanel,
     GitPanel,
     DebugPanel,
@@ -69,6 +71,7 @@ export class RightDrawer {
       | 'drawer.changes'
       | 'drawer.preview'
       | 'drawer.browser'
+      | 'drawer.screen'
       | 'drawer.batch'
       | 'drawer.git'
       | 'drawer.debug';
@@ -80,6 +83,7 @@ export class RightDrawer {
     { id: 'changes', labelKey: 'drawer.changes' },
     { id: 'preview', labelKey: 'drawer.preview' },
     { id: 'browser', labelKey: 'drawer.browser' },
+    { id: 'screen', labelKey: 'drawer.screen' },
     { id: 'batch', labelKey: 'drawer.batch' },
     { id: 'git', labelKey: 'drawer.git' },
     { id: 'debug', labelKey: 'drawer.debug' },

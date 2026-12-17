@@ -5,8 +5,8 @@ use serde_json::Value;
 use bebok_llm::{ProviderSpec, Thinking};
 
 use super::model::{
-    AstSearchConfig, CodeGraphConfig, CodeIndexConfig, DelegationConfig, FleetConfig,
-    ResolvedConfig, ShareConfig, SshConfig, UiConfig,
+    AstSearchConfig, CodeGraphConfig, CodeIndexConfig, ComputerUseConfig, DelegationConfig,
+    FleetConfig, LocalModelsConfig, ResolvedConfig, ShareConfig, SshConfig, UiConfig,
 };
 
 /// Load and resolve configuration for a project directory from the config
@@ -24,13 +24,14 @@ pub enum Layer {
 
 /// Top-level keys honoured only in the `global` scope: provider
 /// configuration and model / fleet / delegation selection are shared by
-pub const GLOBAL_ONLY_KEYS: [&str; 6] = [
+pub const GLOBAL_ONLY_KEYS: [&str; 7] = [
     "providers",
     "api_key",
     "model",
     "models",
     "fleet",
     "delegation",
+    "local_models",
 ];
 
 /// Apply a global config layer on top of the current value.
@@ -177,6 +178,12 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
     if let Some(share) = v.get("share") {
         apply_share(&mut cfg.share, share, layer);
     }
+    if let Some(lm) = v.get("local_models") {
+        apply_local_models(&mut cfg.local_models, lm);
+    }
+    if let Some(cu) = v.get("computer_use") {
+        apply_computer_use(&mut cfg.computer_use, cu);
+    }
     if let Some(map) = v.get("sampling").and_then(|x| x.as_object()) {
         if let Some(existing) = cfg.sampling.as_object_mut() {
             for (k, val) in map {
@@ -275,6 +282,41 @@ pub fn apply_ssh(cfg: &mut SshConfig, v: &Value) {
     };
     if let Some(enabled) = enabled {
         cfg.enabled = enabled;
+    }
+}
+
+/// Apply the `local_models` section (global only; see [`GLOBAL_ONLY_KEYS`]).
+/// Accepts an object; a bare string is taken as `llama_server_path`.
+/// Malformed values are ignored.
+pub fn apply_local_models(cfg: &mut LocalModelsConfig, v: &Value) {
+    let path = match v {
+        Value::String(s) => Some(s.as_str()),
+        _ => v.get("llama_server_path").and_then(|x| x.as_str()),
+    };
+    if let Some(path) = path {
+        cfg.llama_server_path = path.trim().to_string();
+    }
+}
+
+/// Apply one layer's `computer_use` section on top of the current value.
+/// Accepts a bare bool (the `enabled` switch) or an object; malformed
+/// fields are ignored.
+pub fn apply_computer_use(cfg: &mut ComputerUseConfig, v: &Value) {
+    let enabled = match v {
+        Value::Bool(b) => Some(*b),
+        _ => v.get("enabled").and_then(|x| x.as_bool()),
+    };
+    if let Some(enabled) = enabled {
+        cfg.enabled = enabled;
+    }
+    if let Some(model) = v.get("model").and_then(|x| x.as_str()) {
+        cfg.model = model.trim().to_string();
+    }
+    if let Some(n) = v.get("max_steps").and_then(|x| x.as_u64()) {
+        cfg.max_steps = n.clamp(1, 200) as u32;
+    }
+    if let Some(n) = v.get("display").and_then(|x| x.as_u64()) {
+        cfg.display = n.min(u32::MAX as u64) as u32;
     }
 }
 
@@ -909,5 +951,55 @@ mod tests {
         );
         let map = crate::tool_config::ToolConfigMap::parse(&cfg.tool_config);
         assert!(map.is_enabled("rm"), "null resets to default (enabled)");
+    }
+}
+
+#[cfg(test)]
+mod local_model_config_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn local_models_is_global_only() {
+        assert!(GLOBAL_ONLY_KEYS.contains(&"local_models"));
+        assert!(!GLOBAL_ONLY_KEYS.contains(&"computer_use"));
+    }
+
+    #[test]
+    fn apply_local_models_forms() {
+        let mut c = LocalModelsConfig::default();
+        apply_local_models(
+            &mut c,
+            &json!({"llama_server_path": " C:/x/llama-server.exe "}),
+        );
+        assert_eq!(c.llama_server_path, "C:/x/llama-server.exe");
+        apply_local_models(&mut c, &json!(42));
+        assert_eq!(c.llama_server_path, "C:/x/llama-server.exe");
+        apply_local_models(&mut c, &json!("/opt/llama-server"));
+        assert_eq!(c.llama_server_path, "/opt/llama-server");
+    }
+
+    #[test]
+    fn apply_computer_use_forms() {
+        let mut c = ComputerUseConfig::default();
+        assert_eq!((c.enabled, c.max_steps, c.display), (false, 10, 0));
+        apply_computer_use(&mut c, &json!(true));
+        assert!(c.enabled);
+        apply_computer_use(
+            &mut c,
+            &json!({"enabled": false, "model": "local/m", "max_steps": 5, "display": 1}),
+        );
+        assert_eq!(
+            c,
+            ComputerUseConfig {
+                enabled: false,
+                model: "local/m".into(),
+                max_steps: 5,
+                display: 1
+            }
+        );
+        apply_computer_use(&mut c, &json!({"max_steps": "x", "enabled": "yes"}));
+        assert_eq!(c.max_steps, 5);
+        assert!(!c.enabled);
     }
 }

@@ -45,6 +45,7 @@ describe('DrawerAutoReveal (F9-2)', () => {
     prefs = TestBed.inject(UiPrefsStore);
     prefs.setRightDrawerPanel('agents', false);
     prefs.setRightDrawerPanel('browser', false);
+    prefs.setRightDrawerPanel('screen', false);
   });
 
   it('reveals Agents when a sub-agent spawns in the open session (once per task)', () => {
@@ -86,6 +87,15 @@ describe('DrawerAutoReveal (F9-2)', () => {
     const nonce = prefs.rightDrawerReveal()?.nonce;
     service.handle(partEvent('s-1', 'browser_open', 'c1'));
     expect(prefs.rightDrawerReveal()?.nonce).toBe(nonce);
+  });
+
+  it('reveals Screen on the first computer tool call', () => {
+    service.handle(partEvent('s-1', 'read_file', 'd0'));
+    expect(prefs.rightDrawerPanels().screen).toBeFalse();
+    service.handle(partEvent('s-1', 'computer', 'd1'));
+    expect(prefs.rightDrawerPanels().screen).toBeTrue();
+    expect(prefs.rightDrawerReveal()?.panel).toBe('screen');
+    expect(prefs.rightDrawerPanels().browser).toBeFalse();
   });
 
   it('never re-opens a drawer the user closed', () => {

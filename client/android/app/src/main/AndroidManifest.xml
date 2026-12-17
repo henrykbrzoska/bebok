@@ -49,6 +49,13 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- QR pairing scanner (qr-scanner.ts) opens the camera through the WebView
+         getUserMedia. Without this manifest entry the WebView denies the request
+         before Android ever prompts, so the scanner shows "Camera access was denied". -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- The scanner also works on devices without a camera feature flag; do not
+         filter the app out of Play for it. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- WP-3: local notifications (permission asks + silent background updates). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- WP-3: "Bebok connected" foreground service (Android 14+ dataSync type). -->

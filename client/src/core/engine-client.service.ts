@@ -116,6 +116,7 @@ import {
   IndexStatusResponse,
   CodeMapResponse,
   CodeGraphResponse,
+  LocalModelsResponse,
   ScheduleTask,
   SshSessionInfo,
   QuestionAnswerBody,
@@ -767,6 +768,45 @@ export class EngineClient {
       'POST',
       `/code-graph/regenerate?directory=${encodeURIComponent(directory)}`,
       {},
+    );
+  }
+
+  /** Machine-global local model list (no directory query). */
+  listLocalModels(): Promise<LocalModelsResponse> {
+    return this.request<LocalModelsResponse>('GET', '/local-models');
+  }
+
+  downloadLocalModel(id: string): Promise<{ ok: boolean; id: string; state: string }> {
+    return this.request<{ ok: boolean; id: string; state: string }>(
+      'POST',
+      `/local-models/${encodeURIComponent(id)}/download`,
+      {},
+    );
+  }
+
+  /** Health-checked: resolves only once llama-server answers (can take ~180 s). */
+  startLocalModel(
+    id: string,
+  ): Promise<{ ok: boolean; id: string; model: string; state: string; port?: number }> {
+    return this.request<{ ok: boolean; id: string; model: string; state: string; port?: number }>(
+      'POST',
+      `/local-models/${encodeURIComponent(id)}/start`,
+      {},
+    );
+  }
+
+  stopLocalModel(id: string): Promise<{ ok: boolean; id: string; stopped: boolean }> {
+    return this.request<{ ok: boolean; id: string; stopped: boolean }>(
+      'POST',
+      `/local-models/${encodeURIComponent(id)}/stop`,
+      {},
+    );
+  }
+
+  deleteLocalModel(id: string): Promise<{ ok: boolean; id: string }> {
+    return this.request<{ ok: boolean; id: string }>(
+      'DELETE',
+      `/local-models/${encodeURIComponent(id)}`,
     );
   }
 

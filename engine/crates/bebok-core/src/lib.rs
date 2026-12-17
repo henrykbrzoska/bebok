@@ -16,6 +16,7 @@ pub mod event;
 pub mod fleet_gen;
 pub mod git;
 pub mod llm_trace;
+pub mod local_model;
 pub mod permission;
 pub mod plugin;
 pub mod plugin_decl;

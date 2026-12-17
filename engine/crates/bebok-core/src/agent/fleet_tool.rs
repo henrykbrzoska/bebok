@@ -827,6 +827,9 @@ fn assemble_prompt(
     if let Some(section) = super::verify_prompt::verification_section(cfg, agent) {
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
+    if let Some(section) = super::computer_prompt::computer_use_section(cfg) {
+        agent.prompt = format!("{}\n\n{section}", agent.prompt);
+    }
     if let Some(section) = super::build_test_prompt::build_test_section(cfg) {
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }

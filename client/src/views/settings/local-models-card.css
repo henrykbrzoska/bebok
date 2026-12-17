@@ -1,0 +1,134 @@
+.lm-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.lm-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control-sm);
+  padding: var(--space-10) var(--space-12);
+  min-width: 0;
+}
+
+.lm-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.lm-info {
+  flex: 1;
+  min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lm-name {
+  font-weight: 600;
+}
+
+.lm-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lm-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  flex-wrap: wrap;
+}
+
+.lm-badge {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control-sm);
+  padding: 1px 6px;
+  background: var(--surface);
+  color: var(--text-muted);
+}
+
+.lm-progress {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+
+.lm-progress-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 200ms linear;
+}
+
+.lm-error {
+  color: var(--danger);
+  word-break: break-word;
+}
+
+.lm-actions {
+  display: flex;
+  gap: var(--space-8);
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.cu-block {
+  margin-top: var(--space-16);
+  padding-top: var(--space-14);
+  border-top: 1px solid var(--border);
+}
+
+.cu-block h4 {
+  margin: 0 0 var(--space-8);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.cu-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  margin-bottom: var(--space-12);
+  cursor: pointer;
+}
+
+.cu-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-12);
+  align-items: start;
+}
+
+.cu-model-field {
+  grid-column: 1 / -1;
+}
+
+.cu-model-field select {
+  width: 100%;
+}
+
+.cu-model-field > span {
+  display: block;
+  margin-top: 4px;
+}
+
+.lm-llama {
+  margin-top: var(--space-16);
+  padding-top: var(--space-14);
+  border-top: 1px solid var(--border);
+}
+
+.lm-llama .field input[type='text'] {
+  width: 100%;
+}

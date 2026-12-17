@@ -568,6 +568,26 @@ mod tests {
     }
 
     #[test]
+    fn pool_includes_local_fleet_member() {
+        let cfg = ResolvedConfig::builder()
+            .fleet(crate::config::FleetConfig {
+                enabled: true,
+                members: vec![crate::config::FleetMember {
+                    name: "eyes".into(),
+                    agent: "ask".into(),
+                    model: "local/minicpm-v-4.7-1b".into(),
+                }],
+            })
+            .build();
+        let pool = build_candidate_pool(&cfg);
+        assert!(
+            pool.iter().any(|c| c.model == "local/minicpm-v-4.7-1b"),
+            "local vision model must be a fleet candidate: {:?}",
+            pool.iter().map(|c| &c.model).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
     fn parse_json_with_fences() {
         let text = r#"```json
 {"members":[{"name":"ask-b","agent":"ask","model":"deepseek/deepseek-chat"}]}

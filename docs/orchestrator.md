@@ -233,3 +233,43 @@ restricted to hard loops (not "wandering").
 - The conservative defaults (§4) and the agent-type-aware policy mean a healthy
   child that legitimately reads a lot (research, early exploration) is not
   killed.
+
+---
+
+## 10. Vision member
+
+A local vision model can join the `fleet` roster as an "eyes" member. Add
+this to the `fleet` config section:
+
+```json
+{"fleet":{"enabled":true,"members":[{"name":"eyes","agent":"ask","model":"local/minicpm-v-4.7-1b"}]}}
+```
+
+The orchestrator then calls `fleet` naming that member (`eyes`) to get a
+description or coordinates from the on-machine vision model. Images can be
+attached per task through the `images` field, and
+`model_supports_images("local/minicpm-v-4.7-1b")` is true: local models are
+registered in the model catalog with `supports_images` when the server starts.
+The same model backs the `computer` tool's `locate` action when it is set as
+`computer_use.model`.
+
+A fleet member's `model` may be a local id because the resolved config exposes
+a synthetic `local` provider (with a dummy key), and `build_provider_for`
+routes `local/<id>` to the running `llama-server`. A stopped local model is an
+error (a clear "not running" message), not a silent fallback to another
+provider.
+
+### Single-step mode and division of labour
+
+The local 1B vision model may run one small self-contained step on its own (a
+single click or type on a clearly described target in a visible window), but it
+cannot plan:
+
+- no multi-step reasoning;
+- 1B accuracy degrades on dense UIs and on small or unlabeled targets;
+- the first vision encode costs roughly 9 s on CPU;
+- it needs the fixed prompt shape (a plain-language instruction, not a
+  coordinate list).
+
+Recommended division of labour: the big model plans and decides every step (it
+reads the screenshot), while the local vision model only localizes.

@@ -132,6 +132,7 @@ pub const BUILTIN_DEFAULTS: &[(&str, SafetyCategory)] = &[
     ("gzip", SafetyCategory::Dangerous),
     ("bash", SafetyCategory::Dangerous),
     ("ssh", SafetyCategory::Dangerous),
+    ("computer", SafetyCategory::Dangerous),
 ];
 
 /// The built-in default for a tool name (exact match in

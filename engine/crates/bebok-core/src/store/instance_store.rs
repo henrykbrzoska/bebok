@@ -81,6 +81,7 @@ impl InstanceStore {
         tracing::info!("recovered {} session(s) from disk", meta.len());
         let bus = EventBus::default();
         install_browser_frame_sink(bus.clone());
+        install_computer_frame_sink(bus.clone());
         install_ssh_prompt_sink(bus.clone());
         crate::xdebug::XdebugManager::global().set_bus(bus.clone());
         Self {
@@ -443,6 +444,12 @@ impl InstanceStore {
                 instance.tools.register_tool(tool);
             }
             sync_code_index_tools(&instance, &instance.config_snapshot());
+            sync_computer_use(
+                &instance,
+                &instance.config_snapshot(),
+                self.data_dir(),
+                self.bus(),
+            );
             sync_xdebug(&instance, &instance.config_snapshot());
             let tool_cfg =
                 crate::tool_config::ToolConfigMap::parse(&instance.config_snapshot().tool_config);
@@ -543,6 +550,8 @@ impl InstanceStore {
             .set_builtin_enabled("ssh", config.ssh.enabled);
 
         sync_code_index_tools(&instance, &config);
+
+        sync_computer_use(&instance, &config, self.data_dir(), self.bus());
 
         sync_xdebug(&instance, &config);
 
@@ -906,6 +915,99 @@ fn sync_code_index_tools(instance: &Instance, config: &crate::config::ResolvedCo
     }
 }
 
+/// Register or drop the `computer` tool for a project and make sure the
+/// process-global frame sink is installed (installed once, whatever the
+/// number of instances).
+///
+/// The tool's `locate` action is wired to the on-machine vision model named
+/// by `computer_use.model`; an empty model leaves the tool usable for
+/// screenshots and pointer input and makes `locate` answer with a clear
+/// configuration message.
+fn sync_computer_use(
+    instance: &Instance,
+    config: &crate::config::ResolvedConfig,
+    data_dir: &Path,
+    bus: EventBus,
+) {
+    if config.computer_use.enabled {
+        ensure_computer_frame_sink();
+        let tool = bebok_tools::computer::ComputerTool::new(
+            config.computer_use.display,
+            config.computer_use.max_steps,
+        )
+        .with_locator(computer_locator(
+            config.computer_use.model.clone(),
+            data_dir.to_path_buf(),
+            config.local_models.llama_server_path.clone(),
+            bus,
+        ));
+        instance.tools.register_tool(Arc::new(tool));
+    } else {
+        instance.tools.unregister_tool("computer");
+    }
+}
+
+/// The vision bridge behind the `computer` tool's `locate` action: the tool
+/// stays free of local-model knowledge, the engine injects the model named by
+/// `computer_use.model` here.
+pub(crate) fn computer_locator(
+    model: String,
+    data_dir: PathBuf,
+    llama_override: String,
+    bus: EventBus,
+) -> bebok_tools::computer::Locator {
+    Arc::new(move |instruction, frame, display| {
+        let model = model.clone();
+        let data_dir = data_dir.clone();
+        let llama_override = llama_override.clone();
+        let bus = bus.clone();
+        Box::pin(async move {
+            let model = model.trim().to_string();
+            if model.is_empty() {
+                return Err(
+                    "computer_use.model is empty - set it to a local vision model \
+                     (e.g. \"local/minicpm-v-4.7-1b\") to use `locate`"
+                        .to_string(),
+                );
+            }
+            ensure_local_vision_running(&data_dir, &model, &llama_override, &bus).await?;
+            let hit =
+                crate::local_model::vision::locate(&model, &instruction, &frame, display).await?;
+            Ok(bebok_tools::computer::Located {
+                model,
+                x1: hit.x1,
+                y1: hit.y1,
+                x2: hit.x2,
+                y2: hit.y2,
+                cx: hit.cx,
+                cy: hit.cy,
+            })
+        })
+    })
+}
+
+/// Start the local vision server for `model` when it is not up yet, so a
+/// `locate` call works without the user starting it by hand. Anything that is
+/// not a known local model is left alone for the caller to report.
+async fn ensure_local_vision_running(
+    data_dir: &Path,
+    model: &str,
+    llama_override: &str,
+    bus: &EventBus,
+) -> std::result::Result<(), String> {
+    if crate::local_model::running_port_for_model(model).is_some() {
+        return Ok(());
+    }
+    let id = model.strip_prefix("local/").unwrap_or(model);
+    let Some(m) = crate::local_model::find(id) else {
+        return Ok(());
+    };
+    crate::local_model::start_model(data_dir, m.id, llama_override, bus.clone())
+        .await
+        .map(|_| ())
+        .map_err(|e| format!("cannot start the local vision model '{}': {e}", m.id))
+}
+
 /// Re-derive the registry's per-tool state from the resolved config:
 pub const DELEGATION_TOOL_NAMES: &[&str] = &[
     "task",
@@ -988,6 +1090,35 @@ fn install_ssh_prompt_sink(bus: EventBus) {
     ));
 }
 
+/// Bus the process-global computer frame sink publishes to (the sink itself
+/// is installed once, the bus follows the most recently built store).
+static COMPUTER_FRAME_BUS: std::sync::RwLock<Option<EventBus>> = std::sync::RwLock::new(None);
+static COMPUTER_FRAME_SINK: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+fn install_computer_frame_sink(bus: EventBus) {
+    if let Ok(mut guard) = COMPUTER_FRAME_BUS.write() {
+        *guard = Some(bus);
+    }
+    ensure_computer_frame_sink();
+}
+
+fn ensure_computer_frame_sink() {
+    COMPUTER_FRAME_SINK.get_or_init(|| {
+        bebok_tools::computer::set_frame_sink(Arc::new(|frame: bebok_tools::computer::Frame| {
+            let (directory, session_id) = (frame.directory.clone(), frame.session_id.clone());
+            let properties = serde_json::to_value(&frame).unwrap_or(serde_json::Value::Null);
+            let bus = COMPUTER_FRAME_BUS.read().ok().and_then(|b| b.clone());
+            if let Some(bus) = bus {
+                bus.publish(crate::event::Event::computer_frame(
+                    &directory,
+                    &session_id,
+                    properties,
+                ));
+            }
+        }));
+    });
+}
+
 fn install_browser_frame_sink(bus: EventBus) {
     bebok_tools::browser::set_frame_sink(Arc::new(move |frame: bebok_tools::browser::Frame| {
         let (directory, session_id) = (frame.directory.clone(), frame.session_id.clone());
@@ -1003,7 +1134,7 @@ fn install_browser_frame_sink(bus: EventBus) {
 mod tests {
     use std::sync::Arc;
 
-    use super::InstanceStore;
+    use super::{InstanceStore, sync_computer_use};
     use crate::permission::{PermissionAnswer, ResolveOutcome};
 
     #[tokio::test]
@@ -1479,5 +1610,133 @@ mod tests {
         let listed = store.list_sessions(project.to_str().unwrap()).await;
         assert!(listed.iter().any(|s| s.id == id), "seeded from bebok.db");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Registration and schema only: no screen is touched, so this runs on a
+    /// headless CI runner too.
+    #[tokio::test]
+    async fn computer_tool_is_registered_with_the_locate_action() {
+        let base = std::env::temp_dir().join(format!("bebok-cu-{}", uuid::Uuid::new_v4()));
+        let project = base.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let store = InstanceStore::with_data_dir(base.join("data"));
+        let instance = store
+            .get_or_create_instance(project.to_str().unwrap())
+            .await
+            .unwrap();
+
+        let mut cfg = instance.config_snapshot();
+        cfg.computer_use.enabled = true;
+        sync_computer_use(&instance, &cfg, store.data_dir(), store.bus());
+        let tool = instance.tools.get("computer").expect("computer tool");
+        let schema = tool.parameters_schema();
+        let actions = schema["properties"]["action"]["enum"]
+            .as_array()
+            .expect("action enum");
+        assert!(
+            actions.iter().any(|a| a == "locate"),
+            "locate is advertised: {schema}"
+        );
+
+        cfg.computer_use.enabled = false;
+        sync_computer_use(&instance, &cfg, store.data_dir(), store.bus());
+        assert!(instance.tools.get("computer").is_none());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// End-to-end: the real vision model on the real screen. Runs ONLY on a
+    /// machine where the local vision model is already running (started from
+    /// Settings -> Local models) AND a monitor is capturable; everywhere else
+    /// (CI runners included) it skips instead of failing.
+    #[tokio::test]
+    async fn computer_locate_works_on_the_real_screen_and_vision_model() {
+        const VISION_MODEL: &str = "local/minicpm-v-4.7-1b";
+        if crate::local_model::running_port_for_model(VISION_MODEL).is_none() {
+            eprintln!("skipping: local vision model {VISION_MODEL} is not running");
+            return;
+        }
+        let screen = tokio::task::spawn_blocking(|| {
+            use bebok_tools::computer::FrameSource;
+            bebok_tools::computer::XcapSource.geometry(0)
+        })
+        .await
+        .unwrap();
+        let Ok(_screen) = screen else {
+            eprintln!("skipping: no capturable monitor on this host");
+            return;
+        };
+
+        let base = std::env::temp_dir().join(format!("bebok-cu-{}", uuid::Uuid::new_v4()));
+        let project = base.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let store = InstanceStore::with_data_dir(base.join("data"));
+        let instance = store
+            .get_or_create_instance(project.to_str().unwrap())
+            .await
+            .unwrap();
+
+        let mut cfg = instance.config_snapshot();
+        cfg.computer_use.enabled = true;
+        cfg.computer_use.model = VISION_MODEL.to_string();
+        sync_computer_use(&instance, &cfg, store.data_dir(), store.bus());
+        let tool = instance.tools.get("computer").expect("computer tool");
+        let session = "cu-locate-e2e";
+        let ctx = bebok_tools::ToolCtx {
+            root: project.clone(),
+            session_id: session.to_string(),
+            abort: tokio_util::sync::CancellationToken::new(),
+        };
+        let out = tool
+            .execute(
+                ctx,
+                serde_json::json!({"action": "locate", "instruction": "the tallest button"}),
+            )
+            .await;
+        bebok_tools::computer::forget_session(session);
+        let _ = std::fs::remove_dir_all(&base);
+
+        let s = out
+            .structured
+            .unwrap_or_else(|| panic!("no structured output: {}", out.text));
+        assert_eq!(s["model"], serde_json::json!(VISION_MODEL));
+        assert_eq!(s["coordinates"], serde_json::json!("pixels"));
+        let num = |k: &str| {
+            s[k].as_f64()
+                .unwrap_or_else(|| panic!("`{k}` must be a number: {s}"))
+        };
+        let (x1, y1, x2, y2) = (num("x1"), num("y1"), num("x2"), num("y2"));
+        let (cx, cy) = (num("cx"), num("cy"));
+        assert!(
+            x1 <= cx && cx <= x2 && y1 <= cy && cy <= y2,
+            "center must sit inside the box: {s}"
+        );
+        assert!(cx >= 0.0 && cy >= 0.0, "center off-frame: {s}");
+    }
+
+    /// The locator the engine injects into the `computer` tool: an unset
+    /// `computer_use.model` is a configuration error. Pure — the closure is
+    /// called with a fabricated frame, so nothing is captured and nothing is
+    /// dialled.
+    #[tokio::test]
+    async fn computer_locator_reports_an_unset_model() {
+        let frame = bebok_tools::computer::Frame {
+            session_id: "s".into(),
+            directory: ".".into(),
+            media_type: "image/jpeg".into(),
+            data: String::new(),
+            width: 1280,
+            height: 720,
+            seq: 1,
+        };
+        let locator = super::computer_locator(
+            "  ".into(),
+            std::env::temp_dir(),
+            String::new(),
+            crate::event::EventBus::default(),
+        );
+        let err = locator("the Save button".into(), frame, 0)
+            .await
+            .expect_err("an empty model must be rejected before any request");
+        assert!(err.contains("computer_use.model is empty"), "got: {err}");
     }
 }

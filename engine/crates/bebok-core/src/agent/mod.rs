@@ -12,6 +12,7 @@ pub mod code_index_tools;
 pub mod code_map_gen;
 pub mod code_map_prompt;
 pub mod complete;
+pub mod computer_prompt;
 pub mod delegation;
 pub mod delegation_policy;
 pub mod exec;
@@ -49,6 +50,7 @@ pub use code_graph_prompt::{code_graph_section, code_graph_section_for_transport
 pub use code_graph_tools::{CodeGraphDependents, CodeGraphDepends, CodeGraphImpact};
 pub use code_index_tools::{CodeIndexSearch, CodeIndexStatus};
 pub use code_map_prompt::{code_map_section, code_map_section_for_transport};
+pub use computer_prompt::computer_use_section;
 pub use delegation::{
     LOOP_MIN_REPEAT, LOOP_WINDOW, LoopHit, TaskProgress, WANDER_MIN_DISTINCT_READS,
     WANDER_NO_ADVANCE_WINDOW, WANDER_READ_RATIO, WanderHit, summarize_progress,

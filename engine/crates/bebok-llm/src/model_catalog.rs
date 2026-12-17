@@ -1,8 +1,38 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 use serde::Deserialize;
+
+/// Runtime-registered models (e.g. on-machine `local/<id>` models) that
+/// take precedence over the immutable vendored snapshot.
+fn runtime_models() -> &'static RwLock<HashMap<String, ModelCapabilities>> {
+    static RUNTIME: OnceLock<RwLock<HashMap<String, ModelCapabilities>>> = OnceLock::new();
+    RUNTIME.get_or_init(|| RwLock::new(HashMap::new()))
+}
+
+fn runtime_override(model: &str) -> Option<ModelCapabilities> {
+    let key = model.to_ascii_lowercase();
+    runtime_models()
+        .read()
+        .ok()
+        .and_then(|map| map.get(&key).copied())
+}
+
+/// Register (or replace) a runtime model entry, keyed `provider/model`
+/// (case-insensitive). Registered models are free (zero pricing).
+pub fn register_local_model(id: &str, capabilities: ModelCapabilities) {
+    if let Ok(mut map) = runtime_models().write() {
+        map.insert(id.to_ascii_lowercase(), capabilities);
+    }
+}
+
+/// Remove a runtime model entry registered with [`register_local_model`].
+pub fn unregister_local_model(id: &str) {
+    if let Ok(mut map) = runtime_models().write() {
+        map.remove(&id.to_ascii_lowercase());
+    }
+}
 
 const SNAPSHOT: &str = include_str!(concat!(env!("OUT_DIR"), "/models.dev.json"));
 
@@ -140,12 +170,23 @@ impl ModelCatalog {
     }
 
     pub fn get(&self, model: &str) -> ModelCapabilities {
+        if let Some(caps) = runtime_override(model) {
+            return caps;
+        }
         self.entry(model)
             .map(|entry| entry.capabilities)
             .unwrap_or_default()
     }
 
     pub fn pricing(&self, model: &str) -> Option<ModelPricing> {
+        if runtime_override(model).is_some() {
+            return Some(ModelPricing {
+                input: 0.0,
+                output: 0.0,
+                cache_read: 0.0,
+                cache_write: 0.0,
+            });
+        }
         self.entry(model).and_then(|entry| entry.pricing)
     }
 
@@ -229,5 +270,27 @@ mod tests {
         assert!(!capabilities.supports_images);
         assert_eq!(capabilities.context_window, 42);
         assert_eq!(capabilities.max_output, 7);
+    }
+
+    #[test]
+    fn runtime_registration_overrides_and_is_free() {
+        let caps = ModelCapabilities {
+            context_window: 8192,
+            ..ModelCapabilities::default()
+        };
+        register_local_model("Local/Test-Runtime-Model", caps);
+        let got = ModelCatalog::global().get("local/test-runtime-model");
+        assert_eq!(got.context_window, 8192);
+        assert_eq!(
+            ModelCatalog::global()
+                .pricing("local/test-runtime-model")
+                .map(|p| p.input),
+            Some(0.0)
+        );
+        unregister_local_model("local/test-runtime-model");
+        assert_eq!(
+            ModelCatalog::global().get("local/test-runtime-model"),
+            ModelCapabilities::default()
+        );
     }
 }

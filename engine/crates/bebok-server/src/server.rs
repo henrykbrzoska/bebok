@@ -181,6 +181,12 @@ pub async fn serve(bind: BindSpec) -> anyhow::Result<()> {
     if closed > 0 {
         tracing::info!("closed {closed} persistent CLI process(es)");
     }
+    let models = bebok_core::local_model::LocalModelManager::global()
+        .shutdown_all()
+        .await;
+    if !models.is_empty() {
+        tracing::info!("stopped {} local model server(s)", models.len());
+    }
     let killed = bebok_tools::processes::ProcessRegistry::global()
         .kill_all()
         .await;

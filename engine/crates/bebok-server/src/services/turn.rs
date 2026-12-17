@@ -447,6 +447,14 @@ fn assemble_prompt(
         agent.prompt = format!("{}\n\n{section}", agent.prompt);
     }
 
+    if let Some(section) = bebok_core::agent::computer_use_section(cfg) {
+        tracing::debug!(
+            max_steps = cfg.computer_use.max_steps,
+            "computer use section added to the system prompt"
+        );
+        agent.prompt = format!("{}\n\n{section}", agent.prompt);
+    }
+
     if let Some(section) = bebok_core::agent::build_test_section(cfg) {
         tracing::debug!(
             mode = cfg.build_test_mode().as_str(),

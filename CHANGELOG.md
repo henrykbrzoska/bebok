@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- A new **Screen** panel in the right drawer shows the live stream of your
+  desktop while the agent is using the computer tool, so you can watch every
+  click as it happens. The panel opens by itself the first time the agent
+  reaches for the screen.
+- The agent can now ask the on-machine vision model to find a UI element by
+  name on the screen: `locate` in the computer tool returns the element's box
+  and center point to click, so the main model no longer has to guess
+  coordinates.
+- You can add the on-machine vision model to the `fleet` roster as an "eyes"
+  member (for example `{"name":"eyes","agent":"ask","model":"local/minicpm-v-4.7-1b"}`),
+  so the orchestrator can delegate screen reading and element localization to
+  it.
+
 ## 1.19.2 — 2026-12-17
 
 ### Features

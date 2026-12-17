@@ -24,6 +24,7 @@ pub mod fs;
 pub mod fs_browse;
 pub mod fs_path;
 pub mod git;
+pub mod local_models;
 pub mod mcp;
 pub mod meta;
 pub mod plugins;
@@ -254,6 +255,11 @@ pub fn build_api_router() -> Router<AppState> {
         .route("/code-index/status", get(code_index::status))
         .route("/code-index/search", post(code_index::search))
         .route("/code-index/rebuild", post(code_index::rebuild))
+        .route("/local-models", get(local_models::list))
+        .route("/local-models/{id}", delete(local_models::delete))
+        .route("/local-models/{id}/download", post(local_models::download))
+        .route("/local-models/{id}/start", post(local_models::start))
+        .route("/local-models/{id}/stop", post(local_models::stop))
         .route("/plugins", get(plugins::list_plugins))
         .route("/plugins/registry", get(plugins::plugin_registry))
         .route("/plugins/{name}/install", post(plugins::install_plugin))

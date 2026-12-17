@@ -153,7 +153,7 @@ pub async fn get_config(
     Ok(Json(config_response(&instance)))
 }
 
-const GLOBAL_ONLY_KEYS: [&str; 2] = ["providers", "api_key"];
+const GLOBAL_ONLY_KEYS: [&str; 3] = ["providers", "api_key", "local_models"];
 
 const REDIRECT_TO_GLOBAL_KEYS: [&str; 4] = ["model", "models", "fleet", "delegation"];
 

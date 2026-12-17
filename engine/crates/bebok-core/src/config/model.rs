@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+﻿use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use bebok_llm::ProviderSpec;
@@ -161,7 +161,7 @@ impl Default for CodeMapConfig {
     }
 }
 
-/// `verify.buildTest` policy — whether the agent runs builds/tests autonomously.
+/// `verify.buildTest` policy â€” whether the agent runs builds/tests autonomously.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BuildTestMode {
@@ -208,6 +208,39 @@ pub struct SshConfig {
 impl Default for SshConfig {
     fn default() -> Self {
         Self { enabled: true }
+    }
+}
+
+/// Local (on-machine) model runtime config (`local_models`, global only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct LocalModelsConfig {
+    /// Optional override path to a `llama-server` binary; empty = use the
+    /// engine-managed download under `<data dir>/bebok/llama/<tag>/`.
+    pub llama_server_path: String,
+}
+
+/// Default step cap for one `computer_use` run.
+pub const DEFAULT_COMPUTER_USE_MAX_STEPS: u32 = 10;
+
+/// Computer-use config (`computer_use`, project-overridable).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ComputerUseConfig {
+    pub enabled: bool,
+    pub model: String,
+    pub max_steps: u32,
+    pub display: u32,
+}
+
+impl Default for ComputerUseConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            model: String::new(),
+            max_steps: DEFAULT_COMPUTER_USE_MAX_STEPS,
+            display: 0,
+        }
     }
 }
 
@@ -452,6 +485,10 @@ pub struct ResolvedConfig {
     pub ssh: SshConfig,
     #[serde(default)]
     pub share: ShareConfig,
+    #[serde(default)]
+    pub local_models: LocalModelsConfig,
+    #[serde(default)]
+    pub computer_use: ComputerUseConfig,
 }
 
 impl Default for ResolvedConfig {
@@ -488,6 +525,8 @@ impl Default for ResolvedConfig {
             ast_search: AstSearchConfig::default(),
             ssh: SshConfig::default(),
             share: ShareConfig::default(),
+            local_models: LocalModelsConfig::default(),
+            computer_use: ComputerUseConfig::default(),
         }
     }
 }
@@ -498,7 +537,32 @@ impl ResolvedConfig {
     }
 
     pub fn resolved_providers(&self) -> Vec<ProviderSpec> {
-        bebok_llm::resolve_provider_specs(&self.providers)
+        let mut specs = bebok_llm::resolve_provider_specs(&self.providers);
+        // Local models are served by an engine-managed `llama-server`, not an
+        // API-key provider, yet they are addressed as `local/<id>` like any
+        // other provider. Expose a synthetic `local` spec (with the dummy key
+        // `llama-server` expects) so availability checks and
+        // `provider_spec("local")` resolve; `provider.rs::build_provider_for`
+        // routes to the running server's real port and errors when stopped.
+        let manifest_models: Vec<String> = crate::local_model::manifests()
+            .iter()
+            .map(|m| m.id.to_string())
+            .collect();
+        if !manifest_models.is_empty()
+            && !specs
+                .iter()
+                .any(|s| s.name == crate::local_model::LOCAL_PROVIDER)
+        {
+            specs.push(ProviderSpec {
+                name: crate::local_model::LOCAL_PROVIDER.to_string(),
+                kind: bebok_llm::ProviderKind::Openai,
+                endpoint: Some("http://127.0.0.1:0/v1".to_string()),
+                api_key: Some("local".to_string()),
+                models: manifest_models,
+                extra: Default::default(),
+            });
+        }
+        specs
     }
 
     pub fn provider_spec(&self, name: &str) -> Option<ProviderSpec> {
@@ -795,6 +859,35 @@ mod tests {
         assert_eq!(BuildTestMode::parse(" Off "), Some(BuildTestMode::Off));
         assert_eq!(BuildTestMode::parse("none"), Some(BuildTestMode::Off));
         assert_eq!(BuildTestMode::parse("never"), Some(BuildTestMode::Off));
+    }
+
+    #[test]
+    fn local_fleet_member_resolves_to_synthetic_provider() {
+        let fleet = FleetConfig {
+            enabled: true,
+            members: vec![FleetMember {
+                name: "eyes".into(),
+                agent: "ask".into(),
+                model: "local/minicpm-v-4.7-1b".into(),
+            }],
+        };
+        let cfg = ResolvedConfig::builder().fleet(fleet).build();
+        let model = "local/minicpm-v-4.7-1b";
+        assert!(cfg.is_model_in_fleet(model));
+        assert!(cfg.is_model_available(model));
+        assert!(cfg.is_model_available_or_in_fleet(model));
+        let spec = cfg
+            .provider_spec("local")
+            .expect("synthetic local provider spec");
+        assert!(
+            spec.is_configured(),
+            "dummy key must make the local provider configured"
+        );
+        assert!(
+            spec.models.iter().any(|m| m == "minicpm-v-4.7-1b"),
+            "local spec must list manifest models: {:?}",
+            spec.models
+        );
     }
 
     #[test]
