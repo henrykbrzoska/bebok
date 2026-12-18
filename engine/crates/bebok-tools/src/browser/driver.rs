@@ -18,7 +18,7 @@ use super::discovery;
 use super::frames::{self, Frame, FrameSink};
 use super::page::{AnyPage, LocalPage};
 use super::remote::{RemoteClient, RemotePage};
-use super::settings::{BrowserDisplay, BrowserSettings};
+use super::settings::{BrowserDisplay, BrowserEngine, BrowserSettings};
 
 /// Default viewport (CSS pixels). Wide enough for desktop layouts, small
 /// enough that a screenshot stays well under the model's image size limits.
@@ -38,6 +38,7 @@ struct SessionBrowser {
     user_data_dir: PathBuf,
     directory: String,
     headed: bool,
+    engine: BrowserEngine,
     seq: u64,
     console: SharedConsole,
     console_task: Option<JoinHandle<()>>,
@@ -150,7 +151,7 @@ impl BrowserDriver {
             let mut sessions = self.sessions.lock().await;
             if let Some(mut sb) = sessions.remove(session_id) {
                 let dead = matches!(sb.browser.try_wait(), Ok(Some(_)));
-                if !dead && sb.headed != headless {
+                if !dead && session_matches(sb.headed, sb.engine, headless, settings.engine) {
                     sb.last_used = Instant::now();
                     let page = Arc::new(LocalPage::new(sb.page.clone(), sb.headed));
                     sessions.insert(session_id.to_string(), sb);
@@ -509,6 +510,17 @@ fn normalize_root(root: &Path) -> PathBuf {
     }
 }
 
+/// Whether an existing session browser already matches the requested mode and
+/// engine. `sb_headed` is the stored `headed` flag (the opposite of `headless`).
+fn session_matches(
+    sb_headed: bool,
+    sb_engine: BrowserEngine,
+    headless: bool,
+    engine: BrowserEngine,
+) -> bool {
+    sb_headed != headless && sb_engine == engine
+}
+
 fn user_data_dir_for(session_id: &str) -> PathBuf {
     let safe: String = session_id
         .chars()
@@ -575,6 +587,16 @@ impl LaunchArg {
     }
 }
 
+/// Everything needed to spawn a browser process, resolved before launch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaunchSpec {
+    pub executable: PathBuf,
+    pub args: Vec<LaunchArg>,
+    pub user_data_dir: PathBuf,
+    pub headless: bool,
+    pub env: Vec<(String, String)>,
+}
+
 /// Extra Chrome arguments for a launch. Headed: a real window of the nominal
 /// viewport size, optionally placed where the desktop client asked, and no
 pub fn launch_args(settings: &BrowserSettings, headless: bool) -> Vec<LaunchArg> {
@@ -598,14 +620,129 @@ pub fn launch_args(settings: &BrowserSettings, headless: bool) -> Vec<LaunchArg>
     args
 }
 
+/// Launch arguments for the CloakBrowser backend. Deliberately minimal:
+/// CloakBrowser is not Chrome, so Chrome-only switches are not passed.
+pub fn cloak_launch_args(settings: &BrowserSettings, headless: bool) -> Vec<LaunchArg> {
+    let mut args = vec![
+        LaunchArg::key("no-first-run"),
+        LaunchArg::key("no-default-browser-check"),
+    ];
+    if !headless && let Some((x, y)) = settings.effective_window_position() {
+        args.push(LaunchArg::values("window-position", [x, y]));
+    }
+    for raw in &settings.cloak.extra_args {
+        if let Some(arg) = parse_extra_arg(raw) {
+            args.push(arg);
+        }
+    }
+    args
+}
+
+/// Parse one user-supplied extra argument. Trims, strips a single leading
+/// `--`, splits on the first `=` into key + single value. Entries with an
+/// empty key are skipped.
+fn parse_extra_arg(raw: &str) -> Option<LaunchArg> {
+    let trimmed = raw.trim();
+    let stripped = trimmed.strip_prefix("--").unwrap_or(trimmed);
+    let (key, value) = match stripped.split_once('=') {
+        Some((k, v)) => (k.trim(), Some(v.trim().to_string())),
+        None => (stripped.trim(), None),
+    };
+    if key.is_empty() {
+        return None;
+    }
+    Some(match value {
+        Some(v) => LaunchArg {
+            key: key.to_string(),
+            values: vec![v],
+        },
+        None => LaunchArg::key(key),
+    })
+}
+
+/// Resolve everything needed to spawn the browser, without spawning it.
+pub(crate) fn launch_spec_with<S, C, E>(
+    settings: &BrowserSettings,
+    session_id: &str,
+    headless: bool,
+    resolve_system: S,
+    resolve_cloak: C,
+    license: E,
+) -> Result<LaunchSpec, String>
+where
+    S: Fn() -> Result<PathBuf, String>,
+    C: Fn(&super::settings::CloakSettings) -> Result<PathBuf, String>,
+    E: Fn() -> Result<String, String>,
+{
+    let user_data_dir = user_data_dir_for(session_id);
+    match settings.engine {
+        BrowserEngine::System => Ok(LaunchSpec {
+            executable: resolve_system()?,
+            args: launch_args(settings, headless),
+            user_data_dir,
+            headless,
+            env: Vec::new(),
+        }),
+        BrowserEngine::Cloak => {
+            if !discovery::cloak_supported_platform() {
+                return Err(
+                    "browser.engine is \"cloak\" but CloakBrowser is not supported on this \
+                     platform (supported: linux, windows, macos)."
+                        .to_string(),
+                );
+            }
+            let executable = resolve_cloak(&settings.cloak)?;
+            let key = license()?;
+            Ok(LaunchSpec {
+                executable,
+                args: cloak_launch_args(settings, headless),
+                user_data_dir,
+                headless,
+                env: vec![(discovery::CLOAK_LICENSE_ENV.to_string(), key)],
+            })
+        }
+    }
+}
+
+/// Resolve the launch spec using the real resolvers.
+pub fn launch_spec(
+    settings: &BrowserSettings,
+    session_id: &str,
+    headless: bool,
+) -> Result<LaunchSpec, String> {
+    launch_spec_with(
+        settings,
+        session_id,
+        headless,
+        resolve_executable,
+        discovery::cloak_executable,
+        discovery::cloak_license_key,
+    )
+}
+
 async fn launch(
     session_id: &str,
     root: &Path,
     settings: &BrowserSettings,
     headless: bool,
 ) -> Result<SessionBrowser, String> {
-    let executable = resolve_executable()?;
-    let user_data_dir = user_data_dir_for(session_id);
+    let spec = launch_spec(settings, session_id, headless).map_err(|e| {
+        discovery::redact_secret(
+            &e,
+            &std::env::var(discovery::CLOAK_LICENSE_ENV).unwrap_or_default(),
+        )
+    })?;
+    let executable = spec.executable.clone();
+    let user_data_dir = spec.user_data_dir.clone();
+    let secret = spec
+        .env
+        .iter()
+        .find(|(k, _)| k == discovery::CLOAK_LICENSE_ENV)
+        .map(|(_, v)| v.clone());
+    let redact = |msg: String| match &secret {
+        Some(s) => discovery::redact_secret(&msg, s),
+        None => msg,
+    };
     let _ = std::fs::create_dir_all(&user_data_dir);
 
     let mut builder = BrowserConfig::builder()
@@ -614,11 +751,14 @@ async fn launch(
         .user_data_dir(&user_data_dir)
         .launch_timeout(LAUNCH_TIMEOUT)
         .request_timeout(REQUEST_TIMEOUT);
-    for arg in launch_args(settings, headless) {
+    for arg in &spec.args {
         let values = arg.values.iter().map(String::as_str).collect::<Vec<_>>();
         builder = builder.arg((arg.key.as_str(), values.as_slice()));
     }
-    if headless {
+    for (key, value) in &spec.env {
+        builder = builder.env(key.clone(), value.clone());
+    }
+    if spec.headless {
         builder = builder.new_headless_mode().viewport(Viewport {
             width: VIEWPORT_WIDTH,
             height: VIEWPORT_HEIGHT,
@@ -635,22 +775,25 @@ async fn launch(
     }
     let config = builder
         .build()
-        .map_err(|e| format!("browser config: {e}"))?;
+        .map_err(|e| redact(format!("browser config: {e}")))?;
 
     let (mut browser, mut handler) =
         match tokio::time::timeout(LAUNCH_TIMEOUT, Browser::launch(config)).await {
             Ok(Ok(pair)) => pair,
             Ok(Err(e)) => {
                 cleanup_user_data_dir(&user_data_dir);
-                return Err(format!("failed to launch {}: {e}", executable.display()));
+                return Err(redact(format!(
+                    "failed to launch {}: {e}",
+                    executable.display()
+                )));
             }
             Err(_) => {
                 cleanup_user_data_dir(&user_data_dir);
-                return Err(format!(
+                return Err(redact(format!(
                     "timed out launching {} after {}s",
                     executable.display(),
                     LAUNCH_TIMEOUT.as_secs()
-                ));
+                )));
             }
         };
     let handler_task = tokio::spawn(async move {
@@ -662,7 +805,7 @@ async fn launch(
     });
 
     let mut page = None;
-    if !headless
+    if !spec.headless
         && let Ok(Ok(mut pages)) =
             tokio::time::timeout(Duration::from_secs(5), browser.pages()).await
         && !pages.is_empty()
@@ -678,13 +821,13 @@ async fn launch(
                     handler_task.abort();
                     let _ = browser.kill().await;
                     cleanup_user_data_dir(&user_data_dir);
-                    return Err(format!("failed to open a page: {e}"));
+                    return Err(redact(format!("failed to open a page: {e}")));
                 }
                 Err(_) => {
                     handler_task.abort();
                     let _ = browser.kill().await;
                     cleanup_user_data_dir(&user_data_dir);
-                    return Err("timed out opening the first page".to_string());
+                    return Err(redact("timed out opening the first page".to_string()));
                 }
             }
         }
@@ -706,7 +849,8 @@ async fn launch(
         last_used: Instant::now(),
         user_data_dir,
         directory: root.to_string_lossy().into_owned(),
-        headed: !headless,
+        headed: !spec.headless,
+        engine: settings.engine,
         seq: 0,
         console,
         console_task,
@@ -876,10 +1020,207 @@ mod tests {
                     extension_port: None,
                     tab_id: None,
                 },
+                ..BrowserSettings::default()
             },
         );
         let settings = driver.settings_for(root);
         assert!(settings.remote.enabled);
         assert!(settings.remote.extension_port.is_none());
+    }
+}
+
+#[cfg(test)]
+mod cloak_tests {
+    use super::*;
+    use crate::browser::settings::{BrowserEngine, CloakSettings};
+
+    fn cloak_settings() -> BrowserSettings {
+        BrowserSettings {
+            engine: BrowserEngine::Cloak,
+            cloak: CloakSettings {
+                executable_path: Some(PathBuf::from("/opt/cloak/cloak")),
+                extra_args: vec!["--foo=bar".to_string(), "baz".to_string()],
+            },
+            ..BrowserSettings::default()
+        }
+    }
+
+    #[test]
+    fn session_matches_requires_same_mode_and_engine() {
+        assert!(session_matches(
+            false,
+            BrowserEngine::System,
+            true,
+            BrowserEngine::System
+        ));
+        assert!(session_matches(
+            true,
+            BrowserEngine::System,
+            false,
+            BrowserEngine::System
+        ));
+        assert!(!session_matches(
+            false,
+            BrowserEngine::System,
+            false,
+            BrowserEngine::System
+        ));
+        assert!(session_matches(
+            true,
+            BrowserEngine::Cloak,
+            false,
+            BrowserEngine::Cloak
+        ));
+        assert!(!session_matches(
+            false,
+            BrowserEngine::System,
+            true,
+            BrowserEngine::Cloak
+        ));
+    }
+
+    #[test]
+    fn system_launch_spec_keeps_existing_args_and_no_cloak_env() {
+        let settings = BrowserSettings::default();
+        let spec = launch_spec_with(
+            &settings,
+            "sess",
+            true,
+            || Ok(PathBuf::from("/usr/bin/chrome")),
+            |_| -> Result<PathBuf, String> {
+                panic!("cloak resolver must not be called for system engine")
+            },
+            || -> Result<String, String> { panic!("license must not be read for system engine") },
+        )
+        .unwrap();
+        assert_eq!(spec.executable, PathBuf::from("/usr/bin/chrome"));
+        assert_eq!(spec.args, launch_args(&settings, true));
+        assert!(spec.env.is_empty());
+        assert!(spec.headless);
+        assert!(
+            spec.user_data_dir
+                .starts_with(std::env::temp_dir().join("bebok-browser"))
+        );
+    }
+
+    #[test]
+    fn cloak_launch_spec_uses_cloak_executable_and_license_env() {
+        let settings = cloak_settings();
+        let spec = launch_spec_with(
+            &settings,
+            "sess",
+            true,
+            || -> Result<PathBuf, String> {
+                panic!("system resolver must not be called for cloak engine")
+            },
+            |c| {
+                assert_eq!(
+                    c.executable_path.as_deref(),
+                    Some(Path::new("/opt/cloak/cloak"))
+                );
+                Ok(PathBuf::from("/opt/cloak/cloak"))
+            },
+            || Ok("super-secret-key".to_string()),
+        )
+        .unwrap();
+        assert_eq!(spec.executable, PathBuf::from("/opt/cloak/cloak"));
+        let rendered: Vec<String> = spec.args.iter().map(LaunchArg::render).collect();
+        assert!(
+            !rendered.iter().any(|a| a == "--disable-gpu"),
+            "{rendered:?}"
+        );
+        assert!(rendered.iter().any(|a| a == "--foo=bar"), "{rendered:?}");
+        assert!(rendered.iter().any(|a| a == "--baz"), "{rendered:?}");
+        assert!(rendered.iter().any(|a| a == "--no-first-run"));
+        assert_eq!(
+            spec.env,
+            vec![(
+                discovery::CLOAK_LICENSE_ENV.to_string(),
+                "super-secret-key".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn cloak_missing_executable_propagates_error() {
+        let settings = cloak_settings();
+        let err = launch_spec_with(
+            &settings,
+            "sess",
+            true,
+            || -> Result<PathBuf, String> { unreachable!() },
+            |_| Err("no cloak binary at /opt/cloak/cloak".to_string()),
+            || Ok("super-secret-key".to_string()),
+        )
+        .unwrap_err();
+        assert!(err.contains("/opt/cloak/cloak"), "{err}");
+    }
+
+    #[test]
+    fn cloak_missing_license_propagates_error_without_leaking_secret() {
+        let settings = cloak_settings();
+        let err = launch_spec_with(
+            &settings,
+            "sess",
+            true,
+            || -> Result<PathBuf, String> { unreachable!() },
+            |_| Ok(PathBuf::from("/opt/cloak/cloak")),
+            || Err("BEBOK_CLOAK_LICENSE_KEY is not set".to_string()),
+        )
+        .unwrap_err();
+        assert!(err.contains("BEBOK_CLOAK_LICENSE_KEY"), "{err}");
+        assert!(!err.contains("super-secret-key"), "{err}");
+    }
+
+    #[test]
+    fn cloak_launch_args_headed_includes_window_position_headless_omits_it() {
+        let mut settings = cloak_settings();
+        settings.window_position = Some((100, 200));
+        let headed: Vec<String> = cloak_launch_args(&settings, false)
+            .iter()
+            .map(LaunchArg::render)
+            .collect();
+        assert!(headed.iter().any(|a| a == "--window-position=100,200"));
+        let headless: Vec<String> = cloak_launch_args(&settings, true)
+            .iter()
+            .map(LaunchArg::render)
+            .collect();
+        assert!(!headless.iter().any(|a| a.starts_with("--window-position")));
+        for banned in [
+            "--disable-gpu",
+            "--disable-infobars",
+            "--disable-session-crashed-bubble",
+            "--disable-sync",
+            "--disable-features",
+        ] {
+            assert!(!headed.iter().any(|a| a == banned), "{banned}");
+            assert!(!headless.iter().any(|a| a == banned), "{banned}");
+        }
+    }
+
+    #[test]
+    fn extra_args_parse_flag_and_key_value() {
+        let mut settings = cloak_settings();
+        settings.cloak.extra_args = vec![
+            "--foo=bar".to_string(),
+            "foo".to_string(),
+            "  --spaced=1  ".to_string(),
+            "--=novalue".to_string(),
+            "".to_string(),
+            "   ".to_string(),
+            "--flag".to_string(),
+        ];
+        let rendered: Vec<String> = cloak_launch_args(&settings, true)
+            .iter()
+            .map(LaunchArg::render)
+            .collect();
+        assert!(rendered.contains(&"--foo=bar".to_string()), "{rendered:?}");
+        assert!(rendered.contains(&"--foo".to_string()), "{rendered:?}");
+        assert!(rendered.contains(&"--spaced=1".to_string()), "{rendered:?}");
+        assert!(rendered.contains(&"--flag".to_string()), "{rendered:?}");
+        assert!(
+            !rendered.iter().any(|a| a.starts_with("--=")),
+            "{rendered:?}"
+        );
     }
 }
