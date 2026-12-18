@@ -172,9 +172,6 @@ talks only to the LLM providers you configure.
   tabs with your logged-in accounts, and lets you ask the local engine about
   the page you read - see
   [docs/chrome-extension-remote-browser.md](docs/chrome-extension-remote-browser.md).
-- Experimental, opt-in CloakBrowser backend (`browser.engine = "cloak"`, your
-  own licensed binary; not downloaded or bundled) - see
-  [docs/cloak-browser.md](docs/cloak-browser.md).
 
 ### Code navigation
 - Built-in local full-text code index (tantivy/BM25, incremental, auto-refresh

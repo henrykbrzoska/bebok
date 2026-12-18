@@ -1737,9 +1737,4 @@ export const es: Record<MessageKey, string> = {
   'about.apkHint': 'Escanea para abrir la página de versiones de Bebok y descargar el .apk.',
   'chat.sessionOptions': 'Opciones de sesión',
   'chat.close': 'Cerrar',
-  'settings.browserEngineLabel': 'Motor del navegador',
-  'settings.browserEngineHint': 'Chrome/Chromium del sistema es el predeterminado. CloakBrowser es opcional y debe instalarse por separado; establece su clave de licencia con la variable de entorno BEBOK_CLOAK_LICENSE_KEY.',
-  'settings.browserEngineSystem': 'Chrome/Chromium del sistema',
-  'settings.browserEngineCloak': 'CloakBrowser (experimental)',
-  'settings.browserEngineSaved': 'Motor del navegador guardado',
 };

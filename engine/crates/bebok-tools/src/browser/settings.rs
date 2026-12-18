@@ -17,8 +17,6 @@
 //! remote engines). On Linux without `DISPLAY`/`WAYLAND_DISPLAY`, and on
 //! Android, a headed launch is impossible and silently degrades to headless.
 
-use std::path::PathBuf;
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -50,73 +48,6 @@ impl BrowserDisplay {
             "drawer" | "panel" => Some(Self::Drawer),
             _ => None,
         }
-    }
-}
-
-/// Which browser binary the agent launches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum BrowserEngine {
-    #[default]
-    System,
-    Cloak,
-}
-
-impl BrowserEngine {
-    pub const ALL: [BrowserEngine; 2] = [Self::System, Self::Cloak];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::System => "system",
-            Self::Cloak => "cloak",
-        }
-    }
-
-    pub fn parse(s: &str) -> Option<Self> {
-        match s.trim().to_ascii_lowercase().as_str() {
-            "system" => Some(Self::System),
-            "cloak" | "cloakbrowser" => Some(Self::Cloak),
-            _ => None,
-        }
-    }
-}
-
-/// Settings for the optional CloakBrowser backend (`browser.cloak.*`).
-///
-/// CloakBrowser is a third-party binary the user installs themselves; Bebok
-/// never downloads or bundles it. The license key is read from the
-/// `BEBOK_CLOAK_LICENSE_KEY` environment variable, never from config.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct CloakSettings {
-    pub executable_path: Option<PathBuf>,
-    pub extra_args: Vec<String>,
-}
-
-impl CloakSettings {
-    pub fn from_config(value: &Value) -> Self {
-        let mut out = Self::default();
-        let Some(obj) = value.as_object() else {
-            return out;
-        };
-        out.executable_path = obj
-            .get("executablePath")
-            .or_else(|| obj.get("executable_path"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(PathBuf::from);
-        if let Some(args) = obj
-            .get("extraArgs")
-            .or_else(|| obj.get("extra_args"))
-            .and_then(Value::as_array)
-        {
-            out.extra_args = args
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect();
-        }
-        out
     }
 }
 
@@ -162,8 +93,6 @@ pub struct BrowserSettings {
     pub display: BrowserDisplay,
     pub window_position: Option<(i32, i32)>,
     pub remote: BrowserRemote,
-    pub engine: BrowserEngine,
-    pub cloak: CloakSettings,
 }
 
 impl BrowserSettings {
@@ -183,12 +112,6 @@ impl BrowserSettings {
         out.window_position = pos.and_then(parse_position);
         if let Some(remote) = obj.get("remote") {
             out.remote = BrowserRemote::from_config(remote);
-        }
-        if let Some(engine) = obj.get("engine").and_then(Value::as_str) {
-            out.engine = BrowserEngine::parse(engine).unwrap_or_default();
-        }
-        if let Some(cloak) = obj.get("cloak") {
-            out.cloak = CloakSettings::from_config(cloak);
         }
         out
     }
@@ -348,71 +271,6 @@ mod tests {
             };
             assert!(s.headless(), "{mode:?}");
         }
-    }
-
-    #[test]
-    fn engine_defaults_to_system_and_parses_cloak() {
-        assert_eq!(BrowserSettings::default().engine, BrowserEngine::System);
-        assert_eq!(
-            BrowserSettings::from_config(&json!({})).engine,
-            BrowserEngine::System
-        );
-        for raw in ["cloak", "CLOAK", " CloakBrowser ", "cloakbrowser"] {
-            assert_eq!(
-                BrowserSettings::from_config(&json!({ "engine": raw })).engine,
-                BrowserEngine::Cloak,
-                "{raw}"
-            );
-        }
-        for raw in ["system", "SYSTEM", " System "] {
-            assert_eq!(
-                BrowserSettings::from_config(&json!({ "engine": raw })).engine,
-                BrowserEngine::System,
-                "{raw}"
-            );
-        }
-        assert_eq!(
-            BrowserSettings::from_config(&json!({ "engine": "netscape" })).engine,
-            BrowserEngine::System
-        );
-        assert_eq!(
-            BrowserSettings::from_config(&json!({ "engine": 7 })).engine,
-            BrowserEngine::System
-        );
-        assert_eq!(BrowserEngine::parse("nope"), None);
-    }
-
-    #[test]
-    fn cloak_parses_camel_and_snake_case() {
-        let s = BrowserSettings::from_config(&json!({
-            "cloak": { "executablePath": "/opt/cloak/cloak", "extraArgs": ["--foo=bar", "baz"] }
-        }));
-        assert_eq!(
-            s.cloak.executable_path,
-            Some(PathBuf::from("/opt/cloak/cloak"))
-        );
-        assert_eq!(s.cloak.extra_args, vec!["--foo=bar", "baz"]);
-
-        let s = BrowserSettings::from_config(&json!({
-            "cloak": { "executable_path": "  /opt/cloak/cloak  ", "extra_args": ["--x"] }
-        }));
-        assert_eq!(
-            s.cloak.executable_path,
-            Some(PathBuf::from("/opt/cloak/cloak"))
-        );
-        assert_eq!(s.cloak.extra_args, vec!["--x"]);
-    }
-
-    #[test]
-    fn cloak_empty_path_ignored_and_non_string_args_filtered() {
-        let s = BrowserSettings::from_config(&json!({
-            "cloak": { "executablePath": "   ", "extraArgs": ["--ok", 7, null, true, "--also-ok"] }
-        }));
-        assert_eq!(s.cloak.executable_path, None);
-        assert_eq!(s.cloak.extra_args, vec!["--ok", "--also-ok"]);
-
-        let s = BrowserSettings::from_config(&json!({ "cloak": "not-an-object" }));
-        assert_eq!(s.cloak, CloakSettings::default());
     }
 
     #[test]

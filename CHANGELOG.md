@@ -2,14 +2,6 @@
 
 ## Unreleased
 
-### Features
-
-- Optional experimental CloakBrowser backend: set `browser.engine` to
-  `"cloak"` and point `browser.cloak.executablePath` at your licensed
-  CloakBrowser binary, with the license key in the
-  `BEBOK_CLOAK_LICENSE_KEY` environment variable. The default stays system
-  Chrome/Chromium, and Bebok does not download or bundle CloakBrowser.
-
 ### Fixes
 
 - An answered agent question now stays where it was asked in the chat

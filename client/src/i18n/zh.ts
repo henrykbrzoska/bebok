@@ -1735,9 +1735,4 @@ export const zh: Record<MessageKey, string> = {
   'about.apkHint': '扫描以打开 Bebok 发布页面并下载 .apk。',
   'chat.sessionOptions': '会话选项',
   'chat.close': '关闭',
-  'settings.browserEngineLabel': '浏览器引擎',
-  'settings.browserEngineHint': '默认使用系统 Chrome/Chromium。CloakBrowser 为可选组件，需单独安装；请通过环境变量 BEBOK_CLOAK_LICENSE_KEY 设置许可证密钥。',
-  'settings.browserEngineSystem': '系统 Chrome/Chromium',
-  'settings.browserEngineCloak': 'CloakBrowser（实验性）',
-  'settings.browserEngineSaved': '浏览器引擎已保存',
 };

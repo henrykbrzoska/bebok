@@ -23,7 +23,7 @@ pub use frames::{Frame, FrameSink};
 pub use handoff::detect_challenge;
 pub use page::{AnyPage, BrowserPage, LocalPage, evaluate_checked};
 pub use remote::{RemoteClient, RemotePage};
-pub use settings::{BrowserDisplay, BrowserEngine, BrowserSettings, CloakSettings};
+pub use settings::{BrowserDisplay, BrowserSettings};
 
 use crate::tool::Tool;
 
@@ -87,7 +87,22 @@ mod tests {
     use serde_json::json;
     use tokio_util::sync::CancellationToken;
 
-    async fn roundtrip_body(driver: Arc<BrowserDriver>) {
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn headless_roundtrip_open_click_type_text_screenshot() {
+        if std::env::var("BEBOK_SKIP_BROWSER_TESTS").is_ok_and(|v| !v.trim().is_empty()) {
+            eprintln!("SKIP: BEBOK_SKIP_BROWSER_TESTS is set");
+            return;
+        }
+        let exe = match resolve_executable() {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("SKIP: {e}");
+                return;
+            }
+        };
+        eprintln!("browser executable: {}", exe.display());
+
+        let driver = Arc::new(BrowserDriver::default());
         let tools = tools_with(driver.clone());
         let by_name = |n: &str| tools.iter().find(|t| t.name() == n).unwrap().clone();
         let session = format!("it-{}", uuid::Uuid::new_v4());
@@ -231,58 +246,6 @@ mod tests {
         assert!(driver.has_session(&session).await);
         assert!(driver.close(&session).await);
         assert!(!driver.has_session(&session).await);
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn headless_roundtrip_open_click_type_text_screenshot() {
-        if std::env::var("BEBOK_SKIP_BROWSER_TESTS").is_ok_and(|v| !v.trim().is_empty()) {
-            eprintln!("SKIP: BEBOK_SKIP_BROWSER_TESTS is set");
-            return;
-        }
-        let exe = match resolve_executable() {
-            Ok(p) => p,
-            Err(e) => {
-                eprintln!("SKIP: {e}");
-                return;
-            }
-        };
-        eprintln!("browser executable: {}", exe.display());
-        roundtrip_body(Arc::new(BrowserDriver::default())).await;
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn headless_roundtrip_cloak_when_configured() {
-        if std::env::var("BEBOK_SKIP_BROWSER_TESTS").is_ok_and(|v| !v.trim().is_empty()) {
-            eprintln!("SKIP: BEBOK_SKIP_BROWSER_TESTS is set");
-            return;
-        }
-        let exe = match std::env::var("BEBOK_CLOAK_TEST_EXECUTABLE") {
-            Ok(v) if !v.trim().is_empty() => v,
-            _ => {
-                eprintln!("SKIP: BEBOK_CLOAK_TEST_EXECUTABLE is unset or empty");
-                return;
-            }
-        };
-        match std::env::var("BEBOK_CLOAK_LICENSE_KEY") {
-            Ok(v) if !v.trim().is_empty() => {}
-            _ => {
-                eprintln!("SKIP: BEBOK_CLOAK_LICENSE_KEY is unset or empty");
-                return;
-            }
-        }
-        let driver = Arc::new(BrowserDriver::default());
-        driver.configure(
-            &std::env::temp_dir(),
-            BrowserSettings {
-                engine: BrowserEngine::Cloak,
-                cloak: CloakSettings {
-                    executable_path: Some(std::path::PathBuf::from(exe)),
-                    extra_args: vec![],
-                },
-                ..BrowserSettings::default()
-            },
-        );
-        roundtrip_body(driver).await;
     }
 
     fn urlencode(s: &str) -> String {

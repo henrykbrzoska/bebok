@@ -1735,9 +1735,4 @@ export const ja: Record<MessageKey, string> = {
   'about.apkHint': 'スキャンして Bebok のリリースページを開き、.apk をダウンロードします。',
   'chat.sessionOptions': 'セッションオプション',
   'chat.close': '閉じる',
-  'settings.browserEngineLabel': 'ブラウザエンジン',
-  'settings.browserEngineHint': '既定ではシステムの Chrome/Chromium を使用します。CloakBrowser は任意で個別にインストールが必要です。ライセンスキーは環境変数 BEBOK_CLOAK_LICENSE_KEY で設定してください。',
-  'settings.browserEngineSystem': 'システムの Chrome/Chromium',
-  'settings.browserEngineCloak': 'CloakBrowser（実験的）',
-  'settings.browserEngineSaved': 'ブラウザエンジンを保存しました',
 };

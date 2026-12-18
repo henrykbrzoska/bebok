@@ -845,23 +845,7 @@ export function isBrowserDisplay(value: unknown): value is BrowserDisplay {
   return typeof value === 'string' && (BROWSER_DISPLAYS as readonly string[]).includes(value);
 }
 
-/** Browser backend: system Chrome/Chromium (default) or optional CloakBrowser. */
-export type BrowserEngine = 'system' | 'cloak';
-
-export const BROWSER_ENGINES: readonly BrowserEngine[] = ['system', 'cloak'];
-
-export function isBrowserEngine(value: unknown): value is BrowserEngine {
-  return typeof value === 'string' && (BROWSER_ENGINES as readonly string[]).includes(value);
-}
-
-export interface BrowserCloakConfig {
-  executablePath?: string;
-  extraArgs?: string[];
-}
-
 export interface BrowserConfig {
-  engine?: BrowserEngine;
-  cloak?: BrowserCloakConfig;
   display?: BrowserDisplay;
   windowPosition?: [number, number];
 }
