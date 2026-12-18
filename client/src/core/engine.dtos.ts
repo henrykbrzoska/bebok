@@ -327,6 +327,46 @@ export function parseQuestionAsked(
   };
 }
 
+export type AskUserToolPart = ToolPart & { name: 'ask_user' | `${string}__ask_user` };
+
+/** An `ask_user` call (native or `mcp__<server>__ask_user` through a CLI backend). */
+export function isAskUserPart(part: Part): part is AskUserToolPart {
+  return part.type === 'tool' && (part.name === 'ask_user' || part.name.endsWith('__ask_user'));
+}
+
+/** Questions + answers of a finished `ask_user` call, for the inline transcript record;
+ *  `answers` is `null` when skipped. `null` while the call is still running or unparsable. */
+export function askUserRecord(
+  part: Part,
+): { questions: QuestionItem[]; answers: Record<string, string | string[]> | null } | null {
+  if (!isAskUserPart(part) || part.state.state !== 'completed') {
+    return null;
+  }
+  const parseJson = (raw: unknown): unknown => {
+    if (typeof raw !== 'string') return raw;
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  };
+  const input = parseJson(part.state.input) as Record<string, unknown> | null;
+  const rawQuestions = input && Array.isArray(input['questions']) ? input['questions'] : [];
+  const questions = rawQuestions
+    .map(parseQuestion)
+    .filter((item): item is QuestionItem => item !== null);
+  if (questions.length === 0) {
+    return null;
+  }
+  const output = parseJson(part.state.output) as Record<string, unknown> | null;
+  const raw = output?.['answers'];
+  const answers =
+    raw && typeof raw === 'object' && Object.keys(raw).length > 0
+      ? (raw as Record<string, string | string[]>)
+      : null;
+  return { questions, answers };
+}
+
 function parseQuestion(raw: unknown): QuestionItem | null {
   if (!raw || typeof raw !== 'object') {
     return null;

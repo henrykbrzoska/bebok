@@ -1,4 +1,4 @@
-# Bebok 1.17.2
+# Bebok
 
 [English](../../README.md) · [Polski](README.pl.md) · [Deutsch](README.de.md) ·
 [Español](README.es.md) · [Français](README.fr.md) ·
@@ -10,55 +10,25 @@
 > この翻訳は概要・機能・クイックスタートを扱います。設定、プロバイダー一覧、
 > 環境変数、開発者向けの情報は[英語版 README](../../README.md) を参照してください。
 
-Bebok は IDE を内蔵したローカルファーストの AI コーディングエージェントです。
-Rust 製のヘッドレスエンジン（axum + tokio、HTTP + SSE + WebSocket）がセッション、
-ツール、権限、サブエージェント、設定を管理し、軽量な Angular クライアントが
-それを表示します。クライアントはデスクトップアプリ（Tauri 2、エンジンを sidecar
-として同梱）としても、自分で起動したエンジンに接続するブラウザーでも動作します。
-すべてはあなたのマシン上で動き、ネットワーク通信は設定した LLM プロバイダー
-（および有効にした場合は共有セッションのトンネル）にのみ行われます。
+Bebok は IDE を内蔵したローカルファーストの AI コーディングエージェントです。1 つの Rust エンジンがエージェント、ツール、権限、サブエージェントを手元のマシンで動かし、通信するのは設定した LLM プロバイダーだけです。
 
-ひとつのウィンドウで:
+## 機能一覧
 
-- **仕事をこなすエージェント** - `code` / `ask` / `plan` / `debug` /
-  `orchestrator` プリセット、watchdog 付きの並列サブエージェント群、実ブラウザー
-  での自律的なフロントエンド検証、バックグラウンドの開発サーバー、SSH、MCP、
-  スキル、プラグイン。
-- **あらゆるモデル** - 12 の組み込み HTTP プロバイダー（OpenAI、Anthropic、
-  xAI、DeepSeek、Google、Mistral、Groq、Qwen、OpenRouter、OpenCode Zen、Ollama、
-  GitHub Copilot）に加え、エージェント型 CLI もプロバイダーとして利用可能:
-  Claude Code、OpenAI Codex CLI、Grok Build、GitHub Copilot CLI。いずれも Bebok
-  自身のツールで動かします。
-- **周囲を囲む IDE** - エディター付き Explorer、あいまい補完、git gutter、blame、
-  Find in Files、PDF/Office ビューアー、Xdebug デバッガー。フル機能の Git パネル、
-  エンジンが管理するターミナル、diff と元に戻す機能付きの変更追跡。
-- **主導権はあなたに** - 権限ルール、ツールの安全レベル、起動ごとのトークン、
-  パスガード、CLI エージェントはデフォルトで読み取り専用。
-- **共同作業** - リンクや QR コードでセッションを共有。ゲストはライブで閲覧し、
-  プロンプトを送り、チャットし、競合交渉付きのファイルロックを取得できます。
-
-ロードマップ: Android アプリ（チャット + リモート閲覧）を開発中。まだリリースは
-ありません。
-
-## スクリーンショット
-
-![チャット: 1 行の行とグループにまとめられたツール呼び出し、トークン・コスト・サブエージェントを表示するセッションパネル](../screenshots/chat-tool-groups.png)
-
-![Agents パネル: オーケストレーター実行中のサブエージェントとモデル、所要時間、トークン](../screenshots/agents-panel.png)
-
-![Explorer: git 作業ツリーの Changes ビュー、git gutter マーカー付きエディター](../screenshots/explorer-changes.png)
-
-![Git パネル: チャットの横に作業ツリー、commit、reset、ブランチ](../screenshots/git-panel.png)
-
-![エージェントが変更したファイルの diff を表示する Changes パネル](../screenshots/changes-diff.png)
-
-![設定 > Providers: 組み込みプロバイダー、CLI エージェント、マスクされた API キー](../screenshots/settings-providers.png)
-
-![設定 > General: ngrok トンネルによるセッション共有とゲストとの共同作業](../screenshots/settings-sharing.png)
-
-![チャットの Share ダイアログ: 招待の有効期限、ゲスト承認、招待とゲスト](../screenshots/share-dialog.png)
-
-![Explorer のフォルダーの右クリックメニュー](../screenshots/context-menu-explorer.png)
+| 機能 | 内容 |
+|---|---|
+| エージェントとプリセット | モデルが自らツールを選択。`code` / `ask` / `plan` / `debug` / `orchestrator` プリセットと独自エージェント。 |
+| マルチエージェント | オーケストレーターが同時実行数の上限と watchdog 付きでサブエージェントのフリートに委任。 |
+| 調整可能な自律性 | 読み取り専用から allow / ask / deny ルール、完全な YOLO まで。 |
+| ダイアログでの質問 | 依頼があいまいなとき、エージェントは推測せずポップアップで最大 4 つの選択式の質問をします（CLI エージェントも同様）。回答はトランスクリプトに残ります。 |
+| あらゆるモデル | 12 の組み込みプロバイダー、models.dev カタログ、コスト集計。 |
+| CLI エージェント | Claude Code、Codex、Copilot CLI、Grok、WorkBuddy をプロバイダーとして利用し、Bebok のフックで制御。 |
+| ブラウザー | CDP 経由の Chromium、captcha の手渡し、拡張機能で自分のブラウザーを操作。 |
+| コード理解 | 全文検索コードインデックス、AST クエリ、依存関係グラフ。 |
+| ドキュメント | PDF、Office、ODT、RTF、EPUB をテキストとして読み込み。 |
+| MCP と SSH | MCP サーバーを利用し、自身も MCP サーバーとして動作。永続 SSH シェル。 |
+| IDE | Explorer、Git パネル、ターミナル、Xdebug、変更追跡と取り消し。 |
+| 共有 | リンクまたは QR コード、ゲストがライブで閲覧、ファイルロック。 |
+| スケジュールと batch | 定期実行プロンプト、OpenRouter Batch API による低コストのジョブ。 |
 
 ## 機能
 
@@ -131,13 +101,37 @@ Rust 製のヘッドレスエンジン（axum + tokio、HTTP + SSE + WebSocket�
 - 統計、Debug ビュー、スキル、プラグイン、ブラウザー拡張機能、自動更新、
   12 言語の UI。
 
-## ダウンロード（1.17.2）
+## 他のツールとの比較
 
-リリースページ: <https://github.com/henrykbrzoska/bebok/releases/tag/1.17.2>
+Bebok は Claude Code、Cursor、Aider、LiteLLM、Playwright MCP などのアイデアを、LLM フレームワークを使わず Rust でネイティブに実装しています。完全な対応表と Bebok にないもの: [英語版 README](../../README.md#how-bebok-compares)。
+
+## スクリーンショット
+
+![チャット: 1 行の行とグループにまとめられたツール呼び出し、トークン・コスト・サブエージェントを表示するセッションパネル](../screenshots/chat-tool-groups.png)
+
+![Agents パネル: オーケストレーター実行中のサブエージェントとモデル、所要時間、トークン](../screenshots/agents-panel.png)
+
+![Explorer: git 作業ツリーの Changes ビュー、git gutter マーカー付きエディター](../screenshots/explorer-changes.png)
+
+![Git パネル: チャットの横に作業ツリー、commit、reset、ブランチ](../screenshots/git-panel.png)
+
+![エージェントが変更したファイルの diff を表示する Changes パネル](../screenshots/changes-diff.png)
+
+![設定 > Providers: 組み込みプロバイダー、CLI エージェント、マスクされた API キー](../screenshots/settings-providers.png)
+
+![設定 > General: ngrok トンネルによるセッション共有とゲストとの共同作業](../screenshots/settings-sharing.png)
+
+![チャットの Share ダイアログ: 招待の有効期限、ゲスト承認、招待とゲスト](../screenshots/share-dialog.png)
+
+![Explorer のフォルダーの右クリックメニュー](../screenshots/context-menu-explorer.png)
+
+## ダウンロード
+
+リリースページ: <https://github.com/henrykbrzoska/bebok/releases/latest>
 （チェックサムは `SHA256SUMS.txt`）。Windows x64、Linux x64（deb、AppImage、
 ポータブル）、macOS（Apple silicon、Intel）向けインストーラーと単体の
 `bebok-server`。ビルドは**署名されていません**: macOS では右クリック > 開く、
-Windows では「詳細情報」>「実行」。
+Windows では「詳細情報」>「実行」。 Android: リモートクライアント（プレビュー）の `.apk` は同じリリースに添付されています。
 
 ## クイックスタート（ソースから）
 

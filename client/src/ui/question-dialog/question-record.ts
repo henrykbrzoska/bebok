@@ -165,7 +165,7 @@ export class QuestionRecord {
 
   readonly t = this.i18n.t.bind(this.i18n);
 
-  readonly record = input.required<AnsweredQuestion>();
+  readonly record = input.required<Pick<AnsweredQuestion, 'questions' | 'answers'>>();
 
   isPicked(questionIndex: number, label: string): boolean {
     const id = this.record().questions[questionIndex]?.id;

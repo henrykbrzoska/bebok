@@ -6,7 +6,42 @@
  * `mutating` runtime-verdict fields are ignored on purpose.
  */
 
-import { SafetyCategory, ToolPart, isSafetyCategory, safetyCategory } from './engine.dtos';
+import {
+  SafetyCategory,
+  ToolPart,
+  askUserRecord,
+  isSafetyCategory,
+  safetyCategory,
+} from './engine.dtos';
+
+describe('askUserRecord', () => {
+  const ask = (state: ToolPart['state'], name = 'mcp__bebok__ask_user'): ToolPart => ({
+    type: 'tool',
+    id: 'q',
+    name,
+    state,
+  });
+  const input = { questions: [{ id: 'q1', question: 'Which?', options: [{ label: 'a' }] }] };
+
+  it('parses questions and answers of a finished call', () => {
+    const rec = askUserRecord(
+      ask({ state: 'completed', input, output: '{"ok":true,"answers":{"q1":"a"}}', title: '' }),
+    );
+    expect(rec?.questions[0].id).toBe('q1');
+    expect(rec?.answers).toEqual({ q1: 'a' });
+  });
+
+  it('treats empty answers as skipped and ignores running or foreign calls', () => {
+    expect(
+      askUserRecord(ask({ state: 'completed', input, output: '{"ok":true,"answers":{}}', title: '' }))
+        ?.answers,
+    ).toBeNull();
+    expect(askUserRecord(ask({ state: 'running', input, started_at: 0 }))).toBeNull();
+    expect(
+      askUserRecord(ask({ state: 'completed', input, output: '', title: '' }, 'read_file')),
+    ).toBeNull();
+  });
+});
 
 function part(extra: Partial<ToolPart> = {}): ToolPart {
   return {

@@ -44,7 +44,6 @@ export interface AnsweredQuestion {
   sessionID: string;
   questions: QuestionItem[];
   answers: Record<string, string | string[]> | null;
-  anchorID?: string | null;
 }
 
 /** Per-question form state: selected option labels and free-text answer, by index. */
@@ -137,7 +136,7 @@ let dialogSeq = 0;
                     data-testid="question-text"
                     [attr.aria-label]="q.question"
                     [placeholder]="t('question.otherPlaceholder')"
-                    [value]="draft().text[qi] ?? ''"
+                    [value]="draft().text[qi]"
                     [disabled]="item.busy"
                     (input)="setText(qi, $any($event.target).value)"
                     (keydown.enter)="$event.preventDefault(); submit()"

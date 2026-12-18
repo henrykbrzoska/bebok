@@ -27,6 +27,7 @@ import {
   PromptImage,
   PromptFile,
   SessionMeta,
+  isAskUserPart,
 } from '../../core/engine.dtos';
 import { EventsStore } from '../../core/events.store';
 import { OpenSessionsStore } from '../../core/open-sessions.store';
@@ -41,8 +42,7 @@ import {
 } from '../../ui/compact-confirm-dialog/compact-confirm-dialog';
 import { ModelSelect } from '../../ui/model-select/model-select';
 import { PermissionPopup } from '../../ui/permission-popup/permission-popup';
-import { QuestionDialog, type AnsweredQuestion } from '../../ui/question-dialog/question-dialog';
-import { QuestionRecord } from '../../ui/question-dialog/question-record';
+import { QuestionDialog } from '../../ui/question-dialog/question-dialog';
 import { ShareDialog } from '../../ui/share-dialog/share-dialog';
 import { ShareJoinPopup } from '../../ui/share-join-popup/share-join-popup';
 import { SshPromptPopup } from '../../ui/ssh-prompt/ssh-prompt';
@@ -218,7 +218,6 @@ function persistDrafts(drafts: Record<string, string>): void {
     CompactConfirmDialog,
     PermissionPopup,
     QuestionDialog,
-    QuestionRecord,
     SshPromptPopup,
     ShareDialog,
     ShareJoinPopup,
@@ -367,37 +366,8 @@ export class ChatView implements OnInit, OnDestroy {
   );
 
   readonly transcriptRows = computed<TranscriptRow[]>(() =>
-    groupMessageRuns(this.windowedMessages(), this.questionAnchors()),
+    groupMessageRuns(this.windowedMessages()),
   );
-
-  private readonly questionAnchors = computed(
-    () =>
-      new Set(
-        this.visibleQuestionRecords()
-          .map((r) => r.anchorID)
-          .filter((id): id is string => !!id),
-      ),
-  );
-
-  readonly questionRecordsByAnchor = computed(() => {
-    const out = new Map<string, AnsweredQuestion[]>();
-    for (const rec of this.visibleQuestionRecords()) {
-      if (!rec.anchorID) continue;
-      const list = out.get(rec.anchorID) ?? [];
-      list.push(rec);
-      out.set(rec.anchorID, list);
-    }
-    return out;
-  });
-
-  readonly trailingQuestionRecords = computed(() => {
-    const ids = new Set(this.filteredMessages().map((m) => m.id));
-    return this.visibleQuestionRecords().filter((r) => !r.anchorID || !ids.has(r.anchorID));
-  });
-
-  rowLastId(row: TranscriptRow): string {
-    return row.kind === 'run' ? row.messages[row.messages.length - 1].id : row.message.id;
-  }
 
   readonly showJump = computed<boolean>(() => {
     if (this.follow()) {
@@ -417,11 +387,6 @@ export class ChatView implements OnInit, OnDestroy {
   readonly question = viewChild(QuestionDialog);
 
   readonly questionBlocked = computed(() => this.question()?.blocking() ?? false);
-
-  readonly questionRecords = signal<AnsweredQuestion[]>([]);
-  readonly visibleQuestionRecords = computed(() =>
-    this.questionRecords().filter((record) => record.sessionID === this.sessionID()),
-  );
 
   private readonly drafts: Record<string, string> = loadDrafts();
   private readonly queuedBySession = new Map<string, QueuedPrompt[]>();
@@ -947,12 +912,6 @@ export class ChatView implements OnInit, OnDestroy {
         return;
       }
     }
-  }
-
-  onQuestionAnswered(record: AnsweredQuestion): void {
-    const msgs = this.messages();
-    const anchorID = record.anchorID ?? msgs[msgs.length - 1]?.id ?? null;
-    this.questionRecords.update((list) => [...list, { ...record, anchorID }]);
   }
 
   async sendPrompt(): Promise<void> {
@@ -1659,7 +1618,10 @@ export function windowMessages<T>(messages: readonly T[], count: number): T[] {
 
 /** F6-1c: a "tool-only" turn - the unit `groupMessageRuns` merges - is an */
 export function isToolOnlyTurn(message: Message): boolean {
-  return message.role === 'assistant' && !message.parts.some((part) => part.type === 'text');
+  return (
+    message.role === 'assistant' &&
+    !message.parts.some((part) => part.type === 'text' || isAskUserPart(part))
+  );
 }
 
 /** One rendered transcript row: an ordinary message, or a merged run. */
@@ -1678,10 +1640,7 @@ export interface ToolRunRow {
 export type TranscriptRow = SingleMessageRow | ToolRunRow;
 
 /** F6-1c: walk a (already windowed/filtered) message list and fold every run */
-export function groupMessageRuns(
-  messages: readonly Message[],
-  breakAfter: ReadonlySet<string> = new Set(),
-): TranscriptRow[] {
+export function groupMessageRuns(messages: readonly Message[]): TranscriptRow[] {
   const rows: TranscriptRow[] = [];
   let run: Message[] = [];
 
@@ -1697,7 +1656,6 @@ export function groupMessageRuns(
   for (const message of messages) {
     if (isToolOnlyTurn(message)) {
       run.push(message);
-      if (breakAfter.has(message.id)) flush();
       continue;
     }
     flush();

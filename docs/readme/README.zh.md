@@ -1,4 +1,4 @@
-# Bebok 1.17.2
+# Bebok
 
 [English](../../README.md) · [Polski](README.pl.md) · [Deutsch](README.de.md) ·
 [Español](README.es.md) · [Français](README.fr.md) ·
@@ -10,50 +10,25 @@
 > 本译文包含简介、功能和快速开始。配置、提供商列表、环境变量和开发者说明请参阅
 > [英文 README](../../README.md)。
 
-Bebok 是一个本地优先、内置 IDE 的 AI 编程代理。用 Rust 编写的无界面引擎
-（axum + tokio，HTTP + SSE + WebSocket）负责会话、工具、权限、子代理和配置；
-轻量的 Angular 客户端负责展示。客户端可以作为桌面应用运行（Tauri 2，引擎以
-sidecar 形式打包），也可以在浏览器中连接你自己启动的引擎。一切都在你的机器上
-运行；网络流量只会发往你配置的 LLM 提供商（以及启用时共享会话的隧道）。
+Bebok 是一个内置 IDE 的本地优先 AI 编程代理：一个 Rust 引擎在你的机器上运行代理、工具、权限和子代理，只与你配置的 LLM 提供商通信。
 
-一个窗口里就有：
+## 功能一览
 
-- **真正干活的代理** - `code` / `ask` / `plan` / `debug` / `orchestrator` 预设，
-  带 watchdog 的并行子代理舰队，在真实浏览器中自主验证前端，后台开发服务器，
-  SSH、MCP、技能和插件。
-- **任意模型** - 12 个内置 HTTP 提供商（OpenAI、Anthropic、xAI、DeepSeek、
-  Google、Mistral、Groq、Qwen、OpenRouter、OpenCode Zen、Ollama、GitHub Copilot），
-  以及作为提供商的代理式 CLI：Claude Code、OpenAI Codex CLI、Grok Build 和
-  GitHub Copilot CLI，全部通过 Bebok 自己的工具驱动。
-- **围绕它的 IDE** - 带编辑器的 Explorer、模糊补全、git gutter、blame、
-  Find in Files、PDF/Office 查看器和 Xdebug 调试器；完整的 Git 面板；由引擎管理的
-  终端；带 diff 和还原的变更跟踪。
-- **掌控在你手中** - 权限规则、工具安全级别、每次启动生成的令牌、路径防护，
-  CLI 代理默认只读。
-- **协同工作** - 通过链接或二维码共享会话；访客实时跟随、发送提示词、与你聊天，
-  并获得带冲突协商的文件锁。
-
-路线图：Android 应用（聊天 + 远程跟随）开发中 - 尚未发布。
-
-## 截图
-
-![聊天：工具调用折叠为单行和分组，会话面板显示令牌、费用和子代理](../screenshots/chat-tool-groups.png)
-
-![Agents 面板：编排器运行中的实时子代理，含模型、耗时和令牌用量](../screenshots/agents-panel.png)
-
-![Explorer：git 工作区的 Changes 视图，带 git gutter 标记的编辑器](../screenshots/explorer-changes.png)
-
-![Git 面板：聊天旁的工作区、commit、reset 和分支](../screenshots/git-panel.png)
-
-![Changes 面板显示代理修改的文件 diff](../screenshots/changes-diff.png)
-
-![设置 > Providers：内置提供商、CLI 代理、已遮盖的 API 密钥](../screenshots/settings-providers.png)
-
-![设置 > General：通过 ngrok 隧道共享会话以及与访客协作](../screenshots/settings-sharing.png)
-
-![聊天中的 Share 对话框：邀请有效期、访客审批、邀请和访客](../screenshots/share-dialog.png)
-
-![Explorer 中文件夹的右键菜单](../screenshots/context-menu-explorer.png)
+| 功能 | 作用 |
+|---|---|
+| 代理与预设 | 模型自行选择工具；`code` / `ask` / `plan` / `debug` / `orchestrator` 预设以及自定义代理。 |
+| 多代理 | 编排器把任务委派给子代理 fleet，带并发上限和 watchdog。 |
+| 可调的自主程度 | 从只读、allow / ask / deny 规则到完全 YOLO。 |
+| 对话框提问 | 请求不明确时，代理不会猜测，而是在弹窗中提出最多 4 个选择题（CLI 代理同样适用）；回答保留在对话记录中。 |
+| 任意模型 | 12 个内置提供商、models.dev 目录、成本统计。 |
+| CLI 代理 | Claude Code、Codex、Copilot CLI、Grok 和 WorkBuddy 作为提供商，由 Bebok 钩子管控。 |
+| 浏览器 | 通过 CDP 驱动 Chromium，把验证码交给你处理，借助扩展操控你自己的浏览器。 |
+| 代码理解 | 全文代码索引、AST 查询、依赖关系图。 |
+| 文档 | 以文本方式读取 PDF、Office、ODT、RTF 和 EPUB。 |
+| MCP 与 SSH | 使用 MCP 服务器，自身也可作为 MCP 服务器；持久 SSH 会话。 |
+| IDE | Explorer、Git 面板、终端、Xdebug、变更跟踪与撤销。 |
+| 共享 | 链接或二维码，访客实时跟随，文件锁。 |
+| 定时任务与 batch | 周期性提示词；通过 OpenRouter Batch API 运行更便宜的任务。 |
 
 ## 功能
 
@@ -120,12 +95,36 @@ sidecar 形式打包），也可以在浏览器中连接你自己启动的引擎
 - MCP 服务器模式：`bebok-server mcp --project <dir>`。
 - 统计、Debug 视图、技能、插件、浏览器扩展、自动更新、12 种语言界面。
 
-## 下载（1.17.2）
+## 与其他工具的比较
 
-发布页面：<https://github.com/henrykbrzoska/bebok/releases/tag/1.17.2>
+Bebok 汇集了 Claude Code、Cursor、Aider、LiteLLM、Playwright MCP 等工具的理念，用 Rust 原生实现，不依赖 LLM 框架。完整对照表以及 Bebok 不具备的功能：[英文 README](../../README.md#how-bebok-compares)。
+
+## 截图
+
+![聊天：工具调用折叠为单行和分组，会话面板显示令牌、费用和子代理](../screenshots/chat-tool-groups.png)
+
+![Agents 面板：编排器运行中的实时子代理，含模型、耗时和令牌用量](../screenshots/agents-panel.png)
+
+![Explorer：git 工作区的 Changes 视图，带 git gutter 标记的编辑器](../screenshots/explorer-changes.png)
+
+![Git 面板：聊天旁的工作区、commit、reset 和分支](../screenshots/git-panel.png)
+
+![Changes 面板显示代理修改的文件 diff](../screenshots/changes-diff.png)
+
+![设置 > Providers：内置提供商、CLI 代理、已遮盖的 API 密钥](../screenshots/settings-providers.png)
+
+![设置 > General：通过 ngrok 隧道共享会话以及与访客协作](../screenshots/settings-sharing.png)
+
+![聊天中的 Share 对话框：邀请有效期、访客审批、邀请和访客](../screenshots/share-dialog.png)
+
+![Explorer 中文件夹的右键菜单](../screenshots/context-menu-explorer.png)
+
+## 下载
+
+发布页面：<https://github.com/henrykbrzoska/bebok/releases/latest>
 （校验和见 `SHA256SUMS.txt`）。提供 Windows x64、Linux x64（deb、AppImage、
 便携版）和 macOS（Apple silicon、Intel）安装包，以及独立的 `bebok-server`。
-构建**未签名**：macOS 上右键 > 打开；Windows 上“更多信息” > “仍要运行”。
+构建**未签名**：macOS 上右键 > 打开；Windows 上“更多信息” > “仍要运行”。 Android：远程客户端（预览版）的 `.apk` 附在同一发布中。
 
 ## 快速开始（从源码）
 
