@@ -352,6 +352,32 @@ Bebok's own implementations; no code is taken from the tools named here.
 | Conductor / Claude Squad | CLI agents as providers under Bebok's hooks |
 | VS Code Remote-SSH, tmux, Live Share | `ssh` tool, engine-owned terminals, session sharing |
 
+### Framework concepts in Bebok's code
+
+If you think in terms of agent frameworks: this is what each concept is called
+there and where its counterpart lives in Bebok. Paths are relative to
+`engine/crates/`.
+
+| Concept | Strands Agents | LangChain / LangGraph | AgentGateway | Bebok (where) |
+|---|---|---|---|---|
+| Model abstraction | `Model` (`BedrockModel`, `AnthropicModel`, `OpenAIModel`) | `BaseChatModel` (`ChatOpenAI`, `ChatAnthropic`) | LLM gateway routes | `Provider` trait (`bebok-llm/src/provider.rs`), wire protocols in `bebok-llm/src/protocols/`, 12 providers in `bebok-llm/src/providers/` |
+| Agent loop | `Agent`, model-driven event loop | `create_agent` / `create_react_agent`, `AgentExecutor` | - | `bebok-core/src/agent/turn.rs` (streaming loop), `agent/exec.rs` (tool execution, output caps) |
+| Tools | `@tool`, `ToolRegistry` | `@tool`, `BaseTool`, `ToolNode` | - | `Tool` trait (`bebok-tools/src/tool.rs`), `registry.rs`, `lib.rs::builtin_tools()` |
+| MCP client | `MCPClient` | `langchain-mcp-adapters` (`MultiServerMCPClient`) | MCP federation / multiplexing | `bebok-mcp/src/manager.rs`; tools exposed as `mcp__<server>__<tool>` |
+| Agent as a server | A2A server | LangGraph Platform / Agent Server | A2A, MCP exposure | `bebok-server mcp` (`bebok-server/src/mcp_server.rs`); HTTP + SSE API (`bebok-server/src/routes/mod.rs`); no A2A |
+| Context window management | `SlidingWindowConversationManager`, `SummarizingConversationManager` | `trim_messages`, `SummarizationMiddleware` | - | `context_budget` pruning (`agent/request.rs`, `context.rs`), compaction (`store/lifecycle.rs`) |
+| Persistence / threads | `SessionManager` (`FileSessionManager`, `S3SessionManager`) | checkpointer (`SqliteSaver`, `thread_id`) | - | SQLite `bebok.db` (`bebok-core/src/db.rs`, `session/persist.rs`, `store/`); fork, truncate, export |
+| Undo / time travel | - | checkpoint replay | - | file snapshots + revert (`change_tracking.rs`), session fork / truncate |
+| Hooks / callbacks | `HookProvider` (`BeforeToolCallEvent`, ...) | `BaseCallbackHandler`, middleware | - | `BebokPlugin` + `Hook` (`plugin/mod.rs`), `EventBus` (`event.rs`), CLI hooks (`bebok-server/src/routes/cli_hook.rs`) |
+| Human in the loop | `handoff_to_user`, interrupts | `interrupt()` + `Command(resume=...)`, `HumanInTheLoopMiddleware` | - | `ask_user` (`agent/question_tool.rs`), permission popup (`agent/gate.rs`) |
+| Multi-agent | agents-as-tools, `Swarm`, `Graph` | `create_supervisor`, `Send`, subgraphs | - | `fleet` (`agent/fleet_tool.rs`), `SlotGate` (`agent/delegation.rs`), `task_*` (`agent/supervision_tools.rs`), watchdog (`agent/watchdog.rs`) |
+| Tool authorization | cancel a tool in a hook | middleware | RBAC / CEL policies | permission rules (`permission/engine.rs`, `rule.rs`), safety classes (`tool_safety.rs`), path guard (`bebok-tools/src/pathguard.rs`) |
+| System prompt / instructions | `system_prompt` | `ChatPromptTemplate`, `SystemMessage` | - | presets (`agent/preset.rs`), `AGENTS.md` + skills (`bebok-skills/src/lib.rs`) |
+| Retries | retry on `ModelThrottledException` | `.with_retry()` | retries, timeouts | 3 attempts with backoff + `retry-after` (`bebok-llm/src/provider.rs`) |
+| Streaming | `stream_async`, `callback_handler` | `astream_events`, `stream_mode` | - | provider streams -> SSE `GET /event` (`event.rs`) |
+| Cost / usage | `EventLoopMetrics` (tokens) | `usage_metadata`, LangSmith costs | token metrics | `bebok-llm/src/cost.rs`, `model_catalog.rs`, `stats.rs` |
+| Tracing | OpenTelemetry | LangSmith | OpenTelemetry | in-memory redacted trace (`llm_trace.rs`, `debug.rs`); no OTel |
+
 **Not in Bebok (by design or not yet):** embeddings, vector stores and
 chunking (no RAG layer); structured output (`response_format` - structured
 data comes only through tool calls); LCEL / general state graphs; an LLM
