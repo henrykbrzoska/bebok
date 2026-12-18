@@ -1,4 +1,4 @@
-# Bebok 1.17.2
+# Bebok
 
 [English](../../README.md) · [Polski](README.pl.md) · [Deutsch](README.de.md) ·
 [Español](README.es.md) · [Français](README.fr.md) ·
@@ -11,52 +11,25 @@
 > प्रोवाइडर सूची, एनवायरनमेंट वेरिएबल और डेवलपर नोट्स
 > [अंग्रेज़ी README](../../README.md) में हैं।
 
-Bebok एक लोकल-फ़र्स्ट AI कोडिंग एजेंट है जिसमें बिल्ट-इन IDE है। Rust में लिखा
-एक headless इंजन (axum + tokio, HTTP + SSE + WebSocket) सेशन, टूल, अनुमतियाँ,
-सब-एजेंट और कॉन्फ़िगरेशन संभालता है; एक हल्का Angular क्लाइंट उसे दिखाता है।
-क्लाइंट डेस्कटॉप ऐप (Tauri 2, इंजन sidecar के रूप में शामिल) या ब्राउज़र में
-आपके द्वारा शुरू किए गए इंजन के साथ चलता है। सब कुछ आपकी मशीन पर चलता है;
-नेटवर्क ट्रैफ़िक केवल आपके कॉन्फ़िगर किए गए LLM प्रोवाइडर तक जाता है (और, चालू
-करने पर, साझा सेशन की टनल तक)।
+Bebok बिल्ट-इन IDE वाला एक लोकल-फ़र्स्ट AI कोडिंग एजेंट है: एक Rust इंजन आपकी मशीन पर एजेंट, उसके टूल, अनुमतियाँ और सब-एजेंट चलाता है और केवल आपके कॉन्फ़िगर किए LLM प्रोवाइडर से बात करता है।
 
-एक ही विंडो में:
+## सुविधाएँ एक नज़र में
 
-- **काम करने वाला एजेंट** - `code` / `ask` / `plan` / `debug` / `orchestrator`
-  प्रीसेट, watchdog के साथ समानांतर सब-एजेंट का बेड़ा, असली ब्राउज़र में
-  स्वचालित फ़्रंटएंड सत्यापन, बैकग्राउंड डेव सर्वर, SSH, MCP, स्किल और प्लगइन।
-- **कोई भी मॉडल** - 12 बिल्ट-इन HTTP प्रोवाइडर (OpenAI, Anthropic, xAI,
-  DeepSeek, Google, Mistral, Groq, Qwen, OpenRouter, OpenCode Zen, Ollama,
-  GitHub Copilot) और प्रोवाइडर के रूप में एजेंटिक CLI: Claude Code, OpenAI Codex
-  CLI, Grok Build और GitHub Copilot CLI, सभी Bebok के अपने टूल से चलते हैं।
-- **चारों ओर एक IDE** - एडिटर वाला Explorer, फ़ज़ी ऑटोकम्प्लीट, git gutter, blame,
-  Find in Files, PDF/Office व्यूअर और Xdebug डीबगर; पूरा Git पैनल; इंजन के अपने
-  टर्मिनल; diff और revert के साथ बदलावों की ट्रैकिंग।
-- **नियंत्रण आपके हाथ में** - अनुमति नियम, टूल सुरक्षा स्तर, हर लॉन्च पर नया
-  टोकन, पाथ गार्ड, CLI एजेंट डिफ़ॉल्ट रूप से केवल पढ़ते हैं।
-- **साथ मिलकर काम** - लिंक या QR कोड से सेशन साझा करें; मेहमान लाइव देखते हैं,
-  प्रॉम्प्ट भेजते हैं, आपसे चैट करते हैं और टकराव पर बातचीत के साथ फ़ाइल लॉक पाते हैं।
-
-रोडमैप: Android ऐप (चैट + रिमोट फ़ॉलो) पर काम चल रहा है - अभी कुछ जारी नहीं हुआ है।
-
-## स्क्रीनशॉट
-
-![चैट: टूल कॉल एक-पंक्ति वाली पंक्तियों और समूहों में, टोकन, लागत और सब-एजेंट वाला सेशन पैनल](../screenshots/chat-tool-groups.png)
-
-![Agents पैनल: ऑर्केस्ट्रेटर के लाइव सब-एजेंट, मॉडल, अवधि और टोकन के साथ](../screenshots/agents-panel.png)
-
-![Explorer: git वर्किंग ट्री का Changes व्यू, git gutter मार्कर वाला एडिटर](../screenshots/explorer-changes.png)
-
-![Git पैनल: चैट के पास वर्किंग ट्री, commit, reset और branches](../screenshots/git-panel.png)
-
-![एजेंट द्वारा बदली गई फ़ाइल के diff के साथ Changes पैनल](../screenshots/changes-diff.png)
-
-![सेटिंग्स > Providers: बिल्ट-इन प्रोवाइडर, CLI एजेंट, छिपी हुई API कुंजी](../screenshots/settings-providers.png)
-
-![सेटिंग्स > General: ngrok टनल से सेशन साझा करना और मेहमानों के साथ सहयोग](../screenshots/settings-sharing.png)
-
-![चैट में Share डायलॉग: आमंत्रण की अवधि, मेहमान स्वीकृति, आमंत्रण और मेहमान](../screenshots/share-dialog.png)
-
-![Explorer में फ़ोल्डर का कॉन्टेक्स्ट मेनू](../screenshots/context-menu-explorer.png)
+| सुविधा | क्या करती है |
+|---|---|
+| एजेंट और प्रीसेट | मॉडल ख़ुद टूल चुनता है; `code` / `ask` / `plan` / `debug` / `orchestrator` प्रीसेट और आपके अपने एजेंट। |
+| मल्टी-एजेंट | ऑर्केस्ट्रेटर समवर्ती सीमा और watchdog के साथ सब-एजेंटों के fleet को काम सौंपता है। |
+| समायोज्य स्वायत्तता | केवल-पढ़ने से लेकर allow / ask / deny नियमों तक, और पूरा YOLO। |
+| डायलॉग में सवाल | अनुरोध अस्पष्ट हो तो एजेंट अनुमान लगाने के बजाय पॉपअप में 4 तक बहुविकल्पीय सवाल पूछता है (CLI एजेंट भी); जवाब ट्रांसक्रिप्ट में रहते हैं। |
+| कोई भी मॉडल | 12 बिल्ट-इन प्रोवाइडर, models.dev कैटलॉग, लागत ट्रैकिंग। |
+| CLI एजेंट | Claude Code, Codex, Copilot CLI, Grok और WorkBuddy प्रोवाइडर के रूप में, Bebok हुक्स के नियंत्रण में। |
+| ब्राउज़र | CDP से Chromium, captcha आपको सौंपना, एक्सटेंशन से आपका अपना ब्राउज़र चलाना। |
+| कोड की जानकारी | फ़ुल-टेक्स्ट कोड इंडेक्स, AST क्वेरी, डिपेंडेंसी ग्राफ़। |
+| दस्तावेज़ | PDF, Office, ODT, RTF और EPUB टेक्स्ट के रूप में पढ़े जाते हैं। |
+| MCP और SSH | MCP सर्वर इस्तेमाल करता है और ख़ुद MCP सर्वर भी है; स्थायी SSH शेल। |
+| IDE | Explorer, Git पैनल, टर्मिनल, Xdebug, बदलाव ट्रैकिंग और रिवर्ट। |
+| शेयरिंग | लिंक या QR, मेहमान लाइव फ़ॉलो करते हैं, फ़ाइल लॉक। |
+| शेड्यूल और batch | दोहराए जाने वाले प्रॉम्प्ट; OpenRouter Batch API से सस्ते जॉब। |
 
 ## सुविधाएँ
 
@@ -129,13 +102,37 @@ Bebok एक लोकल-फ़र्स्ट AI कोडिंग एजे�
 - आँकड़े, Debug व्यू, स्किल, प्लगइन, ब्राउज़र एक्सटेंशन, स्वचालित अपडेट,
   12 भाषाओं में इंटरफ़ेस।
 
-## डाउनलोड (1.17.2)
+## अन्य टूल से तुलना
 
-रिलीज़ पेज: <https://github.com/henrykbrzoska/bebok/releases/tag/1.17.2>
+Bebok Claude Code, Cursor, Aider, LiteLLM, Playwright MCP और अन्य टूल के विचारों को जोड़ता है, बिना LLM फ़्रेमवर्क के Rust में नेटिव रूप से लागू। पूरी तुलना तालिका और Bebok में क्या नहीं है: [अंग्रेज़ी README](../../README.md#how-bebok-compares)।
+
+## स्क्रीनशॉट
+
+![चैट: टूल कॉल एक-पंक्ति वाली पंक्तियों और समूहों में, टोकन, लागत और सब-एजेंट वाला सेशन पैनल](../screenshots/chat-tool-groups.png)
+
+![Agents पैनल: ऑर्केस्ट्रेटर के लाइव सब-एजेंट, मॉडल, अवधि और टोकन के साथ](../screenshots/agents-panel.png)
+
+![Explorer: git वर्किंग ट्री का Changes व्यू, git gutter मार्कर वाला एडिटर](../screenshots/explorer-changes.png)
+
+![Git पैनल: चैट के पास वर्किंग ट्री, commit, reset और branches](../screenshots/git-panel.png)
+
+![एजेंट द्वारा बदली गई फ़ाइल के diff के साथ Changes पैनल](../screenshots/changes-diff.png)
+
+![सेटिंग्स > Providers: बिल्ट-इन प्रोवाइडर, CLI एजेंट, छिपी हुई API कुंजी](../screenshots/settings-providers.png)
+
+![सेटिंग्स > General: ngrok टनल से सेशन साझा करना और मेहमानों के साथ सहयोग](../screenshots/settings-sharing.png)
+
+![चैट में Share डायलॉग: आमंत्रण की अवधि, मेहमान स्वीकृति, आमंत्रण और मेहमान](../screenshots/share-dialog.png)
+
+![Explorer में फ़ोल्डर का कॉन्टेक्स्ट मेनू](../screenshots/context-menu-explorer.png)
+
+## डाउनलोड
+
+रिलीज़ पेज: <https://github.com/henrykbrzoska/bebok/releases/latest>
 (चेकसम `SHA256SUMS.txt` में)। Windows x64, Linux x64 (deb, AppImage, पोर्टेबल)
 और macOS (Apple silicon, Intel) के इंस्टॉलर, साथ ही अलग `bebok-server`। बिल्ड
 **साइन नहीं किए गए** हैं: macOS पर राइट-क्लिक > Open; Windows पर
-“More info” > “Run anyway”।
+“More info” > “Run anyway”। Android: रिमोट क्लाइंट (preview) की `.apk` उसी रिलीज़ में संलग्न है।
 
 ## त्वरित शुरुआत (सोर्स से)
 

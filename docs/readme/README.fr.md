@@ -1,4 +1,4 @@
-# Bebok 1.17.2
+# Bebok
 
 [English](../../README.md) · [Polski](README.pl.md) · [Deutsch](README.de.md) ·
 [Español](README.es.md) · **Français** ·
@@ -12,59 +12,25 @@
 > d'environnement et les notes de développement sont dans le
 > [README anglais](../../README.md).
 
-Bebok est un agent de programmation IA local avec un IDE intégré. Un moteur
-headless en Rust (axum + tokio, HTTP + SSE + WebSocket) gère les sessions, les
-outils, les permissions, les sous-agents et la configuration ; un client
-Angular léger l'affiche. Le client fonctionne comme application de bureau
-(Tauri 2, moteur embarqué en sidecar) ou dans le navigateur avec un moteur que
-vous lancez vous-même. Tout tourne sur votre machine ; le seul trafic réseau va
-vers les fournisseurs LLM que vous configurez (et, si vous l'activez, vers le
-tunnel d'une session partagée).
+Bebok est un agent de programmation IA local avec IDE intégré : un moteur Rust exécute l'agent, ses outils, ses permissions et ses sous-agents sur votre machine et ne communique qu'avec les fournisseurs LLM que vous configurez.
 
-Dans une seule fenêtre :
+## Fonctionnalités en bref
 
-- **Un agent qui fait le travail** - presets `code` / `ask` / `plan` / `debug` /
-  `orchestrator`, une flotte de sous-agents parallèles avec watchdog,
-  vérification autonome du frontend dans un vrai navigateur, serveurs de
-  développement en arrière-plan, SSH, MCP, skills et plugins.
-- **N'importe quel modèle** - 12 fournisseurs HTTP intégrés (OpenAI, Anthropic,
-  xAI, DeepSeek, Google, Mistral, Groq, Qwen, OpenRouter, OpenCode Zen,
-  Ollama, GitHub Copilot) et des CLI agentiques comme fournisseurs : Claude
-  Code, OpenAI Codex CLI, Grok Build et GitHub Copilot CLI, tous pilotés via
-  les outils de Bebok.
-- **Un IDE autour** - Explorer avec éditeur, autocomplétion floue, git gutter,
-  blame, Find in Files, visionneuse PDF/Office et débogueur Xdebug ; un panneau
-  Git complet ; des terminaux gérés par le moteur ; suivi des modifications avec
-  diff et annulation.
-- **Vous gardez le contrôle** - règles de permissions, niveaux de sécurité des
-  outils, un jeton par lancement, protection des chemins, agents CLI en lecture
-  seule par défaut.
-- **Travailler ensemble** - partagez une session par lien ou QR code ; les
-  invités suivent en direct, envoient des prompts, discutent avec vous et
-  obtiennent des verrous de fichiers avec négociation des conflits.
-
-Feuille de route : application Android (chat + suivi à distance) en cours -
-rien n'est encore publié.
-
-## Captures d'écran
-
-![Chat : appels d'outils réduits en lignes et groupes, panneau de session avec tokens, coût et sous-agents](../screenshots/chat-tool-groups.png)
-
-![Panneau Agents : sous-agents en direct d'un orchestrateur avec modèle, durée et tokens](../screenshots/agents-panel.png)
-
-![Explorer : vue Changes de l'arbre de travail git, éditeur avec marqueurs du git gutter](../screenshots/explorer-changes.png)
-
-![Panneau Git : arbre de travail, commit, reset et branches à côté du chat](../screenshots/git-panel.png)
-
-![Panneau Changes avec le diff d'un fichier modifié par l'agent](../screenshots/changes-diff.png)
-
-![Paramètres > Providers : fournisseurs intégrés, agents CLI, clé API masquée](../screenshots/settings-providers.png)
-
-![Paramètres > General : partage de session via un tunnel ngrok et collaboration avec les invités](../screenshots/settings-sharing.png)
-
-![Fenêtre Share dans le chat : durée de l'invitation, approbation des invités, invitations et invités](../screenshots/share-dialog.png)
-
-![Menu contextuel d'un dossier dans l'Explorer](../screenshots/context-menu-explorer.png)
+| Fonctionnalité | Ce qu'elle fait |
+|---|---|
+| Agent et presets | Le modèle choisit ses outils ; presets `code` / `ask` / `plan` / `debug` / `orchestrator` et vos propres agents. |
+| Multi-agent | Un orchestrateur délègue à une flotte de sous-agents avec limite de concurrence et watchdog. |
+| Autonomie réglable | De la lecture seule aux règles allow / ask / deny, jusqu'au mode YOLO complet. |
+| Questions dans une boîte de dialogue | Si une demande est ambiguë, l'agent pose jusqu'à 4 questions à choix multiples dans une fenêtre au lieu de deviner (agents CLI compris) ; les réponses restent dans la transcription. |
+| N'importe quel modèle | 12 fournisseurs intégrés, catalogue models.dev, suivi des coûts. |
+| Agents CLI | Claude Code, Codex, Copilot CLI, Grok et WorkBuddy comme fournisseurs, contrôlés par les hooks de Bebok. |
+| Navigateur | Chromium via CDP, captcha confié à vous, pilotage de votre propre navigateur par l'extension. |
+| Connaissance du code | Index de code plein texte, requêtes AST, graphe de dépendances. |
+| Documents | PDF, Office, ODT, RTF et EPUB lus comme texte. |
+| MCP et SSH | Utilise des serveurs MCP et en est un ; shells SSH persistants. |
+| IDE | Explorer, panneau Git, terminaux, Xdebug, suivi des modifications avec annulation. |
+| Partage | Lien ou QR code, les invités suivent en direct, verrous de fichiers. |
+| Planification et batch | Prompts récurrents ; tâches moins chères via l'OpenRouter Batch API. |
 
 ## Fonctionnalités
 
@@ -139,13 +105,37 @@ rien n'est encore publié.
 - Statistiques, vue Debug, skills, plugins, extension de navigateur, mises à
   jour automatiques, interface en 12 langues.
 
-## Téléchargements (1.17.2)
+## Comparaison avec d'autres outils
 
-Page de version : <https://github.com/henrykbrzoska/bebok/releases/tag/1.17.2>
+Bebok réunit des idées de Claude Code, Cursor, Aider, LiteLLM, Playwright MCP et d'autres outils, implémentées nativement en Rust sans framework LLM. Tableau complet des équivalences et ce que Bebok n'a pas : [README anglais](../../README.md#how-bebok-compares).
+
+## Captures d'écran
+
+![Chat : appels d'outils réduits en lignes et groupes, panneau de session avec tokens, coût et sous-agents](../screenshots/chat-tool-groups.png)
+
+![Panneau Agents : sous-agents en direct d'un orchestrateur avec modèle, durée et tokens](../screenshots/agents-panel.png)
+
+![Explorer : vue Changes de l'arbre de travail git, éditeur avec marqueurs du git gutter](../screenshots/explorer-changes.png)
+
+![Panneau Git : arbre de travail, commit, reset et branches à côté du chat](../screenshots/git-panel.png)
+
+![Panneau Changes avec le diff d'un fichier modifié par l'agent](../screenshots/changes-diff.png)
+
+![Paramètres > Providers : fournisseurs intégrés, agents CLI, clé API masquée](../screenshots/settings-providers.png)
+
+![Paramètres > General : partage de session via un tunnel ngrok et collaboration avec les invités](../screenshots/settings-sharing.png)
+
+![Fenêtre Share dans le chat : durée de l'invitation, approbation des invités, invitations et invités](../screenshots/share-dialog.png)
+
+![Menu contextuel d'un dossier dans l'Explorer](../screenshots/context-menu-explorer.png)
+
+## Téléchargements
+
+Page de version : <https://github.com/henrykbrzoska/bebok/releases/latest>
 (sommes de contrôle dans `SHA256SUMS.txt`). Installeurs pour Windows x64, Linux
 x64 (deb, AppImage, portable) et macOS (Apple silicon, Intel), plus un
 `bebok-server` autonome. Les builds **ne sont pas signés** : sur macOS clic
-droit > Ouvrir ; sur Windows « Informations complémentaires » > « Exécuter quand même ».
+droit > Ouvrir ; sur Windows « Informations complémentaires » > « Exécuter quand même ». Android : l'`.apk` du client distant (préversion) est joint à la même version.
 
 ## Démarrage rapide (depuis les sources)
 

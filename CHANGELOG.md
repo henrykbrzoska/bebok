@@ -16,6 +16,11 @@
   (also with CLI agents), instead of jumping to the end of the
   conversation, and it survives reloading the session.
 
+### Other
+
+- The README (and its 11 translations) now leads with a feature overview,
+  followed by the details and a comparison with other tools.
+
 ## 1.19.2 — 2026-12-17
 
 ### Features
