@@ -26,6 +26,11 @@
   launch screen), regenerated from the desktop icon with
   `npm run icons:android`.
 
+- New `wait_for` tool: the agent waits for a background process to print a
+  matching line, to exit, or for a time limit, then gets control back with the
+  reason and the latest output. Optionally stops the process when the limit is
+  reached.
+
 ### Other
 
 - `npm run apk:install` builds the Android debug APK and installs it straight

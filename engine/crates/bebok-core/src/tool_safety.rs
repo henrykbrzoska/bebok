@@ -105,6 +105,7 @@ pub const BUILTIN_DEFAULTS: &[(&str, SafetyCategory)] = &[
     ("task_cancel", SafetyCategory::Caution),
     ("task_report", SafetyCategory::Safe),
     ("bash_kill", SafetyCategory::Caution),
+    ("wait_for", SafetyCategory::Caution),
     ("code_index_status", SafetyCategory::Safe),
     ("code_index_search", SafetyCategory::Safe),
     ("code_graph_depends", SafetyCategory::Safe),

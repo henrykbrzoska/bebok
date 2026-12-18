@@ -305,6 +305,7 @@ impl Agent {
             description: Some("Read-only Q&A about the codebase".to_string()),
             tools: vec![
                 "read_file".to_string(),
+                "wait_for".to_string(),
                 "head".to_string(),
                 "tail".to_string(),
                 "wc".to_string(),
@@ -435,6 +436,7 @@ impl Agent {
             description: Some("Produce an implementation plan".to_string()),
             tools: vec![
                 "read_file".to_string(),
+                "wait_for".to_string(),
                 "head".to_string(),
                 "tail".to_string(),
                 "wc".to_string(),
