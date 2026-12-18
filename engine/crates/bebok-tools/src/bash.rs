@@ -265,7 +265,7 @@ async fn spawn_background(ctx: &ToolCtx, command: &str, ready: ReadySpec) -> Too
     let title = format!("bash (background) {command}");
     if !ready.is_set() {
         let text = format!(
-            "started in background: id={} pid={} log={log}\nUse `bash_kill` with the id to stop it; read the log with read_file/tail (or pass ready_port/ready_text to wait for readiness).",
+            "started in background: id={} pid={} log={log}\nUse `bash_kill` with the id to stop it; `wait_for` (id + pattern/seconds) waits for output or exit; read the log with read_file/tail (or pass ready_port/ready_text to wait for readiness).",
             info.id, info.pid
         );
         return ToolOutput::new(text, title).with_structured(structured);
