@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.19.3 — 2026-12-18
 
 ### Fixes
 
