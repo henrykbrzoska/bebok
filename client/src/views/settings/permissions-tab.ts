@@ -23,11 +23,15 @@ import { FormsModule } from '@angular/forms';
 import { EngineClient } from '../../core/engine-client.service';
 import {
   BROWSER_DISPLAYS,
+  BROWSER_ENGINES,
+  BrowserConfig,
   BrowserDisplay,
+  BrowserEngine,
   SAFETY_CATEGORIES,
   SafetyCategory,
   ToolSafetyEntry,
   isBrowserDisplay,
+  isBrowserEngine,
   isSafetyCategory,
 } from '../../core/engine.dtos';
 import { ToolSafetyStore } from '../../core/tool-safety.store';
@@ -53,6 +57,9 @@ export function groupBySafety(entries: readonly ToolSafetyEntry[]): SafetyGroup[
 
 /** Default for `browser.display` when the config does not say (engine default). */
 export const DEFAULT_BROWSER_DISPLAY: BrowserDisplay = 'headed';
+
+/** Default for `browser.engine` when the config does not say (engine default). */
+export const DEFAULT_BROWSER_ENGINE: BrowserEngine = 'system';
 
 /** Where the headed browser window should appear: directly right of the app */
 export function windowPositionRightOf(
@@ -160,10 +167,16 @@ export class PermissionsTab implements OnInit {
   }
 
   readonly browserDisplays = BROWSER_DISPLAYS;
+  readonly browserEngines = BROWSER_ENGINES;
 
   readonly browserDisplay = computed<BrowserDisplay>(() => {
     const raw = this.store.config()?.config.browser?.display;
     return isBrowserDisplay(raw) ? raw : DEFAULT_BROWSER_DISPLAY;
+  });
+
+  readonly browserEngine = computed<BrowserEngine>(() => {
+    const raw = this.store.config()?.config.browser?.engine;
+    return isBrowserEngine(raw) ? raw : DEFAULT_BROWSER_ENGINE;
   });
 
   browserDisplayLabel(mode: BrowserDisplay): string {
@@ -177,6 +190,21 @@ export class PermissionsTab implements OnInit {
     }
   }
 
+  browserEngineLabel(engine: BrowserEngine): string {
+    return engine === 'cloak'
+      ? this.t('settings.browserEngineCloak')
+      : this.t('settings.browserEngineSystem');
+  }
+
+  /** Shallow copy of the stored `browser` section (empty when absent or malformed). */
+  private existingBrowser(): Record<string, unknown> {
+    const browser = this.store.config()?.config.browser;
+    if (browser && typeof browser === 'object' && !Array.isArray(browser)) {
+      return { ...(browser as BrowserConfig & Record<string, unknown>) };
+    }
+    return {};
+  }
+
   async setBrowserDisplay(raw: string): Promise<void> {
     const mode = isBrowserDisplay(raw) ? raw : DEFAULT_BROWSER_DISPLAY;
     const dir = this.store.directory();
@@ -187,14 +215,37 @@ export class PermissionsTab implements OnInit {
     this.store.error.set(null);
     this.store.saved.set(null);
     try {
-      const browser: Record<string, unknown> = { display: mode };
+      const browser: Record<string, unknown> = { ...this.existingBrowser(), display: mode };
       const position = mode === 'headed' ? await this.appWindowPosition() : null;
       if (position) {
         browser['windowPosition'] = position;
+      } else {
+        delete browser['windowPosition'];
       }
       const cfg = await this.engine.putConfig(dir, { browser }, { scope: 'global' });
       this.store.applyConfig(cfg);
       this.store.saved.set(this.t('settings.browserDisplaySaved'));
+    } catch (err) {
+      this.store.error.set(this.store.describe(err));
+    } finally {
+      this.store.saving.set(false);
+    }
+  }
+
+  async setBrowserEngine(raw: string): Promise<void> {
+    const engine = isBrowserEngine(raw) ? raw : DEFAULT_BROWSER_ENGINE;
+    const dir = this.store.directory();
+    if (!dir || this.store.saving()) {
+      return;
+    }
+    this.store.saving.set(true);
+    this.store.error.set(null);
+    this.store.saved.set(null);
+    try {
+      const browser: Record<string, unknown> = { ...this.existingBrowser(), engine };
+      const cfg = await this.engine.putConfig(dir, { browser }, { scope: 'global' });
+      this.store.applyConfig(cfg);
+      this.store.saved.set(this.t('settings.browserEngineSaved'));
     } catch (err) {
       this.store.error.set(this.store.describe(err));
     } finally {

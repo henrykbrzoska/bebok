@@ -1746,5 +1746,10 @@ export const en = {
   'about.apkHint': 'Scan to open the Bebok releases page and download the .apk.',
   'chat.sessionOptions': 'Session options',
   'chat.close': 'Close',
+  'settings.browserEngineLabel': 'Browser engine',
+  'settings.browserEngineHint': 'System Chrome/Chromium is the default. CloakBrowser is optional and must be installed separately; set its license key with the BEBOK_CLOAK_LICENSE_KEY environment variable.',
+  'settings.browserEngineSystem': 'System Chrome/Chromium',
+  'settings.browserEngineCloak': 'CloakBrowser (experimental)',
+  'settings.browserEngineSaved': 'Browser engine saved',
 };
 export type MessageKey = keyof typeof en;

@@ -7,13 +7,120 @@
 [日本語](docs/readme/README.ja.md) · [한국어](docs/readme/README.ko.md) ·
 [中文](docs/readme/README.zh.md)
 
-Bebok is a local-first AI coding agent with a built-in IDE. A headless Rust
-engine (axum + tokio, HTTP + SSE + WebSocket) owns sessions, tools,
-permissions, sub-agents and configuration; a thin Angular client renders it.
-The client runs as a desktop app (Tauri 2, engine bundled as a sidecar) or in
-the browser against an engine you start yourself. Everything runs on your
-machine; the only network traffic is to the LLM providers you configure (and,
-when you turn it on, the tunnel for a shared session).
+Bebok is a local-first AI coding agent that puts in one engine what usually
+takes several tools: Claude Code-style permissions, hooks, skills and
+sub-agents; Cursor-style checkpoints and a code index; an Aider-style repo
+map; LiteLLM-style routing across many providers; Playwright MCP-style browser
+control; and a lightweight IDE around it. It can also serve its own tools as
+an MCP server and supervise other CLI agents (Claude Code, Codex, Copilot,
+Grok, WorkBuddy). Everything runs on your machine; the only network traffic is
+to the LLM providers you configure (and, when you turn it on, the tunnel for a
+shared session).
+
+## Bebok vs. tools you know
+
+These are Bebok's own implementations of the same ideas; no code is taken
+from the tools named here.
+
+### Coding agents (Claude Code, Cursor, Aider, OpenCode)
+
+| Idea | In Bebok |
+|---|---|
+| `CLAUDE.md` / `AGENTS.md` and skills | `bebok-skills` discovers `AGENTS.md` and skills, toggles them, assembles the prompt |
+| allow / ask / deny permission rules, YOLO mode | `permission/`: globset rules over `tool(arg)`, order YOLO → agent → project → global; plus `safe` / `caution` / `dangerous` tool safety levels |
+| pre / post / stop hooks | `bebok-server cli-hook pre\|post\|stop` - the permission path for CLI agents; `pre` is fail-closed |
+| Sub-agents, plan / ask modes | `code` / `ask` / `plan` / `debug` / `orchestrator` presets, hot-reloaded file agents, `fleet` + `task_*` |
+| `AskUserQuestion` | `ask_user` (up to 4 questions, 2-4 options each) |
+| `/compact`, fork and rewind | compact, fork, truncate and export of sessions |
+| Background commands with logs | `bash` with `background: true`: logs in `.bebok/run/<id>.log`, process-tree kill, readiness via `ready_port` / `ready_text` |
+| Checkpoints and revert (Cursor, Windsurf) | change tracking: snapshot on first write, per-session diff and revert |
+| Repo map (Aider) | `code_map` (directory descriptions) and `code_graph` (import graph: depends / dependents / impact) |
+| Codebase indexing (Cursor) | `bebok-index` on tantivy (full-text, no embeddings) |
+| Git worktrees for parallel work | worktrees in `.bebok/worktrees/<branch>` |
+| Server API with SSE (OpenCode) | one `GET /event` stream; the `opencode` provider speaks OpenAI Responses |
+| MCP server mode (Serena, Desktop Commander) | `bebok-server mcp [--read-only] [--exclude]` exposes Bebok's tools to other MCP clients |
+
+### Code search (Sourcegraph, ctags, ripgrep)
+
+- `code_ast` - embedded tree-sitter structural queries (Rust, TS, JS, PHP,
+  Python), between ctags and ast-grep.
+- Native coreutils as tools (`grep`, `find`, `tree`, `head` / `tail`, `wc`,
+  `sort`, `uniq`, `diff`, `du`, `sha256sum`, `which`, ...) that behave the same
+  on Windows, where `bash` is `cmd /C`.
+
+### Model routing (LiteLLM, OpenRouter)
+
+- 12 built-in providers merged by name with your config, a vendored models.dev
+  catalog, cost tracking, shared error classification and retry with backoff
+  and `retry-after`.
+- GitHub Copilot login through the device flow, as in VS Code.
+- Agentic CLIs as "models" (Claude Code, Codex, Copilot, Grok, WorkBuddy):
+  Bebok supervises other agents through its own permission hooks.
+- OpenRouter Batch API for cheaper asynchronous jobs.
+
+### Multi-agent (CrewAI, AutoGen)
+
+- An orchestrator with a `fleet` roster, a concurrency limit per session and a
+  watchdog that restarts looping sub-agents and hands the work back after
+  `max_restarts`.
+
+### Browser automation (Playwright MCP, browser-use, Claude in Chrome)
+
+- One Chromium per session driven over CDP, with a live view of the page.
+- `browser_solve_captcha` switches to a visible window and hands control to
+  you until the challenge clears.
+- Remote browser through the Bebok Companion extension (Chrome MV3 + Firefox):
+  the agent drives your real browser with your logged-in accounts.
+
+### IDE pieces (VS Code, tmux, Remote-SSH, Live Share)
+
+- Engine-owned terminals over WebSocket that replay scrollback on reconnect,
+  single-use tickets, env scrubbed of secrets.
+- Explorer, Find in Files ranked by the index, command palette, diff views.
+- SSH with a persistent `ssh -T` connection and password prompts in the GUI.
+- Session sharing with guest policies and per-project file locks (off by
+  default).
+
+### Infrastructure
+
+- Cron-style scheduler (`/schedules`, 30 s tick).
+- pm2-style background processes with logs and tree kill.
+- A plugin system like VS Code extensions: binaries speaking JSON lines over
+  stdio, installed from a registry with sha256 checks and zip-slip guards;
+  `bebok-jev` can auto-decide permission prompts.
+- Desktop auto-update that stops the engine before the installer runs.
+- Full-text search over chat history (SQLite FTS).
+
+## Bebok vs. LangChain
+
+Bebok uses no LLM framework (no LangChain, rig, async-openai or genai); the
+equivalent layers are written by hand in Rust.
+
+| LangChain | In Bebok |
+|---|---|
+| ChatModel | `Provider` trait in `bebok-llm` (one `stream()` → typed `StreamEvent`s), protocol adapters for OpenAI Chat / Responses and Anthropic Messages |
+| Streaming callbacks | `StreamEvent` → `EventBus` → SSE `GET /event` |
+| AgentExecutor (ReAct loop) | `bebok-core/src/agent/`: streaming, tool execution with output caps, context pruning to `context_budget` |
+| Tools | `bebok-tools` plus MCP servers bridged by `bebok-mcp` |
+| Prompt templates | agent presets, file agents and injected prompt sections |
+| Memory | full history in SQLite (`bebok.db`), fork / compact / truncate |
+| LangGraph (multi-agent) | orchestrator, `fleet` / `task_*`, slot gate, watchdog |
+| Retry | shared error kinds, 3 attempts with backoff and `retry-after` |
+| Retriever | tantivy code index, optional `code_graph_*` and `code_ast` |
+
+**Not in Bebok (by design):** embeddings, vector stores and chunking (no RAG
+layer); structured output (`response_format` / output parsers - structured
+data comes only through tool calls); LCEL / Runnable chains; general
+LangGraph-style state graphs with checkpoints on any node; an LLM response
+cache (only provider-side prompt caching); evals and datasets; a prompt hub or
+few-shot example selectors; an integration catalog (MCP and plugins fill that
+role).
+
+**Only basic:** tracing is an in-memory buffer of recent LLM calls shown in
+the `/debug` view (no persistent spans, no OpenTelemetry export); document
+loading is text extraction as an agent tool, not a RAG loader; memory is not
+shared across sessions; fallbacks retry the same model, with no automatic
+switch to another model or provider.
 
 What you get in one window:
 
@@ -478,6 +585,13 @@ mutating ones to `ask`; `browser_*` always asks unless the verification policy
 or a rule says otherwise.
 
 ## Development
+
+### Under the hood
+
+A headless Rust engine (axum + tokio, HTTP + SSE + WebSocket) owns sessions,
+tools, permissions, sub-agents and configuration; a thin Angular client
+renders it. The client runs as a desktop app (Tauri 2, engine bundled as a
+sidecar) or in the browser against an engine you start yourself.
 
 ```text
 engine/                    Rust workspace (edition 2024; default-members = bebok-server)

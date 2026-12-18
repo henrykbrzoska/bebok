@@ -35,6 +35,10 @@ describe('isToolOnlyTurn (F6-1c)', () => {
     expect(isToolOnlyTurn({ id: 'a', role: 'assistant', parts: [{ type: 'text', text: 'done' }, toolPart()] })).toBeFalse();
   });
 
+  it('is false for a turn carrying an ask_user call, so its record is never folded away', () => {
+    expect(isToolOnlyTurn(toolOnly('a', [toolPart('mcp__bebok__ask_user')]))).toBeFalse();
+  });
+
   it('is always false for a user message, even one carrying only non-text parts', () => {
     expect(isToolOnlyTurn({ id: 'u1', role: 'user', parts: [toolPart()] })).toBeFalse();
   });

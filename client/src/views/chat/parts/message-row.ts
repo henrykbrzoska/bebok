@@ -1,6 +1,12 @@
 import { Component, DestroyRef, computed, inject, input, linkedSignal, output, signal } from '@angular/core';
 
-import { Message, Part, SafetyResolver, ToolStateKind } from '../../../core/engine.dtos';
+import {
+  Message,
+  Part,
+  SafetyResolver,
+  ToolStateKind,
+  isAskUserPart,
+} from '../../../core/engine.dtos';
 import { ToolSafetyStore } from '../../../core/tool-safety.store';
 import { UiPrefsStore } from '../../../core/ui-prefs.store';
 import { isCapacitorShell } from '../../../core/transport.strategy';
@@ -59,6 +65,12 @@ export function groupParts(
   };
 
   parts.forEach((part, index) => {
+    if (isAskUserPart(part)) {
+      toolIndex += 1;
+      flush();
+      items.push({ kind: 'part', part, toolIndex });
+      return;
+    }
     if (part.type === 'tool') {
       toolIndex += 1;
       if (run.length === 0) {

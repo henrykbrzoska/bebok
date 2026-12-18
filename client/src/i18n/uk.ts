@@ -1738,4 +1738,9 @@ export const uk: Record<MessageKey, string> = {
   'about.apkHint': 'Скануйте, щоб відкрити сторінку релізів Bebok і завантажити .apk.',
   'chat.sessionOptions': 'Параметри сеансу',
   'chat.close': 'Закрити',
+  'settings.browserEngineLabel': 'Рушій браузера',
+  'settings.browserEngineHint': 'Системний Chrome/Chromium використовується за замовчуванням. CloakBrowser необов’язковий і має бути встановлений окремо; ключ ліцензії задайте змінною середовища BEBOK_CLOAK_LICENSE_KEY.',
+  'settings.browserEngineSystem': 'Системний Chrome/Chromium',
+  'settings.browserEngineCloak': 'CloakBrowser (експериментальний)',
+  'settings.browserEngineSaved': 'Рушій браузера збережено',
 };

@@ -237,14 +237,8 @@
                     [taskLinks]="taskLinks()"
                   />
                 }
-                @for (rec of questionRecordsByAnchor().get(rowLastId(row)) ?? []; track rec.requestID) {
-                  <app-question-record [record]="rec" />
-                }
               }
             </div>
-            @for (rec of trailingQuestionRecords(); track rec.requestID) {
-              <app-question-record [record]="rec" />
-            }
             @for (p of pending(); track p.id) {
               <div class="pending user-bubble">
                 <div class="parts">
@@ -319,7 +313,6 @@
             #question
             [activeSessionID]="sessionID()"
             [directory]="meta()?.directory"
-            (answered)="onQuestionAnswered($event)"
           />
           <app-ssh-prompt
             [activeSessionID]="sessionID()"

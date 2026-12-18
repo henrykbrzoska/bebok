@@ -12,6 +12,7 @@ import {
 import { ToolSafetyStore } from '../../core/tool-safety.store';
 import {
   DEFAULT_BROWSER_DISPLAY,
+  DEFAULT_BROWSER_ENGINE,
   PermissionsTab,
   groupBySafety,
   windowPositionRightOf,
@@ -160,6 +161,57 @@ describe('PermissionsTab - Browser display (F7-6)', () => {
     component.store.saving.set(true);
     await component.setBrowserDisplay('viewer');
     expect(engine.putConfig).not.toHaveBeenCalled();
+  });
+
+  it('defaults the browser engine to system and parses cloak', async () => {
+    await setup();
+    expect(component.browserEngine()).toBe('system');
+    expect(DEFAULT_BROWSER_ENGINE).toBe('system');
+    await setup({ engine: 'cloak' });
+    expect(component.browserEngine()).toBe('cloak');
+    await setup({ engine: 'nonsense' });
+    expect(component.browserEngine()).toBe('system');
+  });
+
+  it('saves the chosen engine while preserving other browser fields', async () => {
+    await setup({
+      display: 'viewer',
+      windowPosition: [10, 20],
+      cloak: { executablePath: '/opt/cloak', extraArgs: ['--foo'] },
+    });
+    await component.setBrowserEngine('cloak');
+    expect(engine.putConfig).toHaveBeenCalledWith(
+      'C:/tmp/project',
+      {
+        browser: {
+          display: 'viewer',
+          windowPosition: [10, 20],
+          cloak: { executablePath: '/opt/cloak', extraArgs: ['--foo'] },
+          engine: 'cloak',
+        },
+      },
+      { scope: 'global' },
+    );
+    expect(component.browserEngine()).toBe('cloak');
+    expect(component.store.saved()).toContain('Browser engine saved');
+  });
+
+  it('setBrowserDisplay preserves engine and cloak', async () => {
+    await setup({
+      engine: 'cloak',
+      cloak: { executablePath: '/opt/cloak' },
+      windowPosition: [10, 20],
+    });
+    await component.setBrowserDisplay('viewer');
+    const delta = (engine.putConfig as jasmine.Spy).calls.mostRecent().args[1] as {
+      browser: Record<string, unknown>;
+    };
+    expect(delta.browser).toEqual({
+      engine: 'cloak',
+      cloak: { executablePath: '/opt/cloak' },
+      display: 'viewer',
+    });
+    expect(delta.browser['windowPosition']).toBeUndefined();
   });
 });
 

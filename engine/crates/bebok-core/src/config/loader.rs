@@ -101,13 +101,15 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
         ("mcp", &mut cfg.mcp),
         ("terminal", &mut cfg.terminal),
         ("runtimes", &mut cfg.runtimes),
-        ("browser", &mut cfg.browser),
         ("verify", &mut cfg.verify),
         ("xdebug", &mut cfg.xdebug),
     ] {
         if let Some(section) = v.get(key) {
             *field = section.clone();
         }
+    }
+    if let Some(section) = v.get("browser") {
+        apply_browser(&mut cfg.browser, section);
     }
     if let Some(section) = v.get("skills") {
         match (section.as_object(), cfg.skills.as_object_mut()) {
@@ -193,6 +195,33 @@ pub fn apply_layer(cfg: &mut ResolvedConfig, v: &Value, layer: Layer) {
             }
         } else {
             cfg.sampling = Value::Object(map.clone());
+        }
+    }
+}
+
+/// Apply one layer's `browser` section on top of the current value.
+///
+/// Objects merge per top-level key (project wins), and the nested `cloak`
+/// object merges per key too, so a project layer can override a single
+/// CloakBrowser setting without dropping the global executable path.
+/// Non-object values replace the whole section.
+pub fn apply_browser(cfg: &mut Value, incoming: &Value) {
+    if !cfg.is_object() || !incoming.is_object() {
+        *cfg = incoming.clone();
+        return;
+    }
+    let existing = cfg.as_object_mut().expect("checked object");
+    let incoming = incoming.as_object().expect("checked object");
+    for (key, val) in incoming {
+        match (key.as_str(), existing.get_mut(key), val.as_object()) {
+            ("cloak", Some(Value::Object(old)), Some(obj)) => {
+                for (ck, cv) in obj {
+                    old.insert(ck.clone(), cv.clone());
+                }
+            }
+            _ => {
+                existing.insert(key.clone(), val.clone());
+            }
         }
     }
 }
@@ -874,6 +903,64 @@ mod tests {
             &serde_json::json!({ "ast_search": { "languages": [] } }),
         );
         assert_eq!(cfg.ast_search.languages, vec!["rs"]);
+    }
+
+    #[test]
+    fn browser_merges_global_project_per_key() {
+        let (base, project_dir, db) = tmp("browser-merge");
+        global(
+            &db,
+            json!({ "browser": { "engine": "cloak", "cloak": { "executablePath": "/opt/cloak", "extraArgs": ["--a"] } } }),
+        );
+        project(
+            &db,
+            &project_dir,
+            json!({ "browser": { "display": "viewer" } }),
+        );
+
+        let cfg = resolve(&db, &project_dir);
+        assert_eq!(cfg.browser["display"], "viewer");
+        assert_eq!(cfg.browser["engine"], "cloak");
+        assert_eq!(cfg.browser["cloak"]["executablePath"], "/opt/cloak");
+        assert_eq!(cfg.browser["cloak"]["extraArgs"], json!(["--a"]));
+
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn browser_cloak_merges_per_key_and_replaces_extra_args() {
+        let (base, project_dir, db) = tmp("browser-cloak");
+        global(
+            &db,
+            json!({ "browser": { "engine": "cloak", "cloak": { "executablePath": "/opt/cloak", "extraArgs": ["--a"] } } }),
+        );
+        project(
+            &db,
+            &project_dir,
+            json!({ "browser": { "cloak": { "extraArgs": ["--b"] } } }),
+        );
+
+        let cfg = resolve(&db, &project_dir);
+        assert_eq!(cfg.browser["cloak"]["executablePath"], "/opt/cloak");
+        assert_eq!(cfg.browser["cloak"]["extraArgs"], json!(["--b"]));
+
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn browser_non_object_section_replaces() {
+        let mut cfg = ResolvedConfig::default();
+        apply(
+            &mut cfg,
+            &json!({ "browser": { "engine": "cloak", "cloak": { "executablePath": "/opt/cloak" } } }),
+        );
+        apply(&mut cfg, &json!({ "browser": "off" }));
+        assert_eq!(cfg.browser, json!("off"));
+
+        let mut cfg = ResolvedConfig::default();
+        apply(&mut cfg, &json!({ "browser": "off" }));
+        apply(&mut cfg, &json!({ "browser": { "display": "viewer" } }));
+        assert_eq!(cfg.browser, json!({ "display": "viewer" }));
     }
 
     #[test]

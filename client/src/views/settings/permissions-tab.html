@@ -205,6 +205,22 @@
       }
     </select>
   </label>
+  <div data-testid="browser-engine-card">
+    <label class="field">
+      <span class="micro-label">{{ t('settings.browserEngineLabel') }}</span>
+      <select
+        data-testid="browser-engine-select"
+        [ngModel]="browserEngine()"
+        (ngModelChange)="setBrowserEngine($event)"
+        [disabled]="store.saving()"
+      >
+        @for (engine of browserEngines; track engine) {
+          <option [value]="engine">{{ browserEngineLabel(engine) }}</option>
+        }
+      </select>
+    </label>
+    <p class="card-sub">{{ t('settings.browserEngineHint') }}</p>
+  </div>
 </div>
 
 <div class="card yolo-card">
