@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- "Open in window" in the Browser panel opens a real browser window on the
+  desktop app: the page is shown with its own address bar, back/forward and
+  reload. It is a separate browser from the agent's Chromium (no shared
+  cookies or sign-ins).
+
+### Fixes
+
+- "Open in window" in the Browser panel no longer freezes Bebok on Windows:
+  the viewer window is now created off the main thread, so the app stays
+  responsive and the window can be closed normally.
+
 ## 1.19.3 — 2026-12-18
 
 ### Features

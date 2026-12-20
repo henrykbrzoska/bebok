@@ -30,14 +30,18 @@ export function viewerWindowFeatures(
 export class BrowserViewerService {
   private readonly engine = inject(EngineClient);
 
-  async open(sessionId: string): Promise<boolean> {
+  /**
+   * Desktop: a real browser window (own page, toolbar) started at `url`.
+   * Browser mode: the remote-control viewer popup (the page lives in the engine's Chromium).
+   */
+  async open(sessionId: string, url = ''): Promise<boolean> {
     if (this.engine.isTauri()) {
       try {
         const { invoke } = await import('@tauri-apps/api/core');
-        await invoke('open_browser_viewer', { sessionId });
+        await invoke('open_browser_window', { sessionId, url: url || null });
         return true;
       } catch (err) {
-        console.error('open_browser_viewer failed; falling back to window.open', err);
+        console.error('open_browser_window failed; falling back to the viewer popup', err);
       }
     }
     return this.openPopup(sessionId);

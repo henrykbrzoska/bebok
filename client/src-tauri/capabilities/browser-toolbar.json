@@ -1,0 +1,6 @@
+{
+  "identifier": "browser-toolbar",
+  "description": "Toolbar webview of the real browser window (browser-window-*). Only the toolbar gets IPC; the page webview (browser-page-*) is an external site and gets none.",
+  "webviews": ["browser-toolbar-*"],
+  "permissions": ["core:default", "core:event:default"]
+}

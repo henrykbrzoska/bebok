@@ -314,7 +314,7 @@ export class BrowserPanel {
     if (!id) {
       return;
     }
-    this.openFailed.set(!(await this.viewer.open(id)));
+    this.openFailed.set(!(await this.viewer.open(id, this.location()?.url ?? '')));
   }
 
   readonly screenshot = computed(() => latestScreenshot(this.session.messages()));
