@@ -9,6 +9,7 @@ import { DebugView } from '../views/debug/debug';
 import { StatsView } from '../views/stats/stats';
 import { SchedulesView } from '../views/schedules/schedules';
 import { BrowserView } from '../views/browser-view/browser-view';
+import { BrowserToolbarView } from '../views/browser-toolbar/browser-toolbar';
 import { AboutView } from '../views/about/about';
 import { UpdatesView } from '../views/updates/updates';
 import { JoinShareView } from '../views/join-share/join-share';
@@ -33,6 +34,13 @@ export const routes: Routes = [
   {
     path: 'browser-view',
     component: BrowserView,
+    data: { screen: 'browserView', bare: true },
+    canActivate: [desktopOnlyGuard],
+  },
+  {
+    // Toolbar of the desktop browser window (`browser-window-*`); not used in the browser shell.
+    path: 'browser-toolbar',
+    component: BrowserToolbarView,
     data: { screen: 'browserView', bare: true },
     canActivate: [desktopOnlyGuard],
   },

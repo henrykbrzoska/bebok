@@ -194,6 +194,10 @@ fn viewer_label(session_id: &str) -> String {
 }
 
 fn viewer_url(session_id: &str) -> String {
+    route_with_session("browser-view", session_id)
+}
+
+fn route_with_session(route: &str, session_id: &str) -> String {
     let mut encoded = String::new();
     for b in session_id.bytes() {
         match b {
@@ -203,7 +207,203 @@ fn viewer_url(session_id: &str) -> String {
             _ => encoded.push_str(&format!("%{b:02X}")),
         }
     }
-    format!("browser-view?session={encoded}")
+    format!("{route}?session={encoded}")
+}
+
+const BROWSER_TOOLBAR_HEIGHT: f64 = 44.0;
+const BROWSER_WINDOW_SIZE: (f64, f64) = (1280.0, 900.0);
+const BROWSER_PAGE_EVENT: &str = "browser-page-url";
+
+fn browser_window_label(session_id: &str) -> String {
+    format!("browser-window-{}", safe_label(session_id))
+}
+
+fn browser_toolbar_label(session_id: &str) -> String {
+    format!("browser-toolbar-{}", safe_label(session_id))
+}
+
+fn browser_page_label(session_id: &str) -> String {
+    format!("browser-page-{}", safe_label(session_id))
+}
+
+fn safe_label(session_id: &str) -> String {
+    session_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Pages in the real browser window: plain http(s) only, typed by the user.
+fn parse_page_url(raw: &str) -> Result<tauri::Url, String> {
+    let url = tauri::Url::parse(raw.trim()).map_err(|err| format!("invalid url: {err}"))?;
+    match url.scheme() {
+        "http" | "https" => Ok(url),
+        other => Err(format!("unsupported url scheme: {other}")),
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct BrowserPageEvent {
+    #[serde(rename = "sessionID")]
+    session_id: String,
+    url: String,
+}
+
+/// Lays out the toolbar on top and the page below it, for a window of `width x height` logical px.
+fn layout_browser_window(app: &tauri::AppHandle, session_id: &str, width: f64, height: f64) {
+    if let Some(toolbar) = app.get_webview(&browser_toolbar_label(session_id)) {
+        let _ = toolbar.set_position(tauri::LogicalPosition::new(0.0, 0.0));
+        let _ = toolbar.set_size(tauri::LogicalSize::new(width, BROWSER_TOOLBAR_HEIGHT));
+    }
+    if let Some(page) = app.get_webview(&browser_page_label(session_id)) {
+        let _ = page.set_position(tauri::LogicalPosition::new(0.0, BROWSER_TOOLBAR_HEIGHT));
+        let _ = page.set_size(tauri::LogicalSize::new(
+            width,
+            (height - BROWSER_TOOLBAR_HEIGHT).max(0.0),
+        ));
+    }
+}
+
+/// Opens a real browser window (own WebView2 with the page; the agent's Chromium is separate).
+/// Async for the same WebView2 reason as `open_browser_viewer`.
+#[tauri::command]
+async fn open_browser_window(
+    app: tauri::AppHandle,
+    session_id: String,
+    url: Option<String>,
+) -> Result<(), String> {
+    if session_id.trim().is_empty() {
+        return Err("session_id must not be empty".to_string());
+    }
+    let requested = url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(parse_page_url)
+        .transpose()?;
+
+    let window_label = browser_window_label(&session_id);
+    if let Some(existing) = app.get_window(&window_label) {
+        let _ = existing.unminimize();
+        let _ = existing.set_focus();
+        if let (Some(target), Some(page)) =
+            (requested, app.get_webview(&browser_page_label(&session_id)))
+        {
+            page.navigate(target).map_err(|err| err.to_string())?;
+        }
+        return Ok(());
+    }
+
+    let start = match requested {
+        Some(target) => target,
+        None => tauri::Url::parse("about:blank").map_err(|err| err.to_string())?,
+    };
+    let window = tauri::window::WindowBuilder::new(&app, &window_label)
+        .title("Bebok - Browser")
+        .inner_size(BROWSER_WINDOW_SIZE.0, BROWSER_WINDOW_SIZE.1)
+        .min_inner_size(640.0, 480.0)
+        .build()
+        .map_err(|err| format!("failed to open the browser window: {err}"))?;
+
+    let (width, height) = BROWSER_WINDOW_SIZE;
+    // Toolbar: the Bebok UI (route `browser-toolbar`), only it gets IPC (see capabilities).
+    let toolbar = tauri::webview::WebviewBuilder::new(
+        browser_toolbar_label(&session_id),
+        tauri::WebviewUrl::App(route_with_session("browser-toolbar", &session_id).into()),
+    );
+    window
+        .add_child(
+            toolbar,
+            tauri::LogicalPosition::new(0.0, 0.0),
+            tauri::LogicalSize::new(width, BROWSER_TOOLBAR_HEIGHT),
+        )
+        .map_err(|err| format!("failed to add browser toolbar: {err}"))?;
+
+    // Page: external site, no Tauri IPC. Navigations are reported to the toolbar.
+    let page_label = browser_page_label(&session_id);
+    let nav_app = app.clone();
+    let nav_session = session_id.clone();
+    let new_window_app = app.clone();
+    let new_window_label = page_label.clone();
+    let page = tauri::webview::WebviewBuilder::new(page_label, tauri::WebviewUrl::External(start))
+        .on_navigation(move |url| {
+            let _ = nav_app.emit(
+                BROWSER_PAGE_EVENT,
+                BrowserPageEvent {
+                    session_id: nav_session.clone(),
+                    url: url.to_string(),
+                },
+            );
+            true
+        })
+        .on_new_window(move |url, _| {
+            // Pop-ups stay in the same page instead of spawning uncontrolled windows.
+            if let Some(page) = new_window_app.get_webview(&new_window_label) {
+                let _ = page.navigate(url);
+            }
+            tauri::webview::NewWindowResponse::Deny
+        });
+    window
+        .add_child(
+            page,
+            tauri::LogicalPosition::new(0.0, BROWSER_TOOLBAR_HEIGHT),
+            tauri::LogicalSize::new(width, height - BROWSER_TOOLBAR_HEIGHT),
+        )
+        .map_err(|err| format!("failed to add browser page: {err}"))?;
+
+    let resize_app = app.clone();
+    let resize_session = session_id.clone();
+    let resize_window = window.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::Resized(size) = event {
+            let scale = resize_window.scale_factor().unwrap_or(1.0);
+            let logical = size.to_logical::<f64>(scale);
+            layout_browser_window(&resize_app, &resize_session, logical.width, logical.height);
+        }
+    });
+    Ok(())
+}
+
+/// Toolbar actions on the real browser page.
+#[tauri::command]
+async fn browser_page_action(
+    app: tauri::AppHandle,
+    session_id: String,
+    action: String,
+    url: Option<String>,
+) -> Result<(), String> {
+    let page = app
+        .get_webview(&browser_page_label(&session_id))
+        .ok_or_else(|| "browser window is not open".to_string())?;
+    match action.as_str() {
+        "navigate" => {
+            let target = parse_page_url(url.as_deref().unwrap_or(""))?;
+            page.navigate(target).map_err(|err| err.to_string())
+        }
+        "back" => page.eval("history.back()").map_err(|err| err.to_string()),
+        "forward" => page
+            .eval("history.forward()")
+            .map_err(|err| err.to_string()),
+        "reload" => page.reload().map_err(|err| err.to_string()),
+        other => Err(format!("unknown browser action: {other}")),
+    }
+}
+
+/// Current URL of the real browser page (the toolbar asks once on load).
+#[tauri::command]
+async fn browser_page_url(app: tauri::AppHandle, session_id: String) -> Result<String, String> {
+    let page = app
+        .get_webview(&browser_page_label(&session_id))
+        .ok_or_else(|| "browser window is not open".to_string())?;
+    page.url()
+        .map(|u| u.to_string())
+        .map_err(|err| err.to_string())
 }
 
 const VIEWER_SIZE: (f64, f64) = (1360.0, 980.0);
@@ -270,7 +470,10 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
         relaunch_after_update,
         update_check,
         update_install,
-        deep_link_take
+        deep_link_take,
+        open_browser_window,
+        browser_page_action,
+        browser_page_url
     ]
 }
 
@@ -281,7 +484,10 @@ fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + 
         open_browser_viewer,
         desktop_info,
         relaunch_after_update,
-        deep_link_take
+        deep_link_take,
+        open_browser_window,
+        browser_page_action,
+        browser_page_url
     ]
 }
 
