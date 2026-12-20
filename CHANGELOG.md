@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- "Open in window" in the Browser panel no longer freezes Bebok on Windows:
+  the viewer window is now created off the main thread, so the app stays
+  responsive and the window can be closed normally.
+
 ## 1.19.3 — 2026-12-18
 
 ### Features

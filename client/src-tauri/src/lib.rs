@@ -224,8 +224,10 @@ fn position_right_of(
     Some(((x as f64 + w as f64) / scale + VIEWER_GAP, y as f64 / scale))
 }
 
+// Must stay `async`: on Windows a synchronous command creating a WebView2 window
+// deadlocks the main thread (tauri-apps/wry#583) - white window, app frozen.
 #[tauri::command]
-fn open_browser_viewer(app: tauri::AppHandle, session_id: String) -> Result<(), String> {
+async fn open_browser_viewer(app: tauri::AppHandle, session_id: String) -> Result<(), String> {
     if session_id.trim().is_empty() {
         return Err("session_id must not be empty".to_string());
     }
