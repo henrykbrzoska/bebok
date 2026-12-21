@@ -136,6 +136,14 @@ describe('ProvidersTab', () => {
     expect(component.dirty()).toBeTrue();
   });
 
+  it('F3-4: testing a saved provider does not flag unsaved changes', async () => {
+    component.select('openai');
+    await component.checkModels(component.store.providers()[0]);
+
+    expect(component.store.providers()[0].models).toEqual(['gpt-4o', 'gpt-4o-mini']);
+    expect(component.dirty()).toBeFalse();
+  });
+
   it('F3-4: saving providers is what writes the config', async () => {
     await component.store.saveProviders();
     expect(engine.putConfig).toHaveBeenCalled();

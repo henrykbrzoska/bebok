@@ -494,6 +494,9 @@ pub async fn list_models(spec: &ProviderSpec) -> Result<Vec<String>, LlmError> {
     if spec.name == "copilot" {
         return crate::providers::copilot::list_models(spec).await;
     }
+    if spec.name == "openrouter" {
+        verify_openrouter_key(spec).await?;
+    }
     let client = reqwest::Client::new();
     let url = format!("{}/models", spec.models_url());
     let mut req = client.get(&url);
@@ -528,6 +531,29 @@ pub async fn list_models(spec: &ProviderSpec) -> Result<Vec<String>, LlmError> {
 
     let value: serde_json::Value = resp.json().await.map_err(LlmError::Request)?;
     parse_models(&value)
+}
+
+/// OpenRouter's `/models` is public and returns 200 even for a bogus key, so
+/// "Test connection" would accept any key. `GET /key` is authenticated and
+/// fails with 401 for a missing or invalid credential. A 404 means the custom
+/// endpoint does not expose `/key`; skip the check there.
+async fn verify_openrouter_key(spec: &ProviderSpec) -> Result<(), LlmError> {
+    let mut req = reqwest::Client::new().get(format!("{}/key", spec.models_url()));
+    if let Some(key) = resolve_api_key(spec) {
+        req = req.header("authorization", format!("Bearer {key}"));
+    }
+    let resp = req.send().await.map_err(LlmError::Request)?;
+    let status = resp.status();
+    if status.is_success() || status.as_u16() == 404 {
+        return Ok(());
+    }
+    let retry_after = crate::provider::retry_after_from_headers(resp.headers());
+    let body = resp.text().await.unwrap_or_default();
+    Err(LlmError::Http {
+        status: status.as_u16(),
+        body,
+        retry_after,
+    })
 }
 
 /// Parse a models-list response across provider shapes:
@@ -836,6 +862,50 @@ mod extra_tests {
         let openai = find_provider_spec(&resolved, "openai").unwrap();
         assert_eq!(openai.extra["organization"], Value::String("org-1".into()));
         assert_eq!(openai.extra["project"], Value::String("proj-2".into()));
+    }
+
+    #[tokio::test]
+    async fn openrouter_bogus_key_fails_the_connection_test() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            // Read until the end of the headers: the request may arrive in pieces.
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut chunk).await.unwrap();
+                assert!(n > 0, "client closed before sending full headers");
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            let req = String::from_utf8_lossy(&buf);
+            assert!(
+                req.contains("/key"),
+                "must probe the authenticated /key: {req}"
+            );
+            assert!(
+                req.contains("Bearer bad-key"),
+                "must send the configured key: {req}"
+            );
+            socket
+                .write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+        let spec = ProviderSpec {
+            name: "openrouter".into(),
+            kind: ProviderKind::Openai,
+            endpoint: Some(format!("http://{addr}")),
+            api_key: Some("bad-key".into()),
+            ..Default::default()
+        };
+        let err = list_models(&spec).await.unwrap_err();
+        assert!(matches!(err, LlmError::Http { status: 401, .. }), "{err:?}");
+        server.await.unwrap();
     }
 
     #[test]

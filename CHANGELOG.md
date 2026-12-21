@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- "Test connection" for OpenRouter now rejects an invalid API key instead of
+  reporting success.
+- Testing a saved provider no longer marks its settings as unsaved.
+
 ## 1.19.4 — 2026-12-20
 
 ### Features

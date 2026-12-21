@@ -86,7 +86,11 @@ export class ProvidersTab {
     if (!saved) {
       return true;
     }
-    return JSON.stringify({ ...saved, api_key: null }) !== JSON.stringify({ ...provider, api_key: null });
+    // `models` is filled by "Test connection" itself, so it must not flag the
+    // connection settings as unsaved.
+    const comparable = (p: ProviderDraft) =>
+      JSON.stringify({ ...p, api_key: null, has_key: null, models: null });
+    return comparable(saved) !== comparable(provider);
   });
 
   readonly discovered = computed<string[]>(() => {
