@@ -31,17 +31,44 @@ pub fn classify_screen(text: &str) -> Screen {
 pub fn parse_model_picker(text: &str) -> Vec<String> {
     let mut aliases: Vec<String> = Vec::new();
     for line in text.lines() {
-        let Some(label) = numbered_label(strip_frame(line)) else {
+        let row = strip_frame(line);
+        let Some(label) = numbered_label(row) else {
             continue;
         };
-        let Some(alias) = alias_for(label) else {
+        // `Opus 5.6 (disabled)  Update to … to use Opus 5.6`: not pickable.
+        if row.to_ascii_lowercase().contains("(disabled)") {
+            continue;
+        }
+        let Some(mut alias) = alias_for(label) else {
             continue;
         };
-        if !aliases.iter().any(|a| a == alias) {
-            aliases.push(alias.to_string());
+        // Bare alias row (`Opus ✔   Opus 5.5 · …`): resolve the concrete
+        // version the picker shows in the description column.
+        if alias != "default"
+            && !alias.contains('-')
+            && let Some(version) = described_version(row, &alias)
+        {
+            alias = format!("claude-{alias}-{version}");
+        }
+        if !aliases.contains(&alias) {
+            aliases.push(alias);
         }
     }
     aliases
+}
+
+/// Find `<Family> <x.y>` after the label in a picker row and return the
+/// version as `x-y`.
+fn described_version(row: &str, family: &str) -> Option<String> {
+    let words: Vec<&str> = row.split_whitespace().collect();
+    words.windows(2).skip(2).find_map(|pair| {
+        let ver = pair[1].trim_end_matches(['·', ',', ';']);
+        (pair[0].eq_ignore_ascii_case(family)
+            && !ver.is_empty()
+            && ver.starts_with(|c: char| c.is_ascii_digit())
+            && ver.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        .then(|| ver.trim_end_matches('.').replace('.', "-"))
+    })
 }
 
 fn is_input_box_row(line: &str) -> bool {
@@ -107,26 +134,36 @@ fn numbered_label(row: &str) -> Option<String> {
     Some(words[..len.min(words.len())].join(" "))
 }
 
-fn alias_for(label: String) -> Option<&'static str> {
+/// Map a picker label to a `--model` value. No family list is baked in:
+/// whatever the picker shows is taken as-is. Bare rows (`Opus`) become the
+/// alias (`opus`), versioned rows (`Opus 5.6`) the full id
+/// (`claude-opus-5-6`) so every listed version stays selectable.
+fn alias_for(label: String) -> Option<String> {
     let lower = label.to_ascii_lowercase();
     let mut words = lower
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty());
     let first = words.next()?;
-    match first {
-        "default" => Some("default"),
-        "opus" => {
-            let rest: Vec<&str> = words.collect();
-            if rest.contains(&"plan") {
-                Some("opusplan")
-            } else {
-                Some("opus")
-            }
-        }
-        "fable" => Some("fable"),
-        "sonnet" => Some("sonnet"),
-        "haiku" => Some("haiku"),
-        _ => None,
+    let rest: Vec<&str> = words.collect();
+    if first == "default" {
+        return Some("default".into());
+    }
+    if rest.contains(&"plan") {
+        return Some(format!("{first}plan"));
+    }
+    if first.len() < 2 || !first.chars().all(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    let family = first;
+    let version: Vec<&str> = rest
+        .iter()
+        .copied()
+        .take_while(|w| w.chars().all(|c| c.is_ascii_digit()))
+        .collect();
+    if version.is_empty() {
+        Some(family.into())
+    } else {
+        Some(format!("claude-{family}-{}", version.join("-")))
     }
 }
 
@@ -174,20 +211,84 @@ mod tests {
     fn parses_picker_aliases_in_order_without_duplicates() {
         assert_eq!(
             parse_model_picker(PICKER),
-            vec!["default", "opus", "fable", "sonnet", "haiku"]
+            vec![
+                "default",
+                "claude-opus-5-5",
+                "claude-fable-5-2",
+                "claude-sonnet-5-5",
+                "claude-haiku-5-5",
+                "claude-opus-5",
+            ]
         );
     }
 
     #[test]
-    fn parser_dedupes_and_skips_unknown_labels() {
+    fn versioned_rows_become_full_model_ids() {
+        let text = "\
+  Select model
+    1.  Default (recommended)  Opus 5.5 · For complex work and everyday tasks
+  ❯ 2.  Opus 5.5 ✔             For complex work and everyday tasks
+    3.  Opus 5.6               For complex work and everyday tasks
+    4.  Sonnet 5.5             Most efficient for simpler tasks
+    5.  Sonnet 5.6             Most efficient for simpler tasks
+    6.  Fable 5.2              For your toughest challenges
+    7.  Haiku 5.5              Fastest for quick answers
+    ▸   More models
+";
+        assert_eq!(
+            parse_model_picker(text),
+            vec![
+                "default",
+                "claude-opus-5-5",
+                "claude-opus-5-6",
+                "claude-sonnet-5-5",
+                "claude-sonnet-5-6",
+                "claude-fable-5-2",
+                "claude-haiku-5-5",
+            ]
+        );
+    }
+
+    #[test]
+    fn alias_rows_resolve_described_version_and_skip_disabled() {
+        // Captured live from Claude Code 2.1.352 (`/model` in a PTY).
+        let text = "\
+  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+    1. Default (recommended)  Opus 5.5 · For complex work and everyday tasks
+  ❯ 2. Opus ✔                 Opus 5.5 · For complex work and everyday tasks
+    3. Fable                  Fable 5.2 · For your toughest challenges
+    4. Sonnet                 Sonnet 5.5 · Most efficient for simpler tasks
+    5. Haiku                  Haiku 5.5 · Fastest for quick answers
+    6. Opus 5.6 (disabled)    Update to 2.1.354+ to use Opus 5.6
+    7. Sonnet 5.6 (disabled)  Update to 2.1.354+ to use Sonnet 5.6
+";
+        assert_eq!(
+            parse_model_picker(text),
+            vec![
+                "default",
+                "claude-opus-5-5",
+                "claude-fable-5-2",
+                "claude-sonnet-5-5",
+                "claude-haiku-5-5",
+            ]
+        );
+    }
+
+    #[test]
+    fn parser_dedupes_and_keeps_unknown_families() {
         let text = "\
  ❯ 1. Default (recommended)  Opus for complex tasks
    2. Opus  Opus
-   3. Mystery model  something new
+   3. Mystery 7.1  something new
    4. Default (recommended)  again
    5. Haiku  fast
 ";
-        assert_eq!(parse_model_picker(text), vec!["default", "opus", "haiku"]);
+        assert_eq!(
+            parse_model_picker(text),
+            vec!["default", "opus", "claude-mystery-7-1", "haiku"]
+        );
     }
 
     #[test]

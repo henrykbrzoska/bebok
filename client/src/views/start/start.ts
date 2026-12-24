@@ -52,6 +52,7 @@ export class StartView implements OnInit, OnDestroy {
   readonly fixedProfile = signal(false);
 
   readonly directory = signal<string | null>(null);
+  readonly projectSelected = computed(() => this.project.directory() !== null);
   readonly sessions = this.project.sessions;
   readonly agents = this.project.agents;
   readonly loadingSessions = this.project.loading;
@@ -156,9 +157,9 @@ export class StartView implements OnInit, OnDestroy {
       this.connected.set(true);
       this.showAddressForm.set(false);
       await this.projects.refresh();
-      if (this.directory()) {
-        await this.project.select(this.directory(), true);
-      }
+      // No-op until the user picks a project; the remembered directory only
+      // prefills the input.
+      await this.project.refresh();
     } catch (err) {
       this.connected.set(false);
       this.showAddressForm.set(true);

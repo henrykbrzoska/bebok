@@ -131,6 +131,10 @@ impl CliBackend for GrokBackend {
         "grok"
     }
 
+    fn tool_adapter(&self) -> &'static dyn crate::tool_adapter::CliToolAdapter {
+        crate::tool_adapter::grok_adapter()
+    }
+
     fn label(&self) -> &'static str {
         "Grok Build"
     }

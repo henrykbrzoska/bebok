@@ -340,6 +340,100 @@ impl HookEndpoint {
             .map(str::to_string)
             .ok_or_else(|| "the engine answered without text".to_string())
     }
+
+    /// Run an engine-hosted tool (`POST {hook}/tool`) and return the full
+    /// answer: `{"text", "title", "structured"?, "image"?}`.
+    async fn tool(&self, name: &str, args: &Value) -> Result<Value, String> {
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(60 * 60))
+            .build()
+            .map_err(|e| format!("cannot build an HTTP client: {e}"))?;
+        let response = client
+            .post(format!("{}/tool", self.url.trim_end_matches('/')))
+            .bearer_auth(crate::cli::hook_token_from_env().unwrap_or_default())
+            .json(&json!({"name": name, "arguments": args}))
+            .send()
+            .await
+            .map_err(|e| format!("cannot reach the engine: {e}"))?;
+        let status = response.status();
+        let body: Value = response
+            .json()
+            .await
+            .map_err(|e| format!("bad answer from the engine: {e}"))?;
+        if !status.is_success() {
+            let detail = body.get("error").and_then(Value::as_str).unwrap_or("");
+            return Err(format!("the engine refused {name} ({status}) {detail}"));
+        }
+        if !body.get("text").is_some_and(Value::is_string) {
+            return Err("the engine answered without text".to_string());
+        }
+        Ok(body)
+    }
+}
+
+/// Tools that only work inside the engine process (they need its registries
+/// and UI popups); the MCP server forwards them through the CLI hook.
+const ENGINE_HOSTED_TOOLS: &[&str] = &["ssh"];
+
+/// Forward an engine-hosted tool call through the hook, honouring
+/// `notifications/cancelled`. Without a hook the call fails immediately.
+async fn forward_engine_tool(
+    state: &McpState,
+    hook: Option<HookEndpoint>,
+    id: Value,
+    name: &str,
+    args: &Value,
+) -> Value {
+    let Some(hook) = hook else {
+        return ok_response(
+            id,
+            tool_error(&format!(
+                "{name} is unavailable: this Bebok MCP server is not attached to a Bebok \
+                 engine turn (no BEBOK_HOOK_URL / hook token), so it cannot reach the \
+                 engine's {name} sessions or password prompt"
+            )),
+        );
+    };
+    let abort = state.shutdown.child_token();
+    let key = id.to_string();
+    state
+        .inflight
+        .lock()
+        .unwrap()
+        .insert(key.clone(), abort.clone());
+    let forwarded = tokio::select! {
+        out = hook.tool(name, args) => Some(out),
+        _ = abort.cancelled() => None,
+    };
+    state.inflight.lock().unwrap().remove(&key);
+    let Some(forwarded) = forwarded else {
+        return ok_response(id, tool_error(&format!("{name}: cancelled")));
+    };
+    let body = match forwarded {
+        Ok(body) => body,
+        Err(e) => return ok_response(id, tool_error(&format!("{name}: {e}"))),
+    };
+    let text = body.get("text").and_then(Value::as_str).unwrap_or_default();
+    if let Some(err) = body.get("error").and_then(Value::as_str) {
+        return ok_response(id, tool_error(&format!("{name}: {err}")));
+    }
+    if text.trim_start().to_ascii_lowercase().starts_with("error:") {
+        return ok_response(id, tool_error(text));
+    }
+    let mut content = vec![json!({"type": "text", "text": text})];
+    if let Some(img) = body.get("image")
+        && let (Some(data), Some(mime)) = (
+            img.get("data").and_then(Value::as_str),
+            img.get("mediaType").and_then(Value::as_str),
+        )
+    {
+        content.push(json!({"type": "image", "data": data, "mimeType": mime}));
+    }
+    let mut result = json!({"content": content, "isError": false});
+    if let Some(s) = body.get("structured").filter(|s| s.is_object()) {
+        result["structuredContent"] = s.clone();
+    }
+    ok_response(id, result)
 }
 
 fn initialize_result(params: &Value) -> Value {
@@ -410,6 +504,10 @@ async fn call_tool(state: &McpState, id: Value, params: Value) -> Value {
             id,
             tool_error(&format!("{name}: refused, server is read-only")),
         );
+    }
+
+    if ENGINE_HOSTED_TOOLS.contains(&name) {
+        return forward_engine_tool(state, HookEndpoint::from_env(), id, name, &args).await;
     }
 
     if name == bebok_core::agent::question_tool::QUESTION_TOOL {
@@ -622,6 +720,199 @@ mod tests {
         assert!(!names.contains(&"grep".to_string()));
         assert_eq!(resp[1]["error"]["code"], -32602);
         assert!(!project.join("x.txt").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn bare_state(base: &std::path::Path) -> McpState {
+        McpState {
+            store: InstanceStore::with_data_dir(base.join("data")),
+            directory: base.to_string_lossy().into_owned(),
+            instance: OnceCell::new(),
+            read_only: false,
+            exclude: HashSet::new(),
+            session_id: "mcp-test".into(),
+            bridge_delegation: false,
+            inflight: Mutex::new(HashMap::new()),
+            shutdown: CancellationToken::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn ssh_without_a_hook_fails_immediately() {
+        let base = temp_base("ssh-nohook");
+        let state = bare_state(&base);
+        let resp = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            forward_engine_tool(&state, None, json!(7), "ssh", &json!({"action": "list"})),
+        )
+        .await
+        .expect("must answer without waiting");
+        assert_eq!(resp["result"]["isError"], true, "{resp}");
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("not attached"), "{text}");
+        assert!(state.inflight.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn ssh_is_forwarded_with_structured_and_image() {
+        use axum::routing::post;
+        let app = axum::Router::new().route(
+            "/tool",
+            post(|axum::Json(body): axum::Json<Value>| async move {
+                assert_eq!(body["name"], "ssh");
+                assert_eq!(body["arguments"]["action"], "list");
+                axum::Json(json!({
+                    "text": "no connections",
+                    "title": "ssh",
+                    "structured": {"connections": []},
+                    "image": {"mediaType": "image/png", "data": "AAAA"},
+                }))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let base = temp_base("ssh-fwd");
+        let state = bare_state(&base);
+        let hook = HookEndpoint {
+            url: format!("http://{addr}"),
+        };
+        let resp = forward_engine_tool(
+            &state,
+            Some(hook),
+            json!(8),
+            "ssh",
+            &json!({"action": "list"}),
+        )
+        .await;
+        let result = &resp["result"];
+        assert_eq!(result["isError"], false, "{resp}");
+        assert_eq!(result["content"][0]["text"], "no connections");
+        assert_eq!(result["content"][1]["type"], "image");
+        assert_eq!(result["content"][1]["mimeType"], "image/png");
+        assert_eq!(result["structuredContent"]["connections"], json!([]));
+        assert!(state.inflight.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn read_only_tools_list_hides_ssh() {
+        let base = temp_base("ro-ssh");
+        let project = base.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        let spec = McpSpec {
+            project: None,
+            read_only: true,
+            exclude: vec![],
+        };
+        let resp = roundtrip(
+            &project,
+            spec,
+            &[json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})],
+        )
+        .await;
+        assert!(!tool_names(&resp[0]).contains(&"ssh".to_string()));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn ssh_error_text_or_field_sets_is_error() {
+        use axum::routing::post;
+        let app = axum::Router::new().route(
+            "/tool",
+            post(|| async { axum::Json(json!({"text": "error: connection refused"})) }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let base = temp_base("ssh-errtext");
+        let state = bare_state(&base);
+        let hook = HookEndpoint {
+            url: format!("http://{addr}"),
+        };
+        let resp = forward_engine_tool(&state, Some(hook), json!(11), "ssh", &json!({})).await;
+        assert_eq!(resp["result"]["isError"], true, "{resp}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn ssh_forward_is_cancellable_and_cleans_inflight() {
+        use axum::routing::post;
+        let app = axum::Router::new().route(
+            "/tool",
+            post(|| async {
+                std::future::pending::<()>().await;
+                axum::Json(json!({}))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let base = temp_base("ssh-cancel");
+        let state = Arc::new(bare_state(&base));
+        let hook = HookEndpoint {
+            url: format!("http://{addr}"),
+        };
+        let task = {
+            let state = state.clone();
+            tokio::spawn(async move {
+                forward_engine_tool(&state, Some(hook), json!(12), "ssh", &json!({})).await
+            })
+        };
+        let token = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                if let Some(t) = state.inflight.lock().unwrap().get("12").cloned() {
+                    break t;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("call must register as in flight");
+        token.cancel();
+        let resp = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("must return promptly after cancel")
+            .unwrap();
+        assert_eq!(resp["result"]["isError"], true, "{resp}");
+        assert!(
+            resp["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("cancelled")
+        );
+        assert!(state.inflight.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn ssh_forward_reports_engine_refusal() {
+        use axum::http::StatusCode;
+        use axum::routing::post;
+        let app = axum::Router::new().route(
+            "/tool",
+            post(|| async {
+                (
+                    StatusCode::BAD_REQUEST,
+                    axum::Json(json!({"error": "ssh is disabled"})),
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let base = temp_base("ssh-refused");
+        let state = bare_state(&base);
+        let hook = HookEndpoint {
+            url: format!("http://{addr}"),
+        };
+        let resp = forward_engine_tool(&state, Some(hook), json!(9), "ssh", &json!({})).await;
+        assert_eq!(resp["result"]["isError"], true, "{resp}");
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("ssh is disabled"), "{text}");
         let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -32,6 +32,8 @@
 //! the engine is unreachable.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use axum::Json;
@@ -42,11 +44,15 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use bebok_core::agent::exec::ToolOutcome;
-use bebok_core::agent::gate::{GateCtx, resolve_permission};
+use bebok_cli_agents::CliToolAdapter;
+use bebok_core::SessionState;
+use bebok_core::agent::Agent;
+use bebok_core::agent::tool_host::{self, Authorization, ToolCall, ToolHostCtx};
 use bebok_core::change_tracking::Tracker;
 use bebok_core::cli_turn_token::TurnTokenStore;
+use bebok_core::config::ResolvedConfig;
 use bebok_core::permission::CompiledLayer;
+use bebok_core::store::Instance;
 
 use crate::state::AppState;
 
@@ -79,6 +85,7 @@ enum HookEvent {
     Stop,
     Ask,
     Delegate,
+    Tool,
 }
 
 impl HookEvent {
@@ -89,141 +96,109 @@ impl HookEvent {
             "stop" => Some(Self::Stop),
             "ask" => Some(Self::Ask),
             "delegate" => Some(Self::Delegate),
+            "tool" => Some(Self::Tool),
             _ => None,
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct MappedCall {
-    engine_tool: String,
-    args: Value,
-    read_only: bool,
-    tracked_path: Option<String>,
+/// Built-in tools the MCP bridge may run in the engine through
+/// `POST /cli-hook/{session}/tool`. Kept deliberately tiny: this route
+/// executes without a permission prompt (the CLI's `pre` hook already gated
+/// the `mcp__bebok__*` call), so only tools that *must* live in the engine
+/// process belong here — `ssh` needs the engine's `SshRegistry` and its
+/// password popup.
+const ENGINE_TOOLS: &[&str] = &["ssh"];
+
+/// Backend id (`extra.backend`) of a CLI provider addressed by `model_or_provider`
+/// (`claude-cli/sonnet` or just `claude-cli`). `None` for HTTP providers and
+/// unknown names.
+fn cli_backend_id(config: &ResolvedConfig, model_or_provider: &str) -> Option<String> {
+    let name = bebok_core::config::provider_from_model(model_or_provider);
+    let spec = config.provider_spec(&name)?;
+    if spec.kind != bebok_llm::ProviderKind::Cli {
+        return None;
+    }
+    spec.extra
+        .get("backend")
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
-const MUTATING: &[&str] = &["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"];
-
-const PATH_TOOLS: &[&str] = &[
-    "Edit",
-    "Write",
-    "MultiEdit",
-    "NotebookEdit",
-    "Read",
-    "NotebookRead",
-    "Glob",
-    "Grep",
-    "LS",
-];
-
-const BEBOK_MCP_PREFIX: &str = "mcp__bebok__";
-
-const BEBOK_MUTATING: &[&str] = &[
-    "bash",
-    "bash_kill",
-    "write_file",
-    "edit_file",
-    "append_file",
-    "sed",
-    "rm",
-    "mv",
-    "cp",
-    "mkdir",
-    "touch",
-    "chmod",
-    "ln",
-    "gzip",
-];
-
-const BEBOK_WRITE_PATH_TOOLS: &[&str] = &["write_file", "edit_file", "append_file", "sed"];
-
-/// A call to Bebok's own tool through the CLI's `bebok` MCP server.
-///
-/// SECURITY: the MCP server executes without asking (its client is the
-/// gatekeeper), so this hook is the gate. The call is evaluated under the
-/// tool's *native* name with its real arguments: it is Bebok's own tool doing
-/// the work, so the user's ordinary rules (`bash(git *)`, `edit_file(src/**)`)
-/// apply exactly as they do for the in-process agent, not the `cli:` ones.
-fn map_bebok_call(native: &str, input: &Value, root: &std::path::Path) -> MappedCall {
-    let read_only = !BEBOK_MUTATING.contains(&native);
-    let tracked_path = BEBOK_WRITE_PATH_TOOLS
-        .contains(&native)
-        .then(|| input.get("path").and_then(Value::as_str))
-        .flatten()
-        .map(|raw| project_relative(raw, root))
-        .filter(|rel| !rel.is_empty());
-    MappedCall {
-        engine_tool: native.to_string(),
-        args: input.clone(),
-        read_only,
-        tracked_path,
-    }
+/// Tool adapter of a backend id; unknown/absent backends use the default
+/// (Claude Code) adapter.
+fn adapter_for_backend(backend: Option<&str>) -> &'static dyn CliToolAdapter {
+    backend
+        .and_then(bebok_cli_agents::backend_for)
+        .map(|b| b.tool_adapter())
+        .unwrap_or_else(bebok_cli_agents::tool_adapter::default_adapter)
 }
 
-fn map_call(tool_name: &str, input: &Value, root: &std::path::Path) -> MappedCall {
-    if let Some(native) = tool_name.strip_prefix(BEBOK_MCP_PREFIX) {
-        return map_bebok_call(native, input, root);
+/// The adapter for the CLI backend a session runs on, derived from the
+/// session's model (`meta.model`, the recorded CLI session, then the
+/// effective model) and the provider config.
+async fn session_adapter(
+    session: &SessionState,
+    instance: &Instance,
+    config: &ResolvedConfig,
+) -> &'static dyn CliToolAdapter {
+    let meta = session.meta_snapshot().await;
+    let mut candidates: Vec<String> = Vec::new();
+    candidates.extend(meta.model.clone().filter(|m| !m.trim().is_empty()));
+    if let Some(cli) = session.cli_session().await {
+        candidates.push(cli.model);
+        candidates.push(cli.provider);
     }
-    let read_only = !MUTATING.contains(&tool_name);
-    let engine_tool = format!("cli:{tool_name}");
-
-    if tool_name == "Bash" {
-        let command = input
-            .get("command")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        return MappedCall {
-            engine_tool,
-            args: json!({ "command": command }),
-            read_only,
-            tracked_path: None,
-        };
-    }
-
-    if PATH_TOOLS.contains(&tool_name) {
-        let raw = ["file_path", "notebook_path", "path"]
-            .iter()
-            .find_map(|key| input.get(*key).and_then(Value::as_str))
-            .unwrap_or_default();
-        let rel = project_relative(raw, root);
-        return MappedCall {
-            engine_tool,
-            args: json!({ "path": rel }),
-            read_only,
-            tracked_path: (!read_only).then_some(rel),
-        };
-    }
-
-    if let Some(url) = input.get("url").and_then(Value::as_str) {
-        return MappedCall {
-            engine_tool,
-            args: json!({ "url": url }),
-            read_only,
-            tracked_path: None,
-        };
-    }
-
-    MappedCall {
-        engine_tool,
-        args: Value::String(serde_json::to_string(input).unwrap_or_default()),
-        read_only,
-        tracked_path: None,
-    }
+    candidates.push(bebok_core::store::effective_model(&meta, instance, config));
+    let backend = candidates.iter().find_map(|m| cli_backend_id(config, m));
+    adapter_for_backend(backend.as_deref())
 }
 
-fn project_relative(raw: &str, root: &std::path::Path) -> String {
-    if raw.is_empty() {
-        return String::new();
-    }
-    let path = std::path::Path::new(raw);
-    if path.is_absolute() {
-        let canon_raw = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        let canon_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-        if let Ok(stripped) = canon_raw.strip_prefix(&canon_root) {
-            return stripped.to_string_lossy().replace('\\', "/");
-        }
-    }
-    raw.to_string()
+/// Everything `pre` and `post` need about one hook call.
+struct Prepared {
+    session: Arc<SessionState>,
+    instance: Arc<Instance>,
+    config: ResolvedConfig,
+    agent: Agent,
+    agent_layer: Option<CompiledLayer>,
+    call: ToolCall,
+}
+
+async fn prepare(
+    state: &AppState,
+    session_id: Uuid,
+    tool_name: &str,
+    input: &Value,
+) -> Result<Prepared, String> {
+    let session = state
+        .store
+        .open_session(session_id)
+        .await
+        .map_err(|e| format!("session {session_id} is not open: {e}"))?;
+    let instance = state
+        .store
+        .get_or_create_instance(session.directory())
+        .await
+        .map_err(|e| format!("no instance for the session directory: {e}"))?;
+    let config = instance.config_snapshot();
+    let adapter = session_adapter(&session, &instance, &config).await;
+    let invocation = adapter.adapt(tool_name, input, std::path::Path::new(session.directory()));
+    let call = ToolCall::from_invocation(invocation, &instance.tools);
+    let meta = session.meta_snapshot().await;
+    let agent = instance.resolve_agent(&meta.agent);
+    let agent_layer = if agent.permissions.is_empty() {
+        None
+    } else {
+        Some(CompiledLayer::compile(&agent.permissions))
+    };
+    Ok(Prepared {
+        session,
+        instance,
+        config,
+        agent,
+        agent_layer,
+        call,
+    })
 }
 
 fn decision_answer(decision: &str, reason: &str) -> Value {
@@ -307,6 +282,13 @@ pub async fn hook(
         tracing::warn!(%session, "CLI pre hook denied: no active turn for token");
         return (StatusCode::OK, Json(deny("no active turn — denied"))).into_response();
     }
+    if event_for_gate == Some(HookEvent::Tool)
+        && let Some(tok) = token_str.as_deref()
+        && !TurnTokenStore::global().is_active(tok)
+    {
+        tracing::warn!(%session, "CLI tool call refused: no active turn for token");
+        return status_json(StatusCode::CONFLICT, "no active turn — tool call refused");
+    }
 
     let Some(event) = HookEvent::parse(&event) else {
         return status_json(StatusCode::NOT_FOUND, "unknown hook event");
@@ -346,7 +328,101 @@ pub async fn hook(
             Ok(value) => (StatusCode::OK, Json(value)).into_response(),
             Err(reason) => status_json(StatusCode::BAD_REQUEST, &reason),
         },
+        HookEvent::Tool => match run_tool(&state, session_id, payload).await {
+            Ok(value) => (StatusCode::OK, Json(value)).into_response(),
+            Err(reason) => status_json(StatusCode::BAD_REQUEST, &reason),
+        },
     }
+}
+
+/// `POST /cli-hook/{session}/tool` — run one allowlisted built-in tool
+/// (`ENGINE_TOOLS`) in the engine on behalf of the MCP bridge. Body:
+/// `{"name": "ssh", "arguments": {...}}`. Answers `{"text", "title"}` plus
+/// `structured` / `image` when the tool produced them.
+async fn run_tool(state: &AppState, session_id: Uuid, args: Value) -> Result<Value, String> {
+    let name = args
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "tool: missing tool name".to_string())?
+        .to_string();
+    if !ENGINE_TOOLS.contains(&name.as_str()) {
+        return Err(format!(
+            "tool: {name} cannot be run through the engine bridge"
+        ));
+    }
+    let arguments = args.get("arguments").cloned().unwrap_or(json!({}));
+    let session = state
+        .store
+        .open_session(session_id)
+        .await
+        .map_err(|e| format!("session {session_id} is not open: {e}"))?;
+    let instance = state
+        .store
+        .get_or_create_instance(session.directory())
+        .await
+        .map_err(|e| format!("no instance for the session directory: {e}"))?;
+    if name == "ssh" && !instance.config_snapshot().ssh.enabled {
+        return Err("ssh is disabled for this project (ssh.enabled = false)".to_string());
+    }
+    let tool = instance
+        .tools
+        .get(&name)
+        .ok_or_else(|| format!("{name} is not registered in this project"))?;
+    let parent = session
+        .abort_token()
+        .await
+        .unwrap_or_else(CancellationToken::new);
+    let abort = parent.child_token();
+    let _cancel_on_drop = abort.clone().drop_guard();
+
+    // Single permission gate for engine-hosted tools (`pre` defers to it).
+    // No `after_tool` here: the CLI's PostToolUse hook already runs it.
+    let config = instance.config_snapshot();
+    let call = ToolCall::native(&name, arguments.clone(), &instance.tools);
+    let meta = session.meta_snapshot().await;
+    let agent = instance.resolve_agent(&meta.agent);
+    let agent_layer = if agent.permissions.is_empty() {
+        None
+    } else {
+        Some(CompiledLayer::compile(&agent.permissions))
+    };
+    let bus = state.store.bus();
+    let host = ToolHostCtx {
+        state: &session,
+        bus: &bus,
+        tools: &instance.tools,
+        permission: &instance.permission,
+        agent: &agent,
+        agent_layer: agent_layer.as_ref(),
+        abort: &abort,
+        config: &config,
+        assistant_idx: 0,
+        tool_output_cap: config.tool_output_cap,
+    };
+    let call_id = format!("cli-tool-{name}-{}", Uuid::new_v4());
+    match tool_host::authorize(&host, &call_id, &call).await {
+        Authorization::Allowed => {}
+        Authorization::Denied(message) => return Err(message),
+        Authorization::Aborted => return Err("denied: the turn was aborted".to_string()),
+    }
+
+    let ctx = bebok_tools::ToolCtx {
+        root: instance.root.clone(),
+        session_id: session_id.to_string(),
+        abort: abort.clone(),
+    };
+    let out = tokio::spawn(async move { tool.execute(ctx, arguments).await })
+        .await
+        .map_err(|e| format!("{name} failed: {e}"))?;
+    let text = tool_host::process_output(&call, &out.text, config.tool_output_cap);
+    let mut answer = json!({ "text": text, "title": out.title });
+    if let Some(structured) = out.structured {
+        answer["structured"] = structured;
+    }
+    if let Some(image) = out.image {
+        answer["image"] = json!({ "mediaType": image.media_type, "data": image.data });
+    }
+    Ok(answer)
 }
 
 async fn run_ask(state: &AppState, session_id: Uuid, args: Value) -> Result<Value, String> {
@@ -436,89 +512,106 @@ async fn run_pre(state: &AppState, session_id: Uuid, payload: &Value) -> Result<
         .cloned()
         .unwrap_or_else(|| json!({}));
 
-    let session = state
-        .store
-        .open_session(session_id)
-        .await
-        .map_err(|e| format!("session {session_id} is not open: {e}"))?;
-    let instance = state
-        .store
-        .get_or_create_instance(session.directory())
-        .await
-        .map_err(|e| format!("no instance for the session directory: {e}"))?;
-    let config = instance.config_snapshot();
-    let mapped = map_call(
-        &tool_name,
-        &input,
-        std::path::Path::new(session.directory()),
-    );
-
-    if (tool_name == "Bash" || mapped.engine_tool == "bash")
-        && let Some(denied) =
-            bebok_core::agent::check_build_test_policy(&config, "bash", &mapped.args)
-    {
-        return Err(match denied {
-            ToolOutcome::Denied(message) => message.to_string(),
-            _ => "blocked by the build & test policy".to_string(),
-        });
+    let prepared = prepare(state, session_id, &tool_name, &input).await?;
+    if is_deferred_engine_call(&prepared.call) {
+        // `POST /cli-hook/{session}/tool` is the single gate for this call.
+        return Ok(allow("deferred to engine tool endpoint"));
     }
-
-    if let Some(path) = mapped.tracked_path.as_deref().filter(|p| !p.is_empty()) {
-        let tracker = Tracker::new(session.directory(), session.disk_dir());
-        match tracker.snapshot_before_write(path) {
-            Ok(_) => {}
-            Err(e) => tracing::warn!(%session_id, path, "CLI pre hook could not snapshot: {e}"),
-        }
-    }
-
     let bus = state.store.bus();
-    let abort = CancellationToken::new();
-    let meta = session.meta_snapshot().await;
-    let agent = instance.resolve_agent(&meta.agent);
-    let agent_layer = if agent.permissions.is_empty() {
-        None
-    } else {
-        Some(CompiledLayer::compile(&agent.permissions))
-    };
-    let gate = GateCtx {
-        state: &session,
+    let abort = prepared
+        .session
+        .abort_token()
+        .await
+        .unwrap_or_else(CancellationToken::new)
+        .child_token();
+    let _cancel_on_drop = abort.clone().drop_guard();
+    let ctx = ToolHostCtx {
+        state: &prepared.session,
         bus: &bus,
-        permission: &instance.permission,
-        agent_layer: agent_layer.as_ref(),
-        tools: &instance.tools,
+        tools: &prepared.instance.tools,
+        permission: &prepared.instance.permission,
+        agent: &prepared.agent,
+        agent_layer: prepared.agent_layer.as_ref(),
         abort: &abort,
-        agent_name: &agent.name,
+        config: &prepared.config,
         assistant_idx: 0,
+        tool_output_cap: prepared.config.tool_output_cap,
     };
     let call_id = format!("cli-hook-{tool_name}-{}", Uuid::new_v4());
     let timeout = pre_answer_timeout();
+    let timer_fired = Arc::new(AtomicBool::new(false));
     let timer = {
         let abort = abort.clone();
+        let fired = timer_fired.clone();
         tokio::spawn(async move {
             tokio::time::sleep(timeout).await;
+            fired.store(true, Ordering::SeqCst);
             abort.cancel();
         })
     };
-    let outcome = resolve_permission(&gate, &call_id, &mapped.engine_tool, &mapped.args).await;
+    let outcome = tool_host::authorize(&ctx, &call_id, &prepared.call).await;
     timer.abort();
 
     match outcome {
-        ToolOutcome::Run => Ok(allow("allowed by Bebok")),
-        ToolOutcome::Denied(message) => Err(message.to_string()),
-        ToolOutcome::Aborted if abort.is_cancelled() => Err(format!(
-            "no answer within {}s — denied (the Bebok window may be closed)",
-            timeout.as_secs()
-        )),
-        ToolOutcome::Aborted => Err("denied: the turn was aborted".to_string()),
+        Authorization::Allowed => Ok(allow("allowed by Bebok")),
+        Authorization::Denied(message) => Err(message),
+        Authorization::Aborted => Err(aborted_reason(timer_fired.load(Ordering::SeqCst), timeout)),
     }
 }
 
+/// Why an aborted `pre` authorisation was denied: the answer timer fired, or
+/// the turn itself was aborted.
+fn aborted_reason(timer_fired: bool, timeout: Duration) -> String {
+    if timer_fired {
+        format!(
+            "no answer within {}s — denied (the Bebok window may be closed)",
+            timeout.as_secs()
+        )
+    } else {
+        "denied: the turn was aborted".to_string()
+    }
+}
+
+/// A canonical `ssh` call that arrived through the Bebok MCP bridge. The
+/// bridge forwards it to `POST /cli-hook/{session}/tool`, which authorises
+/// it, so `pre` must not gate it a second time (double prompt). A native or
+/// differently-named `ssh` is not deferred.
+fn is_deferred_engine_call(call: &ToolCall) -> bool {
+    call.name == "ssh"
+        && bebok_cli_agents::tool_adapter::BEBOK_MCP_PREFIXES
+            .iter()
+            .any(|p| call.raw_name.starts_with(p))
+}
+
+/// Plain text of a CLI tool response (a string, or an object with
+/// `stdout`/`stderr`/`content`/`text`, or the JSON itself).
+fn response_text(response: &Value) -> String {
+    match response {
+        Value::Null => String::new(),
+        Value::String(s) => s.clone(),
+        Value::Object(map) => {
+            let parts: Vec<&str> = ["stdout", "stderr", "content", "text", "output"]
+                .iter()
+                .filter_map(|k| map.get(*k).and_then(Value::as_str))
+                .filter(|s| !s.is_empty())
+                .collect();
+            if parts.is_empty() {
+                response.to_string()
+            } else {
+                parts.join("\n")
+            }
+        }
+        other => other.to_string(),
+    }
+}
+
+fn response_is_error(response: &Value) -> bool {
+    ["is_error", "isError"]
+        .iter()
+        .any(|k| response.get(*k).and_then(Value::as_bool) == Some(true))
+}
+
 async fn run_post(state: &AppState, session_id: Uuid, payload: &Value) -> Result<Value, String> {
-    let session = state
-        .store
-        .open_session(session_id)
-        .await
-        .map_err(|e| format!("session {session_id} is not open: {e}"))?;
     let tool_name = payload
         .get("tool_name")
         .and_then(Value::as_str)
@@ -529,6 +622,29 @@ async fn run_post(state: &AppState, session_id: Uuid, payload: &Value) -> Result
         .cloned()
         .unwrap_or_else(|| json!({}));
     let response = payload.get("tool_response").cloned().unwrap_or(Value::Null);
+
+    let prepared = prepare(state, session_id, &tool_name, &input).await?;
+    let session = &prepared.session;
+    let bus = state.store.bus();
+    let abort = CancellationToken::new();
+    let ctx = ToolHostCtx {
+        state: &prepared.session,
+        bus: &bus,
+        tools: &prepared.instance.tools,
+        permission: &prepared.instance.permission,
+        agent: &prepared.agent,
+        agent_layer: prepared.agent_layer.as_ref(),
+        abort: &abort,
+        config: &prepared.config,
+        assistant_idx: 0,
+        tool_output_cap: prepared.config.tool_output_cap,
+    };
+    let text = tool_host::process_output(
+        &prepared.call,
+        &response_text(&response),
+        prepared.config.tool_output_cap,
+    );
+    tool_host::after_tool(&ctx, &prepared.call, !response_is_error(&response), &text).await;
 
     let tracker = Tracker::new(session.directory(), session.disk_dir());
     let changed: Vec<Value> = tracker
@@ -544,7 +660,7 @@ async fn run_post(state: &AppState, session_id: Uuid, payload: &Value) -> Result
         })
         .collect();
 
-    state.store.bus().publish(
+    bus.publish(
         bebok_core::event::Event::new(
             "tool.external",
             session.directory(),
@@ -598,87 +714,107 @@ mod tests {
             .replace('\\', "/")
     }
 
+    fn registry() -> bebok_tools::ToolRegistry {
+        bebok_tools::ToolRegistry::new(bebok_tools::builtin_tools())
+    }
+
+    fn call_for(backend: Option<&str>, name: &str, input: Value) -> ToolCall {
+        let inv = adapter_for_backend(backend).adapt(name, &input, &test_root());
+        ToolCall::from_invocation(inv, &registry())
+    }
+
     #[test]
-    fn bash_maps_to_a_rule_friendly_call_string() {
-        let mapped = map_call(
+    fn bash_maps_to_the_native_tool_with_a_legacy_alias() {
+        let call = call_for(
+            None,
             "Bash",
-            &json!({ "command": "npm test", "description": "run tests" }),
-            &test_root(),
+            json!({ "command": "npm test", "description": "run tests" }),
         );
-        assert_eq!(mapped.engine_tool, "cli:Bash");
-        assert_eq!(mapped.args, json!({ "command": "npm test" }));
-        assert!(!mapped.read_only);
-        assert_eq!(mapped.tracked_path, None);
+        assert_eq!(call.name, "bash");
+        assert_eq!(call.args["command"], "npm test");
+        assert!(call.mutating());
+        assert!(call.paths.is_empty());
+        assert_eq!(call.legacy_name.as_deref(), Some("cli:Bash"));
     }
 
     #[test]
     fn edit_maps_absolute_paths_to_project_relative_ones() {
-        let mapped = map_call(
+        let call = call_for(
+            None,
             "Edit",
-            &json!({ "file_path": test_path("src/x.rs"), "old_string": "a", "new_string": "b" }),
-            &test_root(),
+            json!({ "file_path": test_path("src/x.rs"), "old_string": "a", "new_string": "b" }),
         );
-        assert_eq!(mapped.engine_tool, "cli:Edit");
-        assert_eq!(mapped.args, json!({ "path": "src/x.rs" }));
-        assert!(!mapped.read_only);
-        assert_eq!(mapped.tracked_path.as_deref(), Some("src/x.rs"));
+        assert_eq!(call.name, "edit_file");
+        assert_eq!(call.args["path"], "src/x.rs");
+        assert!(call.mutating());
+        assert_eq!(call.paths, vec!["src/x.rs".to_string()]);
+        assert_eq!(call.legacy_name.as_deref(), Some("cli:Edit"));
     }
 
     #[test]
-    fn read_tools_are_read_only_and_never_tracked() {
-        let mapped = map_call(
-            "Read",
-            &json!({ "file_path": test_path("src/x.rs") }),
-            &test_root(),
-        );
-        assert!(mapped.read_only);
-        assert_eq!(mapped.tracked_path, None);
-        assert_eq!(mapped.args, json!({ "path": "src/x.rs" }));
+    fn read_tools_are_read_only() {
+        let call = call_for(None, "Read", json!({ "file_path": test_path("src/x.rs") }));
+        assert_eq!(call.name, "read_file");
+        assert!(call.read_only);
+        assert_eq!(call.args, json!({ "path": "src/x.rs" }));
     }
 
     #[test]
-    fn bebok_mcp_calls_map_to_the_native_tool_and_its_rules() {
-        let bash = map_call(
-            "mcp__bebok__bash",
-            &json!({ "command": "git status" }),
-            &test_root(),
-        );
-        assert_eq!(bash.engine_tool, "bash");
+    fn bebok_mcp_calls_map_to_the_native_tool() {
+        let bash = call_for(None, "mcp__bebok__bash", json!({ "command": "git status" }));
+        assert_eq!(bash.name, "bash");
         assert_eq!(bash.args, json!({ "command": "git status" }));
-        assert!(!bash.read_only);
-        assert_eq!(bash.tracked_path, None);
+        assert!(bash.mutating());
+        assert_eq!(bash.legacy_name, None);
 
-        let edit = map_call(
+        let edit = call_for(
+            None,
             "mcp__bebok__edit_file",
-            &json!({ "path": test_path("src/x.rs"), "old_string": "a", "new_string": "b" }),
-            &test_root(),
+            json!({ "path": test_path("src/x.rs"), "old_string": "a", "new_string": "b" }),
         );
-        assert_eq!(edit.engine_tool, "edit_file");
-        assert!(!edit.read_only);
-        assert_eq!(edit.tracked_path.as_deref(), Some("src/x.rs"));
+        assert_eq!(edit.name, "edit_file");
+        assert!(edit.mutating());
+        assert_eq!(edit.paths, vec!["src/x.rs".to_string()]);
 
-        let search = map_call(
+        let search = call_for(
+            None,
             "mcp__bebok__code_index_search",
-            &json!({ "query": "map_call" }),
-            &test_root(),
+            json!({ "query": "map_call" }),
         );
-        assert_eq!(search.engine_tool, "code_index_search");
+        assert_eq!(search.name, "code_index_search");
         assert!(search.read_only);
-        assert_eq!(search.tracked_path, None);
     }
 
     #[test]
-    fn project_relative_leaves_foreign_and_relative_paths_alone() {
-        let root = test_root();
-        assert_eq!(project_relative(&test_path("a/b.rs"), &root), "a/b.rs");
-        assert_eq!(project_relative("a/b.rs", &root), "a/b.rs");
-        let outside = root.join("..").join("elsewhere").join("b.rs");
-        let outside_str = outside.to_string_lossy().replace('\\', "/");
-        assert_eq!(project_relative(&outside_str, &root), "../elsewhere/b.rs");
-        assert_eq!(project_relative("", &root), "");
+    fn ssh_stays_mutating_through_the_registry_crossing() {
+        let run = call_for(
+            None,
+            "mcp__bebok__ssh",
+            json!({ "action": "run", "command": "ls" }),
+        );
+        assert_eq!(run.name, "ssh");
+        assert!(run.mutating(), "ssh run must be gated as mutating");
+        let bare = call_for(None, "mcp__bebok__ssh", json!({}));
+        assert!(bare.mutating());
     }
 
-    use std::sync::Arc;
+    #[test]
+    fn backend_adapters_are_selected_by_id_with_a_default_fallback() {
+        let grok = adapter_for_backend(Some("grok")).adapt(
+            "run_terminal_command",
+            &json!({ "command": "ls" }),
+            &test_root(),
+        );
+        assert_eq!(grok.canonical_name, "bash");
+        let unknown = adapter_for_backend(Some("nope")).adapt(
+            "run_terminal_command",
+            &json!({ "command": "ls" }),
+            &test_root(),
+        );
+        assert_eq!(unknown.canonical_name, "run_terminal_command");
+        let none = adapter_for_backend(None).adapt("Bash", &json!({}), &test_root());
+        assert_eq!(none.canonical_name, "bash");
+    }
 
     use axum::body::Body;
     use axum::http::{Method, Request as HttpRequest, header};
@@ -892,6 +1028,63 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(decision(&value), "deny", "{value}");
         TurnTokenStore::global().revoke(&token);
+    }
+
+    async fn pre_decision(fx: &Fixture, command: &str) -> String {
+        let session = fx.session().await;
+        let id = session.id().to_string();
+        let (token, _) = TurnTokenStore::global().issue_active(&id);
+        let body = json!({ "tool_name": "Bash", "tool_input": { "command": command } });
+        let (status, value) = send(
+            fx.router(),
+            hook_request(&id, "pre", Some(&token), &body.to_string()),
+        )
+        .await;
+        TurnTokenStore::global().revoke(&token);
+        assert_eq!(status, StatusCode::OK);
+        decision(&value).to_string()
+    }
+
+    #[tokio::test]
+    async fn canonical_rules_decide_native_cli_tools() {
+        let fx = Fixture::new(
+            "canonical",
+            r#"{ "pattern": "bash(rm *)", "action": "deny" },
+               { "pattern": "bash(*)", "action": "allow" }"#,
+        );
+        assert_eq!(pre_decision(&fx, "npm run build").await, "allow");
+        let fx = Fixture::new(
+            "canonical-deny",
+            r#"{ "pattern": "bash(rm *)", "action": "deny" },
+               { "pattern": "bash(*)", "action": "allow" }"#,
+        );
+        assert_eq!(pre_decision(&fx, "rm -rf src").await, "deny");
+    }
+
+    #[tokio::test]
+    async fn legacy_cli_rules_still_apply_as_a_fallback() {
+        let fx = Fixture::new(
+            "legacy-allow",
+            r#"{ "pattern": "cli:Bash(rm *)", "action": "deny" },
+               { "pattern": "cli:*", "action": "allow" }"#,
+        );
+        assert_eq!(pre_decision(&fx, "npm run build").await, "allow");
+        let fx = Fixture::new(
+            "legacy-deny",
+            r#"{ "pattern": "cli:Bash(rm *)", "action": "deny" },
+               { "pattern": "cli:*", "action": "allow" }"#,
+        );
+        assert_eq!(pre_decision(&fx, "rm -rf src").await, "deny");
+    }
+
+    #[tokio::test]
+    async fn a_canonical_rule_wins_over_a_legacy_one() {
+        let fx = Fixture::new(
+            "precedence",
+            r#"{ "pattern": "bash(npm *)", "action": "deny" },
+               { "pattern": "cli:*", "action": "allow" }"#,
+        );
+        assert_eq!(pre_decision(&fx, "npm run build").await, "deny");
     }
 
     #[tokio::test]
@@ -1193,5 +1386,161 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(decision(&value), "deny", "{value}");
         TurnTokenStore::global().revoke(&token);
+    }
+
+    #[tokio::test]
+    async fn tool_runs_ssh_list_in_the_engine() {
+        let fx = Fixture::new("tool-ssh-list", r#""#);
+        let session = fx.session().await;
+        let id = session.id().to_string();
+        let (token, _) = TurnTokenStore::global().issue_active(&id);
+        let (status, value) = send(
+            fx.router(),
+            hook_request(
+                &id,
+                "tool",
+                Some(&token),
+                r#"{"name":"ssh","arguments":{"action":"list"}}"#,
+            ),
+        )
+        .await;
+        TurnTokenStore::global().revoke(&token);
+        assert_eq!(status, StatusCode::OK, "{value}");
+        assert!(value["text"].is_string(), "{value}");
+    }
+
+    #[test]
+    fn aborted_reason_distinguishes_timer_from_turn_abort() {
+        let t = Duration::from_secs(7);
+        assert!(aborted_reason(true, t).contains("no answer within 7s"));
+        assert_eq!(aborted_reason(false, t), "denied: the turn was aborted");
+    }
+
+    #[test]
+    fn ssh_list_and_close_are_read_only_run_and_connect_are_not() {
+        let reg = registry();
+        for (action, ro) in [
+            ("list", true),
+            ("close", true),
+            ("run", false),
+            ("connect", false),
+        ] {
+            let call = ToolCall::native("ssh", json!({ "action": action }), &reg);
+            assert_eq!(call.read_only, ro, "{action}");
+        }
+    }
+
+    #[test]
+    fn only_mcp_prefixed_ssh_is_deferred_to_the_tool_endpoint() {
+        let reg = registry();
+        let args = json!({ "action": "run", "command": "ls" });
+        assert!(is_deferred_engine_call(&call_for(
+            None,
+            "mcp__bebok__ssh",
+            args.clone()
+        )));
+        assert!(!is_deferred_engine_call(&ToolCall::native(
+            "ssh",
+            args.clone(),
+            &reg
+        )));
+        assert!(!is_deferred_engine_call(&call_for(
+            None,
+            "mcp__bebok__bash",
+            json!({ "command": "ls" })
+        )));
+    }
+
+    #[tokio::test]
+    async fn pre_defers_mcp_ssh_without_prompting() {
+        // No rules: a gated mutating `ssh run` would Ask and hang.
+        let fx = Fixture::new("pre-defer-ssh", r#""#);
+        let session = fx.session().await;
+        let id = session.id().to_string();
+        let (token, _) = TurnTokenStore::global().issue_active(&id);
+        let (status, value) = send(
+            fx.router(),
+            hook_request(
+                &id,
+                "pre",
+                Some(&token),
+                r#"{"tool_name":"mcp__bebok__ssh","tool_input":{"action":"run","command":"ls"}}"#,
+            ),
+        )
+        .await;
+        TurnTokenStore::global().revoke(&token);
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(decision(&value), "allow", "{value}");
+        let reason = value["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(reason.contains("deferred"), "{reason}");
+    }
+
+    #[tokio::test]
+    async fn tool_endpoint_enforces_permission_denial() {
+        let fx = Fixture::new(
+            "tool-denied",
+            r#"{ "pattern": "ssh(*)", "action": "deny" }"#,
+        );
+        let session = fx.session().await;
+        let id = session.id().to_string();
+        let (token, _) = TurnTokenStore::global().issue_active(&id);
+        let (status, value) = send(
+            fx.router(),
+            hook_request(
+                &id,
+                "tool",
+                Some(&token),
+                r#"{"name":"ssh","arguments":{"action":"run","command":"ls"}}"#,
+            ),
+        )
+        .await;
+        TurnTokenStore::global().revoke(&token);
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{value}");
+        assert!(value["error"].is_string(), "{value}");
+        assert!(value.get("text").is_none(), "{value}");
+    }
+
+    #[tokio::test]
+    async fn tool_rejects_names_outside_the_allowlist() {
+        let fx = Fixture::new("tool-allowlist", r#""#);
+        let session = fx.session().await;
+        let id = session.id().to_string();
+        let (token, _) = TurnTokenStore::global().issue_active(&id);
+        for name in ["bash", "write_file", "task", "ask_user"] {
+            let body = format!(r#"{{"name":"{name}","arguments":{{}}}}"#);
+            let (status, value) =
+                send(fx.router(), hook_request(&id, "tool", Some(&token), &body)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {value}");
+            assert!(
+                value["error"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("cannot be run"),
+                "{name}: {value}"
+            );
+        }
+        TurnTokenStore::global().revoke(&token);
+    }
+
+    #[tokio::test]
+    async fn tool_is_refused_outside_an_active_turn() {
+        let fx = Fixture::new("tool-inactive", r#""#);
+        let session = fx.session().await;
+        let id = session.id().to_string();
+        let (token, _) = TurnTokenStore::global().issue(&id);
+        let (status, _) = send(
+            fx.router(),
+            hook_request(
+                &id,
+                "tool",
+                Some(&token),
+                r#"{"name":"ssh","arguments":{"action":"list"}}"#,
+            ),
+        )
+        .await;
+        TurnTokenStore::global().revoke(&token);
+        assert_eq!(status, StatusCode::CONFLICT);
     }
 }

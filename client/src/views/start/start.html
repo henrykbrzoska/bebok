@@ -126,7 +126,7 @@
         </div>
       }
 
-      @if (directory()) {
+      @if (directory() && projectSelected()) {
         <div class="sessions-block">
           <div class="sessions-head">
             <h3 class="micro-label">{{ t('start.sessionsInDir') }}</h3>

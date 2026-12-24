@@ -2,8 +2,30 @@
 
 ## Unreleased
 
+### Features
+
+- CLI agents now use Bebok's normal permission rules: a CLI tool call is matched
+  under its native tool name (`bash(...)`, `edit_file(...)`, `write_file(...)`),
+  and "always allow" saves a native rule. Existing `cli:*` rules keep working as
+  a fallback while you migrate, and an explicit legacy `deny` still overrides a
+  native or YOLO `allow`.
+
 ### Fixes
 
+- SSH password and sudo prompts now appear in Bebok when a model runs through a
+  CLI agent, and SSH sessions opened by a CLI are managed by the engine: they
+  show up in `GET /ssh`, can be closed from the UI and stay reusable across
+  turns. With a read-only CLI bridge, mutating SSH actions are unavailable
+  instead of hanging, and a standalone MCP server reports the missing engine
+  immediately.
+- Fixed persistent SSH returning a previous command's output after a timeout.
+  A timed-out or cancelled command now closes its desynchronized session instead
+  of letting the next command consume a stale result; reconnect before continuing.
+- Fixed the app using gigabytes of memory and a lot of CPU while a long answer
+  was streaming, most visibly with CLI agents: the chat no longer reloads the
+  whole conversation for every streamed fragment.
+- Opening Bebok no longer loads the last project's sessions on its own: the
+  session list loads only once you pick a project.
 - "Test connection" for OpenRouter now rejects an invalid API key instead of
   reporting success.
 - Testing a saved provider no longer marks its settings as unsaved.

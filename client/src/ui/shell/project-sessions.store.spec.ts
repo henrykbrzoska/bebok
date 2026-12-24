@@ -44,6 +44,22 @@ describe('ProjectSessionsStore', () => {
     store = TestBed.inject(ProjectSessionsStore);
   });
 
+  it('loads nothing until a project is selected, even with a remembered directory', async () => {
+    engine.readLastDirectory.and.returnValue(ALPHA);
+    engine.listSessions.and.resolveTo([alphaSession]);
+    engine.listAgents.and.resolveTo(agents);
+    const fresh = TestBed.runInInjectionContext(() => new ProjectSessionsStore());
+    TestBed.tick();
+    await fresh.refresh();
+
+    expect(fresh.directory()).toBeNull();
+    expect(engine.listSessions).not.toHaveBeenCalled();
+
+    await fresh.select(ALPHA);
+    expect(engine.listSessions).toHaveBeenCalledOnceWith(ALPHA);
+    expect(fresh.sessions()).toEqual([alphaSession]);
+  });
+
   it('clears the previous project sessions before loading the selected project', async () => {
     engine.listSessions.and.callFake((directory: string) =>
       Promise.resolve(directory === ALPHA ? [alphaSession] : [betaSession]),
