@@ -549,6 +549,35 @@ Select model\n\
         assert!(parse_model_picker("").is_empty());
     }
 
+    /// Live check: launches the real `claude` from PATH, opens `/model` and
+    /// reads what this account can actually pick. Needs an installed,
+    /// logged-in Claude Code, so it is opt-in:
+    /// `cargo test -p bebok-cli-agents live_claude -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "needs a logged-in `claude` on PATH"]
+    async fn live_claude_model_picker_lists_available_models() {
+        let binary = crate::discovery::which_on_path("claude").expect("`claude` not found on PATH");
+        static SCREEN: Mutex<String> = Mutex::new(String::new());
+        fn capture(screen: &str) -> Vec<String> {
+            *SCREEN.lock().unwrap() = screen.to_string();
+            screens::parse_model_picker(screen)
+        }
+        let probe = TuiModelProbe {
+            parse: Some(capture),
+            ..TuiModelProbe::claude()
+        };
+        let models = probe_models(&binary, &probe).await;
+        println!("--- claude /model screen ---\n{}", SCREEN.lock().unwrap());
+        let models = models.expect("could not read the /model picker from claude");
+        println!("claude /model -> {models:?}");
+        assert!(
+            models
+                .iter()
+                .any(|m| m.starts_with("claude-") && m.ends_with(|c: char| c.is_ascii_digit())),
+            "picker yielded no versioned model ids: {models:?}"
+        );
+    }
+
     #[test]
     fn markers_match_case_insensitively() {
         let probe = TuiModelProbe::claude();

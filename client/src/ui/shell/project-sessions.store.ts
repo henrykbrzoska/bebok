@@ -10,7 +10,11 @@ export class ProjectSessionsStore {
   private readonly engine = inject(EngineClient);
   private readonly events = inject(EventsStore);
 
-  readonly directory = signal<string | null>(this.engine.readLastDirectory());
+  /**
+   * Project picked by the user in this run; `null` until then. Deliberately not
+   * seeded from the remembered last directory: sessions load only on a pick.
+   */
+  readonly directory = signal<string | null>(null);
   readonly sessions = signal<SessionMeta[]>([]);
   readonly agents = signal<AgentInfo[]>([]);
   readonly loading = signal(false);
@@ -20,11 +24,6 @@ export class ProjectSessionsStore {
   private refreshVersion = 0;
 
   constructor() {
-    const initialDirectory = this.directory();
-    if (initialDirectory) {
-      void this.refreshCodeIndex(initialDirectory);
-    }
-
     this.events.onEvent((event) => {
       if (event.type.startsWith('session.')) {
         void this.refresh();

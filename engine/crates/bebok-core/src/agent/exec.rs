@@ -1,38 +1,24 @@
+//! Tool-execution helpers shared by the ToolHost (`tool_host.rs`) and the
+//! turn loop: the gate outcome type, transcript failure/image helpers and
+//! output post-processing pieces.
+
 use std::sync::Arc;
 
-use bebok_llm::Provider;
-use bebok_tools::ToolRegistry;
-use tokio_util::sync::CancellationToken;
-
 use super::observe::{emit_message, emit_part};
-use super::preset::Agent;
 use crate::event::{Event, EventBus};
-use crate::permission::PermissionEngine;
-use crate::plugin::{FileWriteHook, Hook, PluginHost, ToolCallHook, ToolResultHook};
 use crate::store::SessionState;
-use crate::util::{compress_tool_output, now_ms, scrub_secrets, truncate_output};
 
 /// What the permission gate decided for one tool call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolOutcome {
     Run,
     Denied(&'static str),
     Aborted,
 }
 
-/// Context needed to execute one gated tool call.
-pub struct ExecCtx<'a> {
-    pub state: &'a Arc<SessionState>,
-    pub bus: &'a EventBus,
-    pub tools: &'a Arc<ToolRegistry>,
-    pub permission: &'a Arc<PermissionEngine>,
-    pub provider: &'a Arc<dyn Provider>,
-    pub agent: &'a Agent,
-    pub abort: &'a CancellationToken,
-    pub assistant_idx: usize,
-    pub tool_output_cap: usize,
-}
-
-fn ok_tool_mutation(tool_name: &str, output_text: &str) -> bool {
+/// True when `tool_name` mutated a file and its output is not an error
+/// (drives the `AFTER_FILE_WRITE` hook).
+pub fn ok_tool_mutation(tool_name: &str, output_text: &str) -> bool {
     const FILE_MUTATING_TOOLS: &[&str] = &[
         "write_file",
         "append_file",
@@ -69,179 +55,6 @@ pub fn with_challenge_hint(tool_name: &str, text: String) -> String {
          visible browser window opens, the user solves the challenge, and you continue with \
          `browser_get_text` on the solved page, which keeps the cookies.]"
     )
-}
-
-/// Execute one permission-gated tool call (the `Run` arm of the turn loop).
-pub async fn exec_gated_call(
-    ctx: &ExecCtx<'_>,
-    call_id: &str,
-    tool_name: &str,
-    input: &serde_json::Value,
-) -> bool {
-    let _ = ToolOutcome::Run;
-
-    let hooks = PluginHost::global();
-
-    if hooks.has_plugins().await {
-        let mut payload = ToolCallHook {
-            tool: tool_name.to_string(),
-            input: input.clone(),
-            allowed: true,
-        };
-        hooks.run_hook(Hook::BEFORE_TOOL, &mut payload).await;
-        if !payload.allowed {
-            fail_tool(
-                ctx.state,
-                ctx.bus,
-                ctx.assistant_idx,
-                call_id,
-                "denied by plugin",
-            )
-            .await;
-            return true;
-        }
-    }
-
-    let share_cfg = ctx.state.collab_enabled().then(|| ctx.state.share_config());
-    if let Some(cfg) = &share_cfg
-        && let Err(refusal) = crate::share::collab::before_tool(
-            ctx.bus,
-            cfg,
-            ctx.state.directory(),
-            &ctx.state.id().to_string(),
-            &crate::share::Party::Host,
-            tool_name,
-            input,
-        )
-    {
-        fail_tool(
-            ctx.state,
-            ctx.bus,
-            ctx.assistant_idx,
-            call_id,
-            &refusal.to_string(),
-        )
-        .await;
-        return true;
-    }
-
-    let Some(tool) = ctx.tools.get(tool_name) else {
-        crate::config::record_unknown_tool(std::path::Path::new(ctx.state.directory()), tool_name);
-        fail_tool(
-            ctx.state,
-            ctx.bus,
-            ctx.assistant_idx,
-            call_id,
-            &format!("tool not found: {tool_name}"),
-        )
-        .await;
-        return true;
-    };
-
-    ctx.state
-        .update_tool_state(ctx.assistant_idx, call_id, |m, _| {
-            m.mark_tool_running(call_id, now_ms())
-        })
-        .await;
-    ctx.state.persist_message_at(ctx.assistant_idx).await;
-    emit_part(
-        ctx.bus,
-        ctx.state,
-        "message.part.updated",
-        ctx.assistant_idx,
-    )
-    .await;
-
-    if crate::change_tracking::is_tracked_tool(tool_name)
-        && let Some(path) = input.get("path").and_then(|v| v.as_str())
-    {
-        let tracker =
-            crate::change_tracking::Tracker::new(ctx.state.directory(), ctx.state.disk_dir());
-        let path = path.to_string();
-        let result = tokio::task::spawn_blocking(move || tracker.snapshot_before_write(&path))
-            .await
-            .unwrap_or_else(|e| Err(format!("snapshot task failed: {e}")));
-        if let Err(e) = result {
-            tracing::warn!("change tracking: {tool_name}: {e}");
-        }
-    }
-
-    if ctx.abort.is_cancelled() {
-        return false;
-    }
-
-    let tool_ctx = bebok_tools::ToolCtx {
-        root: ctx.state.directory().into(),
-        session_id: ctx.state.id().to_string(),
-        abort: ctx.abort.clone(),
-    };
-    let output = tool.execute(tool_ctx, input.clone()).await;
-
-    let compressed = compress_tool_output(&output.text);
-    let scrubbed = scrub_secrets(&compressed);
-    let text = truncate_output(&scrubbed, ctx.tool_output_cap);
-    let text = with_challenge_hint(tool_name, text);
-
-    let ok = ctx
-        .state
-        .update_tool_state(ctx.assistant_idx, call_id, |m, name| {
-            let ok = m.mark_tool_completed(
-                call_id,
-                text.clone(),
-                name.to_string(),
-                output.structured.clone(),
-            );
-            if ok && let Some(image) = &output.image {
-                attach_tool_image(m, call_id, name, &image.media_type, &image.data);
-            }
-            ok
-        })
-        .await;
-    if !ok {
-        tracing::warn!("tool part {call_id} vanished during execution");
-    }
-    if let Some(cfg) = &share_cfg {
-        crate::share::collab::after_tool(
-            cfg,
-            ctx.state.directory(),
-            &crate::share::Party::Host,
-            tool_name,
-            input,
-            ok && !output.text.trim_start().starts_with("error:"),
-        );
-    }
-
-    if hooks.has_plugins().await {
-        let mut payload = ToolResultHook {
-            tool: tool_name.to_string(),
-            ok,
-            output: text.clone(),
-        };
-        hooks.run_hook(Hook::AFTER_TOOL, &mut payload).await;
-    }
-
-    if ok && ok_tool_mutation(tool_name, &text) && hooks.has_plugins().await {
-        let mut payload = FileWriteHook {
-            tool: tool_name.to_string(),
-            path: input
-                .get("path")
-                .and_then(|v| v.as_str())
-                .map(str::to_string),
-            directory: ctx.state.directory().to_string(),
-        };
-        hooks.run_hook(Hook::AFTER_FILE_WRITE, &mut payload).await;
-    }
-
-    ctx.state.persist_message_at(ctx.assistant_idx).await;
-    emit_part(
-        ctx.bus,
-        ctx.state,
-        "message.part.updated",
-        ctx.assistant_idx,
-    )
-    .await;
-    emit_message(ctx.bus, ctx.state, "message.updated", ctx.assistant_idx);
-    true
 }
 
 /// Insert an image part produced by tool `name` (call `call_id`) directly

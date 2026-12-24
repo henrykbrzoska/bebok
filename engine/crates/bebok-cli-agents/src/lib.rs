@@ -10,6 +10,7 @@ pub mod provider;
 pub mod runner;
 pub mod session_pool;
 pub mod spec;
+pub mod tool_adapter;
 pub mod transcript;
 #[cfg(not(target_os = "android"))]
 pub mod tui_probe;
@@ -32,6 +33,7 @@ pub use runner::{
     set_command_observer, set_output_observer, spawn_cli,
 };
 pub use spec::{CliSpec, ProfileMode, SystemPromptMode};
+pub use tool_adapter::{CliToolAdapter, ToolInvocation, project_relative};
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

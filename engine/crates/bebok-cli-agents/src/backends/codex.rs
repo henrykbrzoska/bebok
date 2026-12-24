@@ -68,6 +68,10 @@ impl CliBackend for CodexBackend {
         "codex"
     }
 
+    fn tool_adapter(&self) -> &'static dyn crate::tool_adapter::CliToolAdapter {
+        crate::tool_adapter::codex_adapter()
+    }
+
     fn label(&self) -> &'static str {
         "Codex CLI"
     }

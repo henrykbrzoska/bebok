@@ -818,7 +818,8 @@ export class ExplorerView implements OnInit {
     this.directory.set(
       this.route.snapshot.queryParamMap.get('directory') ?? this.engine.readLastDirectory(),
     );
-    this.projectDirSeen = this.project.directory();
+    // '' = no project picked yet, so the first pick counts as a change.
+    this.projectDirSeen = this.project.directory() ?? '';
     if (!this.engine.connected()) {
       try {
         await this.engine.connect();

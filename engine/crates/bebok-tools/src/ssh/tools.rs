@@ -112,7 +112,7 @@ impl Tool for SshTool {
                 },
                 "timeout": {
                     "type": "integer",
-                    "description": "run only: milliseconds to wait for the command (default 120000, max 600000). The session stays open after a timeout.",
+                    "description": "run only: milliseconds to wait for the command (default 120000, max 600000). A timeout or cancellation closes the session to prevent stale output; reconnect before running another command.",
                     "minimum": 1000,
                     "maximum": 600000
                 },

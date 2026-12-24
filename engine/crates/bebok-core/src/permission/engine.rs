@@ -25,6 +25,20 @@ pub struct Evaluation {
     pub verdict: Verdict,
     pub pattern: String,
     pub suggested_rule: String,
+    /// `true` when a rule (agent / project / global) or YOLO resolved the
+    /// call; `false` when the verdict is the engine's built-in default.
+    pub explicit: bool,
+}
+
+/// An [`Evaluation`] together with the rule name that produced it.
+#[derive(Debug, Clone)]
+pub struct AliasedEvaluation {
+    pub evaluation: Evaluation,
+    /// The effective tool name: the canonical name, or the legacy alias when
+    /// one of its rules explicitly matched. Cache keys, asks, hooks and the
+    /// suggested rule all use this name.
+    pub name: String,
+    pub used_legacy: bool,
 }
 
 /// Answer a user gives for one `permission.asked` request.
@@ -206,6 +220,7 @@ impl PermissionEngine {
                 verdict: Verdict::Allow,
                 suggested_rule: tool_rule(tool),
                 pattern: call_string(tool, args),
+                explicit: true,
             };
         }
         self.evaluate_ignoring_yolo(agent, tool, args, read_only)
@@ -231,6 +246,7 @@ impl PermissionEngine {
                             verdict: Verdict::Deny,
                             suggested_rule: denied_pattern.clone(),
                             pattern: denied_pattern,
+                            explicit: true,
                         };
                     }
                 }
@@ -239,6 +255,7 @@ impl PermissionEngine {
                 verdict: verdict(action),
                 suggested_rule: pattern.clone(),
                 pattern,
+                explicit: true,
             };
         }
         if let Some((pattern, action)) = self.project.read().unwrap().compiled.first_match(&call) {
@@ -246,6 +263,7 @@ impl PermissionEngine {
                 verdict: verdict(action),
                 suggested_rule: pattern.clone(),
                 pattern,
+                explicit: true,
             };
         }
         if let Some((pattern, action)) = self.global.read().unwrap().compiled.first_match(&call) {
@@ -253,6 +271,7 @@ impl PermissionEngine {
                 verdict: verdict(action),
                 suggested_rule: pattern.clone(),
                 pattern,
+                explicit: true,
             };
         }
         let verdict = if self.browser_auto.load(Ordering::Relaxed) && browser_auto_allowed(tool) {
@@ -266,7 +285,69 @@ impl PermissionEngine {
             verdict,
             suggested_rule: tool_rule(tool),
             pattern: call,
+            explicit: false,
         }
+    }
+
+    /// Alias-aware evaluation for one call known under a canonical name and,
+    /// optionally, a legacy rule name (`cli:<raw>` for CLI-native tools).
+    ///
+    /// Precedence (both names are evaluated with the same normalised `args`):
+    ///
+    /// 1. A canonical `Deny` (explicit rule) wins.
+    /// 2. An explicit legacy `Deny` wins over any canonical `Allow`/`Ask` —
+    ///    including an agent-layer allow and a YOLO allow — so existing
+    ///    `cli:*` deny rules are never relaxed by the namespace migration.
+    ///    The legacy deny check always ignores YOLO (YOLO would otherwise
+    ///    short-circuit it to `Allow` without consulting rules).
+    /// 3. Any other explicit canonical verdict (rule or YOLO) wins.
+    /// 4. An explicit legacy `Ask`/`Allow` is a fallback used only when the
+    ///    canonical verdict is the engine default.
+    /// 5. Otherwise the canonical default (and its canonical suggested rule)
+    ///    stands.
+    pub fn evaluate_aliased(
+        &self,
+        agent: Option<&CompiledLayer>,
+        canonical: &str,
+        legacy: Option<&str>,
+        args: &Value,
+        read_only: bool,
+        ignore_yolo: bool,
+    ) -> AliasedEvaluation {
+        let canonical_eval = if ignore_yolo {
+            self.evaluate_ignoring_yolo(agent, canonical, args, read_only)
+        } else {
+            self.evaluate(agent, canonical, args, read_only)
+        };
+        let canonical_result = |evaluation| AliasedEvaluation {
+            evaluation,
+            name: canonical.to_string(),
+            used_legacy: false,
+        };
+        if canonical_eval.verdict == Verdict::Deny {
+            return canonical_result(canonical_eval);
+        }
+        let Some(legacy) = legacy.filter(|l| !l.is_empty() && *l != canonical) else {
+            return canonical_result(canonical_eval);
+        };
+        // Rules only: YOLO must neither hide a legacy deny nor turn the
+        // legacy fallback into an implicit allow.
+        let legacy_eval = self.evaluate_ignoring_yolo(agent, legacy, args, read_only);
+        let legacy_result = |evaluation| AliasedEvaluation {
+            evaluation,
+            name: legacy.to_string(),
+            used_legacy: true,
+        };
+        if legacy_eval.explicit && legacy_eval.verdict == Verdict::Deny {
+            return legacy_result(legacy_eval);
+        }
+        if canonical_eval.explicit {
+            return canonical_result(canonical_eval);
+        }
+        if legacy_eval.explicit {
+            return legacy_result(legacy_eval);
+        }
+        canonical_result(canonical_eval)
     }
 
     pub fn rule_matches(rule: &str, call: &str) -> bool {
@@ -601,6 +682,213 @@ mod tests {
             "write_file(x/y.ts)"
         ));
         assert!(!PermissionEngine::rule_matches("write_file(*)", "bash(ls)"));
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn evaluation_marks_default_vs_explicit() {
+        let dir = tmp_dir("explicit");
+        let db = db_for(&dir);
+        rules(
+            &db,
+            &project_scope(&dir),
+            json!([{ "pattern": "bash(git *)", "action": "allow" }]),
+        );
+        let engine = PermissionEngine::load_at(&db, &dir);
+        assert!(
+            engine
+                .evaluate(None, "bash", &bash("git status"), false)
+                .explicit
+        );
+        assert!(!engine.evaluate(None, "bash", &bash("ls"), false).explicit);
+        assert!(
+            !engine
+                .evaluate(None, "read_file", &json!({}), true)
+                .explicit
+        );
+        engine.set_yolo(true);
+        assert!(engine.evaluate(None, "bash", &bash("ls"), false).explicit);
+        assert!(
+            !engine
+                .evaluate_ignoring_yolo(None, "bash", &bash("ls"), false)
+                .explicit
+        );
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn aliased_canonical_rule_wins_over_legacy() {
+        let dir = tmp_dir("alias-canonical");
+        let db = db_for(&dir);
+        rules(
+            &db,
+            &project_scope(&dir),
+            json!([
+                { "pattern": "edit_file(*)", "action": "deny" },
+                { "pattern": "cli:Edit(*)", "action": "allow" }
+            ]),
+        );
+        let engine = PermissionEngine::load_at(&db, &dir);
+        let args = json!({ "path": "a.txt" });
+        let a = engine.evaluate_aliased(None, "edit_file", Some("cli:Edit"), &args, false, false);
+        assert_eq!(a.evaluation.verdict, Verdict::Deny);
+        assert_eq!(a.name, "edit_file");
+        assert!(!a.used_legacy);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn aliased_legacy_used_only_when_it_explicitly_matches() {
+        let dir = tmp_dir("alias-legacy");
+        let db = db_for(&dir);
+        rules(
+            &db,
+            &project_scope(&dir),
+            json!([{ "pattern": "cli:Edit(*)", "action": "allow" }]),
+        );
+        let engine = PermissionEngine::load_at(&db, &dir);
+        let args = json!({ "path": "a.txt" });
+        let a = engine.evaluate_aliased(None, "edit_file", Some("cli:Edit"), &args, false, false);
+        assert_eq!(a.evaluation.verdict, Verdict::Allow);
+        assert_eq!(a.name, "cli:Edit");
+        assert!(a.used_legacy);
+        assert_eq!(a.evaluation.pattern, "cli:Edit(*)");
+
+        // No legacy rule for `cli:Write`: canonical default + canonical rule.
+        let b = engine.evaluate_aliased(None, "write_file", Some("cli:Write"), &args, false, false);
+        assert_eq!(b.evaluation.verdict, Verdict::Ask);
+        assert_eq!(b.name, "write_file");
+        assert!(!b.used_legacy);
+        assert!(!b.evaluation.explicit);
+        assert_eq!(b.evaluation.suggested_rule, "write_file(*)");
+
+        // No legacy name at all behaves like `evaluate`.
+        let c = engine.evaluate_aliased(None, "edit_file", None, &args, false, false);
+        assert_eq!(c.evaluation.verdict, Verdict::Ask);
+        assert_eq!(c.name, "edit_file");
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn aliased_legacy_deny_beats_canonical_allow() {
+        let dir = tmp_dir("alias-legacy-deny");
+        let db = db_for(&dir);
+        rules(
+            &db,
+            &project_scope(&dir),
+            json!([
+                { "pattern": "edit_file(*)", "action": "allow" },
+                { "pattern": "cli:Edit(*)", "action": "deny" }
+            ]),
+        );
+        let engine = PermissionEngine::load_at(&db, &dir);
+        let args = json!({ "path": "a.txt" });
+        let a = engine.evaluate_aliased(None, "edit_file", Some("cli:Edit"), &args, false, false);
+        assert_eq!(a.evaluation.verdict, Verdict::Deny);
+        assert_eq!(a.name, "cli:Edit");
+        assert!(a.used_legacy);
+        assert_eq!(a.evaluation.pattern, "cli:Edit(*)");
+
+        // Agent-layer canonical allow does not relax a legacy deny either.
+        let agent = CompiledLayer::compile(&[Rule {
+            pattern: "edit_file(*)".into(),
+            action: Action::Allow,
+        }]);
+        let b = engine.evaluate_aliased(
+            Some(&agent),
+            "edit_file",
+            Some("cli:Edit"),
+            &args,
+            false,
+            false,
+        );
+        assert_eq!(b.evaluation.verdict, Verdict::Deny);
+        assert!(b.used_legacy);
+
+        // Nor does YOLO, whether honoured or ignored.
+        engine.set_yolo(true);
+        for ignore_yolo in [false, true] {
+            let c = engine.evaluate_aliased(
+                None,
+                "edit_file",
+                Some("cli:Edit"),
+                &args,
+                false,
+                ignore_yolo,
+            );
+            assert_eq!(
+                c.evaluation.verdict,
+                Verdict::Deny,
+                "ignore_yolo={ignore_yolo}"
+            );
+            assert!(c.used_legacy);
+        }
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn aliased_canonical_deny_beats_legacy_allow_and_explicit_canonical_wins() {
+        let dir = tmp_dir("alias-canonical-deny");
+        let db = db_for(&dir);
+        rules(
+            &db,
+            &project_scope(&dir),
+            json!([
+                { "pattern": "edit_file(*)", "action": "deny" },
+                { "pattern": "write_file(*)", "action": "ask" },
+                { "pattern": "cli:Edit(*)", "action": "allow" },
+                { "pattern": "cli:Write(*)", "action": "allow" }
+            ]),
+        );
+        let engine = PermissionEngine::load_at(&db, &dir);
+        let args = json!({ "path": "a.txt" });
+        let a = engine.evaluate_aliased(None, "edit_file", Some("cli:Edit"), &args, false, false);
+        assert_eq!(a.evaluation.verdict, Verdict::Deny);
+        assert!(!a.used_legacy);
+        assert_eq!(a.evaluation.pattern, "edit_file(*)");
+
+        // Explicit canonical Ask is not relaxed by a legacy Allow.
+        let b = engine.evaluate_aliased(None, "write_file", Some("cli:Write"), &args, false, false);
+        assert_eq!(b.evaluation.verdict, Verdict::Ask);
+        assert!(!b.used_legacy);
+        assert_eq!(b.evaluation.pattern, "write_file(*)");
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+
+    #[test]
+    fn aliased_legacy_ask_is_fallback_only_and_ignores_yolo() {
+        let dir = tmp_dir("alias-legacy-fallback");
+        let db = db_for(&dir);
+        rules(
+            &db,
+            &project_scope(&dir),
+            json!([
+                { "pattern": "read_file(*)", "action": "allow" },
+                { "pattern": "cli:Read(*)", "action": "ask" },
+                { "pattern": "cli:Edit(*)", "action": "ask" }
+            ]),
+        );
+        let engine = PermissionEngine::load_at(&db, &dir);
+        let args = json!({ "path": "a.txt" });
+        // Canonical explicit allow beats legacy ask.
+        let a = engine.evaluate_aliased(None, "read_file", Some("cli:Read"), &args, true, false);
+        assert_eq!(a.evaluation.verdict, Verdict::Allow);
+        assert!(!a.used_legacy);
+        // Canonical default (Ask for a mutating call) → legacy ask fallback.
+        let b = engine.evaluate_aliased(None, "edit_file", Some("cli:Edit"), &args, false, false);
+        assert_eq!(b.evaluation.verdict, Verdict::Ask);
+        assert!(b.used_legacy);
+        assert_eq!(b.evaluation.pattern, "cli:Edit(*)");
+
+        // YOLO honoured: canonical YOLO allow is explicit, legacy ask is
+        // not consulted. YOLO ignored (share guest): legacy ask fallback.
+        engine.set_yolo(true);
+        let c = engine.evaluate_aliased(None, "edit_file", Some("cli:Edit"), &args, false, false);
+        assert_eq!(c.evaluation.verdict, Verdict::Allow);
+        assert!(!c.used_legacy);
+        let d = engine.evaluate_aliased(None, "edit_file", Some("cli:Edit"), &args, false, true);
+        assert_eq!(d.evaluation.verdict, Verdict::Ask);
+        assert!(d.used_legacy);
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 

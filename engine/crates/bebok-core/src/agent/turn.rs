@@ -8,12 +8,11 @@ use futures::StreamExt;
 use futures::future::join_all;
 use tokio_util::sync::CancellationToken;
 
-use super::build_test_gate::check_build_test_policy;
-use super::exec::{ExecCtx, ToolOutcome, exec_gated_call, fail_tool};
-use super::gate::{GateCtx, resolve_permission};
+use super::exec::fail_tool;
 use super::observe::{emit_message, emit_part, emit_session_running};
 use super::preset::Agent;
 use super::request::RequestBuilder;
+use super::tool_host::{self, Authorization, ToolCall, ToolHostCtx};
 use crate::error::Result;
 use crate::event::{Event, EventBus};
 use crate::llm_trace::{begin_llm_call, complete_llm_call};
@@ -21,6 +20,9 @@ use crate::permission::{CompiledLayer, PermissionEngine};
 use crate::plugin::{Hook, PluginHost, TurnHook};
 use crate::session::{Message, Role};
 use crate::store::SessionState;
+
+/// Minimum gap between two streamed snapshots of a growing message.
+const STREAM_EMIT_GAP: Duration = Duration::from_millis(100);
 
 /// Orchestrates one full turn (owns everything `run_turn` took as args).
 pub struct TurnRunner {
@@ -197,7 +199,26 @@ impl TurnRunner {
 
             let mut saw_any = false;
             let mut stream_err: Option<String> = None;
-            while let Some(ev) = stream.next().await {
+            // Every `message.part.updated` carries the whole message (≈1 MB
+            // for a long CLI turn), so text deltas are coalesced: at most one
+            // snapshot per `STREAM_EMIT_GAP`, plus a trailing flush.
+            let mut next_emit = tokio::time::Instant::now();
+            let mut unsent = false;
+            loop {
+                let next = if unsent {
+                    tokio::select! {
+                        ev = stream.next() => ev,
+                        _ = tokio::time::sleep_until(next_emit) => {
+                            emit_part(&bus, &state, "message.part.updated", assistant_idx).await;
+                            next_emit = tokio::time::Instant::now() + STREAM_EMIT_GAP;
+                            unsent = false;
+                            continue;
+                        }
+                    }
+                } else {
+                    stream.next().await
+                };
+                let Some(ev) = next else { break };
                 if abort.is_cancelled() {
                     break;
                 }
@@ -214,14 +235,14 @@ impl TurnRunner {
                         state
                             .append_to_part(assistant_idx, |m| m.append_text(&delta))
                             .await;
-                        emit_part(&bus, &state, "message.part.updated", assistant_idx).await;
+                        unsent = true;
                     }
                     StreamEvent::Thinking(delta) => {
                         saw_any = true;
                         state
                             .append_to_part(assistant_idx, |m| m.append_thinking(&delta))
                             .await;
-                        emit_part(&bus, &state, "message.part.updated", assistant_idx).await;
+                        unsent = true;
                     }
                     StreamEvent::ToolCall(call) => {
                         saw_any = true;
@@ -235,6 +256,7 @@ impl TurnRunner {
                             })
                             .await;
                         emit_part(&bus, &state, "message.part.updated", assistant_idx).await;
+                        unsent = false;
                     }
                     StreamEvent::ExternalTool {
                         id,
@@ -267,6 +289,7 @@ impl TurnRunner {
                                 })
                                 .await;
                             emit_part(&bus, &state, "message.part.updated", assistant_idx).await;
+                            unsent = false;
                         }
                     }
                     StreamEvent::Done(usage) => {
@@ -306,6 +329,7 @@ impl TurnRunner {
                             });
                         state.set_context_used(context_used, &model).await;
                         emit_part(&bus, &state, "message.part.updated", assistant_idx).await;
+                        unsent = false;
                         bus.publish(
                             Event::new("debug.log", state.directory(), &state.id().to_string())
                                 .with_properties(serde_json::json!({
@@ -323,7 +347,16 @@ impl TurnRunner {
                         );
                     }
                 }
-                emit_message(&bus, &state, "message.updated", assistant_idx);
+                // No `message.updated` here: clients answer it by re-fetching
+                // the whole session. It is sent once, when the message ends.
+                if unsent && tokio::time::Instant::now() >= next_emit {
+                    emit_part(&bus, &state, "message.part.updated", assistant_idx).await;
+                    next_emit = tokio::time::Instant::now() + STREAM_EMIT_GAP;
+                    unsent = false;
+                }
+            }
+            if unsent {
+                emit_part(&bus, &state, "message.part.updated", assistant_idx).await;
             }
 
             drop(stream);
@@ -402,71 +435,48 @@ impl TurnRunner {
                     break;
                 }
 
-                let mut runnable: Vec<PendingCall> = Vec::with_capacity(batch.len());
+                let host = ToolHostCtx {
+                    state: &state,
+                    bus: &bus,
+                    tools: &tools,
+                    permission: &permission,
+                    agent: &agent,
+                    agent_layer: agent_layer.as_ref(),
+                    abort: &abort,
+                    config: &config,
+                    assistant_idx,
+                    tool_output_cap: config.tool_output_cap,
+                };
+                let mut runnable: Vec<(String, ToolCall)> = Vec::with_capacity(batch.len());
                 for (call_id, tool_name, input) in batch {
                     if abort.is_cancelled() {
                         stop = true;
                         break;
                     }
-                    let gate = GateCtx {
-                        state: &state,
-                        bus: &bus,
-                        permission: &permission,
-                        agent_layer: agent_layer.as_ref(),
-                        tools: &tools,
-                        abort: &abort,
-                        agent_name: &agent.name,
-                        assistant_idx,
-                    };
-                    if let Some(denied) = check_build_test_policy(&config, &tool_name, &input) {
-                        fail_tool(
-                            &state,
-                            &bus,
-                            assistant_idx,
-                            &call_id,
-                            match denied {
-                                ToolOutcome::Denied(msg) => msg,
-                                _ => "blocked by build-test policy",
-                            },
-                        )
-                        .await;
-                        continue;
-                    }
-                    match resolve_permission(&gate, &call_id, &tool_name, &input).await {
-                        ToolOutcome::Denied(message) => {
-                            fail_tool(&state, &bus, assistant_idx, &call_id, message).await;
-                            continue;
+                    let call = ToolCall::native(&tool_name, input, &tools);
+                    match tool_host::authorize(&host, &call_id, &call).await {
+                        Authorization::Allowed => runnable.push((call_id, call)),
+                        Authorization::Denied(message) => {
+                            tool_host::fail_call(&host, &call_id, &message).await;
                         }
-                        ToolOutcome::Aborted => {
-                            fail_tool(&state, &bus, assistant_idx, &call_id, "aborted").await;
+                        Authorization::Aborted => {
+                            tool_host::fail_call(&host, &call_id, "aborted").await;
                             stop = true;
                             break;
                         }
-                        ToolOutcome::Run => runnable.push((call_id, tool_name, input)),
                     }
                 }
 
-                let exec = ExecCtx {
-                    state: &state,
-                    bus: &bus,
-                    tools: &tools,
-                    permission: &permission,
-                    provider: &provider,
-                    agent: &agent,
-                    abort: &abort,
-                    assistant_idx,
-                    tool_output_cap: config.tool_output_cap,
-                };
                 if runnable.len() == 1 {
-                    let (call_id, tool_name, input) = &runnable[0];
-                    if !exec_gated_call(&exec, call_id, tool_name, input).await {
+                    let (call_id, call) = &runnable[0];
+                    if !tool_host::execute_native(&host, call_id, call).await {
                         stop = true;
                     }
                 } else if !runnable.is_empty() {
                     let results = join_all(
                         runnable
                             .iter()
-                            .map(|(id, name, input)| exec_gated_call(&exec, id, name, input)),
+                            .map(|(id, call)| tool_host::execute_native(&host, id, call)),
                     )
                     .await;
                     if results.iter().any(|kept_going| !kept_going) {
@@ -1032,6 +1042,64 @@ mod parallel_tests {
         .unwrap();
         let meta = session.meta_snapshot().await;
         assert!(meta.context_used.unwrap_or(0) > 0);
+        let _ = tokio::fs::remove_dir_all(&base).await;
+    }
+
+    #[tokio::test]
+    async fn streamed_deltas_are_coalesced_into_few_events() {
+        const DELTAS: usize = 200;
+        let base = std::env::temp_dir().join(format!("bebok-emit-{}", uuid::Uuid::new_v4()));
+        let project = base.join("project");
+        tokio::fs::create_dir_all(&project).await.unwrap();
+        let store = InstanceStore::with_data_dir(base.join("data"));
+        let session = store
+            .create_session(project.to_str().unwrap(), "code", None)
+            .await
+            .unwrap();
+        session.append_user_message("hello").await.unwrap();
+
+        let mut script = vec![StreamEvent::Text("x".to_string()); DELTAS];
+        script.push(StreamEvent::Done(Usage::default()));
+        let provider: Arc<dyn Provider> = Arc::new(ScriptProvider {
+            calls: AtomicUsize::new(0),
+            script: vec![script],
+        });
+        let permission = Arc::new(PermissionEngine::load_at(&test_db(&project), &project));
+        let bus = EventBus::new(4_096);
+        let mut rx = bus.subscribe();
+        let started = Instant::now();
+        session.try_begin_turn();
+        run_turn(
+            session.clone(),
+            Agent::code(),
+            Arc::new(registry()),
+            provider,
+            permission,
+            bus,
+            CancellationToken::new(),
+            "mock/model",
+        )
+        .await
+        .unwrap();
+        let windows = (started.elapsed().as_millis() / STREAM_EMIT_GAP.as_millis()) as usize;
+
+        let (mut parts, mut updated, mut last) = (0, 0, serde_json::Value::Null);
+        while let Ok(ev) = rx.try_recv() {
+            match ev.kind.as_str() {
+                "message.part.updated" => {
+                    parts += 1;
+                    last = ev.properties;
+                }
+                "message.updated" => updated += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(updated, 1, "one message.updated per finished message");
+        assert!(parts <= windows + 3, "{parts} snapshots, {windows} windows");
+        assert!(
+            last.to_string().contains(&"x".repeat(DELTAS)),
+            "the last snapshot must carry the full text"
+        );
         let _ = tokio::fs::remove_dir_all(&base).await;
     }
 

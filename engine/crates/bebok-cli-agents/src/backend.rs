@@ -259,6 +259,10 @@ pub trait CliBackend: Send + Sync {
     fn mcp_name_prefix(&self) -> &'static str {
         "mcp__bebok__"
     }
+    /// Translates this CLI's tool names/inputs into canonical invocations.
+    fn tool_adapter(&self) -> &'static dyn crate::tool_adapter::CliToolAdapter {
+        crate::tool_adapter::default_adapter()
+    }
     fn default_models(&self) -> Vec<String>;
     fn binary_names(&self) -> &'static [&'static str];
     fn env_override(&self) -> &'static str;

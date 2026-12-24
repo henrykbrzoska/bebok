@@ -36,6 +36,7 @@ pub mod status_rows;
 pub mod supervision_tools;
 pub mod symbol_index;
 pub mod task_tool;
+pub mod tool_host;
 pub mod turn;
 pub mod verify_prompt;
 pub mod watchdog;
@@ -60,7 +61,10 @@ pub use delegation_policy::{
 pub use exec::{ToolOutcome, fail_tool};
 pub use files::{AgentFileInput, validate_files, validate_files_async};
 pub use fleet_tool::FleetTool;
-pub use gate::{GateCtx, ask_for_permission, fire_permission_hook, resolve_permission};
+pub use gate::{
+    GateCtx, ask_for_permission, fire_permission_hook, resolve_permission,
+    resolve_permission_aliased,
+};
 pub use images::{
     ALLOWED_IMAGE_TYPES, AgentImageInput, MAX_IMAGE_BASE64_LEN, MAX_IMAGE_BYTES,
     MAX_IMAGES_PER_PROMPT, model_supports_images, validate_agent_images,
@@ -79,5 +83,6 @@ pub use request::{RequestBuilder, build_request, prune_for_budget};
 pub use status_rows::{format_duration, format_tokens};
 pub use supervision_tools::{TaskCancelTool, TaskReportTool, TaskStatusTool, TaskWaitTool};
 pub use task_tool::TaskTool;
+pub use tool_host::{Authorization, ToolCall, ToolHostCtx};
 pub use turn::{TurnRunner, run_turn};
 pub use verify_prompt::{verification_section, verification_section_for_transport};

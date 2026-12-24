@@ -857,10 +857,13 @@ export class ChatView implements OnInit, OnDestroy {
     if (typeof index !== 'number' || !rawMessage) {
       return;
     }
+    const known = this.messages().length;
+    if (index < 0 || index > known || this.loading()) {
+      // A gap (or a history still loading): only a re-fetch can fill it.
+      this.scheduleRefresh();
+      return;
+    }
     this.messages.update((list) => {
-      if (index < 0 || index >= list.length) {
-        return list;
-      }
       const next = [...list];
       next[index] = rawMessage;
       return next;

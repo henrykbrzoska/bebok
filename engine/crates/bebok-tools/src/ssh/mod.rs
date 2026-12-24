@@ -268,17 +268,27 @@ impl SshSession {
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
-                return Err(format!(
-                    "command timed out after {timeout_ms} ms (the session stays open; raise \
-                     `timeout` or run long work in the background on the server)"
-                ));
+                let reason = format!(
+                    "command timed out after {timeout_ms} ms; the session was closed because \
+                     its output stream is no longer synchronized. Reconnect and raise `timeout` \
+                     or run long work in the background on the server"
+                );
+                return Err(self.close_desynchronized(reason));
             }
             let read = tokio::select! {
-                _ = abort.cancelled() => Err("command aborted by the user".to_string()),
+                _ = abort.cancelled() => {
+                    let reason = "command aborted by the user; the session was closed because its output stream is no longer synchronized. Reconnect before running another command".to_string();
+                    Err(self.close_desynchronized(reason))
+                },
                 res = timeout(remaining, conn.stdout.read(&mut buf)) => match res {
                     Ok(Ok(n)) => Ok(n),
                     Ok(Err(e)) => Err(format!("cannot read from the remote shell: {e}")),
-                    Err(_) => Err(format!("command timed out after {timeout_ms} ms")),
+                    Err(_) => {
+                        let reason = format!(
+                            "command timed out after {timeout_ms} ms; the session was closed because its output stream is no longer synchronized. Reconnect before running another command"
+                        );
+                        Err(self.close_desynchronized(reason))
+                    }
                 },
             };
             let n = match read {
@@ -320,6 +330,12 @@ impl SshSession {
                 truncated = true;
             }
         }
+    }
+
+    fn close_desynchronized(&self, reason: String) -> String {
+        self.mark_dead(&reason);
+        self.kill();
+        reason
     }
 
     async fn sudo_password(&self) -> Result<String, String> {
@@ -668,18 +684,24 @@ impl SshRegistry {
                 ));
             }
         }
-        let nopasswd = matches!(
-            session
-                .run(
-                    "sudo -n true >/dev/null 2>&1",
-                    None,
-                    15_000,
-                    false,
-                    &CancellationToken::new()
-                )
-                .await,
-            Ok(result) if result.exit_code == 0
-        );
+        let nopasswd = match session
+            .run(
+                "sudo -n true >/dev/null 2>&1",
+                None,
+                15_000,
+                false,
+                &CancellationToken::new(),
+            )
+            .await
+        {
+            Ok(result) => result.exit_code == 0,
+            Err(e) => {
+                session.kill();
+                return Err(format!(
+                    "connected to {label} but the sudo probe did not answer cleanly: {e}"
+                ));
+            }
+        };
         session.sudo_nopasswd.store(nopasswd, Ordering::Relaxed);
 
         drop(askpass);
@@ -1156,5 +1178,73 @@ mod tests {
         assert!(frame.contains("'/srv'") || frame.contains("id -u"));
         assert!(frame.contains("__BEBOK_EOF_n__ %s %s"));
         assert!(!frame.contains("jail"));
+    }
+
+    #[tokio::test]
+    async fn timeout_closes_the_session_instead_of_returning_stale_output() {
+        let mut command = {
+            #[cfg(windows)]
+            {
+                let mut command = Command::new("cmd");
+                command.args(["/C", "ping -n 3 127.0.0.1 >NUL & echo LATE"]);
+                command
+            }
+            #[cfg(not(windows))]
+            {
+                let mut command = Command::new("sh");
+                command.args(["-c", "sleep 1; printf LATE"]);
+                command
+            }
+        };
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn delayed-output child");
+        let stdin = child.stdin.take().expect("child stdin");
+        let stdout = child.stdout.take().expect("child stdout");
+        let session = SshSession {
+            id: "test".into(),
+            session_id: "test".into(),
+            directory: ".".into(),
+            label: "test".into(),
+            target: "test".into(),
+            nonce: "nonce".into(),
+            sudo_password: Mutex::new(None),
+            sudo_nopasswd: AtomicBool::new(false),
+            cwd: Mutex::new(String::new()),
+            jail: Mutex::new(String::new()),
+            started_at: now_ms(),
+            last_used: Mutex::new(now_ms()),
+            commands: AtomicU32::new(0),
+            run_lock: AsyncMutex::new(()),
+            conn: AsyncMutex::new(Conn { stdin, stdout }),
+            child: Mutex::new(Some(child)),
+            stderr: Arc::new(Mutex::new(String::new())),
+            dead: Mutex::new(None),
+        };
+
+        let error = session
+            .exec_frame("ignored\n", 1, &CancellationToken::new())
+            .await
+            .expect_err("delayed output must time out");
+        assert!(error.contains("session was closed"), "{error}");
+        assert!(session.dead_reason().is_some());
+        assert!(session.child.lock().unwrap().is_none());
+
+        let error = session
+            .run(
+                "printf CURRENT",
+                None,
+                1_000,
+                false,
+                &CancellationToken::new(),
+            )
+            .await
+            .expect_err("a desynchronized session must not run another command");
+        assert!(error.contains("session test is closed"), "{error}");
+        assert!(!error.contains("LATE"), "{error}");
     }
 }

@@ -61,17 +61,59 @@ pub async fn resolve_permission_with(
         .get(tool_name)
         .map(|t| t.is_read_only_for(input))
         .unwrap_or(false);
-    let evaluation = if ignore_yolo {
-        ctx.permission
-            .evaluate_ignoring_yolo(ctx.agent_layer, tool_name, input, read_only)
-    } else {
-        ctx.permission
-            .evaluate(ctx.agent_layer, tool_name, input, read_only)
-    };
-    let mutating = is_mutating(tool_name, read_only);
+    resolve_permission_aliased(ctx, call_id, tool_name, None, input, read_only, ignore_yolo).await
+}
+
+/// Alias-aware permission gate (ToolHost). `canonical` is the Bebok tool
+/// name, `legacy` an optional older rule name for the same call (e.g.
+/// `cli:Edit`). A canonical deny always wins; an explicit legacy deny beats
+/// any canonical allow/ask (agent layer and YOLO included) so old `cli:*`
+/// deny rules are not relaxed by the namespace migration; otherwise an
+/// explicit canonical verdict (rule or YOLO) wins, and a legacy ask/allow is
+/// only a fallback when the canonical verdict is the engine default (see
+/// [`PermissionEngine::evaluate_aliased`]). The *effective* name then keys
+/// the session decision cache, the `permission.asked` event, the JEV plugin
+/// and the `permission.resolved` hook, so they stay consistent.
+///
+/// `read_only` is supplied by the caller (a [`super::tool_host::ToolCall`]
+/// takes it from the registry for known tools). Mutating/safety stamping always
+/// uses the canonical name. The tool-part stamp is best-effort: when the
+/// call has no transcript part (an external CLI hook), nothing is stamped.
+pub async fn resolve_permission_aliased(
+    ctx: &GateCtx<'_>,
+    call_id: &str,
+    canonical: &str,
+    legacy: Option<&str>,
+    input: &serde_json::Value,
+    read_only: bool,
+    ignore_yolo: bool,
+) -> ToolOutcome {
+    let aliased = ctx.permission.evaluate_aliased(
+        ctx.agent_layer,
+        canonical,
+        legacy,
+        input,
+        read_only,
+        ignore_yolo,
+    );
+    let mut evaluation = aliased.evaluation;
+    let tool_name = aliased.name.as_str();
+    if tool_name != canonical
+        && let Some(legacy) = legacy
+    {
+        // A legacy rule may settle the call, but "always allow" must migrate
+        // the user to the canonical namespace rather than persist `cli:*`.
+        evaluation.suggested_rule = evaluation
+            .suggested_rule
+            .strip_prefix(legacy)
+            .filter(|suffix| suffix.starts_with('('))
+            .map(|suffix| format!("{canonical}{suffix}"))
+            .unwrap_or_else(|| crate::permission::tool_rule(canonical));
+    }
+    let mutating = is_mutating(canonical, read_only);
     let safety = crate::tool_safety::categorize_by_name(
         ctx.tools,
-        tool_name,
+        canonical,
         &ctx.state.tool_safety_overrides(),
     );
     let permission = match evaluation.verdict {

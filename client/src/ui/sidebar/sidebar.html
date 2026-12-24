@@ -139,7 +139,13 @@
       }
       @if (groups().length === 0) {
         <div class="session-empty">
-          {{ hasSessions() ? t('sidebar.noMatches') : t('sidebar.noSessions') }}
+          {{
+            !directory()
+              ? t('sidebar.noProject')
+              : hasSessions()
+                ? t('sidebar.noMatches')
+                : t('sidebar.noSessions')
+          }}
         </div>
       }
     </div>

@@ -172,18 +172,42 @@ prints the engine's answer on stdout.
 
 **`pre` is the permission path.** For each tool call, the route:
 
-1. Maps the call to a rule string: `cli:Bash(<command>)`, `cli:Edit(<project-relative path>)`,
-   `cli:WebFetch(<url>)` and so on. The `cli:` prefix is deliberate: a `bash(…)`
-   rule written for Bebok's own tool does not authorise a command line the CLI
-   assembled. Write a rule twice if you want it for both.
-2. For `Bash`, applies the build & test policy first.
-3. For `Edit`, `Write`, `MultiEdit` and `NotebookEdit`, snapshots the target so
-   the Changes panel can diff and revert it.
-4. Runs the permission engine, then the jev auto-decider, then the user popup.
-   The hook waits for the answer. Read-only tools default to `allow`; mutating
-   tools default to `ask`.
+1. Canonicalises the call through the backend's `CliToolAdapter`
+   (`bebok-cli-agents/src/tool_adapter.rs`) into a Bebok tool invocation:
+   `Bash`/`run_terminal_command`/`command_execution` → `bash`,
+   `Edit`/`MultiEdit`/`NotebookEdit`/`search_replace`/`file_change` → `edit_file`,
+   `Write` → `write_file`, `Read` → `read_file`, `WebFetch` → `fetch`, and
+   `mcp__bebok__*` / `bebok_turn__*` / `mcp__bebok_turn__*` prefixes are
+   stripped to the native name. Arguments are normalised too: paths become
+   project-relative (also inside Codex `changes` lists), while the fields used
+   by native rules and hooks are preserved. The adapters cover
+   Claude/WorkBuddy (shared table), Grok and Codex; an unknown CLI tool keeps
+   its raw name and defaults to `ask`, rather than being allowed as read-only.
+2. Defers engine-hosted MCP SSH calls to `/tool`, which applies the same gate
+   immediately before execution. Other calls apply the build & test policy and
+   plugin/share vetoes first.
+3. Runs the permission engine under the canonical native name, then the jev
+   auto-decider, then the user popup. The hook waits for the answer. Read-only
+   tools default to `allow`; mutating and unknown tools default to `ask`.
+4. After the call is allowed, snapshots every mutating path so the Changes
+   panel can diff and revert it (`write_file`, `edit_file`, `append_file`,
+   `sed`). A denied call leaves no snapshot.
 5. Answers `hookSpecificOutput.permissionDecision` (`allow` or `deny`) with a
    reason.
+
+**Rule names.** Native rules win: a `bash(git *)`, `edit_file(src/**)` or
+`write_file(*)` rule matches the CLI call exactly as it matches the in-process
+agent, and an explicit native rule (or YOLO) normally settles the call before
+legacy names are considered. Legacy `cli:Bash(...)`, `cli:Edit(...)`,
+`cli:WebFetch(...)` rules still work as a fallback during migration: the
+`cli:<raw>` name is evaluated when the canonical verdict is the engine default
+and a legacy rule explicitly matches. As a safety exception, an explicit legacy
+`deny` also overrides a canonical or YOLO `allow`, so migration cannot silently
+remove an existing prohibition. New "always allow" suggestions always use the native tool name
+(`edit_file(*)`, `write_file(*)`, …), including when an old `cli:*` rule
+settled the current call. The effective rule name also keys the
+session decision cache, the `permission.asked` event, the jev plugin and the
+`permission.resolved` hook.
 
 The engine gives up after 595 s (`BEBOK_CLI_HOOK_TIMEOUT_SECS` overrides this),
 five seconds before the CLI's own 600 s, so the CLI gets a readable `deny`
@@ -250,6 +274,71 @@ to the provider entry's models, then the backend defaults
 (`opus`/`sonnet`/`haiku`). A successful read is cached per binary path and
 mtime for 24 h (a binary upgrade misses the cache at once); misses are not
 cached and are retried on the next call.
+
+### Parsing the picker (`tui_probe/screens.rs::parse_model_picker`)
+
+**What.** Every numbered picker row becomes one `--model` value:
+
+| Picker row | Result |
+|---|---|
+| `Default (recommended)  Opus 5.5 · …` | `default` |
+| `Opus ✔   Opus 5.5 · For complex work…` | `claude-opus-5-5` |
+| `Opus 5.6   For complex work…` | `claude-opus-5-6` |
+| `Opus Plan Mode …` | `opusplan` |
+| `Opus 5.6 (disabled)  Update to 2.1.354+ to use Opus 5.6` | skipped |
+| `▸ More models` (no number) | skipped |
+
+**How.**
+- `numbered_label` takes the label after `N.` / `N)` / `N:`: the first word,
+  plus the second one when it is a version (`5.6`) or a parenthesised tag
+  (`(recommended)`); rows without a number are ignored.
+- Rows containing `(disabled)` are skipped: they can't be selected.
+- `alias_for` has **no family whitelist**. The first word of the label is the
+  family (alphabetic, ≥ 2 chars); leading digit words after it are the
+  version. `Opus 5.6` → `claude-opus-5-6`; a bare `Opus` → `opus`; any word
+  `plan` → `<family>plan`.
+- A bare alias is then resolved by `described_version`: it looks for
+  `<Family> <x.y>` in the description column (`Opus ✔ … Opus 5.5 ·`) and turns
+  the row into `claude-opus-5-5`. If none is found the alias stays as is.
+- Results are deduplicated, picker order is kept.
+
+**Why.**
+- Claude's `/model` layout differs between versions and plans. On 2.1.352 the
+  label column holds only the short name (`Opus`, `Fable`, …) and the concrete
+  version sits in the description; newer builds/plans show `Opus 5.6` right in
+  the label. Reading only the label produced `default/opus/sonnet/fable/haiku`
+  instead of the versions the user actually sees.
+- A hardcoded family list (`opus|sonnet|haiku|fable`) silently drops new
+  families; taking whatever the picker shows means a new model appears without
+  a code change.
+- Full ids (`claude-opus-5-6`) keep every listed version selectable; with
+  aliases only, two versions of one family (`Opus 5.5`, `Opus 5.6`) collapse
+  into one `opus`.
+- Disabled rows (version gated behind a CLI upgrade) would fail at `--model`,
+  so they are not offered. They show up automatically once the binary is
+  upgraded (the cache key includes the binary mtime).
+
+### Tests
+
+- Unit tests in `screens.rs` cover both layouts with screens captured from a
+  real PTY: alias rows with the version in the description plus disabled rows
+  (2.1.352), versioned label rows, unknown families and deduplication. Fixture:
+  `tests/fixtures/claude_tui/model_picker.txt`.
+- **Live test** `live_claude_model_picker_lists_available_models`
+  (`tui_probe/mod.rs`) launches the real `claude` from `PATH`, opens `/model`
+  and parses what this account can pick. It prints the raw picker screen and
+  the parsed list, and fails if the picker can't be read or yields no
+  versioned `claude-*` id. It needs an installed, logged-in Claude Code, so it
+  is `#[ignore]` (CI skips it):
+
+  ```
+  cd engine
+  cargo test -p bebok-cli-agents live_claude -- --ignored --nocapture
+  ```
+
+  When Claude changes the picker, run it, paste the printed screen into a
+  unit test and adjust the parser — don't hardcode model names.
+
 ## Persistent mode
 
 By default every turn starts the CLI, streams it and waits for it to exit. With
@@ -459,7 +548,8 @@ when `allow_write` is off, so the mutating tools are not even listed).
   under the tool's *native* name with its real arguments (`bash(git *)`,
   `edit_file(src/**)`), so the ordinary permission rules, the build & test
   policy and change tracking (`write_file`, `edit_file`, `append_file`, `sed`)
-  apply as they do for the in-process agent. The `cli:` rules do not.
+  apply as they do for the in-process agent. Bebok's own MCP tools have no
+  `cli:` legacy name, so the `cli:` fallback rules do not apply to them.
 - **Prompt.** `CliProvider::transport()` reports `bebok_tools: true`, so
   `tool_ref` names the tools `mcp__bebok__<tool>` in the system prompt (`CliBackend::mcp_name_prefix`; Grok overrides it with `bebok_turn__<tool>`).
 - **Fleet.** On an `orchestrator` or `hub` session the same bridge lists
@@ -468,6 +558,21 @@ when `allow_write` is off, so the mutating tools are not even listed).
   and the engine runs the tool in the live session (children, slot gate,
   events). A standalone `bebok-server mcp` (no `BEBOK_HOOK_URL`) still hides
   them. A CLI without `bebok_tools`, and every other preset, still works solo.
+- **SSH.** `ssh` calls are engine-hosted: the MCP process does not run them.
+  It forwards `POST /cli-hook/{session}/tool` with
+  `{"name":"ssh","arguments":…}` and the engine executes the tool in the live
+  session's project. That is what makes password and sudo prompts reach the UI
+  (`ssh.prompt` on the engine's bus, answered by
+  `POST /ssh/prompt/{requestID}`) and keeps sessions in the engine's
+  `SshRegistry`: `GET /ssh`, `POST /ssh/{id}/close` and later CLI turns see the
+  same connections. The route requires an attached active turn (per-turn hook
+  token; 409 outside a turn) and an engine (`BEBOK_HOOK_URL` + hook token); a
+  standalone `bebok-server mcp` answers immediately with an error instead of
+  waiting for a password nobody can enter. With `allow_write: false` the bridge
+  is mounted `--read-only` and `ssh` is not exposed (`connect`/`run` are
+  mutating and need write access; `list`/`close` are read-only at the tool
+  level). With `ssh.enabled = false` in the project, the engine refuses the
+  forwarded call with a clear error.
 
 The bridge is off in `user` mode (no hooks would gate it). Grok (1.0.104 or
 newer) mounts it as a per-turn plugin passed with `--plugin-dir`, under the
