@@ -93,6 +93,11 @@
   max-width: 760px;
 }
 
+/* Fleet rows need room for full model ids. */
+.detail > app-settings-agents {
+  max-width: 1100px;
+}
+
 .placeholder {
   color: var(--text-muted);
   font-size: var(--fs-13);

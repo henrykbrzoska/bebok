@@ -54,6 +54,7 @@ import { ChatSessionStore } from './chat-session.store';
 import { resolveEffectiveModel } from './effective-model';
 import { MessageRowComponent } from './parts/message-row';
 import { ToolRunRowComponent } from './parts/tool-run-row';
+import { playWhipCrack, whipPrompts } from './whip';
 
 const REFRESH_DEBOUNCE_MS = 300;
 /** F6-2: how many of the newest messages the transcript renders initially, and */
@@ -285,6 +286,7 @@ export class ChatView implements OnInit, OnDestroy {
   readonly sending = signal(false);
   readonly aborting = signal(false);
   readonly forceSending = signal(false);
+  readonly whipping = signal(false);
   private readonly injecting = signal(0);
   readonly draft = signal('');
   readonly follow = signal(true);
@@ -967,6 +969,62 @@ export class ChatView implements OnInit, OnDestroy {
       return;
     }
     await this.drainQueue();
+  }
+
+  async crackWhip(): Promise<void> {
+    const sessionID = this.sessionID();
+    if (
+      !sessionID ||
+      this.whipping() ||
+      this.loading() ||
+      this.sending() ||
+      this.compacting() ||
+      this.compactPrompting() ||
+      this.aborting() ||
+      this.forceSending() ||
+      this.permissionBlocked() ||
+      this.questionBlocked()
+    ) {
+      return;
+    }
+    this.whipping.set(true);
+    playWhipCrack();
+    try {
+      const running = this.running();
+      // Send in order: a running turn consumes both at its next step. When the
+      // turn ends between calls the second prompt starts one final short turn.
+      for (const text of whipPrompts(running)) {
+        this.injecting.update((n) => n + 1);
+        try {
+          const response = await this.engine.prompt(
+            sessionID,
+            text,
+            this.selectedAgent(),
+            this.selectedModel(),
+          );
+          if (!response.sessionID) {
+            throw new Error(this.t('chat.whipFailed'));
+          }
+          if (sessionID === this.sessionID()) {
+            if (response.status === 'running') {
+              this.running.set(true);
+            } else if (response.status === 'batch') {
+              this.running.set(false);
+            }
+            // `injected` joins the existing turn; its state comes from SSE.
+          }
+        } finally {
+          this.injecting.update((n) => Math.max(0, n - 1));
+        }
+      }
+      this.toasts.show(this.t('chat.whipSent'), { kind: 'success' });
+    } catch (err) {
+      this.error.set(this.describe(err));
+    } finally {
+      if (sessionID === this.sessionID()) {
+        this.whipping.set(false);
+      }
+    }
   }
 
   private markPending(text: string, state: PendingPrompt['state']): void {

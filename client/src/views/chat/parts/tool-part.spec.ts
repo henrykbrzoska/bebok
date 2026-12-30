@@ -501,6 +501,31 @@ describe('ToolPartComponent copy buttons', () => {
     expect(menus.copyText).toHaveBeenCalledWith('ok');
   });
 
+  it('gives a link in the output its own menu, and other text the tool menu', async () => {
+    const part = {
+      ...BASH,
+      state: { state: 'completed', input: { command: 'x' }, output: 'see https://example.com/a?b=1&c=2 ok', title: 'bash' },
+    } as Part;
+    fixture.componentRef.setInput('part', part);
+    await fixture.whenStable();
+    toggle().click();
+    await fixture.whenStable();
+    const rightClick = (el: Element): void => {
+      el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    };
+
+    const anchor = fixture.nativeElement.querySelector('app-diff-view a') as HTMLAnchorElement;
+    rightClick(anchor);
+    const open = menus.openMenu()!;
+    expect(open.providerId).toBe('chat.link');
+    const items = menus.provider('chat.link')!.build({ data: open.data, selection: '' });
+    void items[0].run?.();
+    expect(menus.copyText).toHaveBeenCalledOnceWith('https://example.com/a?b=1&c=2');
+
+    rightClick(anchor.parentElement!);
+    expect(menus.openMenu()!.providerId).toBe('chat.tool');
+  });
+
   it('copies the argument JSON for a non-bash tool', async () => {
     fixture.componentRef.setInput('part', READ);
     await fixture.whenStable();

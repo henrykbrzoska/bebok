@@ -100,6 +100,41 @@ export const CHAT_ASSISTANT_PROVIDER: ContextMenuProvider<ChatMessagePayload> = 
   },
 };
 
+export interface ChatLinkPayload {
+  value: string;
+  isFile: boolean;
+  copy: (text: string) => void;
+}
+
+/** What "copy" should put on the clipboard for the link under `target`. */
+export function linkUnder(target: EventTarget | null): Omit<ChatLinkPayload, 'copy'> | null {
+  const anchor = (target as HTMLElement | null)?.closest?.('a') as HTMLAnchorElement | null;
+  if (!anchor) {
+    return null;
+  }
+  const isFile =
+    anchor.classList.contains('preview-link') || anchor.classList.contains('link-missing');
+  const resolved = anchor.dataset['bebokPath'];
+  const line = anchor.dataset['bebokLine'];
+  const value = resolved
+    ? resolved + (line ? `:${line}` : '')
+    : (anchor.getAttribute('href') ?? anchor.textContent ?? '');
+  return value ? { value, isFile } : null;
+}
+
+export const CHAT_LINK_PROVIDER: ContextMenuProvider<ChatLinkPayload> = {
+  id: 'chat.link',
+  build: ({ data, selection }): ContextMenuItem[] => [
+    {
+      id: 'copy-link',
+      labelKey: data.isFile ? 'ctx.copyPath' : 'ctx.copyLink',
+      icon: '⧉',
+      run: () => data.copy(data.value),
+    },
+    ...selectionItem(selection),
+  ],
+};
+
 export const CHAT_TOOL_PROVIDER: ContextMenuProvider<ChatToolPayload> = {
   id: 'chat.tool',
   build: ({ data }): ContextMenuItem[] => [

@@ -23,6 +23,7 @@ import { HtmlPreviewComponent } from '../../../ui/html-preview/html-preview';
 import { ExplorerSelectionStore } from '../../../ui/right-drawer/panels/explorer-selection.store';
 import { ShellStore } from '../../../ui/shell/shell.store';
 import { ChatSessionStore } from '../chat-session.store';
+import { CHAT_LINK_PROVIDER, linkUnder } from '../chat.menus';
 
 function extractHtmlBlocks(source: string): string[] {
   const out: string[] = [];
@@ -200,6 +201,7 @@ export class TextPartComponent {
   readonly previewHtml = signal<string | null>(null);
 
   constructor() {
+    this.menus.register(CHAT_LINK_PROVIDER);
     afterRenderEffect(() => {
       const host = this.mdHost()?.nativeElement;
       this.html();
@@ -279,6 +281,14 @@ export class TextPartComponent {
   }
 
   onContextMenu(event: MouseEvent): void {
+    const link = linkUnder(event.target);
+    if (link) {
+      this.menus.open(CHAT_LINK_PROVIDER.id, event, {
+        ...link,
+        copy: (text: string) => void this.menus.copyText(text),
+      });
+      return;
+    }
     const target = event.target as HTMLElement | null;
     const code = target?.closest?.('pre code');
     if (!code) {

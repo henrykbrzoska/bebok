@@ -4,6 +4,7 @@ import { Part, ThinkingPart } from '../../../core/engine.dtos';
 import { renderMarkdown } from '../../../core/markdown';
 import { I18nService } from '../../../i18n/i18n.service';
 import { ContextMenuService } from '../../../ui/context-menu/context-menu.service';
+import { CHAT_LINK_PROVIDER, linkUnder } from '../chat.menus';
 
 @Component({
   selector: 'app-thinking-part',
@@ -22,7 +23,7 @@ import { ContextMenuService } from '../../../ui/context-menu/context-menu.servic
         <span class="chevron" aria-hidden="true">{{ open() ? '▾' : '▸' }}</span>
       </button>
       @if (open()) {
-        <div class="body" [innerHTML]="html()" (click)="onClick($event)"></div>
+        <div class="body" [innerHTML]="html()" (click)="onClick($event)" (contextmenu)="onContextMenu($event)"></div>
       }
     </div>
   `,
@@ -113,6 +114,20 @@ export class ThinkingPartComponent {
   private readonly thinkingPart = computed(() => this.part() as ThinkingPart);
   readonly open = signal(false);
   readonly html = computed(() => renderMarkdown(this.thinkingPart().text));
+
+  constructor() {
+    this.menus.register(CHAT_LINK_PROVIDER);
+  }
+
+  onContextMenu(event: MouseEvent): void {
+    const link = linkUnder(event.target);
+    if (link) {
+      this.menus.open(CHAT_LINK_PROVIDER.id, event, {
+        ...link,
+        copy: (text: string) => void this.menus.copyText(text),
+      });
+    }
+  }
 
   onClick(event: MouseEvent): void {
     const target = event.target as HTMLElement | null;

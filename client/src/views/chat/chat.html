@@ -429,6 +429,12 @@
           </div>
         }
 
+        @if (whipping()) {
+          <div class="whip-feedback" role="status" aria-live="polite">
+            <span class="whip-crack" aria-hidden="true">~~~~~~~~--* {{ t('chat.whipCrack') }}</span>
+            <span>{{ t('chat.whipAsking') }}</span>
+          </div>
+        }
         <div class="composer-actions">
           <label class="follow-toggle">
             <input type="checkbox" [checked]="follow()" (change)="follow.set(!follow())" />
@@ -464,6 +470,19 @@
               [disabled]="loading() || attachments().length >= 15"
             >📷</button>
           }
+          <button
+            class="icon-action whip-button"
+            [class.cracking]="whipping()"
+            type="button"
+            data-testid="whip"
+            (click)="crackWhip()"
+            [title]="t('chat.whipHint')"
+            [attr.aria-label]="t('chat.whip')"
+            [disabled]="whipping() || loading() || sending() || compacting() || compactPrompting() || aborting() || forceSending() || permissionBlocked() || questionBlocked() || !sessionID()"
+          >
+            <span aria-hidden="true">🪢</span>
+            <span>{{ t('chat.whip') }}</span>
+          </button>
           <button
             class="icon-action mic"
             type="button"

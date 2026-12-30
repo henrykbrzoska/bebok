@@ -4,6 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
 import { SessionMeta } from '../../../core/engine.dtos';
+import { ContextMenuService } from '../../../ui/context-menu/context-menu.service';
 import { ExplorerSelectionStore } from '../../../ui/right-drawer/panels/explorer-selection.store';
 import { ShellStore } from '../../../ui/shell/shell.store';
 import { ChatSessionStore } from '../chat-session.store';
@@ -84,6 +85,25 @@ describe('TextPartComponent link detection (F6-11)', () => {
     expect(selection.selectedPath()).toBeNull();
     expect(shell.rightDrawerPanels().preview).toBeFalse();
   });
+
+  for (const [name, text, label, value] of [
+    ['a web link', 'See [here](https://example.com/a?b=1&c=2).', 'ctx.copyLink', 'https://example.com/a?b=1&c=2'],
+    ['a file link', 'Check docs/readme.md please.', 'ctx.copyPath', 'docs/readme.md'],
+  ]) {
+    it(`offers to copy ${name} on right-click`, () => {
+      const menus = TestBed.inject(ContextMenuService);
+      const copy = spyOn(menus, 'copyText').and.resolveTo(true);
+      const anchor = render(text).querySelector('a') as HTMLAnchorElement;
+      anchor.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+
+      const open = menus.openMenu();
+      expect(open?.providerId).toBe('chat.link');
+      const items = menus.provider('chat.link')!.build({ data: open!.data, selection: '' });
+      expect(items.map((i) => i.labelKey as string)).toEqual([label]);
+      void items[0].run?.();
+      expect(copy).toHaveBeenCalledOnceWith(value);
+    });
+  }
 
   it('keeps the sandboxed HTML-preview right-click feature working', () => {
     const el = render('```html\n<b>hi</b>\n```');

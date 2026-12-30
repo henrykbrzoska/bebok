@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Features
+
+- Chat now has a Whip button with a crack animation and sound. It asks for a
+  short status report and, while the agent is working, queues a request to
+  finish the current task without interrupting running tools.
+
+### Fixes
+
+- Right-clicking a link in chat, including links in tool output, now lets you
+  copy the link (or the path, for a file link) instead of only offering to copy
+  the whole message or output.
+- The Parallel fleet list in Settings now has room for full model names.
+
 ## 1.19.5 — 2026-12-24
 
 ### Features
