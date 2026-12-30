@@ -339,61 +339,6 @@ pub async fn fs_rename(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::routes::common::remove_test_dir;
-    use std::sync::Arc;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-    #[tokio::test]
-    async fn file_route_rejects_windows_traversal_over_http() {
-        let base = std::env::temp_dir().join(format!("bebok-fs-http-{}", uuid::Uuid::new_v4()));
-        let root = base.join("root");
-        std::fs::create_dir_all(&root).unwrap();
-        let state = AppState {
-            store: bebok_core::InstanceStore::with_data_dir(base.join("data")),
-            #[cfg(not(target_os = "android"))]
-            ptys: Arc::new(bebok_pty::PtyManager::new()),
-            debug: Arc::new(bebok_core::DebugLog::new(base.join("debug.log"))),
-            llm_trace: Arc::new(bebok_core::LlmTrace::new(2)),
-            remote_extensions: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
-            command_queue: Arc::new(tokio::sync::Mutex::new(crate::state::CommandRegistry::new())),
-            copilot_logins: Default::default(),
-            batches: Arc::new(bebok_core::BatchStore::new()),
-        };
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(
-                listener,
-                crate::routes::build_api_router().with_state(state),
-            )
-            .await
-            .unwrap();
-        });
-
-        let directory = root
-            .to_string_lossy()
-            .replace('\\', "%5C")
-            .replace(':', "%3A")
-            .replace('/', "%2F");
-        let auth = crate::auth::token();
-        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-        let request = format!(
-            "GET /fs/file?directory={directory}&path=..%5C..%5CWindows%5Cwin.ini HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {auth}\r\nConnection: close\r\n\r\n"
-        );
-        stream.write_all(request.as_bytes()).await.unwrap();
-        let mut response = Vec::new();
-        stream.read_to_end(&mut response).await.unwrap();
-        let response = String::from_utf8(response).unwrap();
-        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
-        assert!(!response.contains("[fonts]"));
-        server.abort();
-        remove_test_dir(&base);
-    }
-}
-
 /// `GET /fs/definition?directory=&path=&symbol=` query.
 #[derive(Deserialize)]
 pub struct FsDefinitionQuery {
@@ -783,4 +728,59 @@ pub async fn fs_reveal(
     Ok(Json(
         serde_json::json!({ "ok": true, "path": abs.to_string_lossy() }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::routes::common::remove_test_dir;
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn file_route_rejects_windows_traversal_over_http() {
+        let base = std::env::temp_dir().join(format!("bebok-fs-http-{}", uuid::Uuid::new_v4()));
+        let root = base.join("root");
+        std::fs::create_dir_all(&root).unwrap();
+        let state = AppState {
+            store: bebok_core::InstanceStore::with_data_dir(base.join("data")),
+            #[cfg(not(target_os = "android"))]
+            ptys: Arc::new(bebok_pty::PtyManager::new()),
+            debug: Arc::new(bebok_core::DebugLog::new(base.join("debug.log"))),
+            llm_trace: Arc::new(bebok_core::LlmTrace::new(2)),
+            remote_extensions: Arc::new(tokio::sync::Mutex::new(std::collections::HashMap::new())),
+            command_queue: Arc::new(tokio::sync::Mutex::new(crate::state::CommandRegistry::new())),
+            copilot_logins: Default::default(),
+            batches: Arc::new(bebok_core::BatchStore::new()),
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(
+                listener,
+                crate::routes::build_api_router().with_state(state),
+            )
+            .await
+            .unwrap();
+        });
+
+        let directory = root
+            .to_string_lossy()
+            .replace('\\', "%5C")
+            .replace(':', "%3A")
+            .replace('/', "%2F");
+        let auth = crate::auth::token();
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let request = format!(
+            "GET /fs/file?directory={directory}&path=..%5C..%5CWindows%5Cwin.ini HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {auth}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        let response = String::from_utf8(response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+        assert!(!response.contains("[fonts]"));
+        server.abort();
+        remove_test_dir(&base);
+    }
 }
