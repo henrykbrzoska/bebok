@@ -46,9 +46,25 @@
 
 .fleet-row {
   display: grid;
-  grid-template-columns: 1fr 120px 1fr auto;
+  grid-template-columns: minmax(80px, 1fr) 120px minmax(0, 3fr) auto;
   gap: var(--space-8);
   align-items: center;
+}
+
+/* Too narrow for a full model id beside the other fields: give it its own line. */
+@media (max-width: 1400px) {
+  .fleet-list {
+    gap: var(--space-14);
+  }
+
+  .fleet-row {
+    grid-template-columns: minmax(0, 1fr) 120px auto;
+  }
+
+  .fleet-row app-model-select {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
 }
 
 .fleet-row input,

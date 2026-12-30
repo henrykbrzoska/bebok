@@ -6,7 +6,12 @@ import { escapeAndLinkify } from '../../../core/linkify';
 import { DiffViewComponent } from '../../../ui/diff-view/diff-view';
 import { ContextMenuDirective } from '../../../ui/context-menu/context-menu.directive';
 import { ContextMenuService } from '../../../ui/context-menu/context-menu.service';
-import { CHAT_TOOL_PROVIDER, type ChatToolPayload } from '../chat.menus';
+import {
+  CHAT_LINK_PROVIDER,
+  CHAT_TOOL_PROVIDER,
+  linkUnder,
+  type ChatToolPayload,
+} from '../chat.menus';
 import {
   Part,
   SafetyCategory,
@@ -126,7 +131,7 @@ const COPY_FEEDBACK_MS = 1500;
       }
 
       @if (detailsOpen()) {
-        <div class="tool-details">
+        <div class="tool-details" (contextmenu)="onDetailsContextMenu($event)">
           @if (isExternal()) {
             <span class="external-badge" data-testid="tool-external-badge">{{ t('chat.tool.externalBy') }}</span>
           }
@@ -603,12 +608,24 @@ export class ToolPartComponent {
 
   constructor() {
     this.menus.register(CHAT_TOOL_PROVIDER);
+    this.menus.register(CHAT_LINK_PROVIDER);
     inject(DestroyRef).onDestroy(() => {
       this.destroyed = true;
       if (this.copyResetTimer !== null) {
         clearTimeout(this.copyResetTimer);
       }
     });
+  }
+
+  /** A link gets its own menu; anything else bubbles up to the tool menu. */
+  onDetailsContextMenu(event: MouseEvent): void {
+    const link = linkUnder(event.target);
+    if (link) {
+      this.menus.open(CHAT_LINK_PROVIDER.id, event, {
+        ...link,
+        copy: (text: string) => void this.menus.copyText(text),
+      });
+    }
   }
 
   async copy(kind: 'input' | 'output', text: string): Promise<void> {
