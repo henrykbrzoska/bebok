@@ -129,7 +129,7 @@ Bebok は Claude Code、Cursor、Aider、LiteLLM、Playwright MCP などのア�
 
 リリースページ: <https://github.com/henrykbrzoska/bebok/releases/latest>
 （チェックサムは `SHA256SUMS.txt`）。Windows x64、Linux x64（deb、AppImage、
-ポータブル）、macOS（Apple silicon、Intel）向けインストーラーと単体の
+ポータブル）、macOS（Intel）向けインストーラーと単体の
 `bebok-server`。ビルドは**署名されていません**: macOS では右クリック > 開く、
 Windows では「詳細情報」>「実行」。 Android: リモートクライアント（プレビュー）の `.apk` は同じリリースに添付されています。
 

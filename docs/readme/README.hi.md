@@ -130,7 +130,7 @@ Bebok Claude Code, Cursor, Aider, LiteLLM, Playwright MCP और अन्य �
 
 रिलीज़ पेज: <https://github.com/henrykbrzoska/bebok/releases/latest>
 (चेकसम `SHA256SUMS.txt` में)। Windows x64, Linux x64 (deb, AppImage, पोर्टेबल)
-और macOS (Apple silicon, Intel) के इंस्टॉलर, साथ ही अलग `bebok-server`। बिल्ड
+और macOS (Intel) के इंस्टॉलर, साथ ही अलग `bebok-server`। बिल्ड
 **साइन नहीं किए गए** हैं: macOS पर राइट-क्लिक > Open; Windows पर
 “More info” > “Run anyway”। Android: रिमोट क्लाइंट (preview) की `.apk` उसी रिलीज़ में संलग्न है।
 

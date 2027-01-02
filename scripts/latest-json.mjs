@@ -31,7 +31,6 @@ function platformFiles(version) {
     'linux-x86_64-appimage': appimage,
     'linux-x86_64-deb': deb,
     'linux-x86_64': appimage,
-    'darwin-aarch64': `bebok_${version}_aarch64.app.tar.gz`,
     'darwin-x86_64': `bebok_${version}_x64.app.tar.gz`,
   };
 }
