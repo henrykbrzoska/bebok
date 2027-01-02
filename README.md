@@ -462,7 +462,6 @@ Release page: <https://github.com/henrykbrzoska/bebok/releases/latest>
 |---|---|---|
 | Windows x64 | `bebok_X.Y.Z_x64-setup.exe` (NSIS), `bebok_X.Y.Z_x64_en-US.msi`, `bebok-X.Y.Z-windows-x64-portable.zip` | `bebok-server-X.Y.Z-windows-x64.exe` |
 | Linux x64 | `bebok_X.Y.Z_amd64.deb`, `bebok_X.Y.Z_amd64.AppImage`, `bebok-X.Y.Z-linux-x64-portable.tar.gz` | `bebok-server-X.Y.Z-linux-x64` |
-| macOS Apple silicon | `bebok_X.Y.Z_aarch64.dmg`, `bebok_X.Y.Z_aarch64.app.tar.gz` | `bebok-server-X.Y.Z-macos-arm64` |
 | macOS Intel | `bebok_X.Y.Z_x64.dmg`, `bebok_X.Y.Z_x64.app.tar.gz` | `bebok-server-X.Y.Z-macos-x64` |
 
 The builds are **unsigned**. macOS: Gatekeeper blocks the first launch -

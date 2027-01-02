@@ -126,7 +126,7 @@ Bebok은 Claude Code, Cursor, Aider, LiteLLM, Playwright MCP 등의 아이디어
 
 릴리스 페이지: <https://github.com/henrykbrzoska/bebok/releases/latest>
 (체크섬은 `SHA256SUMS.txt`). Windows x64, Linux x64(deb, AppImage, 포터블),
-macOS(Apple silicon, Intel)용 설치 파일과 단독 `bebok-server`. 빌드는
+macOS(Intel)용 설치 파일과 단독 `bebok-server`. 빌드는
 **서명되지 않았습니다**: macOS에서는 오른쪽 클릭 > 열기, Windows에서는
 “추가 정보” > “실행”. Android: 원격 클라이언트(프리뷰) `.apk`는 같은 릴리스에 첨부되어 있습니다.
 

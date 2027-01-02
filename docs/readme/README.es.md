@@ -130,7 +130,7 @@ Bebok reúne ideas de Claude Code, Cursor, Aider, LiteLLM, Playwright MCP y otra
 
 Página de la versión: <https://github.com/henrykbrzoska/bebok/releases/latest>
 (sumas de verificación en `SHA256SUMS.txt`). Instaladores para Windows x64,
-Linux x64 (deb, AppImage, portable) y macOS (Apple silicon, Intel), además de un
+Linux x64 (deb, AppImage, portable) y macOS (Intel), además de un
 `bebok-server` independiente. Las compilaciones **no están firmadas**: en macOS
 clic derecho > Abrir; en Windows «Más información» > «Ejecutar de todas formas». Android: el `.apk` del cliente remoto (preview) se adjunta a la misma versión.
 

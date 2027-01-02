@@ -123,7 +123,7 @@ Bebok 汇集了 Claude Code、Cursor、Aider、LiteLLM、Playwright MCP 等工�
 
 发布页面：<https://github.com/henrykbrzoska/bebok/releases/latest>
 （校验和见 `SHA256SUMS.txt`）。提供 Windows x64、Linux x64（deb、AppImage、
-便携版）和 macOS（Apple silicon、Intel）安装包，以及独立的 `bebok-server`。
+便携版）和 macOS（Intel）安装包，以及独立的 `bebok-server`。
 构建**未签名**：macOS 上右键 > 打开；Windows 上“更多信息” > “仍要运行”。 Android：远程客户端（预览版）的 `.apk` 附在同一发布中。
 
 ## 快速开始（从源码）

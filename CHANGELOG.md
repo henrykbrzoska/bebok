@@ -9,6 +9,11 @@
   command printed; background `bash`, `wait_for` and `browser_*` results had the
   same problem.
 
+### Other
+
+- Releases no longer include a macOS Apple silicon build, so installed Apple
+  silicon apps stop receiving updates. The macOS Intel build is still provided.
+
 ## 1.19.6 — 2026-12-30
 
 ### Features

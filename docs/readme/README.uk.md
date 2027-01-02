@@ -129,7 +129,7 @@ Bebok поєднує ідеї з Claude Code, Cursor, Aider, LiteLLM, Playwright
 
 Сторінка релізу: <https://github.com/henrykbrzoska/bebok/releases/latest>
 (контрольні суми в `SHA256SUMS.txt`). Інсталятори для Windows x64, Linux x64
-(deb, AppImage, портативна версія) і macOS (Apple silicon, Intel), а також
+(deb, AppImage, портативна версія) і macOS (Intel), а також
 окремий `bebok-server`. Збірки **не підписані**: на macOS — правий клік >
 Відкрити; на Windows — «Докладніше» > «Усе одно запустити». Android: `.apk` віддаленого клієнта (preview) додається до того ж релізу.
 
