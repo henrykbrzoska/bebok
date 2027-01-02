@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- CLI agents now see the real output of `ssh` commands. Claude Code was only
+  given the session details (id, host, working directory) instead of what the
+  command printed; background `bash`, `wait_for` and `browser_*` results had the
+  same problem.
+
 ## 1.19.6 — 2026-12-30
 
 ### Features

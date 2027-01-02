@@ -429,11 +429,14 @@ async fn forward_engine_tool(
     {
         content.push(json!({"type": "image", "data": data, "mimeType": mime}));
     }
-    let mut result = json!({"content": content, "isError": false});
-    if let Some(s) = body.get("structured").filter(|s| s.is_object()) {
-        result["structuredContent"] = s.clone();
-    }
-    ok_response(id, result)
+    tool_success(id, content)
+}
+
+/// Successful tool result. `structuredContent` is left out on purpose: clients
+/// such as Claude Code show the model that object *instead of* `content`, and
+/// Bebok's structured payloads are UI metadata without the actual output.
+fn tool_success(id: Value, content: Vec<Value>) -> Value {
+    ok_response(id, json!({"content": content, "isError": false}))
 }
 
 fn initialize_result(params: &Value) -> Value {
@@ -588,11 +591,7 @@ async fn call_tool(state: &McpState, id: Value, params: Value) -> Value {
     if let Some(img) = out.image {
         content.push(json!({"type": "image", "data": img.data, "mimeType": img.media_type}));
     }
-    let mut result = json!({"content": content, "isError": false});
-    if let Some(s) = out.structured.filter(Value::is_object) {
-        result["structuredContent"] = s;
-    }
-    ok_response(id, result)
+    tool_success(id, content)
 }
 
 fn tool_error(text: &str) -> Value {
@@ -755,7 +754,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ssh_is_forwarded_with_structured_and_image() {
+    async fn ssh_is_forwarded_with_text_and_image_only() {
         use axum::routing::post;
         let app = axum::Router::new().route(
             "/tool",
@@ -792,7 +791,8 @@ mod tests {
         assert_eq!(result["content"][0]["text"], "no connections");
         assert_eq!(result["content"][1]["type"], "image");
         assert_eq!(result["content"][1]["mimeType"], "image/png");
-        assert_eq!(result["structuredContent"]["connections"], json!([]));
+        // Clients prefer structuredContent over content, hiding the output.
+        assert!(result.get("structuredContent").is_none(), "{resp}");
         assert!(state.inflight.lock().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&base);
     }
